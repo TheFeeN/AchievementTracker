@@ -125,16 +125,30 @@ public partial class XboxViewModel : ObservableObject
     [ObservableProperty]
     private string lastRefreshText = "X: never";
 
-    private DateTimeOffset? _lastRefresh;
+    [ObservableProperty]
+    private string lastRefreshToolTip = "Last account/library sync: never\nLast achievement sync: never";
 
-    private void MarkRefreshed()
+    private readonly SyncActivityTimestamps _syncActivity = new();
+    private string? _syncAccountId;
+
+    private void MarkAccountRefreshed()
     {
-        _lastRefresh = DateTimeOffset.UtcNow;
+        _syncActivity.MarkAccount(DateTimeOffset.UtcNow);
+        UpdateRefreshText();
+    }
+
+    private void MarkAchievementsRefreshed()
+    {
+        _syncActivity.MarkAchievements(DateTimeOffset.UtcNow);
         UpdateRefreshText();
     }
 
     /// <summary>Re-renders the relative time; called by the main view model's clock.</summary>
-    public void UpdateRefreshText() => LastRefreshText = $"X: {TimeText.Ago(_lastRefresh)}";
+    public void UpdateRefreshText()
+    {
+        LastRefreshText = $"X: {TimeText.Ago(_syncActivity.Latest)}";
+        LastRefreshToolTip = TimeText.SyncToolTip(_syncActivity);
+    }
 
     public async Task InitializeAsync(AppSettings settings, CacheDb cache)
     {
@@ -175,6 +189,9 @@ public partial class XboxViewModel : ObservableObject
         }
         else
         {
+            _syncActivity.Reset();
+            _syncAccountId = null;
+            UpdateRefreshText();
             _client = null;
             IsConfigured = false;
             Games.Clear();
@@ -188,6 +205,12 @@ public partial class XboxViewModel : ObservableObject
 
     private void Configure(string apiKey)
     {
+        if (!string.Equals(_syncAccountId, _settings.XboxXuid, StringComparison.Ordinal))
+        {
+            _syncActivity.Reset();
+            UpdateRefreshText();
+            _syncAccountId = _settings.XboxXuid;
+        }
         IsAutoSyncPaused = _settings.XboxAutoSyncPaused;
         _client = new OpenXblClient(App.Http, apiKey);
         Gamertag = _settings.XboxGamertag ?? "";
@@ -251,7 +274,7 @@ public partial class XboxViewModel : ObservableObject
             ReplaceGames(_cache.GetXboxGames(_settings.XboxXuid!));
             await RefreshAccountSummaryAsync(operation.Token);
             if (!operation.IsCurrent) return;
-            MarkRefreshed();
+            MarkAccountRefreshed();
             StatusMessage = $"Loaded {Games.Count} Xbox titles (games you've played on this account).";
         }
         catch (OperationCanceledException) when (operation.Token.IsCancellationRequested)
@@ -350,7 +373,7 @@ public partial class XboxViewModel : ObservableObject
                     if (!operation.IsCurrent) return;
                     if (snapshot.Defs.Count > 0)
                         _cache.SaveXboxSnapshot(_settings.XboxXuid!, snapshot);
-                    MarkRefreshed();
+                    MarkAchievementsRefreshed();
                 }
                 catch (XboxApiException)
                 {
@@ -457,6 +480,7 @@ public partial class XboxViewModel : ObservableObject
 
     private void OnPresenceChanged(XboxPresence presence)
     {
+        MarkAccountRefreshed();
         IsGameRunning = presence.ActiveTitles.Count > 0;
         if (presence.ActiveTitles.Count > 0)
         {
@@ -508,7 +532,7 @@ public partial class XboxViewModel : ObservableObject
 
     private void OnStateRefreshed(XboxSnapshot snapshot)
     {
-        MarkRefreshed();
+        MarkAchievementsRefreshed();
         // Keep the library row's counts current (never shrinking a known total).
         var unlocked = snapshot.PlayerState.Values.Count(s => s.Unlocked);
         var row = Games.FirstOrDefault(g => g.TitleId == snapshot.TitleId);

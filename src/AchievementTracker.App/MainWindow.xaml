@@ -532,18 +532,20 @@
         <!-- Shared platform status: content switches between Steam and Xbox with the selected tab. -->
         <Border Grid.Row="2" Background="{DynamicResource BgPanel}" Padding="14,6">
             <DockPanel>
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"
-                            ToolTip="When each platform's data was last fetched from its service (manual or automatic)">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock Text="{Binding SteamRefreshText}" Foreground="{StaticResource TextMuted}"
-                               FontSize="11" VerticalAlignment="Center" />
+                               FontSize="11" VerticalAlignment="Center"
+                               ToolTip="{Binding SteamRefreshToolTip}" />
                     <TextBlock Text="  ·  " Foreground="{StaticResource TextMuted}" FontSize="11"
                                VerticalAlignment="Center" />
                     <TextBlock Text="{Binding Xbox.LastRefreshText}" Foreground="{StaticResource TextMuted}"
-                               FontSize="11" VerticalAlignment="Center" />
+                               FontSize="11" VerticalAlignment="Center"
+                               ToolTip="{Binding Xbox.LastRefreshToolTip}" />
                     <TextBlock Text="  ·  " Foreground="{StaticResource TextMuted}" FontSize="11"
                                VerticalAlignment="Center" />
                     <TextBlock Text="{Binding Psn.LastRefreshText}" Foreground="{StaticResource TextMuted}"
-                               FontSize="11" VerticalAlignment="Center" />
+                               FontSize="11" VerticalAlignment="Center"
+                               ToolTip="{Binding Psn.LastRefreshToolTip}" />
                 </StackPanel>
                 <TextBlock DockPanel.Dock="Right" Text="Xbox auto-sync paused" Margin="12,0,14,0"
                            Foreground="{StaticResource RareGold}" FontWeight="SemiBold" FontSize="12">

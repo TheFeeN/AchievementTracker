@@ -113,15 +113,29 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty]
     private string steamRefreshText = "S: never";
 
-    private DateTimeOffset? _steamLastRefresh;
+    [ObservableProperty]
+    private string steamRefreshToolTip = "Last account/library sync: never\nLast achievement sync: never";
 
-    private void MarkSteamRefreshed()
+    private readonly SyncActivityTimestamps _steamSyncActivity = new();
+    private string? _steamSyncAccountId;
+
+    private void MarkSteamAccountRefreshed()
     {
-        _steamLastRefresh = DateTimeOffset.UtcNow;
+        _steamSyncActivity.MarkAccount(DateTimeOffset.UtcNow);
         UpdateSteamRefreshText();
     }
 
-    private void UpdateSteamRefreshText() => SteamRefreshText = $"S: {TimeText.Ago(_steamLastRefresh)}";
+    private void MarkSteamAchievementsRefreshed()
+    {
+        _steamSyncActivity.MarkAchievements(DateTimeOffset.UtcNow);
+        UpdateSteamRefreshText();
+    }
+
+    private void UpdateSteamRefreshText()
+    {
+        SteamRefreshText = $"S: {TimeText.Ago(_steamSyncActivity.Latest)}";
+        SteamRefreshToolTip = TimeText.SyncToolTip(_steamSyncActivity);
+    }
 
     [ObservableProperty]
     private bool isConfigured;
@@ -203,6 +217,12 @@ public partial class MainViewModel : ObservableObject
 
     private void Configure(string apiKey)
     {
+        if (!string.Equals(_steamSyncAccountId, _settings.SteamId64, StringComparison.Ordinal))
+        {
+            _steamSyncActivity.Reset();
+            UpdateSteamRefreshText();
+            _steamSyncAccountId = _settings.SteamId64;
+        }
         // Buffered UI state belongs to the previously configured Steam account.
         _latestSteamStateAppId = null;
         _latestSteamState = null;
@@ -292,6 +312,9 @@ public partial class MainViewModel : ObservableObject
         var apiKey = SettingsStore.TryGetApiKey(_settings);
         if (apiKey is null || !_settings.IsConfigured)
         {
+            _steamSyncActivity.Reset();
+            _steamSyncAccountId = null;
+            UpdateSteamRefreshText();
             _client = null;
             _provider = null;
             IsConfigured = false;
@@ -331,7 +354,7 @@ public partial class MainViewModel : ObservableObject
             }
             if (result.IsLive)
             {
-                MarkSteamRefreshed();
+                MarkSteamAccountRefreshed();
                 StatusMessage = $"Loaded {Games.Count} games. Select one to see its achievements.";
             }
             else
@@ -377,7 +400,7 @@ public partial class MainViewModel : ObservableObject
             var result = await _provider.GetGameAchievementsAsync(game.AppId, operation.Token);
             if (!operation.IsCurrent) return;
             var snapshot = result.Value;
-            if (result.IsLive) MarkSteamRefreshed();
+            if (result.IsLive) MarkSteamAchievementsRefreshed();
             if (SelectedGame?.AppId != game.AppId) return; // user moved on while we were loading
 
             foreach (var item in BuildItems(snapshot))
@@ -616,7 +639,7 @@ public partial class MainViewModel : ObservableObject
     /// </summary>
     private void OnStateRefreshed(uint appId, IReadOnlyList<PlayerAchievement> state)
     {
-        MarkSteamRefreshed();
+        MarkSteamAchievementsRefreshed();
         if (SelectedGame?.AppId != appId) return;
 
         // Keep the latest state even while a foreground load is rebuilding the
@@ -709,7 +732,7 @@ public partial class MainViewModel : ObservableObject
 
     private void OnGameSynced(uint appId, int unlocked, int total)
     {
-        MarkSteamRefreshed();
+        MarkSteamAchievementsRefreshed();
         if (Games.FirstOrDefault(g => g.AppId == appId) is { } game)
             game.SetCounts(
                 Math.Max(game.AchievementUnlocked ?? 0, unlocked),

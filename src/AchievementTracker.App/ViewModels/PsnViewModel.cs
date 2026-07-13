@@ -129,16 +129,30 @@ public partial class PsnViewModel : ObservableObject
     [ObservableProperty]
     private string lastRefreshText = "P: never";
 
-    private DateTimeOffset? _lastRefresh;
+    [ObservableProperty]
+    private string lastRefreshToolTip = "Last account/library sync: never\nLast achievement sync: never";
 
-    private void MarkRefreshed()
+    private readonly SyncActivityTimestamps _syncActivity = new();
+    private string? _syncAccountId;
+
+    private void MarkAccountRefreshed()
     {
-        _lastRefresh = DateTimeOffset.UtcNow;
+        _syncActivity.MarkAccount(DateTimeOffset.UtcNow);
+        UpdateRefreshText();
+    }
+
+    private void MarkAchievementsRefreshed()
+    {
+        _syncActivity.MarkAchievements(DateTimeOffset.UtcNow);
         UpdateRefreshText();
     }
 
     /// <summary>Re-renders the relative time; called by the main view model's clock.</summary>
-    public void UpdateRefreshText() => LastRefreshText = $"P: {TimeText.Ago(_lastRefresh)}";
+    public void UpdateRefreshText()
+    {
+        LastRefreshText = $"P: {TimeText.Ago(_syncActivity.Latest)}";
+        LastRefreshToolTip = TimeText.SyncToolTip(_syncActivity);
+    }
 
     public async Task InitializeAsync(AppSettings settings, CacheDb cache)
     {
@@ -179,6 +193,9 @@ public partial class PsnViewModel : ObservableObject
         }
         else
         {
+            _syncActivity.Reset();
+            _syncAccountId = null;
+            UpdateRefreshText();
             _client = null;
             IsConfigured = false;
             Games.Clear();
@@ -193,6 +210,12 @@ public partial class PsnViewModel : ObservableObject
 
     private void Configure(string npsso)
     {
+        if (!string.Equals(_syncAccountId, _settings.PsnAccountId, StringComparison.Ordinal))
+        {
+            _syncActivity.Reset();
+            UpdateRefreshText();
+            _syncAccountId = _settings.PsnAccountId;
+        }
         IsAutoSyncPaused = _settings.PsnAutoSyncPaused;
         _client = new PsnClient(App.Http, new PsnAuthenticator(npsso));
         OnlineId = _settings.PsnOnlineId ?? "";
@@ -255,7 +278,7 @@ public partial class PsnViewModel : ObservableObject
             _cache.UpsertPsnGames(_settings.PsnAccountId!, live);
             ReplaceGames(_cache.GetPsnGames(_settings.PsnAccountId!));
             UpdateTrophyCounts(SumTrophyCounts(live.Select(title => title.Earned)));
-            MarkRefreshed();
+            MarkAccountRefreshed();
             StatusMessage = $"Loaded {Games.Count} PlayStation titles (games with trophy data on this account).";
         }
         catch (OperationCanceledException) when (operation.Token.IsCancellationRequested)
@@ -334,7 +357,7 @@ public partial class PsnViewModel : ObservableObject
                     if (!operation.IsCurrent) return;
                     if (snapshot.Defs.Count > 0)
                         _cache.SavePsnSnapshot(_settings.PsnAccountId!, snapshot);
-                    MarkRefreshed();
+                    MarkAchievementsRefreshed();
                 }
                 catch (PsnApiException)
                 {
@@ -425,7 +448,7 @@ public partial class PsnViewModel : ObservableObject
 
     private void OnPresenceChanged(PsnPresence presence)
     {
-        MarkRefreshed();
+        MarkAccountRefreshed();
         IsGameRunning = presence.IsOnline && !string.IsNullOrWhiteSpace(presence.GameName);
         if (IsGameRunning)
         {
@@ -532,7 +555,7 @@ public partial class PsnViewModel : ObservableObject
 
     private void OnTitlesRefreshed(IReadOnlyList<PsnGame> titles)
     {
-        MarkRefreshed();
+        MarkAccountRefreshed();
         foreach (var title in titles)
         {
             _earnedByTitle[title.NpCommunicationId] = title.Earned;
@@ -585,7 +608,7 @@ public partial class PsnViewModel : ObservableObject
 
     private void OnStateRefreshed(PsnSnapshot snapshot)
     {
-        MarkRefreshed();
+        MarkAchievementsRefreshed();
         var earned = snapshot.PlayerState.Values.Count(s => s.Earned);
         Games.FirstOrDefault(g => g.NpCommunicationId.Equals(snapshot.NpCommunicationId, StringComparison.OrdinalIgnoreCase))
             ?.SetCounts(earned, snapshot.Defs.Count);

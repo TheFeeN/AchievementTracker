@@ -51,6 +51,7 @@ internal static partial class Program
             ("Save-only never activates changed Steam credentials", CheckSteamSaveOnlyStagingAsync),
             ("Steam live snapshots preserve previously confirmed unlocks", CheckSteamLiveSnapshotPreservesUnlockAsync),
             ("Steam background sync publishes and persists player state", CheckSteamSyncPublishesStateAsync),
+            ("Platform sync activity separates account and achievement timestamps", CheckSyncActivityTimestampsAsync),
         };
 
         foreach (var check in checks)
@@ -96,6 +97,32 @@ internal static partial class Program
         Equal("123456789", account.Xuid);
         Equal("DirectUser", account.Gamertag);
         Equal(1234, account.Gamerscore);
+    }
+
+    private static Task CheckSyncActivityTimestampsAsync()
+    {
+        var activity = new SyncActivityTimestamps();
+        Equal(null, activity.Latest);
+
+        var account = DateTimeOffset.UtcNow.AddMinutes(-2);
+        var achievements = account.AddMinutes(1);
+        activity.MarkAccount(account);
+        Equal(account, activity.Account);
+        Equal(account, activity.Latest);
+
+        activity.MarkAchievements(achievements);
+        Equal(achievements, activity.Achievements);
+        Equal(achievements, activity.Latest);
+
+        var newerAccount = achievements.AddMinutes(1);
+        activity.MarkAccount(newerAccount);
+        Equal(newerAccount, activity.Latest);
+
+        activity.Reset();
+        Equal(null, activity.Account);
+        Equal(null, activity.Achievements);
+        Equal(null, activity.Latest);
+        return Task.CompletedTask;
     }
 
     private static async Task CheckLegacyAccountResponseAsync()

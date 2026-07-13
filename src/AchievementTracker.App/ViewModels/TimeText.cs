@@ -1,3 +1,5 @@
+using AchievementTracker.Core.Services;
+
 namespace AchievementTracker.App.ViewModels;
 
 internal static class TimeText
@@ -15,4 +17,8 @@ internal static class TimeText
             _ => $"{(int)age.TotalDays} d ago",
         };
     }
+
+    public static string SyncToolTip(SyncActivityTimestamps activity) =>
+        $"Last account/library sync: {Ago(activity.Account)}\n" +
+        $"Last achievement sync: {Ago(activity.Achievements)}";
 }
