@@ -209,6 +209,7 @@ public partial class MainViewModel : ObservableObject
         _syncService = new LibrarySyncService(_client, _cache!, _settings.SteamId64!);
         _syncService.GameSynced += (id, unlocked, total) => RunOnUi(() => OnGameSynced(id, unlocked, total));
         _syncService.ProgressChanged += (done, queued) => RunOnUi(() => OnSyncProgress(done, queued));
+        _syncService.Paused += reason => RunOnUi(() => StatusMessage = reason);
 
         _watcher = new UnlockWatcher(_provider, () => _settings.PollIntervalSeconds, _settings.SteamId64!);
         _watcher.RunningGameChanged += id => RunOnUi(() => OnRunningGameChanged(id));
@@ -308,8 +309,9 @@ public partial class MainViewModel : ObservableObject
         StatusMessage = "Loading your Steam library…";
         try
         {
-            var games = await _provider.GetOwnedGamesAsync(operation.Token);
+            var result = await _provider.GetOwnedGamesAsync(operation.Token);
             if (!operation.IsCurrent) return;
+            var games = result.Value;
             var unread = Games.ToDictionary(g => g.AppId, g => g.UnreadUnlockCount);
             Games.Clear();
             foreach (var game in games)
@@ -318,12 +320,19 @@ public partial class MainViewModel : ObservableObject
                 if (unread.TryGetValue(game.AppId, out var count)) item.UnreadUnlockCount = count;
                 Games.Add(item); // view sorts by last played
             }
-            MarkSteamRefreshed();
-            StatusMessage = $"Loaded {Games.Count} games. Select one to see its achievements.";
+            if (result.IsLive)
+            {
+                MarkSteamRefreshed();
+                StatusMessage = $"Loaded {Games.Count} games. Select one to see its achievements.";
+            }
+            else
+            {
+                StatusMessage = $"Steam is unavailable ({result.Failure?.Message}) Showing {Games.Count} cached games; background sync is paused.";
+            }
             // The watcher may have announced the running game before the library
             // finished loading; recompute so the banner shows the real name.
             OnRunningGameChanged(_runningAppId);
-            StartLibrarySync();
+            if (result.IsLive) StartLibrarySync();
         }
         catch (OperationCanceledException) when (operation.Token.IsCancellationRequested)
         {
@@ -356,9 +365,10 @@ public partial class MainViewModel : ObservableObject
         StatusMessage = $"Loading achievements for {game.Name}…";
         try
         {
-            var snapshot = await _provider.GetGameAchievementsAsync(game.AppId, operation.Token);
+            var result = await _provider.GetGameAchievementsAsync(game.AppId, operation.Token);
             if (!operation.IsCurrent) return;
-            MarkSteamRefreshed();
+            var snapshot = result.Value;
+            if (result.IsLive) MarkSteamRefreshed();
             if (SelectedGame?.AppId != game.AppId) return; // user moved on while we were loading
 
             foreach (var item in BuildItems(snapshot))
@@ -370,7 +380,9 @@ public partial class MainViewModel : ObservableObject
             if (TotalCount == 0)
                 _cache?.UpdateGameCounts(game.AppId, 0, 0);
 
-            StatusMessage = snapshot.Defs.Count == 0
+            StatusMessage = !result.IsLive
+                ? $"{game.Name}: showing cached achievements because {result.Failure?.Message}"
+                : snapshot.Defs.Count == 0
                 ? $"{game.Name} has no Steam achievements."
                 : $"{game.Name}: {UnlockedCount}/{TotalCount} unlocked.";
         }

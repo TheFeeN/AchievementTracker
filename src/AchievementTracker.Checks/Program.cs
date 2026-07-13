@@ -42,6 +42,8 @@ internal static partial class Program
             ("Presence preserves simultaneous PC and console titles", CheckMultiplePresenceAsync),
             ("Steam sync planner throttles retries and revalidates", CheckLibrarySyncPlannerAsync),
             ("Failed Steam checks persist a retry timestamp", CheckSyncAttemptPersistenceAsync),
+            ("Steam cache fallback retains failure provenance", CheckSteamFallbackProvenanceAsync),
+            ("Steam background sync opens its transient-failure circuit", CheckSteamSyncCircuitBreakerAsync),
         };
 
         foreach (var check in checks)

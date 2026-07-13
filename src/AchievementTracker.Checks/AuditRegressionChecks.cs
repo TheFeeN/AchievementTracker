@@ -15,7 +15,6 @@ internal static partial class Program
     private static (string Name, Func<Task> Run)[] AuditRegressionChecks =>
     [
         ("H-03 Save-only never activates changed Steam credentials", CheckSteamSaveOnlyStagingAsync),
-        ("H-07 Steam cache fallback retains failure provenance", CheckSteamFallbackProvenanceAsync),
         ("H-08 partial snapshots do not destroy complete Steam data", CheckPartialSnapshotPreservationAsync),
     ];
 
@@ -250,17 +249,32 @@ internal static partial class Program
                 new HttpClient(new StatusJsonHandler(HttpStatusCode.Unauthorized, "{}")), "invalid-key");
             var provider = new SteamAchievementProvider(client, cache, "76561198000000001");
 
-            try
-            {
-                _ = await provider.GetOwnedGamesAsync();
-            }
-            catch (SteamApiException)
-            {
-                return;
-            }
+            var result = await provider.GetOwnedGamesAsync();
+            Equal(DataProvenance.CacheFallback, result.Provenance);
+            Equal(SteamFailureKind.Authentication, result.Failure?.Kind);
+            Equal("Cached Game", result.Value.Single().Name);
+        });
+    }
 
-            throw new InvalidOperationException(
-                "an authentication failure returned cached games as indistinguishable success.");
+    private static async Task CheckSteamSyncCircuitBreakerAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            var ids = Enumerable.Range(1, 8).Select(i => (uint)i).ToArray();
+            cache.UpsertOwnedGames(ids.Select(id => new OwnedGame(id, $"Game {id}", 0, null)));
+            var handler = new StatusJsonHandler(HttpStatusCode.InternalServerError, "{}");
+            var client = new SteamWebApiClient(new HttpClient(handler), "key");
+            await using var sync = new LibrarySyncService(
+                client, cache, "76561198000000001",
+                new LibrarySyncOptions(TimeSpan.Zero, TimeSpan.Zero, 3));
+            var paused = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            sync.Paused += reason => paused.TrySetResult(reason);
+            sync.Start(ids);
+
+            var reason = await paused.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            await WaitUntilAsync(() => !sync.IsRunning);
+            Equal(3, Volatile.Read(ref handler.RequestCount));
+            True(reason.Contains("3 consecutive", StringComparison.OrdinalIgnoreCase));
         });
     }
 
@@ -402,12 +416,17 @@ internal sealed class FailOncePsnSource(DateTimeOffset updated, int failuresBefo
 
 internal sealed class StatusJsonHandler(HttpStatusCode statusCode, string json) : HttpMessageHandler
 {
+    public int RequestCount;
+
     protected override Task<HttpResponseMessage> SendAsync(
-        HttpRequestMessage request, CancellationToken cancellationToken) =>
-        Task.FromResult(new HttpResponseMessage(statusCode)
+        HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        Interlocked.Increment(ref RequestCount);
+        return Task.FromResult(new HttpResponseMessage(statusCode)
         {
             Content = new StringContent(json, Encoding.UTF8, "application/json"),
         });
+    }
 }
 
 internal sealed class BlockingPsnSource(DateTimeOffset updated) : IPsnDataSource

@@ -3,28 +3,39 @@ using AchievementTracker.Core.Storage;
 
 namespace AchievementTracker.Core.Services;
 
+public sealed record LibrarySyncOptions(
+    TimeSpan CallSpacing,
+    TimeSpan ErrorSpacing,
+    int ConsecutiveTransientLimit)
+{
+    public static LibrarySyncOptions Default { get; } = new(
+        TimeSpan.FromMilliseconds(1200), TimeSpan.FromSeconds(5), 3);
+}
+
 /// <summary>
-/// Slowly walks the user's library in the background fetching achievement
-/// counts per game (one GetPlayerAchievements call each, ~1.2 s apart, far
-/// inside Steam's rate limits). Results are cached, so this is a one-time
-/// cost per game plus periodic refreshes of stale entries.
+/// Slowly walks the Steam library while classifying failures. Authentication,
+/// privacy, malformed data, and an open transient-error circuit stop the walk
+/// instead of sending hundreds of predictably failing requests.
 /// </summary>
 public sealed class LibrarySyncService : IAsyncDisposable
 {
-    private static readonly TimeSpan CallSpacing = TimeSpan.FromMilliseconds(1200);
-    private static readonly TimeSpan ErrorSpacing = TimeSpan.FromSeconds(5);
-
     private readonly SteamWebApiClient _client;
     private readonly CacheDb _cache;
     private readonly string _steamId64;
+    private readonly LibrarySyncOptions _options;
     private CancellationTokenSource? _cts;
     private Task? _run;
 
-    public LibrarySyncService(SteamWebApiClient client, CacheDb cache, string steamId64)
+    public LibrarySyncService(
+        SteamWebApiClient client,
+        CacheDb cache,
+        string steamId64,
+        LibrarySyncOptions? options = null)
     {
         _client = client;
         _cache = cache;
         _steamId64 = steamId64;
+        _options = options ?? LibrarySyncOptions.Default;
     }
 
     /// <summary>appId, unlocked, total (total 0 = game has no achievements).</summary>
@@ -32,6 +43,8 @@ public sealed class LibrarySyncService : IAsyncDisposable
 
     /// <summary>done, queued.</summary>
     public event Action<int, int>? ProgressChanged;
+
+    public event Action<string>? Paused;
 
     public bool IsRunning => _run is { IsCompleted: false };
 
@@ -56,32 +69,48 @@ public sealed class LibrarySyncService : IAsyncDisposable
     private async Task RunAsync(IReadOnlyList<uint> appIds, CancellationToken ct)
     {
         var done = 0;
+        var consecutiveTransientFailures = 0;
         foreach (var appId in appIds)
         {
             if (ct.IsCancellationRequested) break;
-            var spacing = CallSpacing;
+            var spacing = _options.CallSpacing;
+            var stop = false;
             try
             {
                 var state = await _client.GetPlayerAchievementsAsync(_steamId64, appId, ct);
+                consecutiveTransientFailures = 0;
                 var unlocked = state.Count(a => a.Unlocked);
                 _cache.UpdateGameCounts(appId, unlocked, state.Count);
                 GameSynced?.Invoke(appId, unlocked, state.Count);
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 break;
             }
-            catch (SteamApiException)
+            catch (SteamApiException ex)
             {
-                // Transient failure or an app Steam won't report on — record
-                // the attempt so LibrarySyncPlanner throttles the retry, and
-                // slow down a little.
                 _cache.MarkSyncAttempt(appId);
-                spacing = ErrorSpacing;
+                if (!ex.IsTransient)
+                {
+                    Paused?.Invoke($"Steam background sync paused: {ex.Message}");
+                    stop = true;
+                }
+                else
+                {
+                    consecutiveTransientFailures++;
+                    spacing = ex.RetryAfter ?? _options.ErrorSpacing;
+                    if (consecutiveTransientFailures >= _options.ConsecutiveTransientLimit)
+                    {
+                        Paused?.Invoke(
+                            $"Steam background sync paused after {consecutiveTransientFailures} consecutive failures: {ex.Message}");
+                        stop = true;
+                    }
+                }
             }
 
             done++;
             ProgressChanged?.Invoke(done, appIds.Count);
+            if (stop) break;
             try { await Task.Delay(spacing, ct); }
             catch (OperationCanceledException) { break; }
         }

@@ -92,7 +92,11 @@ public sealed class SteamWebApiClient
         {
             var error = ps.TryGetProperty("error", out var e) ? e.GetString() : null;
             if (IsNoStatsError(error)) return result;
-            throw new SteamApiException(FriendlyError(error));
+            throw new SteamApiException(
+                FriendlyError(error),
+                error?.Contains("not public", StringComparison.OrdinalIgnoreCase) == true
+                    ? SteamFailureKind.Privacy
+                    : SteamFailureKind.Service);
         }
 
         if (ps.TryGetProperty("achievements", out var arr))
@@ -167,7 +171,8 @@ public sealed class SteamWebApiClient
             }
         }
         throw new SteamApiException(
-            "Steam returned no profile for that SteamID. Double-check the ID or profile URL.");
+            "Steam returned no profile for that SteamID. Double-check the ID or profile URL.",
+            SteamFailureKind.Unsupported);
     }
 
     /// <summary>Resolves a custom profile name (vanity URL) to a SteamID64.</summary>
@@ -195,15 +200,33 @@ public sealed class SteamWebApiClient
             resp = await _http.GetAsync($"{BaseUrl}/{path}/?{query}", ct).ConfigureAwait(false);
             body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         }
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
+        {
+            throw new SteamApiException(
+                "The Steam Web API request timed out.", SteamFailureKind.Timeout, inner: ex);
+        }
         catch (HttpRequestException ex)
         {
-            throw new SteamApiException("Could not reach the Steam Web API. Check your internet connection.", ex);
+            throw new SteamApiException(
+                "Could not reach the Steam Web API. Check your internet connection.",
+                SteamFailureKind.TransientNetwork, inner: ex);
         }
 
         using (resp)
         {
             if (resp.IsSuccessStatusCode)
-                return JsonDocument.Parse(body);
+            {
+                try
+                {
+                    return JsonDocument.Parse(body);
+                }
+                catch (JsonException ex)
+                {
+                    throw new SteamApiException(
+                        "Steam returned a response the app could not parse.",
+                        SteamFailureKind.MalformedResponse, inner: ex);
+                }
+            }
 
             // Steam often reports "expected" failures (private profile, no stats) as
             // 400/403 with a JSON body explaining why. Surface that explanation.
@@ -224,7 +247,23 @@ public sealed class SteamWebApiClient
                     ? FriendlyError(apiError)
                     : $"Steam Web API error {(int)resp.StatusCode} ({resp.ReasonPhrase}) calling {path}.",
             };
-            throw new SteamApiException(message);
+            var kind = resp.StatusCode switch
+            {
+                HttpStatusCode.Unauthorized => SteamFailureKind.Authentication,
+                HttpStatusCode.Forbidden when apiError?.Contains(
+                    "not public", StringComparison.OrdinalIgnoreCase) == true => SteamFailureKind.Privacy,
+                HttpStatusCode.Forbidden => SteamFailureKind.Authentication,
+                HttpStatusCode.TooManyRequests => SteamFailureKind.RateLimited,
+                >= HttpStatusCode.InternalServerError => SteamFailureKind.Service,
+                _ => SteamFailureKind.Unknown,
+            };
+            TimeSpan? retryAfter = resp.StatusCode == HttpStatusCode.TooManyRequests
+                ? resp.Headers.RetryAfter?.Delta
+                  ?? (resp.Headers.RetryAfter?.Date is { } date
+                      ? TimeSpan.FromTicks(Math.Max(0, (date - DateTimeOffset.UtcNow).Ticks))
+                      : TimeSpan.FromMinutes(5))
+                : null;
+            throw new SteamApiException(message, kind, retryAfter);
         }
     }
 

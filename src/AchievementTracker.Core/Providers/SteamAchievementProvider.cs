@@ -25,23 +25,24 @@ public sealed class SteamAchievementProvider : IAchievementProvider
 
     public CacheDb Cache { get; }
 
-    public async Task<IReadOnlyList<OwnedGame>> GetOwnedGamesAsync(CancellationToken ct = default)
+    public async Task<ProviderResult<IReadOnlyList<OwnedGame>>> GetOwnedGamesAsync(CancellationToken ct = default)
     {
         try
         {
             var games = await _client.GetOwnedGamesAsync(_steamId64, ct);
             Cache.UpsertOwnedGames(games);
-            return games;
+            return new ProviderResult<IReadOnlyList<OwnedGame>>(games, DataProvenance.Live);
         }
-        catch (SteamApiException)
+        catch (SteamApiException ex)
         {
             var cached = Cache.GetOwnedGames();
-            if (cached.Count > 0) return cached;
+            if (cached.Count > 0)
+                return new ProviderResult<IReadOnlyList<OwnedGame>>(cached, DataProvenance.CacheFallback, ex);
             throw;
         }
     }
 
-    public async Task<GameAchievementSnapshot> GetGameAchievementsAsync(uint appId, CancellationToken ct = default)
+    public async Task<ProviderResult<GameAchievementSnapshot>> GetGameAchievementsAsync(uint appId, CancellationToken ct = default)
     {
         try
         {
@@ -79,12 +80,16 @@ public sealed class SteamAchievementProvider : IAchievementProvider
 
             if (snapshot.Defs.Count > 0)
                 Cache.SaveSnapshot(snapshot);
-            return snapshot;
+            return new ProviderResult<GameAchievementSnapshot>(snapshot, DataProvenance.Live);
         }
-        catch (SteamApiException)
+        catch (SteamApiException ex)
         {
-            return Cache.TryLoadSnapshot(appId) ?? throw new SteamApiException(
-                "Could not load achievements from Steam and nothing is cached for this game yet.");
+            var cached = Cache.TryLoadSnapshot(appId);
+            if (cached is not null)
+                return new ProviderResult<GameAchievementSnapshot>(cached, DataProvenance.CacheFallback, ex);
+            throw new SteamApiException(
+                "Could not load achievements from Steam and nothing is cached for this game yet.",
+                ex.Kind, ex.RetryAfter, ex);
         }
     }
 

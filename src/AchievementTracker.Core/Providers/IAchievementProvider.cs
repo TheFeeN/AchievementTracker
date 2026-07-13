@@ -11,7 +11,21 @@ public interface IAchievementProvider
 {
     string PlatformId { get; }
 
-    Task<IReadOnlyList<OwnedGame>> GetOwnedGamesAsync(CancellationToken ct = default);
+    Task<ProviderResult<IReadOnlyList<OwnedGame>>> GetOwnedGamesAsync(CancellationToken ct = default);
 
-    Task<GameAchievementSnapshot> GetGameAchievementsAsync(uint appId, CancellationToken ct = default);
+    Task<ProviderResult<GameAchievementSnapshot>> GetGameAchievementsAsync(uint appId, CancellationToken ct = default);
+}
+
+public enum DataProvenance
+{
+    Live,
+    CacheFallback,
+}
+
+public sealed record ProviderResult<T>(
+    T Value,
+    DataProvenance Provenance,
+    Steam.SteamApiException? Failure = null)
+{
+    public bool IsLive => Provenance == DataProvenance.Live;
 }

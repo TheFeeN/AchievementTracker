@@ -112,7 +112,18 @@ public sealed class UnlockWatcher : IAsyncDisposable
                 {
                     if (snapshot is null)
                     {
-                        snapshot = await _provider.GetGameAchievementsAsync(id, ct);
+                        var result = await _provider.GetGameAchievementsAsync(id, ct);
+                        snapshot = result.Value;
+                        if (!result.IsLive)
+                        {
+                            StatusChanged?.Invoke($"Steam watcher is using cached data: {result.Failure?.Message}");
+                            if (result.Failure is { IsTransient: false })
+                            {
+                                StatusChanged?.Invoke(
+                                    $"Steam watcher paused until Settings are corrected: {result.Failure.Message}");
+                                return;
+                            }
+                        }
                         unlockedBaseline.Clear();
                         foreach (var a in snapshot.PlayerState.Values)
                         {
