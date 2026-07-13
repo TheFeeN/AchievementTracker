@@ -30,12 +30,12 @@ public sealed class SteamAchievementProvider : IAchievementProvider
         try
         {
             var games = await _client.GetOwnedGamesAsync(_steamId64, ct);
-            Cache.UpsertOwnedGames(games);
+            Cache.UpsertOwnedGames(_steamId64, games);
             return new ProviderResult<IReadOnlyList<OwnedGame>>(games, DataProvenance.Live);
         }
         catch (SteamApiException ex)
         {
-            var cached = Cache.GetOwnedGames();
+            var cached = Cache.GetOwnedGames(_steamId64);
             if (cached.Count > 0)
                 return new ProviderResult<IReadOnlyList<OwnedGame>>(cached, DataProvenance.CacheFallback, ex);
             throw;
@@ -81,20 +81,20 @@ public sealed class SteamAchievementProvider : IAchievementProvider
                 isComplete);
 
             if (snapshot.Defs.Count > 0)
-                Cache.SaveSnapshot(snapshot);
+                Cache.SaveSnapshot(_steamId64, snapshot);
             if (!isComplete)
             {
                 var failure = new SteamApiException(
                     "Steam returned an incomplete achievement snapshot; the last complete cache was preserved.",
                     SteamFailureKind.MalformedResponse);
                 return new ProviderResult<GameAchievementSnapshot>(
-                    Cache.TryLoadSnapshot(appId) ?? snapshot, DataProvenance.CacheFallback, failure);
+                    Cache.TryLoadSnapshot(_steamId64, appId) ?? snapshot, DataProvenance.CacheFallback, failure);
             }
             return new ProviderResult<GameAchievementSnapshot>(snapshot, DataProvenance.Live);
         }
         catch (SteamApiException ex)
         {
-            var cached = Cache.TryLoadSnapshot(appId);
+            var cached = Cache.TryLoadSnapshot(_steamId64, appId);
             if (cached is not null)
                 return new ProviderResult<GameAchievementSnapshot>(cached, DataProvenance.CacheFallback, ex);
             throw new SteamApiException(

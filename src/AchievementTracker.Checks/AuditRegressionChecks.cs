@@ -7,15 +7,13 @@ using AchievementTracker.Core.Services;
 using AchievementTracker.Core.Steam;
 using AchievementTracker.Core.Storage;
 using AchievementTracker.Core.Xbox;
+using Microsoft.Data.Sqlite;
 
 namespace AchievementTracker.Checks;
 
 internal static partial class Program
 {
-    private static (string Name, Func<Task> Run)[] AuditRegressionChecks =>
-    [
-        ("H-03 Save-only never activates changed Steam credentials", CheckSteamSaveOnlyStagingAsync),
-    ];
+    private static (string Name, Func<Task> Run)[] AuditRegressionChecks => [];
 
     private static async Task CheckPsnFailedCheckpointRetryAsync()
     {
@@ -126,6 +124,11 @@ internal static partial class Program
         const string newId = "76561198000000002";
         var failures = new List<string>();
 
+        var unchanged = SteamConnectionStaging.ForSaveOnly(
+            "same-key", oldId, "same-key", oldId, oldId, "Old Player");
+        if (unchanged.ActiveSteamId64 != oldId || unchanged.PersonaName != "Old Player")
+            failures.Add("unchanged validated credentials were discarded");
+
         var changedId = SteamConnectionStaging.ForSaveOnly(
             "same-key", newId, "same-key", oldId, oldId, "Old Player");
         if (changedId.ActiveSteamId64 is not null) failures.Add("changed ID was activated");
@@ -138,8 +141,115 @@ internal static partial class Program
             "new-key", newId, "old-key", oldId, oldId, "Old Player");
         if (changedBoth.ActiveSteamId64 is not null) failures.Add("changed key and ID were activated");
 
+        var changedVanity = SteamConnectionStaging.ForSaveOnly(
+            "same-key", "new-vanity", "same-key", oldId, oldId, "Old Player");
+        if (changedVanity.ActiveSteamId64 is not null) failures.Add("changed vanity input retained an ID");
+
+        var validated = SteamConnectionStaging.ForValidated("new-vanity", newId, "New Player");
+        if (validated.AccountInput != "new-vanity" || validated.ActiveSteamId64 != newId ||
+            validated.PersonaName != "New Player")
+            failures.Add("successful validation was not promoted atomically");
+
         if (failures.Count > 0)
             throw new InvalidOperationException(string.Join("; ", failures) + ".");
+        return Task.CompletedTask;
+    }
+
+    private static Task CheckSteamCacheScopingAsync()
+    {
+        WithCache(cache =>
+        {
+            const string accountA = "76561198000000001";
+            const string accountB = "76561198000000002";
+            const uint appId = 42;
+            var unlockedAt = DateTimeOffset.UtcNow.AddHours(-1);
+            var defA = new AchievementDef("shared", "Account A achievement", "", false, "", "");
+            var defB = new AchievementDef("shared", "Account B achievement", "", false, "", "");
+
+            cache.UpsertOwnedGames(accountA, [new OwnedGame(appId, "Account A game", 10, null)]);
+            cache.UpsertOwnedGames(accountB, [new OwnedGame(appId, "Account B game", 20, null)]);
+            Equal("Account A game", cache.GetOwnedGames(accountA).Single().Name);
+            Equal("Account B game", cache.GetOwnedGames(accountB).Single().Name);
+
+            cache.SaveSnapshot(accountA, new GameAchievementSnapshot(
+                appId, [defA],
+                new Dictionary<string, PlayerAchievement> { ["shared"] = new("shared", true, unlockedAt) },
+                new Dictionary<string, double> { ["shared"] = 25 }, DateTimeOffset.UtcNow));
+            cache.SaveSnapshot(accountB, new GameAchievementSnapshot(
+                appId, [defB],
+                new Dictionary<string, PlayerAchievement> { ["shared"] = new("shared", false, null) },
+                new Dictionary<string, double> { ["shared"] = 75 }, DateTimeOffset.UtcNow));
+
+            var a = cache.TryLoadSnapshot(accountA, appId)!;
+            var b = cache.TryLoadSnapshot(accountB, appId)!;
+            True(a.PlayerState["shared"].Unlocked);
+            True(!b.PlayerState["shared"].Unlocked);
+            Equal("Account A achievement", a.Defs.Single().DisplayName);
+            Equal("Account B achievement", b.Defs.Single().DisplayName);
+
+            cache.SetPinned(accountA, appId, "shared", true);
+            True(cache.GetPins(accountA, appId).Contains("shared"));
+            True(!cache.GetPins(accountB, appId).Contains("shared"));
+
+            True(cache.RecordUnlock(accountA, appId, "shared", unlockedAt));
+            True(!cache.RecordUnlock(accountA, appId, "shared", unlockedAt));
+            True(cache.RecordUnlock(accountB, appId, "shared", unlockedAt));
+
+            cache.UpdateGameCounts(accountA, appId, 1, 1);
+            cache.UpdateGameCounts(accountB, appId, 0, 1);
+            Equal(1, cache.GetGameSyncInfo(accountA)[appId].Unlocked);
+            Equal(0, cache.GetGameSyncInfo(accountB)[appId].Unlocked);
+
+            // Switching away and back must reveal the original account's data.
+            Equal("Account A game", cache.GetOwnedGames(accountA).Single().Name);
+            True(cache.TryLoadSnapshot(accountA, appId)!.PlayerState["shared"].Unlocked);
+        });
+        return Task.CompletedTask;
+    }
+
+    private static Task CheckSteamCacheMigrationAsync()
+    {
+        const string accountA = "76561198000000001";
+        const string accountB = "76561198000000002";
+        var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(dir, "cache.db");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            _ = new CacheDb(path); // Create the legacy schema without adopting it yet.
+            using (var conn = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path }.ToString()))
+            {
+                conn.Open();
+                using var seed = conn.CreateCommand();
+                seed.CommandText = """
+                    INSERT INTO games(app_id, name, playtime_minutes, last_synced, last_played, ach_unlocked, ach_total)
+                        VALUES (42, 'Legacy game', 12, 100, 99, 1, 1);
+                    INSERT INTO achievement_defs(app_id, api_name, display_name, description, hidden, icon_url, icon_gray_url, global_percent)
+                        VALUES (42, 'legacy', 'Legacy achievement', '', 0, '', '', 50);
+                    INSERT INTO player_achievements(app_id, api_name, unlocked, unlock_time)
+                        VALUES (42, 'legacy', 1, 100);
+                    INSERT INTO unlock_history(app_id, api_name, unlocked_at) VALUES (42, 'legacy', 100);
+                    INSERT INTO pinned_achievements(app_id, api_name) VALUES (42, 'legacy');
+                    """;
+                seed.ExecuteNonQuery();
+            }
+
+            var migrated = new CacheDb(path, accountA);
+            Equal("Legacy game", migrated.GetOwnedGames(accountA).Single().Name);
+            True(migrated.TryLoadSnapshot(accountA, 42)!.PlayerState["legacy"].Unlocked);
+            True(migrated.GetPins(accountA, 42).Contains("legacy"));
+            True(!migrated.RecordUnlock(accountA, 42, "legacy", DateTimeOffset.UtcNow));
+
+            // The one-time migration marker prevents legacy rows being claimed by a later account.
+            var reopenedAsB = new CacheDb(path, accountB);
+            Equal(0, reopenedAsB.GetOwnedGames(accountB).Count);
+            Equal(null, reopenedAsB.TryLoadSnapshot(accountB, 42));
+            Equal("Legacy game", reopenedAsB.GetOwnedGames(accountA).Single().Name);
+        }
+        finally
+        {
+            DeleteCheckDirectory(dir);
+        }
         return Task.CompletedTask;
     }
 
@@ -304,7 +414,7 @@ internal static partial class Program
     {
         await WithCacheAsync(async cache =>
         {
-            cache.UpsertOwnedGames([new OwnedGame(42, "Cached Game", 0, null)]);
+            cache.UpsertOwnedGames("76561198000000001", [new OwnedGame(42, "Cached Game", 0, null)]);
             var client = new SteamWebApiClient(
                 new HttpClient(new StatusJsonHandler(HttpStatusCode.Unauthorized, "{}")), "invalid-key");
             var provider = new SteamAchievementProvider(client, cache, "76561198000000001");
@@ -321,7 +431,7 @@ internal static partial class Program
         await WithCacheAsync(async cache =>
         {
             var ids = Enumerable.Range(1, 8).Select(i => (uint)i).ToArray();
-            cache.UpsertOwnedGames(ids.Select(id => new OwnedGame(id, $"Game {id}", 0, null)));
+            cache.UpsertOwnedGames("76561198000000001", ids.Select(id => new OwnedGame(id, $"Game {id}", 0, null)));
             var handler = new StatusJsonHandler(HttpStatusCode.InternalServerError, "{}");
             var client = new SteamWebApiClient(new HttpClient(handler), "key");
             await using var sync = new LibrarySyncService(
@@ -364,11 +474,11 @@ internal static partial class Program
     {
         WithCache(cache =>
         {
-            cache.UpsertOwnedGames([new OwnedGame(42, "Game", 0, null)]);
+            cache.UpsertOwnedGames("steam", [new OwnedGame(42, "Game", 0, null)]);
             var first = new AchievementDef("first", "First", "", false, "", "");
             var second = new AchievementDef("second", "Second", "", false, "", "");
             var unlockedAt = DateTimeOffset.UtcNow.AddDays(-1);
-            cache.SaveSnapshot(new GameAchievementSnapshot(
+            cache.SaveSnapshot("steam", new GameAchievementSnapshot(
                 42, [first, second],
                 new Dictionary<string, PlayerAchievement>(StringComparer.OrdinalIgnoreCase)
                 {
@@ -377,7 +487,7 @@ internal static partial class Program
                 },
                 new Dictionary<string, double>(), DateTimeOffset.UtcNow.AddMinutes(-1)));
 
-            cache.SaveSnapshot(new GameAchievementSnapshot(
+            cache.SaveSnapshot("steam", new GameAchievementSnapshot(
                 42, [second],
                 new Dictionary<string, PlayerAchievement>(StringComparer.OrdinalIgnoreCase)
                 {
@@ -386,7 +496,7 @@ internal static partial class Program
                 },
                 new Dictionary<string, double>(), DateTimeOffset.UtcNow, IsComplete: false));
 
-            var loaded = cache.TryLoadSnapshot(42)
+            var loaded = cache.TryLoadSnapshot("steam", 42)
                          ?? throw new InvalidOperationException("the snapshot disappeared.");
             var failures = new List<string>();
             if (loaded.Defs.Count != 2) failures.Add("a missing definition was deleted");
@@ -438,14 +548,14 @@ internal static partial class Program
                 throw new InvalidOperationException(string.Join("; ", failures) + ".");
 
             // A proven-complete schema is allowed to remove obsolete definitions.
-            cache.SaveSnapshot(new GameAchievementSnapshot(
+            cache.SaveSnapshot("steam", new GameAchievementSnapshot(
                 42, [second],
                 new Dictionary<string, PlayerAchievement>(StringComparer.OrdinalIgnoreCase)
                 {
                     ["second"] = new("second", false, null),
                 },
                 new Dictionary<string, double>(), DateTimeOffset.UtcNow, IsComplete: true));
-            Equal(1, cache.TryLoadSnapshot(42)!.Defs.Count);
+            Equal(1, cache.TryLoadSnapshot("steam", 42)!.Defs.Count);
         });
         return Task.CompletedTask;
     }

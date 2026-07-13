@@ -80,7 +80,7 @@ public sealed class LibrarySyncService : IAsyncDisposable
                 var state = await _client.GetPlayerAchievementsAsync(_steamId64, appId, ct);
                 consecutiveTransientFailures = 0;
                 var unlocked = state.Count(a => a.Unlocked);
-                _cache.UpdateGameCounts(appId, unlocked, state.Count);
+                _cache.UpdateGameCounts(_steamId64, appId, unlocked, state.Count);
                 GameSynced?.Invoke(appId, unlocked, state.Count);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -89,7 +89,7 @@ public sealed class LibrarySyncService : IAsyncDisposable
             }
             catch (SteamApiException ex)
             {
-                _cache.MarkSyncAttempt(appId);
+                _cache.MarkSyncAttempt(_steamId64, appId);
                 if (!ex.IsTransient)
                 {
                     Paused?.Invoke($"Steam background sync paused: {ex.Message}");

@@ -180,7 +180,7 @@ public sealed class UnlockWatcher : IAsyncDisposable
                             forcePoll = false;
                             lastPoll = now;
                             var state = await _provider.GetPlayerStateAsync(id, ct);
-                            _provider.Cache.UpdatePlayerState(id, state);
+                            _provider.Cache.UpdatePlayerState(_steamId64, id, state);
                             StateRefreshed?.Invoke(id, state);
 
                             foreach (var a in state)
@@ -188,7 +188,7 @@ public sealed class UnlockWatcher : IAsyncDisposable
                                 if (!a.Unlocked || unlockedBaseline.Contains(a.ApiName)) continue;
                                 unlockedBaseline.Add(a.ApiName);
                                 var unlockedAt = a.UnlockTime ?? DateTimeOffset.Now;
-                                _provider.Cache.RecordUnlock(id, a.ApiName, unlockedAt);
+                                _provider.Cache.RecordUnlock(_steamId64, id, a.ApiName, unlockedAt);
 
                                 // Already announced from the local files — the API
                                 // fetch just confirmed it; don't toast twice.

@@ -180,7 +180,7 @@ public partial class MainViewModel : ObservableObject
     {
         _foregroundLoad.CancelCurrent();
         _settings = SettingsStore.Load();
-        _cache = new CacheDb(AppPaths.CacheDbPath);
+        _cache = new CacheDb(AppPaths.CacheDbPath, _settings.SteamId64);
         ShowOnlyAchievementGames = _settings.SteamShowOnlyAchievementGames;
 
         var apiKey = SettingsStore.TryGetApiKey(_settings);
@@ -265,6 +265,9 @@ public partial class MainViewModel : ObservableObject
 
         _foregroundLoad.CancelCurrent();
         _settings = SettingsStore.Load();
+        // Re-open storage so a Steam account validated in this settings session
+        // can immediately adopt an unmigrated legacy cache without an app restart.
+        _cache = new CacheDb(AppPaths.CacheDbPath, _settings.SteamId64);
         ShowOnlyAchievementGames = _settings.SteamShowOnlyAchievementGames;
         await Xbox.ReconfigureAsync(_settings);
         await Psn.ReconfigureAsync(_settings);
@@ -378,7 +381,7 @@ public partial class MainViewModel : ObservableObject
             // Viewing a game gives us authoritative fresh counts for the list.
             game.SetCounts(UnlockedCount, TotalCount);
             if (TotalCount == 0)
-                _cache?.UpdateGameCounts(game.AppId, 0, 0);
+                _cache?.UpdateGameCounts(_settings.SteamId64!, game.AppId, 0, 0);
 
             StatusMessage = !result.IsLive
                 ? $"{game.Name}: showing cached achievements because {result.Failure?.Message}"
@@ -401,7 +404,7 @@ public partial class MainViewModel : ObservableObject
 
     private IEnumerable<AchievementItemViewModel> BuildItems(GameAchievementSnapshot snapshot)
     {
-        var pins = _cache?.GetPins(snapshot.AppId) ?? new HashSet<string>();
+        var pins = _cache?.GetPins(_settings.SteamId64!, snapshot.AppId) ?? new HashSet<string>();
         foreach (var def in snapshot.Defs)
         {
             snapshot.PlayerState.TryGetValue(def.ApiName, out var state);
@@ -431,7 +434,7 @@ public partial class MainViewModel : ObservableObject
         }
         if (SelectedGame is null || _cache is null) return;
         item.IsPinned = !item.IsPinned;
-        _cache.SetPinned(SelectedGame.AppId, item.ApiName, item.IsPinned);
+        _cache.SetPinned(_settings.SteamId64!, SelectedGame.AppId, item.ApiName, item.IsPinned);
     }
 
     private void RecalculateCounts()
@@ -506,7 +509,7 @@ public partial class MainViewModel : ObservableObject
     {
         var gameName = Games.FirstOrDefault(g => g.AppId == unlock.AppId)?.Name ?? $"App {unlock.AppId}";
         double? rarity = null;
-        var cached = _cache?.TryLoadSnapshot(unlock.AppId);
+        var cached = _cache?.TryLoadSnapshot(_settings.SteamId64!, unlock.AppId);
         if (cached?.GlobalPercent.TryGetValue(unlock.Def.ApiName, out var percent) == true)
             rarity = percent;
 
@@ -654,7 +657,7 @@ public partial class MainViewModel : ObservableObject
     {
         if (_cache is null || _syncService is null || Games.Count == 0) return;
 
-        var info = _cache.GetGameSyncInfo();
+        var info = _cache.GetGameSyncInfo(_settings.SteamId64!);
         var now = DateTimeOffset.UtcNow;
         var needsSync = new List<uint>();
         foreach (var game in Games)

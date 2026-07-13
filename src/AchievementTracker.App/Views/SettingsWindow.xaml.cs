@@ -230,8 +230,12 @@ public partial class SettingsWindow : Window
         SettingsStore.SetApiKey(_settings, apiKey);
         if (wasTested)
         {
-            _settings.SteamId64 = steamId;
-            _settings.PersonaName = summary?.PersonaName;
+            var validated = SteamConnectionStaging.ForValidated(
+                idInput, steamId ?? throw new InvalidOperationException("Steam validation returned no account ID."),
+                summary?.PersonaName);
+            _settings.SteamAccountInput = validated.AccountInput;
+            _settings.SteamId64 = validated.ActiveSteamId64;
+            _settings.PersonaName = validated.PersonaName;
         }
         else if (apiKey != existingApiKey || idInput != previousInput)
         {

@@ -12,6 +12,14 @@ public sealed record StagedSteamConnection(
 
 public static class SteamConnectionStaging
 {
+    public static StagedSteamConnection ForValidated(
+        string idInput, string activeSteamId64, string? personaName)
+    {
+        if (string.IsNullOrWhiteSpace(activeSteamId64))
+            throw new ArgumentException("A validated Steam ID is required.", nameof(activeSteamId64));
+        return new StagedSteamConnection(idInput, activeSteamId64, personaName);
+    }
+
     public static StagedSteamConnection ForSaveOnly(
         string apiKey,
         string idInput,
@@ -27,11 +35,8 @@ public static class SteamConnectionStaging
         if (connectionUnchanged)
             return new StagedSteamConnection(idInput, activeSteamId64, personaName);
 
-        // This deliberately preserves the audited 0.30.3 behavior for the
-        // Phase 0 baseline. H-03's expected-failure check requires Phase 1 to
-        // stop promoting this syntactic ID before validation.
-        var isId64 = idInput.Length == 17 && idInput.StartsWith("765", StringComparison.Ordinal) &&
-                     ulong.TryParse(idInput, out _);
-        return new StagedSteamConnection(idInput, isId64 ? idInput : null, null);
+        // Save-only may persist edited input, but changed credentials are not
+        // active until Test & Save has successfully validated the account.
+        return new StagedSteamConnection(idInput, null, null);
     }
 }

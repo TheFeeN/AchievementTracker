@@ -11,7 +11,7 @@ public sealed class CacheDb
 {
     private readonly string _connectionString;
 
-    public CacheDb(string dbPath)
+    public CacheDb(string dbPath, string? steamAccountIdForMigration = null)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(dbPath)!);
         _connectionString = new SqliteConnectionStringBuilder { DataSource = dbPath }.ToString();
@@ -63,6 +63,67 @@ public sealed class CacheDb
                 );
                 """;
             pins.ExecuteNonQuery();
+        }
+
+        using (var steam = conn.CreateCommand())
+        {
+            steam.CommandText = """
+                CREATE TABLE IF NOT EXISTS steam_games_v2(
+                    account_id TEXT NOT NULL,
+                    app_id INTEGER NOT NULL,
+                    name TEXT NOT NULL,
+                    playtime_minutes INTEGER NOT NULL DEFAULT 0,
+                    icon_hash TEXT,
+                    last_synced INTEGER,
+                    last_played INTEGER,
+                    ach_unlocked INTEGER,
+                    ach_total INTEGER,
+                    ach_synced INTEGER,
+                    ach_attempted INTEGER,
+                    PRIMARY KEY(account_id, app_id)
+                );
+                CREATE TABLE IF NOT EXISTS steam_achievement_defs_v2(
+                    account_id TEXT NOT NULL,
+                    app_id INTEGER NOT NULL,
+                    api_name TEXT NOT NULL,
+                    display_name TEXT NOT NULL,
+                    description TEXT NOT NULL DEFAULT '',
+                    hidden INTEGER NOT NULL DEFAULT 0,
+                    icon_url TEXT NOT NULL DEFAULT '',
+                    icon_gray_url TEXT NOT NULL DEFAULT '',
+                    global_percent REAL,
+                    PRIMARY KEY(account_id, app_id, api_name)
+                );
+                CREATE TABLE IF NOT EXISTS steam_player_achievements_v2(
+                    account_id TEXT NOT NULL,
+                    app_id INTEGER NOT NULL,
+                    api_name TEXT NOT NULL,
+                    unlocked INTEGER NOT NULL DEFAULT 0,
+                    unlock_time INTEGER,
+                    progress_current REAL,
+                    progress_target REAL,
+                    PRIMARY KEY(account_id, app_id, api_name)
+                );
+                CREATE TABLE IF NOT EXISTS steam_unlock_history_v2(
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    account_id TEXT NOT NULL,
+                    app_id INTEGER NOT NULL,
+                    api_name TEXT NOT NULL,
+                    unlocked_at INTEGER NOT NULL,
+                    UNIQUE(account_id, app_id, api_name)
+                );
+                CREATE TABLE IF NOT EXISTS steam_pinned_achievements_v2(
+                    account_id TEXT NOT NULL,
+                    app_id INTEGER NOT NULL,
+                    api_name TEXT NOT NULL COLLATE NOCASE,
+                    PRIMARY KEY(account_id, app_id, api_name)
+                );
+                CREATE TABLE IF NOT EXISTS cache_metadata(
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                );
+                """;
+            steam.ExecuteNonQuery();
         }
 
         // Xbox lives in its own tables: title IDs and Steam App IDs are
@@ -212,6 +273,48 @@ public sealed class CacheDb
             backfill.CommandText = "UPDATE psn_games SET checkpoint_updated = last_updated";
             backfill.ExecuteNonQuery();
         }
+        MigrateLegacySteam(conn, steamAccountIdForMigration);
+    }
+
+    private static void MigrateLegacySteam(SqliteConnection conn, string? accountId)
+    {
+        if (string.IsNullOrWhiteSpace(accountId)) return;
+        using (var check = conn.CreateCommand())
+        {
+            check.CommandText = "SELECT 1 FROM cache_metadata WHERE key = 'steam_v2_migrated'";
+            if (check.ExecuteScalar() is not null) return;
+        }
+
+        using var tx = conn.BeginTransaction();
+        foreach (var sql in new[]
+        {
+            @"INSERT OR IGNORE INTO steam_games_v2
+                SELECT $account, app_id, name, playtime_minutes, icon_hash, last_synced,
+                       last_played, ach_unlocked, ach_total, ach_synced, ach_attempted FROM games",
+            @"INSERT OR IGNORE INTO steam_achievement_defs_v2
+                SELECT $account, app_id, api_name, display_name, description, hidden,
+                       icon_url, icon_gray_url, global_percent FROM achievement_defs",
+            @"INSERT OR IGNORE INTO steam_player_achievements_v2
+                SELECT $account, app_id, api_name, unlocked, unlock_time,
+                       progress_current, progress_target FROM player_achievements",
+            @"INSERT OR IGNORE INTO steam_unlock_history_v2(account_id, app_id, api_name, unlocked_at)
+                SELECT $account, app_id, api_name, unlocked_at FROM unlock_history",
+            @"INSERT OR IGNORE INTO steam_pinned_achievements_v2
+                SELECT $account, app_id, api_name FROM pinned_achievements",
+        })
+        {
+            using var copy = conn.CreateCommand();
+            copy.CommandText = sql;
+            copy.Parameters.AddWithValue("$account", accountId);
+            copy.ExecuteNonQuery();
+        }
+        using (var mark = conn.CreateCommand())
+        {
+            mark.CommandText = "INSERT INTO cache_metadata(key, value) VALUES ('steam_v2_migrated', $account)";
+            mark.Parameters.AddWithValue("$account", accountId);
+            mark.ExecuteNonQuery();
+        }
+        tx.Commit();
     }
 
     private static bool TryAddColumn(SqliteConnection conn, string table, string columnDef)
@@ -238,15 +341,15 @@ public sealed class CacheDb
         return conn;
     }
 
-    public void UpsertOwnedGames(IEnumerable<OwnedGame> games)
+    public void UpsertOwnedGames(string accountId, IEnumerable<OwnedGame> games)
     {
         using var conn = Open();
         using var tx = conn.BeginTransaction();
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
-            INSERT INTO games(app_id, name, playtime_minutes, icon_hash, last_played)
-            VALUES ($id, $name, $playtime, $icon, $played)
-            ON CONFLICT(app_id) DO UPDATE SET
+            INSERT INTO steam_games_v2(account_id, app_id, name, playtime_minutes, icon_hash, last_played)
+            VALUES ($account, $id, $name, $playtime, $icon, $played)
+            ON CONFLICT(account_id, app_id) DO UPDATE SET
                 name = excluded.name,
                 playtime_minutes = excluded.playtime_minutes,
                 icon_hash = excluded.icon_hash,
@@ -257,6 +360,7 @@ public sealed class CacheDb
         var pPlay = cmd.Parameters.Add("$playtime", SqliteType.Integer);
         var pIcon = cmd.Parameters.Add("$icon", SqliteType.Text);
         var pPlayed = cmd.Parameters.Add("$played", SqliteType.Integer);
+        cmd.Parameters.AddWithValue("$account", accountId);
 
         foreach (var g in games)
         {
@@ -270,12 +374,16 @@ public sealed class CacheDb
         tx.Commit();
     }
 
-    public IReadOnlyList<OwnedGame> GetOwnedGames()
+    public IReadOnlyList<OwnedGame> GetOwnedGames(string accountId)
     {
         var games = new List<OwnedGame>();
         using var conn = Open();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT app_id, name, playtime_minutes, icon_hash, last_played FROM games ORDER BY last_played DESC";
+        cmd.CommandText = """
+            SELECT app_id, name, playtime_minutes, icon_hash, last_played
+            FROM steam_games_v2 WHERE account_id = $account ORDER BY last_played DESC
+            """;
+        cmd.Parameters.AddWithValue("$account", accountId);
         using var reader = cmd.ExecuteReader();
         while (reader.Read())
         {
@@ -289,31 +397,33 @@ public sealed class CacheDb
         return games;
     }
 
-    public void SetPinned(uint appId, string apiName, bool pinned)
+    public void SetPinned(string accountId, uint appId, string apiName, bool pinned)
     {
         using var conn = Open();
         using var cmd = conn.CreateCommand();
         cmd.CommandText = pinned
-            ? "INSERT OR IGNORE INTO pinned_achievements(app_id, api_name) VALUES ($id, $api)"
-            : "DELETE FROM pinned_achievements WHERE app_id = $id AND api_name = $api";
+            ? "INSERT OR IGNORE INTO steam_pinned_achievements_v2(account_id, app_id, api_name) VALUES ($account, $id, $api)"
+            : "DELETE FROM steam_pinned_achievements_v2 WHERE account_id = $account AND app_id = $id AND api_name = $api";
+        cmd.Parameters.AddWithValue("$account", accountId);
         cmd.Parameters.AddWithValue("$id", (long)appId);
         cmd.Parameters.AddWithValue("$api", apiName);
         cmd.ExecuteNonQuery();
     }
 
-    public IReadOnlySet<string> GetPins(uint appId)
+    public IReadOnlySet<string> GetPins(string accountId, uint appId)
     {
         var pins = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         using var conn = Open();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT api_name FROM pinned_achievements WHERE app_id = $id";
+        cmd.CommandText = "SELECT api_name FROM steam_pinned_achievements_v2 WHERE account_id = $account AND app_id = $id";
+        cmd.Parameters.AddWithValue("$account", accountId);
         cmd.Parameters.AddWithValue("$id", (long)appId);
         using var reader = cmd.ExecuteReader();
         while (reader.Read()) pins.Add(reader.GetString(0));
         return pins;
     }
 
-    public void SaveSnapshot(GameAchievementSnapshot snapshot)
+    public void SaveSnapshot(string accountId, GameAchievementSnapshot snapshot)
     {
         using var conn = Open();
         using var tx = conn.BeginTransaction();
@@ -321,7 +431,8 @@ public sealed class CacheDb
         if (snapshot.IsComplete)
         {
             using var del = conn.CreateCommand();
-            del.CommandText = "DELETE FROM achievement_defs WHERE app_id = $id";
+            del.CommandText = "DELETE FROM steam_achievement_defs_v2 WHERE account_id = $account AND app_id = $id";
+            del.Parameters.AddWithValue("$account", accountId);
             del.Parameters.AddWithValue("$id", (long)snapshot.AppId);
             del.ExecuteNonQuery();
         }
@@ -329,16 +440,16 @@ public sealed class CacheDb
         using (var cmd = conn.CreateCommand())
         {
             cmd.CommandText = """
-                INSERT INTO achievement_defs
-                    (app_id, api_name, display_name, description, hidden, icon_url, icon_gray_url, global_percent)
-                VALUES ($id, $api, $name, $desc, $hidden, $icon, $gray, $pct)
-                ON CONFLICT(app_id, api_name) DO UPDATE SET
+                INSERT INTO steam_achievement_defs_v2
+                    (account_id, app_id, api_name, display_name, description, hidden, icon_url, icon_gray_url, global_percent)
+                VALUES ($account, $id, $api, $name, $desc, $hidden, $icon, $gray, $pct)
+                ON CONFLICT(account_id, app_id, api_name) DO UPDATE SET
                     display_name = excluded.display_name,
                     description = excluded.description,
                     hidden = excluded.hidden,
                     icon_url = excluded.icon_url,
                     icon_gray_url = excluded.icon_gray_url,
-                    global_percent = COALESCE(excluded.global_percent, achievement_defs.global_percent);
+                    global_percent = COALESCE(excluded.global_percent, steam_achievement_defs_v2.global_percent);
                 """;
             var pApi = cmd.Parameters.Add("$api", SqliteType.Text);
             var pName = cmd.Parameters.Add("$name", SqliteType.Text);
@@ -348,6 +459,7 @@ public sealed class CacheDb
             var pGray = cmd.Parameters.Add("$gray", SqliteType.Text);
             var pPct = cmd.Parameters.Add("$pct", SqliteType.Real);
             cmd.Parameters.AddWithValue("$id", (long)snapshot.AppId);
+            cmd.Parameters.AddWithValue("$account", accountId);
 
             foreach (var d in snapshot.Defs)
             {
@@ -362,11 +474,12 @@ public sealed class CacheDb
             }
         }
 
-        WritePlayerState(conn, snapshot.AppId, snapshot.PlayerState.Values, snapshot.IsComplete);
+        WritePlayerState(conn, accountId, snapshot.AppId, snapshot.PlayerState.Values, snapshot.IsComplete);
 
         using (var touch = conn.CreateCommand())
         {
-            touch.CommandText = "UPDATE games SET last_synced = $now WHERE app_id = $id";
+            touch.CommandText = "UPDATE steam_games_v2 SET last_synced = $now WHERE account_id = $account AND app_id = $id";
+            touch.Parameters.AddWithValue("$account", accountId);
             touch.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
             touch.Parameters.AddWithValue("$id", (long)snapshot.AppId);
             touch.ExecuteNonQuery();
@@ -375,28 +488,30 @@ public sealed class CacheDb
         tx.Commit();
     }
 
-    public void UpdatePlayerState(uint appId, IEnumerable<PlayerAchievement> state)
+    public void UpdatePlayerState(string accountId, uint appId, IEnumerable<PlayerAchievement> state)
     {
         using var conn = Open();
         using var tx = conn.BeginTransaction();
-        WritePlayerState(conn, appId, state, isComplete: true);
+        WritePlayerState(conn, accountId, appId, state, isComplete: true);
         tx.Commit();
     }
 
     private static void WritePlayerState(
-        SqliteConnection conn, uint appId, IEnumerable<PlayerAchievement> state, bool isComplete)
+        SqliteConnection conn, string accountId, uint appId,
+        IEnumerable<PlayerAchievement> state, bool isComplete)
     {
         using var cmd = conn.CreateCommand();
         // COALESCE keeps previously scraped progress when a plain API poll
         // (which carries no progress data) refreshes the unlock state.
         cmd.CommandText = """
-            INSERT INTO player_achievements(app_id, api_name, unlocked, unlock_time, progress_current, progress_target)
-            VALUES ($id, $api, $unlocked, $time, $cur, $target)
-            ON CONFLICT(app_id, api_name) DO UPDATE SET
-                unlocked = MAX(player_achievements.unlocked, excluded.unlocked),
-                unlock_time = COALESCE(player_achievements.unlock_time, excluded.unlock_time),
-                progress_current = COALESCE(excluded.progress_current, player_achievements.progress_current),
-                progress_target = COALESCE(excluded.progress_target, player_achievements.progress_target);
+            INSERT INTO steam_player_achievements_v2
+                (account_id, app_id, api_name, unlocked, unlock_time, progress_current, progress_target)
+            VALUES ($account, $id, $api, $unlocked, $time, $cur, $target)
+            ON CONFLICT(account_id, app_id, api_name) DO UPDATE SET
+                unlocked = MAX(steam_player_achievements_v2.unlocked, excluded.unlocked),
+                unlock_time = COALESCE(steam_player_achievements_v2.unlock_time, excluded.unlock_time),
+                progress_current = COALESCE(excluded.progress_current, steam_player_achievements_v2.progress_current),
+                progress_target = COALESCE(excluded.progress_target, steam_player_achievements_v2.progress_target);
             """;
         var pApi = cmd.Parameters.Add("$api", SqliteType.Text);
         var pUnlocked = cmd.Parameters.Add("$unlocked", SqliteType.Integer);
@@ -404,6 +519,7 @@ public sealed class CacheDb
         var pCur = cmd.Parameters.Add("$cur", SqliteType.Real);
         var pTarget = cmd.Parameters.Add("$target", SqliteType.Real);
         cmd.Parameters.AddWithValue("$id", (long)appId);
+        cmd.Parameters.AddWithValue("$account", accountId);
 
         var unlockedCount = 0;
         var total = 0;
@@ -420,53 +536,60 @@ public sealed class CacheDb
         }
 
         if (total > 0)
-            WriteGameCounts(conn, appId, unlockedCount, total, isComplete);
+            WriteGameCounts(conn, accountId, appId, unlockedCount, total, isComplete);
     }
 
     private static void WriteGameCounts(
-        SqliteConnection conn, uint appId, int unlocked, int total, bool isComplete = true)
+        SqliteConnection conn, string accountId, uint appId,
+        int unlocked, int total, bool isComplete = true)
     {
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
-            UPDATE games SET
+            UPDATE steam_games_v2 SET
                 ach_unlocked = MAX(COALESCE(ach_unlocked, 0), $unlocked),
                 ach_total = CASE WHEN $complete = 1 THEN $total ELSE MAX(COALESCE(ach_total, 0), $total) END,
                 ach_synced = $now, ach_attempted = $now
-            WHERE app_id = $id
+            WHERE account_id = $account AND app_id = $id
             """;
         cmd.Parameters.AddWithValue("$unlocked", unlocked);
         cmd.Parameters.AddWithValue("$total", total);
         cmd.Parameters.AddWithValue("$complete", isComplete ? 1 : 0);
         cmd.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
         cmd.Parameters.AddWithValue("$id", (long)appId);
+        cmd.Parameters.AddWithValue("$account", accountId);
         cmd.ExecuteNonQuery();
     }
 
     /// <summary>Records the achievement counts for a game (total 0 = no achievement support).</summary>
-    public void UpdateGameCounts(uint appId, int unlocked, int total)
+    public void UpdateGameCounts(string accountId, uint appId, int unlocked, int total)
     {
         using var conn = Open();
-        WriteGameCounts(conn, appId, unlocked, total);
+        WriteGameCounts(conn, accountId, appId, unlocked, total);
     }
 
     /// <summary>Marks a failed/indeterminate achievement check so it is retried on a schedule, not every launch.</summary>
-    public void MarkSyncAttempt(uint appId)
+    public void MarkSyncAttempt(string accountId, uint appId)
     {
         using var conn = Open();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "UPDATE games SET ach_attempted = $now WHERE app_id = $id";
+        cmd.CommandText = "UPDATE steam_games_v2 SET ach_attempted = $now WHERE account_id = $account AND app_id = $id";
+        cmd.Parameters.AddWithValue("$account", accountId);
         cmd.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
         cmd.Parameters.AddWithValue("$id", (long)appId);
         cmd.ExecuteNonQuery();
     }
 
     /// <summary>Per-game achievement-check metadata for every cached game (Total null = support unknown).</summary>
-    public IReadOnlyDictionary<uint, Services.SteamGameSyncInfo> GetGameSyncInfo()
+    public IReadOnlyDictionary<uint, Services.SteamGameSyncInfo> GetGameSyncInfo(string accountId)
     {
         var info = new Dictionary<uint, Services.SteamGameSyncInfo>();
         using var conn = Open();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT app_id, ach_unlocked, ach_total, ach_synced, ach_attempted FROM games";
+        cmd.CommandText = """
+            SELECT app_id, ach_unlocked, ach_total, ach_synced, ach_attempted
+            FROM steam_games_v2 WHERE account_id = $account
+            """;
+        cmd.Parameters.AddWithValue("$account", accountId);
         using var reader = cmd.ExecuteReader();
         while (reader.Read())
         {
@@ -479,7 +602,7 @@ public sealed class CacheDb
         return info;
     }
 
-    public GameAchievementSnapshot? TryLoadSnapshot(uint appId)
+    public GameAchievementSnapshot? TryLoadSnapshot(string accountId, uint appId)
     {
         using var conn = Open();
 
@@ -489,9 +612,10 @@ public sealed class CacheDb
         {
             cmd.CommandText = """
                 SELECT api_name, display_name, description, hidden, icon_url, icon_gray_url, global_percent
-                FROM achievement_defs WHERE app_id = $id
+                FROM steam_achievement_defs_v2 WHERE account_id = $account AND app_id = $id
                 """;
             cmd.Parameters.AddWithValue("$id", (long)appId);
+            cmd.Parameters.AddWithValue("$account", accountId);
             using var reader = cmd.ExecuteReader();
             while (reader.Read())
             {
@@ -513,8 +637,12 @@ public sealed class CacheDb
         var state = new Dictionary<string, PlayerAchievement>(StringComparer.OrdinalIgnoreCase);
         using (var cmd = conn.CreateCommand())
         {
-            cmd.CommandText = "SELECT api_name, unlocked, unlock_time, progress_current, progress_target FROM player_achievements WHERE app_id = $id";
+            cmd.CommandText = """
+                SELECT api_name, unlocked, unlock_time, progress_current, progress_target
+                FROM steam_player_achievements_v2 WHERE account_id = $account AND app_id = $id
+                """;
             cmd.Parameters.AddWithValue("$id", (long)appId);
+            cmd.Parameters.AddWithValue("$account", accountId);
             using var reader = cmd.ExecuteReader();
             while (reader.Read())
             {
@@ -531,15 +659,19 @@ public sealed class CacheDb
         return new GameAchievementSnapshot(appId, defs, state, percents, DateTimeOffset.MinValue);
     }
 
-    public void RecordUnlock(uint appId, string apiName, DateTimeOffset unlockedAt)
+    public bool RecordUnlock(string accountId, uint appId, string apiName, DateTimeOffset unlockedAt)
     {
         using var conn = Open();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "INSERT INTO unlock_history(app_id, api_name, unlocked_at) VALUES ($id, $api, $time)";
+        cmd.CommandText = """
+            INSERT OR IGNORE INTO steam_unlock_history_v2(account_id, app_id, api_name, unlocked_at)
+            VALUES ($account, $id, $api, $time)
+            """;
+        cmd.Parameters.AddWithValue("$account", accountId);
         cmd.Parameters.AddWithValue("$id", (long)appId);
         cmd.Parameters.AddWithValue("$api", apiName);
         cmd.Parameters.AddWithValue("$time", unlockedAt.ToUnixTimeSeconds());
-        cmd.ExecuteNonQuery();
+        return cmd.ExecuteNonQuery() == 1;
     }
 
     // ---------- Xbox ----------

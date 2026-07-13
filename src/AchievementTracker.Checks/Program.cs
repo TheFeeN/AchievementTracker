@@ -46,6 +46,9 @@ internal static partial class Program
             ("Steam cache fallback retains failure provenance", CheckSteamFallbackProvenanceAsync),
             ("Steam background sync opens its transient-failure circuit", CheckSteamSyncCircuitBreakerAsync),
             ("Partial snapshots preserve complete cached data", CheckPartialSnapshotPreservationAsync),
+            ("Steam cache is isolated by account", CheckSteamCacheScopingAsync),
+            ("Legacy Steam cache migrates to one validated account", CheckSteamCacheMigrationAsync),
+            ("Save-only never activates changed Steam credentials", CheckSteamSaveOnlyStagingAsync),
         };
 
         foreach (var check in checks)
@@ -541,18 +544,18 @@ internal static partial class Program
     {
         WithCache(cache =>
         {
-            cache.UpsertOwnedGames([new AchievementTracker.Core.Models.OwnedGame(42, "Fails Forever", 0, null)]);
-            var fresh = cache.GetGameSyncInfo()[42u];
+            cache.UpsertOwnedGames("steam", [new AchievementTracker.Core.Models.OwnedGame(42, "Fails Forever", 0, null)]);
+            var fresh = cache.GetGameSyncInfo("steam")[42u];
             Equal(null, fresh.Total);
             Equal(0L, fresh.AttemptedAt);
 
-            cache.MarkSyncAttempt(42);
-            var attempted = cache.GetGameSyncInfo()[42u];
+            cache.MarkSyncAttempt("steam", 42);
+            var attempted = cache.GetGameSyncInfo("steam")[42u];
             Equal(null, attempted.Total); // support still unknown — only the attempt is stamped
             True(attempted.AttemptedAt > 0);
 
-            cache.UpdateGameCounts(42, 1, 12);
-            var counted = cache.GetGameSyncInfo()[42u];
+            cache.UpdateGameCounts("steam", 42, 1, 12);
+            var counted = cache.GetGameSyncInfo("steam")[42u];
             Equal((int?)12, counted.Total);
             Equal(1, counted.Unlocked);
             True(counted.SyncedAt > 0);
