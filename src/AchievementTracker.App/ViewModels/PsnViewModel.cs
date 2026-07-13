@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Data;
 using AchievementTracker.Core.Models;
 using AchievementTracker.Core.Psn;
+using AchievementTracker.Core.Services;
 using AchievementTracker.Core.Storage;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -21,6 +22,7 @@ public partial class PsnViewModel : ObservableObject
     private CacheDb? _cache;
     private PsnClient? _client;
     private PsnWatcher? _watcher;
+    private readonly LatestOperationCoordinator _foregroundLoad = new();
     private string? _activePresenceTitleId;
     private string? _activePresenceGameName;
     private string? _activePresencePlatform;
@@ -159,6 +161,7 @@ public partial class PsnViewModel : ObservableObject
 
     public async Task ReconfigureAsync(AppSettings settings)
     {
+        _foregroundLoad.CancelCurrent();
         _settings = settings;
         ShowOnlyTrophyGames = settings.PsnShowOnlyTrophyGames;
         if (_watcher is not null)
@@ -232,31 +235,41 @@ public partial class PsnViewModel : ObservableObject
 
     private async Task LoadLibraryAsync()
     {
-        if (_client is null || _cache is null) return;
+        if (_client is null || _cache is null)
+        {
+            _foregroundLoad.CancelCurrent();
+            IsBusy = false;
+            return;
+        }
 
         // Cached library first so the tab is instantly browsable offline.
         ReplaceGames(_cache.GetPsnGames(_settings.PsnAccountId!));
 
+        using var operation = _foregroundLoad.Begin();
         IsBusy = true;
         StatusMessage = "Syncing PlayStation trophy titles…";
         try
         {
-            var live = await _client.GetTrophyTitlesAsync();
+            var live = await _client.GetTrophyTitlesAsync(ct: operation.Token);
+            if (!operation.IsCurrent) return;
             _cache.UpsertPsnGames(_settings.PsnAccountId!, live);
             ReplaceGames(_cache.GetPsnGames(_settings.PsnAccountId!));
             UpdateTrophyCounts(SumTrophyCounts(live.Select(title => title.Earned)));
             MarkRefreshed();
             StatusMessage = $"Loaded {Games.Count} PlayStation titles (games with trophy data on this account).";
         }
+        catch (OperationCanceledException) when (operation.Token.IsCancellationRequested)
+        {
+        }
         catch (PsnApiException ex)
         {
-            StatusMessage = Games.Count > 0
+            if (operation.IsCurrent) StatusMessage = Games.Count > 0
                 ? $"{ex.Message} Showing cached PlayStation library."
                 : ex.Message;
         }
         finally
         {
-            IsBusy = false;
+            if (operation.IsCurrent) IsBusy = false;
         }
     }
 
@@ -289,8 +302,14 @@ public partial class PsnViewModel : ObservableObject
         UnlockedCount = 0;
         TotalCount = 0;
         CompletionPercent = 0;
-        if (game is null || _client is null || _cache is null) return;
+        if (game is null || _client is null || _cache is null)
+        {
+            _foregroundLoad.CancelCurrent();
+            IsBusy = false;
+            return;
+        }
 
+        using var operation = _foregroundLoad.Begin();
         IsBusy = true;
         try
         {
@@ -310,7 +329,9 @@ public partial class PsnViewModel : ObservableObject
                 StatusMessage = $"Loading trophies for {game.Name} from PlayStation Network…";
                 try
                 {
-                    snapshot = await _client.GetTrophiesAsync(game.NpCommunicationId, game.NpServiceName);
+                    snapshot = await _client.GetTrophiesAsync(
+                        game.NpCommunicationId, game.NpServiceName, operation.Token);
+                    if (!operation.IsCurrent) return;
                     if (snapshot.Defs.Count > 0)
                         _cache.SavePsnSnapshot(_settings.PsnAccountId!, snapshot);
                     MarkRefreshed();
@@ -344,13 +365,16 @@ public partial class PsnViewModel : ObservableObject
                 ? $"{game.Name} has no trophies."
                 : $"{game.Name}: {UnlockedCount}/{TotalCount} earned.{cacheNote}";
         }
+        catch (OperationCanceledException) when (operation.Token.IsCancellationRequested)
+        {
+        }
         catch (PsnApiException ex)
         {
-            StatusMessage = ex.Message;
+            if (operation.IsCurrent) StatusMessage = ex.Message;
         }
         finally
         {
-            IsBusy = false;
+            if (operation.IsCurrent) IsBusy = false;
         }
     }
 

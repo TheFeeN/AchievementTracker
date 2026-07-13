@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
+using System.Collections.Concurrent;
 
 namespace AchievementTracker.Core.Xbox;
 
@@ -21,14 +22,18 @@ public sealed class OpenXblClient : IXboxDataSource
     private const string BaseUrl = "https://xbl.io/api/v2";
     private readonly HttpClient _http;
     private readonly string _apiKey;
+    private readonly XboxRequestScheduler _requests;
+    private readonly ConcurrentDictionary<string, XboxSnapshot> _legacySnapshots =
+        new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Raw body of the most recent response; used only for local diagnostics.</summary>
     private string? _lastBody;
 
-    public OpenXblClient(HttpClient http, string apiKey)
+    public OpenXblClient(HttpClient http, string apiKey, XboxRequestScheduler? requests = null)
     {
         _http = http;
         _apiKey = apiKey.Trim();
+        _requests = requests ?? new XboxRequestScheduler();
     }
 
     public async Task<XboxAccount> GetAccountAsync(CancellationToken ct = default)
@@ -206,6 +211,23 @@ public sealed class OpenXblClient : IXboxDataSource
 
     public async Task<XboxSnapshot> GetAchievementsAsync(string xuid, string titleId, int expectedTotal = 0, CancellationToken ct = default)
     {
+        var legacyKey = $"{xuid}:{titleId}";
+        if (_legacySnapshots.TryGetValue(legacyKey, out var knownLegacy))
+        {
+            try
+            {
+                using var earnedDoc = await GetAsync($"achievements/x360/{xuid}/title/{titleId}", ct);
+                var earnedOverlay = ParseLegacyTitleList(earnedDoc, titleId);
+                var refreshed = MergeLegacy(titleId, knownLegacy, earnedOverlay);
+                _legacySnapshots[legacyKey] = refreshed;
+                return refreshed;
+            }
+            catch (XboxApiException ex) when (!ex.Unauthorized)
+            {
+                return knownLegacy;
+            }
+        }
+
         using var doc = await GetAsync($"achievements/player/{xuid}/{titleId}", ct);
         var modern = ParseModernAchievements(doc, titleId);
 
@@ -247,7 +269,9 @@ public sealed class OpenXblClient : IXboxDataSource
             return earned is { Defs.Count: > 0 } ? earned : modern;
         }
 
-        return MergeLegacy(titleId, fullDefs, earned);
+        var merged = MergeLegacy(titleId, fullDefs, earned);
+        _legacySnapshots[legacyKey] = merged;
+        return merged;
     }
 
     private static XboxSnapshot MergeLegacy(string titleId, XboxSnapshot fullDefs, XboxSnapshot? earned)
@@ -427,6 +451,7 @@ public sealed class OpenXblClient : IXboxDataSource
 
     private async Task<JsonDocument> GetAsync(string path, CancellationToken ct)
     {
+        await _requests.WaitAsync(ct).ConfigureAwait(false);
         using var request = new HttpRequestMessage(HttpMethod.Get, $"{BaseUrl}/{path}");
         request.Headers.Add("X-Authorization", _apiKey);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));

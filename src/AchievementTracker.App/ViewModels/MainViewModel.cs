@@ -21,6 +21,7 @@ public partial class MainViewModel : ObservableObject
     private SteamAchievementProvider? _provider;
     private UnlockWatcher? _watcher;
     private LibrarySyncService? _syncService;
+    private readonly LatestOperationCoordinator _foregroundLoad = new();
     private uint? _runningAppId;
     private readonly System.Windows.Threading.DispatcherTimer _unlockBannerTimer;
     private int _bannerUnlockCount;
@@ -177,6 +178,7 @@ public partial class MainViewModel : ObservableObject
 
     public async Task InitializeAsync()
     {
+        _foregroundLoad.CancelCurrent();
         _settings = SettingsStore.Load();
         _cache = new CacheDb(AppPaths.CacheDbPath);
         ShowOnlyAchievementGames = _settings.SteamShowOnlyAchievementGames;
@@ -260,6 +262,7 @@ public partial class MainViewModel : ObservableObject
         var result = window.ShowDialog();
         if (result != true && !window.HasSaved) return;
 
+        _foregroundLoad.CancelCurrent();
         _settings = SettingsStore.Load();
         ShowOnlyAchievementGames = _settings.SteamShowOnlyAchievementGames;
         await Xbox.ReconfigureAsync(_settings);
@@ -294,12 +297,19 @@ public partial class MainViewModel : ObservableObject
 
     private async Task LoadLibraryAsync()
     {
-        if (_provider is null) return;
+        if (_provider is null)
+        {
+            _foregroundLoad.CancelCurrent();
+            IsBusy = false;
+            return;
+        }
+        using var operation = _foregroundLoad.Begin();
         IsBusy = true;
         StatusMessage = "Loading your Steam library…";
         try
         {
-            var games = await _provider.GetOwnedGamesAsync();
+            var games = await _provider.GetOwnedGamesAsync(operation.Token);
+            if (!operation.IsCurrent) return;
             var unread = Games.ToDictionary(g => g.AppId, g => g.UnreadUnlockCount);
             Games.Clear();
             foreach (var game in games)
@@ -315,13 +325,16 @@ public partial class MainViewModel : ObservableObject
             OnRunningGameChanged(_runningAppId);
             StartLibrarySync();
         }
+        catch (OperationCanceledException) when (operation.Token.IsCancellationRequested)
+        {
+        }
         catch (SteamApiException ex)
         {
-            StatusMessage = ex.Message;
+            if (operation.IsCurrent) StatusMessage = ex.Message;
         }
         finally
         {
-            IsBusy = false;
+            if (operation.IsCurrent) IsBusy = false;
         }
     }
 
@@ -331,13 +344,20 @@ public partial class MainViewModel : ObservableObject
         UnlockedCount = 0;
         TotalCount = 0;
         CompletionPercent = 0;
-        if (game is null || _provider is null) return;
+        if (game is null || _provider is null)
+        {
+            _foregroundLoad.CancelCurrent();
+            IsBusy = false;
+            return;
+        }
 
+        using var operation = _foregroundLoad.Begin();
         IsBusy = true;
         StatusMessage = $"Loading achievements for {game.Name}…";
         try
         {
-            var snapshot = await _provider.GetGameAchievementsAsync(game.AppId);
+            var snapshot = await _provider.GetGameAchievementsAsync(game.AppId, operation.Token);
+            if (!operation.IsCurrent) return;
             MarkSteamRefreshed();
             if (SelectedGame?.AppId != game.AppId) return; // user moved on while we were loading
 
@@ -354,13 +374,16 @@ public partial class MainViewModel : ObservableObject
                 ? $"{game.Name} has no Steam achievements."
                 : $"{game.Name}: {UnlockedCount}/{TotalCount} unlocked.";
         }
+        catch (OperationCanceledException) when (operation.Token.IsCancellationRequested)
+        {
+        }
         catch (SteamApiException ex)
         {
-            StatusMessage = ex.Message;
+            if (operation.IsCurrent) StatusMessage = ex.Message;
         }
         finally
         {
-            IsBusy = false;
+            if (operation.IsCurrent) IsBusy = false;
         }
     }
 

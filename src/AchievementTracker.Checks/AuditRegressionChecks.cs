@@ -15,8 +15,6 @@ internal static partial class Program
     private static (string Name, Func<Task> Run)[] AuditRegressionChecks =>
     [
         ("H-03 Save-only never activates changed Steam credentials", CheckSteamSaveOnlyStagingAsync),
-        ("H-04 known Xbox 360 title uses one physical poll request", CheckXbox360PhysicalRequestCostAsync),
-        ("H-06 selection loaders implement latest-operation cancellation", CheckSelectionCancellationGuardAsync),
         ("H-07 Steam cache fallback retains failure provenance", CheckSteamFallbackProvenanceAsync),
         ("H-08 partial snapshots do not destroy complete Steam data", CheckPartialSnapshotPreservationAsync),
     ];
@@ -169,6 +167,36 @@ internal static partial class Program
         Equal(1, secondPollCost);
     }
 
+    private static async Task CheckXboxHourlyBudgetAsync()
+    {
+        long milliseconds = 0;
+        var scheduler = new XboxRequestScheduler(
+            burstCapacity: 10,
+            requestsPerHour: 135,
+            getTimestamp: () => Volatile.Read(ref milliseconds),
+            timestampFrequency: 1000,
+            delay: (wait, ct) =>
+            {
+                ct.ThrowIfCancellationRequested();
+                Interlocked.Add(ref milliseconds, Math.Max(1, (long)Math.Ceiling(wait.TotalMilliseconds)));
+                return Task.CompletedTask;
+            });
+
+        var sends = new List<long>();
+        for (var i = 0; i < 200; i++)
+        {
+            await scheduler.WaitAsync();
+            sends.Add(Volatile.Read(ref milliseconds));
+        }
+
+        for (var i = 0; i < sends.Count; i++)
+        {
+            var windowStart = sends[i] - 3_600_000;
+            var inWindow = sends.Count(at => at > windowStart && at <= sends[i]);
+            True(inWindow <= 145);
+        }
+    }
+
     private static Task CheckSelectionCancellationGuardAsync()
     {
         var root = FindRepositoryRoot();
@@ -182,8 +210,9 @@ internal static partial class Program
         foreach (var relative in files)
         {
             var text = File.ReadAllText(Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar)));
-            if (!text.Contains("CancellationTokenSource", StringComparison.Ordinal) ||
-                !text.Contains(".Cancel()", StringComparison.Ordinal))
+            if (!text.Contains("LatestOperationCoordinator", StringComparison.Ordinal) ||
+                !text.Contains("_foregroundLoad.Begin()", StringComparison.Ordinal) ||
+                !text.Contains("operation.Token", StringComparison.Ordinal))
             {
                 missing.Add(Path.GetFileName(relative));
             }
@@ -192,6 +221,23 @@ internal static partial class Program
         if (missing.Count > 0)
             throw new InvalidOperationException(
                 $"no cancellable latest-selection pipeline exists in {string.Join(", ", missing)}.");
+
+        var coordinator = new LatestOperationCoordinator();
+        var leases = new List<LatestOperationCoordinator.Lease>();
+        for (var i = 0; i < 5; i++) leases.Add(coordinator.Begin());
+        for (var i = 0; i < 4; i++)
+        {
+            True(leases[i].Token.IsCancellationRequested);
+            True(!leases[i].IsCurrent);
+        }
+        True(!leases[4].Token.IsCancellationRequested);
+        True(leases[4].IsCurrent);
+        for (var i = 0; i < 4; i++) leases[i].Dispose();
+        True(leases[4].IsCurrent);
+        coordinator.CancelCurrent();
+        True(leases[4].Token.IsCancellationRequested);
+        True(!leases[4].IsCurrent);
+        leases[4].Dispose();
         return Task.CompletedTask;
     }
 

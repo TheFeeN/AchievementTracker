@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Windows;
 using System.Windows.Data;
 using AchievementTracker.Core.Models;
+using AchievementTracker.Core.Services;
 using AchievementTracker.Core.Storage;
 using AchievementTracker.Core.Xbox;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -21,6 +22,7 @@ public partial class XboxViewModel : ObservableObject
     private CacheDb? _cache;
     private OpenXblClient? _client;
     private XboxWatcher? _watcher;
+    private readonly LatestOperationCoordinator _foregroundLoad = new();
     private string? _activeTitleId;
 
     public event Action<InAppUnlockInfo>? InAppAchievementUnlocked;
@@ -155,6 +157,7 @@ public partial class XboxViewModel : ObservableObject
 
     public async Task ReconfigureAsync(AppSettings settings)
     {
+        _foregroundLoad.CancelCurrent();
         _settings = settings;
         ShowOnlyAchievementGames = settings.XboxShowOnlyAchievementGames;
         if (_watcher is not null)
@@ -227,40 +230,51 @@ public partial class XboxViewModel : ObservableObject
 
     private async Task LoadLibraryAsync()
     {
-        if (_client is null || _cache is null) return;
+        if (_client is null || _cache is null)
+        {
+            _foregroundLoad.CancelCurrent();
+            IsBusy = false;
+            return;
+        }
 
         // Cached library first so the tab is instantly browsable offline.
         ReplaceGames(_cache.GetXboxGames(_settings.XboxXuid!));
 
+        using var operation = _foregroundLoad.Begin();
         IsBusy = true;
         StatusMessage = "Syncing Xbox title history…";
         try
         {
-            var live = await _client.GetTitleHistoryAsync();
+            var live = await _client.GetTitleHistoryAsync(operation.Token);
+            if (!operation.IsCurrent) return;
             _cache.UpsertXboxGames(_settings.XboxXuid!, live);
             ReplaceGames(_cache.GetXboxGames(_settings.XboxXuid!));
-            await RefreshAccountSummaryAsync();
+            await RefreshAccountSummaryAsync(operation.Token);
+            if (!operation.IsCurrent) return;
             MarkRefreshed();
             StatusMessage = $"Loaded {Games.Count} Xbox titles (games you've played on this account).";
         }
+        catch (OperationCanceledException) when (operation.Token.IsCancellationRequested)
+        {
+        }
         catch (XboxApiException ex)
         {
-            StatusMessage = Games.Count > 0
+            if (operation.IsCurrent) StatusMessage = Games.Count > 0
                 ? $"{ex.Message} Showing cached Xbox library."
                 : ex.Message;
         }
         finally
         {
-            IsBusy = false;
+            if (operation.IsCurrent) IsBusy = false;
         }
     }
 
-    private async Task RefreshAccountSummaryAsync()
+    private async Task RefreshAccountSummaryAsync(CancellationToken ct = default)
     {
         if (_client is null) return;
         try
         {
-            var account = await _client.GetAccountAsync();
+            var account = await _client.GetAccountAsync(ct);
             Gamertag = account.Gamertag;
             Gamerscore = account.Gamerscore;
             _settings.XboxGamertag = account.Gamertag;
@@ -300,8 +314,14 @@ public partial class XboxViewModel : ObservableObject
         UnlockedCount = 0;
         TotalCount = 0;
         CompletionPercent = 0;
-        if (game is null || _client is null || _cache is null) return;
+        if (game is null || _client is null || _cache is null)
+        {
+            _foregroundLoad.CancelCurrent();
+            IsBusy = false;
+            return;
+        }
 
+        using var operation = _foregroundLoad.Begin();
         IsBusy = true;
         try
         {
@@ -326,7 +346,8 @@ public partial class XboxViewModel : ObservableObject
                 try
                 {
                     snapshot = await _client.GetAchievementsAsync(
-                        _settings.XboxXuid!, game.TitleId, game.AchievementTotal);
+                        _settings.XboxXuid!, game.TitleId, game.AchievementTotal, operation.Token);
+                    if (!operation.IsCurrent) return;
                     if (snapshot.Defs.Count > 0)
                         _cache.SaveXboxSnapshot(_settings.XboxXuid!, snapshot);
                     MarkRefreshed();
@@ -365,13 +386,16 @@ public partial class XboxViewModel : ObservableObject
                       $"the full Xbox 360 list ({game.AchievementTotal} total) isn't available from the data source."
                     : $"{game.Name}: {UnlockedCount}/{TotalCount} unlocked.{cacheNote}";
         }
+        catch (OperationCanceledException) when (operation.Token.IsCancellationRequested)
+        {
+        }
         catch (XboxApiException ex)
         {
-            StatusMessage = ex.Message;
+            if (operation.IsCurrent) StatusMessage = ex.Message;
         }
         finally
         {
-            IsBusy = false;
+            if (operation.IsCurrent) IsBusy = false;
         }
     }
 
