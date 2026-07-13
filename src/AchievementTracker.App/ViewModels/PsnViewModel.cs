@@ -130,7 +130,7 @@ public partial class PsnViewModel : ObservableObject
     private string lastRefreshText = "P: never";
 
     [ObservableProperty]
-    private string lastRefreshToolTip = "Last account/library sync: never\nLast achievement sync: never";
+    private string lastRefreshToolTip = "Last account/library sync: never\nLast trophy sync: never";
 
     private readonly SyncActivityTimestamps _syncActivity = new();
     private string? _syncAccountId;
@@ -151,7 +151,7 @@ public partial class PsnViewModel : ObservableObject
     public void UpdateRefreshText()
     {
         LastRefreshText = $"P: {TimeText.Ago(_syncActivity.Latest)}";
-        LastRefreshToolTip = TimeText.SyncToolTip(_syncActivity);
+        LastRefreshToolTip = TimeText.SyncToolTip(_syncActivity, "trophy");
     }
 
     public async Task InitializeAsync(AppSettings settings, CacheDb cache)

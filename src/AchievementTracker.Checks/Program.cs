@@ -52,6 +52,7 @@ internal static partial class Program
             ("Steam live snapshots preserve previously confirmed unlocks", CheckSteamLiveSnapshotPreservesUnlockAsync),
             ("Steam background sync publishes and persists player state", CheckSteamSyncPublishesStateAsync),
             ("Platform sync activity separates account and achievement timestamps", CheckSyncActivityTimestampsAsync),
+            ("Platform terminology keeps PlayStation trophies distinct", CheckPlatformTerminologyAsync),
         };
 
         foreach (var check in checks)
@@ -122,6 +123,23 @@ internal static partial class Program
         Equal(null, activity.Account);
         Equal(null, activity.Achievements);
         Equal(null, activity.Latest);
+        return Task.CompletedTask;
+    }
+
+    private static Task CheckPlatformTerminologyAsync()
+    {
+        var root = FindRepositoryRoot();
+        var viewModels = Path.Combine(root, "src", "AchievementTracker.App", "ViewModels");
+        var psn = File.ReadAllText(Path.Combine(viewModels, "PsnViewModel.cs"));
+        var xbox = File.ReadAllText(Path.Combine(viewModels, "XboxViewModel.cs"));
+        var steam = File.ReadAllText(Path.Combine(viewModels, "MainViewModel.cs"));
+
+        True(psn.Contains("Last trophy sync: never", StringComparison.Ordinal));
+        True(psn.Contains("SyncToolTip(_syncActivity, \"trophy\")", StringComparison.Ordinal));
+        True(xbox.Contains("Last achievement sync: never", StringComparison.Ordinal));
+        True(xbox.Contains("SyncToolTip(_syncActivity)", StringComparison.Ordinal));
+        True(steam.Contains("Last achievement sync: never", StringComparison.Ordinal));
+        True(steam.Contains("SyncToolTip(_steamSyncActivity)", StringComparison.Ordinal));
         return Task.CompletedTask;
     }
 

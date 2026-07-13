@@ -18,7 +18,8 @@ internal static class TimeText
         };
     }
 
-    public static string SyncToolTip(SyncActivityTimestamps activity) =>
+    public static string SyncToolTip(
+        SyncActivityTimestamps activity, string achievementTerm = "achievement") =>
         $"Last account/library sync: {Ago(activity.Account)}\n" +
-        $"Last achievement sync: {Ago(activity.Achievements)}";
+        $"Last {achievementTerm} sync: {Ago(activity.Achievements)}";
 }
