@@ -1,0 +1,216 @@
+using AchievementTracker.Core.Storage;
+
+namespace AchievementTracker.Core.Xbox;
+
+/// <summary>
+/// Adaptive Xbox watcher built for OpenXBL's free allowance. Presence is
+/// checked once per minute; achievement polling shares one request budget
+/// across every active PC/console title.
+/// </summary>
+public sealed class XboxWatcher : IAsyncDisposable
+{
+    private readonly IXboxDataSource _source;
+    private readonly CacheDb _cache;
+    private readonly string _xuid;
+    private readonly Func<int> _pollIntervalSeconds;
+    private readonly XboxWatcherOptions _options;
+    private CancellationTokenSource? _cts;
+    private Task? _loop;
+    private int _isPaused;
+
+    private sealed class WatchedTitle
+    {
+        public HashSet<string> KnownUnlocked { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public DateTimeOffset LastPoll { get; set; } = DateTimeOffset.MinValue;
+        public bool BaselineEstablished { get; set; }
+    }
+
+    public XboxWatcher(IXboxDataSource source, CacheDb cache, string xuid,
+        Func<int> pollIntervalSeconds, XboxWatcherOptions? options = null)
+    {
+        _source = source;
+        _cache = cache;
+        _xuid = xuid;
+        _pollIntervalSeconds = pollIntervalSeconds;
+        _options = options ?? XboxWatcherOptions.Default;
+    }
+
+    public event Action<XboxPresence>? PresenceChanged;
+    public event Action<string, XboxAchievementDef, DateTimeOffset>? AchievementUnlocked;
+    public event Action<XboxSnapshot>? StateRefreshed;
+    public event Action<string>? StatusChanged;
+
+    public bool AuthFailed { get; private set; }
+
+    /// <summary>Stops automatic API requests without affecting manual view-model actions.</summary>
+    public bool IsPaused => Volatile.Read(ref _isPaused) != 0;
+
+    public void SetPaused(bool paused) => Volatile.Write(ref _isPaused, paused ? 1 : 0);
+
+    public void Start()
+    {
+        if (_loop is not null) return;
+        _cts = new CancellationTokenSource();
+        _loop = Task.Run(() => RunAsync(_cts.Token));
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_cts is null) return;
+        _cts.Cancel();
+        try { await (_loop ?? Task.CompletedTask); }
+        catch (OperationCanceledException) { }
+        _cts.Dispose();
+        _cts = null;
+        _loop = null;
+    }
+
+    private async Task RunAsync(CancellationToken ct)
+    {
+        var activeTitles = new Dictionary<string, WatchedTitle>(StringComparer.OrdinalIgnoreCase);
+        var finalRefreshes = new Dictionary<string, DateTimeOffset>(StringComparer.OrdinalIgnoreCase);
+        var lastPresence = DateTimeOffset.MinValue;
+        var backoff = TimeSpan.Zero;
+
+        while (!ct.IsCancellationRequested && !AuthFailed)
+        {
+            try
+            {
+                if (IsPaused)
+                {
+                    await Task.Delay(_options.TickInterval, ct);
+                    continue;
+                }
+
+                var now = DateTimeOffset.UtcNow;
+                if (now - lastPresence >= _options.PresenceInterval)
+                {
+                    lastPresence = now;
+                    var presence = await _source.GetPresenceAsync(_xuid, ct);
+                    var reportedIds = presence.ActiveTitles
+                        .Select(t => t.TitleId)
+                        .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+                    foreach (var endedTitle in activeTitles.Keys
+                                 .Where(id => !reportedIds.Contains(id)).ToList())
+                    {
+                        finalRefreshes[endedTitle] = now + _options.FinalRefreshDelay;
+                        activeTitles.Remove(endedTitle);
+                    }
+
+                    foreach (var startedTitle in reportedIds.Where(id => !activeTitles.ContainsKey(id)))
+                    {
+                        var watch = new WatchedTitle();
+                        watch.BaselineEstablished = SeedKnownUnlocked(startedTitle, watch.KnownUnlocked);
+                        activeTitles[startedTitle] = watch;
+                    }
+
+                    PresenceChanged?.Invoke(presence);
+                }
+
+                if (IsPaused) continue;
+
+                // One active title polls at the configured interval. If two
+                // devices are active, each polls at twice that interval so the
+                // aggregate request rate stays within the same budget.
+                var perTitleInterval = TimeSpan.FromTicks(
+                    AchievementInterval().Ticks * Math.Max(1, activeTitles.Count));
+                foreach (var (titleId, watch) in activeTitles.ToList())
+                {
+                    if (IsPaused) break;
+                    if (DateTimeOffset.UtcNow - watch.LastPoll < perTitleInterval) continue;
+                    watch.LastPoll = DateTimeOffset.UtcNow;
+                    if (await RefreshTitleAsync(titleId, watch.KnownUnlocked,
+                            watch.BaselineEstablished, ct))
+                    {
+                        watch.BaselineEstablished = true;
+                    }
+                }
+
+                foreach (var (endedTitle, due) in finalRefreshes
+                             .Where(pair => DateTimeOffset.UtcNow >= pair.Value).ToList())
+                {
+                    if (IsPaused) break;
+                    finalRefreshes.Remove(endedTitle);
+                    var endedKnown = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    var hasBaseline = SeedKnownUnlocked(endedTitle, endedKnown);
+                    await RefreshTitleAsync(endedTitle, endedKnown, hasBaseline, ct);
+                }
+
+                backoff = TimeSpan.Zero;
+                await Task.Delay(_options.TickInterval, ct);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            catch (XboxApiException ex) when (ex.Unauthorized)
+            {
+                AuthFailed = true;
+                StatusChanged?.Invoke(
+                    "Xbox connection invalid - reconnect in Settings. Cached data remains available.");
+            }
+            catch (Exception ex)
+            {
+                var wait = ex is XboxApiException { RetryAfter: { } retryAfter }
+                    ? retryAfter
+                    : backoff = backoff == TimeSpan.Zero
+                        ? TimeSpan.FromSeconds(15)
+                        : TimeSpan.FromTicks(Math.Min(backoff.Ticks * 2, _options.MaxBackoff.Ticks));
+                StatusChanged?.Invoke($"Xbox sync: {ex.Message}");
+                try { await Task.Delay(wait, ct); }
+                catch (OperationCanceledException) { break; }
+            }
+        }
+    }
+
+    private async Task<bool> RefreshTitleAsync(string titleId, HashSet<string> knownUnlocked,
+        bool notifyNewUnlocks, CancellationToken ct)
+    {
+        var expectedTotal = _cache.GetXboxAchTotal(_xuid, titleId);
+        var snapshot = await _source.GetAchievementsAsync(_xuid, titleId, expectedTotal, ct);
+        if (snapshot.Defs.Count == 0) return false;
+
+        _cache.SaveXboxSnapshot(_xuid, snapshot);
+        StateRefreshed?.Invoke(snapshot);
+
+        foreach (var state in snapshot.PlayerState.Values)
+        {
+            if (!state.Unlocked || !knownUnlocked.Add(state.Key)) continue;
+
+            var unlockedAt = state.UnlockTime ?? DateTimeOffset.Now;
+            if (!_cache.RecordXboxUnlock(_xuid, titleId, state.Id, state.Scid, unlockedAt)) continue;
+
+            // A first complete snapshot establishes history. It must not toast
+            // every achievement that the account earned before this app ran.
+            if (!notifyNewUnlocks) continue;
+
+            var def = snapshot.Defs.FirstOrDefault(d =>
+                          d.Id.Equals(state.Id, StringComparison.OrdinalIgnoreCase) &&
+                          d.Scid.Equals(state.Scid, StringComparison.OrdinalIgnoreCase))
+                      ?? new XboxAchievementDef(
+                          state.Id, state.Scid, state.Id, "", "", false, "", 0, null);
+            AchievementUnlocked?.Invoke(titleId, def, unlockedAt);
+        }
+        return true;
+    }
+
+    private bool SeedKnownUnlocked(string titleId, HashSet<string> knownUnlocked)
+    {
+        var cached = _cache.TryLoadXboxSnapshot(_xuid, titleId);
+        if (cached is null) return false;
+        foreach (var state in cached.PlayerState.Values)
+        {
+            if (state.Unlocked) knownUnlocked.Add(state.Key);
+        }
+        return true;
+    }
+
+    private TimeSpan AchievementInterval()
+    {
+        var requested = TimeSpan.FromSeconds(Math.Max(0, _pollIntervalSeconds()));
+        return requested > _options.MinimumAchievementInterval
+            ? requested
+            : _options.MinimumAchievementInterval;
+    }
+}

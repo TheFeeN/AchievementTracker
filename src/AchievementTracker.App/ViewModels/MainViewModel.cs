@@ -1,0 +1,669 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Windows;
+using System.Windows.Data;
+using AchievementTracker.Core.Models;
+using AchievementTracker.Core.Providers;
+using AchievementTracker.Core.Services;
+using AchievementTracker.Core.Steam;
+using AchievementTracker.Core.Storage;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+
+namespace AchievementTracker.App.ViewModels;
+
+public partial class MainViewModel : ObservableObject
+{
+    private AppSettings _settings = new();
+    private CacheDb? _cache;
+    private SteamWebApiClient? _client;
+    private SteamAchievementProvider? _provider;
+    private UnlockWatcher? _watcher;
+    private LibrarySyncService? _syncService;
+    private uint? _runningAppId;
+    private readonly System.Windows.Threading.DispatcherTimer _unlockBannerTimer;
+    private int _bannerUnlockCount;
+
+    public MainViewModel()
+    {
+        GamesView = CollectionViewSource.GetDefaultView(Games);
+        GamesView.Filter = o =>
+        {
+            var game = (GameItemViewModel)o;
+            if (ShowOnlyAchievementGames && !game.HasAchievements) return false;
+            return string.IsNullOrWhiteSpace(SearchText) ||
+                   game.Name.Contains(SearchText, StringComparison.OrdinalIgnoreCase);
+        };
+        // Most recently played first; games with no achievement support sink to
+        // the bottom (live: they sink as the background sync discovers them).
+        GamesView.SortDescriptions.Add(new SortDescription(nameof(GameItemViewModel.HasNoAchievements), ListSortDirection.Ascending));
+        GamesView.SortDescriptions.Add(new SortDescription(nameof(GameItemViewModel.LastPlayedUnix), ListSortDirection.Descending));
+        if (GamesView is ICollectionViewLiveShaping liveGames)
+        {
+            liveGames.LiveSortingProperties.Add(nameof(GameItemViewModel.HasNoAchievements));
+            liveGames.IsLiveSorting = true;
+            // With the achievements-only filter on, games appear/disappear live
+            // as the background sync confirms or rules out achievement support.
+            liveGames.LiveFilteringProperties.Add(nameof(GameItemViewModel.HasAchievements));
+            liveGames.IsLiveFiltering = true;
+        }
+
+        AchievementsView = CollectionViewSource.GetDefaultView(Achievements);
+        AchievementsView.Filter = o => FilterMode switch
+        {
+            "Locked" => !((AchievementItemViewModel)o).Unlocked,
+            "Unlocked" => ((AchievementItemViewModel)o).Unlocked,
+            _ => true,
+        };
+        // Pinned first, then locked by closeness to unlocking, then untracked
+        // locked, then unlocked (newest first). Live so pins/unlocks re-sort.
+        AchievementsView.SortDescriptions.Add(new SortDescription(nameof(AchievementItemViewModel.SortBucket), ListSortDirection.Ascending));
+        AchievementsView.SortDescriptions.Add(new SortDescription(nameof(AchievementItemViewModel.SortRank), ListSortDirection.Descending));
+        if (AchievementsView is ICollectionViewLiveShaping liveAch)
+        {
+            liveAch.LiveSortingProperties.Add(nameof(AchievementItemViewModel.SortBucket));
+            liveAch.LiveSortingProperties.Add(nameof(AchievementItemViewModel.SortRank));
+            liveAch.IsLiveSorting = true;
+        }
+
+        // Keeps the "last refresh" ages in the status bar honest as time passes.
+        var refreshClock = new System.Windows.Threading.DispatcherTimer
+        {
+            Interval = TimeSpan.FromSeconds(30),
+        };
+        refreshClock.Tick += (_, _) =>
+        {
+            UpdateSteamRefreshText();
+            Xbox.UpdateRefreshText();
+            Psn.UpdateRefreshText();
+        };
+        refreshClock.Start();
+
+        _unlockBannerTimer = new System.Windows.Threading.DispatcherTimer
+        {
+            Interval = TimeSpan.FromSeconds(10),
+        };
+        _unlockBannerTimer.Tick += (_, _) =>
+        {
+            _unlockBannerTimer.Stop();
+            IsUnlockBannerVisible = false;
+            _bannerUnlockCount = 0;
+        };
+        Xbox.InAppAchievementUnlocked += info => RunOnUi(() => RecordInAppUnlock(info));
+        Psn.InAppAchievementUnlocked += info => RunOnUi(() => RecordInAppUnlock(info));
+    }
+
+    public ObservableCollection<GameItemViewModel> Games { get; } = [];
+    public ObservableCollection<AchievementItemViewModel> Achievements { get; } = [];
+    public ObservableCollection<RecentUnlockGroupViewModel> RecentUnlockGroups { get; } = [];
+    public ICollectionView GamesView { get; }
+    public ICollectionView AchievementsView { get; }
+
+    /// <summary>Drives the Xbox tab; shares only the cache and toast window.</summary>
+    public XboxViewModel Xbox { get; } = new();
+
+    /// <summary>Drives the PlayStation tab; same isolation as the Xbox view model.</summary>
+    public PsnViewModel Psn { get; } = new();
+
+    /// <summary>"S: 5 min ago" — when Steam data was last fetched (any trigger).</summary>
+    [ObservableProperty]
+    private string steamRefreshText = "S: never";
+
+    private DateTimeOffset? _steamLastRefresh;
+
+    private void MarkSteamRefreshed()
+    {
+        _steamLastRefresh = DateTimeOffset.UtcNow;
+        UpdateSteamRefreshText();
+    }
+
+    private void UpdateSteamRefreshText() => SteamRefreshText = $"S: {TimeText.Ago(_steamLastRefresh)}";
+
+    [ObservableProperty]
+    private bool isConfigured;
+
+    [ObservableProperty]
+    private string personaName = "";
+
+    [ObservableProperty]
+    private string statusMessage = "";
+
+    [ObservableProperty]
+    private bool isBusy;
+
+    [ObservableProperty]
+    private bool isUnlockBannerVisible;
+
+    [ObservableProperty]
+    private bool isRecentUnlocksOpen;
+
+    [ObservableProperty]
+    private string unlockBannerText = "";
+
+    [ObservableProperty]
+    private int recentUnlockCount;
+
+    public bool HasRecentUnlocks => RecentUnlockCount > 0;
+    public string RecentUnlockButtonText => $"🏆 Recent unlocks ({RecentUnlockCount})";
+
+    [ObservableProperty]
+    private string searchText = "";
+
+    /// <summary>Hides Steam games not confirmed to have achievements. Persisted via Settings > Steam.</summary>
+    [ObservableProperty]
+    private bool showOnlyAchievementGames;
+
+    [ObservableProperty]
+    private GameItemViewModel? selectedGame;
+
+    [ObservableProperty]
+    private string filterMode = "All";
+
+    [ObservableProperty]
+    private bool isGameRunning;
+
+    [ObservableProperty]
+    private string currentlyPlayingText = "";
+
+    [ObservableProperty]
+    private int unlockedCount;
+
+    [ObservableProperty]
+    private int totalCount;
+
+    [ObservableProperty]
+    private double completionPercent;
+
+    public async Task InitializeAsync()
+    {
+        _settings = SettingsStore.Load();
+        _cache = new CacheDb(AppPaths.CacheDbPath);
+        ShowOnlyAchievementGames = _settings.SteamShowOnlyAchievementGames;
+
+        var apiKey = SettingsStore.TryGetApiKey(_settings);
+        if (_settings.IsConfigured && apiKey is not null)
+        {
+            Configure(apiKey);
+            await LoadLibraryAsync();
+        }
+        else
+        {
+            IsConfigured = false;
+            StatusMessage = "Not connected to Steam yet — open Settings to get started.";
+        }
+
+        await Xbox.InitializeAsync(_settings, _cache);
+        await Psn.InitializeAsync(_settings, _cache);
+    }
+
+    private void Configure(string apiKey)
+    {
+        _client = new SteamWebApiClient(App.Http, apiKey);
+        _provider = new SteamAchievementProvider(_client, _cache!, _settings.SteamId64!);
+        PersonaName = _settings.PersonaName ?? "";
+        IsConfigured = true;
+
+        _syncService = new LibrarySyncService(_client, _cache!, _settings.SteamId64!);
+        _syncService.GameSynced += (id, unlocked, total) => RunOnUi(() => OnGameSynced(id, unlocked, total));
+        _syncService.ProgressChanged += (done, queued) => RunOnUi(() => OnSyncProgress(done, queued));
+
+        _watcher = new UnlockWatcher(_provider, () => _settings.PollIntervalSeconds, _settings.SteamId64!);
+        _watcher.RunningGameChanged += id => RunOnUi(() => OnRunningGameChanged(id));
+        _watcher.AchievementUnlocked += u => RunOnUi(() => OnAchievementUnlocked(u));
+        _watcher.AchievementProvisionallyUnlocked += u => RunOnUi(() => OnProvisionalUnlock(u));
+        _watcher.StateRefreshed += (id, state) => RunOnUi(() => OnStateRefreshed(id, state));
+        _watcher.StatusChanged += s => RunOnUi(() => StatusMessage = s);
+        _watcher.Start();
+    }
+
+    [RelayCommand]
+    private Task RefreshLibrary() => LoadLibraryAsync();
+
+    [RelayCommand]
+    private Task RefreshGame() => LoadAchievementsAsync(SelectedGame);
+
+    [RelayCommand]
+    private void SetFilter(string mode) => FilterMode = mode;
+
+    [RelayCommand(CanExecute = nameof(CanViewRunningGame))]
+    private void ViewRunningGame()
+    {
+        var game = Games.FirstOrDefault(g => g.AppId == _runningAppId);
+        if (game is not null)
+        {
+            SearchText = "";
+            SelectedGame = game;
+        }
+    }
+
+    private bool CanViewRunningGame() =>
+        _runningAppId is { } id && Games.Any(g => g.AppId == id);
+
+    [RelayCommand]
+    private void OpenGuide(AchievementItemViewModel? item)
+    {
+        if (item is null) return;
+        var gameName = item.GameName.Length > 0 ? item.GameName : SelectedGame?.Name;
+        if (gameName is null) return;
+        var query = Uri.EscapeDataString($"\"{gameName}\" \"{item.DisplayName}\" achievement guide");
+        Process.Start(new ProcessStartInfo($"https://www.google.com/search?q={query}")
+        {
+            UseShellExecute = true,
+        });
+    }
+
+    [RelayCommand]
+    private async Task OpenSettings()
+    {
+        var window = new Views.SettingsWindow(_settings) { Owner = Application.Current.MainWindow };
+        var result = window.ShowDialog();
+        if (result != true && !window.HasSaved) return;
+
+        _settings = SettingsStore.Load();
+        ShowOnlyAchievementGames = _settings.SteamShowOnlyAchievementGames;
+        await Xbox.ReconfigureAsync(_settings);
+        await Psn.ReconfigureAsync(_settings);
+
+        if (_watcher is not null)
+        {
+            await _watcher.DisposeAsync();
+            _watcher = null;
+        }
+        if (_syncService is not null)
+        {
+            await _syncService.DisposeAsync();
+            _syncService = null;
+        }
+
+        var apiKey = SettingsStore.TryGetApiKey(_settings);
+        if (apiKey is null || !_settings.IsConfigured)
+        {
+            _client = null;
+            _provider = null;
+            IsConfigured = false;
+            PersonaName = "";
+            Games.Clear();
+            Achievements.Clear();
+            StatusMessage = "Steam not connected. Xbox can still be used from its tab.";
+            return;
+        }
+        Configure(apiKey);
+        await LoadLibraryAsync();
+    }
+
+    private async Task LoadLibraryAsync()
+    {
+        if (_provider is null) return;
+        IsBusy = true;
+        StatusMessage = "Loading your Steam library…";
+        try
+        {
+            var games = await _provider.GetOwnedGamesAsync();
+            var unread = Games.ToDictionary(g => g.AppId, g => g.UnreadUnlockCount);
+            Games.Clear();
+            foreach (var game in games)
+            {
+                var item = new GameItemViewModel(game);
+                if (unread.TryGetValue(game.AppId, out var count)) item.UnreadUnlockCount = count;
+                Games.Add(item); // view sorts by last played
+            }
+            MarkSteamRefreshed();
+            StatusMessage = $"Loaded {Games.Count} games. Select one to see its achievements.";
+            // The watcher may have announced the running game before the library
+            // finished loading; recompute so the banner shows the real name.
+            OnRunningGameChanged(_runningAppId);
+            StartLibrarySync();
+        }
+        catch (SteamApiException ex)
+        {
+            StatusMessage = ex.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task LoadAchievementsAsync(GameItemViewModel? game)
+    {
+        Achievements.Clear();
+        UnlockedCount = 0;
+        TotalCount = 0;
+        CompletionPercent = 0;
+        if (game is null || _provider is null) return;
+
+        IsBusy = true;
+        StatusMessage = $"Loading achievements for {game.Name}…";
+        try
+        {
+            var snapshot = await _provider.GetGameAchievementsAsync(game.AppId);
+            MarkSteamRefreshed();
+            if (SelectedGame?.AppId != game.AppId) return; // user moved on while we were loading
+
+            foreach (var item in BuildItems(snapshot))
+                Achievements.Add(item);
+            RecalculateCounts();
+
+            // Viewing a game gives us authoritative fresh counts for the list.
+            game.SetCounts(UnlockedCount, TotalCount);
+            if (TotalCount == 0)
+                _cache?.UpdateGameCounts(game.AppId, 0, 0);
+
+            StatusMessage = snapshot.Defs.Count == 0
+                ? $"{game.Name} has no Steam achievements."
+                : $"{game.Name}: {UnlockedCount}/{TotalCount} unlocked.";
+        }
+        catch (SteamApiException ex)
+        {
+            StatusMessage = ex.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private IEnumerable<AchievementItemViewModel> BuildItems(GameAchievementSnapshot snapshot)
+    {
+        var pins = _cache?.GetPins(snapshot.AppId) ?? new HashSet<string>();
+        foreach (var def in snapshot.Defs)
+        {
+            snapshot.PlayerState.TryGetValue(def.ApiName, out var state);
+            double? percent = snapshot.GlobalPercent.TryGetValue(def.ApiName, out var p) ? p : null;
+            yield return new AchievementItemViewModel(def, state, percent)
+            {
+                IsPinned = pins.Contains(def.ApiName),
+                GameName = SelectedGame?.Name ?? "",
+            };
+        }
+        // Ordering lives in AchievementsView's sort descriptions.
+    }
+
+    [RelayCommand]
+    private void TogglePin(AchievementItemViewModel? item)
+    {
+        if (item is null || !item.IsPinnable) return;
+        if (item.StateKey.StartsWith("psn:", StringComparison.OrdinalIgnoreCase))
+        {
+            Psn.TogglePin(item);
+            return;
+        }
+        if (item.StateKey.Length > 0)
+        {
+            Xbox.TogglePin(item);
+            return;
+        }
+        if (SelectedGame is null || _cache is null) return;
+        item.IsPinned = !item.IsPinned;
+        _cache.SetPinned(SelectedGame.AppId, item.ApiName, item.IsPinned);
+    }
+
+    private void RecalculateCounts()
+    {
+        TotalCount = Achievements.Count;
+        UnlockedCount = Achievements.Count(a => a.Unlocked);
+        CompletionPercent = TotalCount > 0 ? UnlockedCount * 100.0 / TotalCount : 0;
+    }
+
+    private void OnRunningGameChanged(uint? appId)
+    {
+        _runningAppId = appId;
+        IsGameRunning = appId.HasValue;
+        if (appId is { } id)
+        {
+            var name = Games.FirstOrDefault(g => g.AppId == id)?.Name ?? $"App {id}";
+            CurrentlyPlayingText = $"Now playing: {name}";
+        }
+        else
+        {
+            CurrentlyPlayingText = "";
+        }
+        ViewRunningGameCommand.NotifyCanExecuteChanged();
+    }
+
+    private void OnAchievementUnlocked(UnlockedAchievement unlock)
+    {
+        StatusMessage = $"Achievement unlocked: {unlock.Def.DisplayName}!";
+        RecordSteamUnlock(unlock);
+        ShowToast(unlock, provisional: false);
+    }
+
+    /// <summary>
+    /// An unlock spotted in Steam's local files (~1 s after it pops in-game),
+    /// before the Web API knows. Show it immediately; the next API poll confirms.
+    /// </summary>
+    private void OnProvisionalUnlock(UnlockedAchievement unlock)
+    {
+        StatusMessage = $"Achievement unlocked: {unlock.Def.DisplayName}! (detected locally — syncing to Steam)";
+        RecordSteamUnlock(unlock);
+        ShowToast(unlock, provisional: true);
+
+        if (SelectedGame?.AppId == unlock.AppId)
+        {
+            var item = Achievements.FirstOrDefault(a =>
+                a.ApiName.Equals(unlock.Def.ApiName, StringComparison.OrdinalIgnoreCase));
+            if (item is not null && !item.Unlocked)
+            {
+                item.Unlocked = true;
+                item.UnlockTime = unlock.UnlockTime;
+                item.IsProvisional = true;
+                RecalculateCounts();
+                AchievementsView.Refresh();
+            }
+        }
+    }
+
+    private static void ShowToast(UnlockedAchievement unlock, bool provisional)
+    {
+        try
+        {
+            Views.NotificationWindow.ShowUnlock(unlock, provisional);
+        }
+        catch (Exception)
+        {
+            // A failed toast must never take down the watcher's event chain;
+            // the list itself is kept current by OnStateRefreshed.
+        }
+    }
+
+    private void RecordSteamUnlock(UnlockedAchievement unlock)
+    {
+        var gameName = Games.FirstOrDefault(g => g.AppId == unlock.AppId)?.Name ?? $"App {unlock.AppId}";
+        double? rarity = null;
+        var cached = _cache?.TryLoadSnapshot(unlock.AppId);
+        if (cached?.GlobalPercent.TryGetValue(unlock.Def.ApiName, out var percent) == true)
+            rarity = percent;
+
+        RecordInAppUnlock(new InAppUnlockInfo(
+            "Steam", unlock.AppId.ToString(), gameName, unlock.Def.DisplayName,
+            rarity, 0, unlock.UnlockTime));
+    }
+
+    private void RecordInAppUnlock(InAppUnlockInfo info)
+    {
+        var group = RecentUnlockGroups.FirstOrDefault(g =>
+            g.Platform.Equals(info.Platform, StringComparison.OrdinalIgnoreCase) &&
+            g.GameKey.Equals(info.GameKey, StringComparison.OrdinalIgnoreCase));
+        if (group is null)
+        {
+            group = new RecentUnlockGroupViewModel(info.Platform, info.GameKey, info.GameName);
+            RecentUnlockGroups.Insert(0, group);
+        }
+        group.Add(info);
+        RecentUnlockCount++;
+
+        if (info.Platform.Equals("Steam", StringComparison.OrdinalIgnoreCase) &&
+            uint.TryParse(info.GameKey, out var appId))
+            Games.FirstOrDefault(g => g.AppId == appId)?.AddUnreadUnlock();
+        else if (info.Platform.Equals("Xbox", StringComparison.OrdinalIgnoreCase))
+            Xbox.AddUnreadUnlock(info.GameKey);
+        else if (info.Platform.Equals("PlayStation", StringComparison.OrdinalIgnoreCase))
+            Psn.AddUnreadUnlock(info.GameKey);
+
+        _bannerUnlockCount = IsUnlockBannerVisible ? _bannerUnlockCount + 1 : 1;
+        var detail = new List<string>();
+        if (info.RarityPercent is { } rarity) detail.Add($"{rarity:0.#}% rarity");
+        if (info.Gamerscore > 0) detail.Add($"{info.Gamerscore} G");
+        var suffix = detail.Count > 0 ? $" · {string.Join(" · ", detail)}" : "";
+        var more = _bannerUnlockCount > 1 ? $"  (+{_bannerUnlockCount - 1} more)" : "";
+        UnlockBannerText = $"{info.Platform}: {info.AchievementName} — {info.GameName}{suffix}{more}";
+        IsUnlockBannerVisible = true;
+        _unlockBannerTimer.Stop();
+        _unlockBannerTimer.Start();
+    }
+
+    [RelayCommand]
+    private void ToggleRecentUnlocks() => IsRecentUnlocksOpen = !IsRecentUnlocksOpen;
+
+    [RelayCommand]
+    private void CloseRecentUnlocks() => IsRecentUnlocksOpen = false;
+
+    [RelayCommand]
+    private void ClearRecentUnlocks()
+    {
+        foreach (var game in Games)
+            game.ClearUnreadUnlocks();
+        foreach (var game in Xbox.Games)
+            game.ClearUnreadUnlocks();
+        foreach (var game in Psn.Games)
+            game.ClearUnreadUnlocks();
+
+        RecentUnlockGroups.Clear();
+        RecentUnlockCount = 0;
+        IsRecentUnlocksOpen = false;
+
+        _unlockBannerTimer.Stop();
+        IsUnlockBannerVisible = false;
+        _bannerUnlockCount = 0;
+        UnlockBannerText = "";
+    }
+
+    [RelayCommand]
+    private void MarkGameRead(object? game)
+    {
+        switch (game)
+        {
+            case GameItemViewModel steam:
+                steam.ClearUnreadUnlocks();
+                break;
+            case XboxGameItemViewModel xbox:
+                xbox.ClearUnreadUnlocks();
+                break;
+            case PsnGameItemViewModel psn:
+                psn.ClearUnreadUnlocks();
+                break;
+        }
+    }
+
+    partial void OnRecentUnlockCountChanged(int value)
+    {
+        OnPropertyChanged(nameof(HasRecentUnlocks));
+        OnPropertyChanged(nameof(RecentUnlockButtonText));
+    }
+
+    /// <summary>
+    /// Applies the watcher's freshly polled state to the visible list, so the UI
+    /// stays current (~every poll interval) even if an unlock toast was missed
+    /// or the game was selected before the unlocks happened.
+    /// </summary>
+    private void OnStateRefreshed(uint appId, IReadOnlyList<PlayerAchievement> state)
+    {
+        MarkSteamRefreshed();
+        if (SelectedGame?.AppId != appId || Achievements.Count == 0) return;
+
+        var byName = new Dictionary<string, PlayerAchievement>(StringComparer.OrdinalIgnoreCase);
+        foreach (var a in state) byName[a.ApiName] = a;
+
+        var changed = false;
+        foreach (var item in Achievements)
+        {
+            if (!byName.TryGetValue(item.ApiName, out var fresh)) continue;
+
+            if (fresh.Unlocked && item.IsProvisional)
+            {
+                // The API caught up with a locally detected unlock.
+                item.IsProvisional = false;
+                item.UnlockTime = fresh.UnlockTime ?? item.UnlockTime;
+            }
+
+            if (fresh.Unlocked != item.Unlocked)
+            {
+                // Don't flip a locally detected unlock back to locked just
+                // because Steam's server hasn't received it yet.
+                if (!fresh.Unlocked && item.IsProvisional) continue;
+
+                item.Unlocked = fresh.Unlocked;
+                item.UnlockTime = fresh.UnlockTime;
+                changed = true;
+            }
+        }
+
+        if (changed)
+        {
+            RecalculateCounts();
+            AchievementsView.Refresh();
+        }
+
+        // Keep the library list's "X / Y" figure current for the running game.
+        if (state.Count > 0)
+            Games.FirstOrDefault(g => g.AppId == appId)?.SetCounts(state.Count(a => a.Unlocked), state.Count);
+    }
+
+    /// <summary>
+    /// Queues a gentle background sync of achievement counts for every game
+    /// LibrarySyncPlanner says is due: stale confirmed counts, occasional
+    /// no-achievement revalidation, and throttled retries of failed checks.
+    /// </summary>
+    private void StartLibrarySync()
+    {
+        if (_cache is null || _syncService is null || Games.Count == 0) return;
+
+        var info = _cache.GetGameSyncInfo();
+        var now = DateTimeOffset.UtcNow;
+        var needsSync = new List<uint>();
+        foreach (var game in Games)
+        {
+            var known = info.TryGetValue(game.AppId, out var i);
+            if (known && i.Total is { } total)
+                game.SetCounts(i.Unlocked, total);
+            if (LibrarySyncPlanner.ShouldSync(known ? i : null, now))
+                needsSync.Add(game.AppId);
+        }
+
+        if (needsSync.Count > 0)
+        {
+            _syncService.Start(needsSync);
+            StatusMessage = $"Checking achievements for {needsSync.Count} games in the background…";
+        }
+    }
+
+    private void OnGameSynced(uint appId, int unlocked, int total)
+    {
+        MarkSteamRefreshed();
+        Games.FirstOrDefault(g => g.AppId == appId)?.SetCounts(unlocked, total);
+    }
+
+    private void OnSyncProgress(int done, int queued)
+    {
+        if (done == queued)
+            StatusMessage = $"Library achievement check complete ({queued} games).";
+        else if (done % 25 == 0)
+            StatusMessage = $"Checking library achievements… {done}/{queued}";
+    }
+
+    partial void OnSearchTextChanged(string value) => GamesView.Refresh();
+
+    partial void OnShowOnlyAchievementGamesChanged(bool value) => GamesView.Refresh();
+
+    partial void OnFilterModeChanged(string value) => AchievementsView.Refresh();
+
+    partial void OnSelectedGameChanged(GameItemViewModel? value) => _ = LoadAchievementsAsync(value);
+
+    private static void RunOnUi(Action action)
+    {
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is null || dispatcher.CheckAccess()) action();
+        else dispatcher.Invoke(action);
+    }
+}

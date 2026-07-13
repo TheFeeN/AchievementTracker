@@ -1,0 +1,7 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/AchievementTracker.App/AchievementTracker.App.csproj" />
+    <Project Path="src/AchievementTracker.Checks/AchievementTracker.Checks.csproj" />
+    <Project Path="src/AchievementTracker.Core/AchievementTracker.Core.csproj" />
+  </Folder>
+</Solution>

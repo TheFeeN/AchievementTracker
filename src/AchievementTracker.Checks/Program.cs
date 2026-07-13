@@ -1,0 +1,723 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using AchievementTracker.Core.Services;
+using AchievementTracker.Core.Storage;
+using AchievementTracker.Core.Xbox;
+using Microsoft.Data.Sqlite;
+
+namespace AchievementTracker.Checks;
+
+internal static class Program
+{
+    private static int _passed;
+
+    private static async Task<int> Main()
+    {
+        var checks = new (string Name, Func<Task> Run)[]
+        {
+            ("OpenXBL direct account response", CheckDirectAccountResponseAsync),
+            ("OpenXBL uses the API hostname", CheckApiHostnameAsync),
+            ("OpenXBL legacy profileUsers response", CheckLegacyAccountResponseAsync),
+            ("OpenXBL error envelope surfaces its message", CheckErrorEnvelopeAsync),
+            ("OpenXBL success envelope is unwrapped", CheckSuccessEnvelopeAsync),
+            ("Xbox 360 fallback engages on truncated earned-only lists", CheckX360FallbackAsync),
+            ("PSN auth extracts the code and parses tokens", CheckPsnAuthAsync),
+            ("PSN basic presence parses current game", CheckPsnPresenceAsync),
+            ("PSN account summary parses earned trophy tiers", CheckPsnAccountSummaryAsync),
+            ("PSN trophy defs and earned state merge with rarity", CheckPsnTrophyMergeAsync),
+            ("PSN cache is isolated by account and pins are scoped", CheckPsnCacheScopingAsync),
+            ("PSN watcher suppresses history and detects new trophies", CheckPsnWatcherBaselineAsync),
+            ("Xbox cache is isolated by XUID", CheckAccountScopedCacheAsync),
+            ("Watcher suppresses historical unlocks and detects new ones", CheckWatcherBaselineAsync),
+            ("Paused watcher makes no automatic requests", CheckWatcherPauseAsync),
+            ("Settings preferences survive serialization", CheckSettingsSerializationAsync),
+            ("Presence preserves simultaneous PC and console titles", CheckMultiplePresenceAsync),
+            ("Steam sync planner throttles retries and revalidates", CheckLibrarySyncPlannerAsync),
+            ("Failed Steam checks persist a retry timestamp", CheckSyncAttemptPersistenceAsync),
+        };
+
+        foreach (var check in checks)
+        {
+            try
+            {
+                await check.Run();
+                _passed++;
+                Console.WriteLine($"PASS  {check.Name}");
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"FAIL  {check.Name}: {ex.Message}");
+            }
+        }
+
+        Console.WriteLine($"{_passed}/{checks.Length} checks passed.");
+        return _passed == checks.Length ? 0 : 1;
+    }
+
+    private static async Task CheckDirectAccountResponseAsync()
+    {
+        const string json = """
+            {"xuid":"123456789","gamertag":"DirectUser","gamerscore":1234,"profilePicture":"https://example.test/avatar.png"}
+            """;
+        var account = await ClientFor(json).GetAccountAsync();
+        Equal("123456789", account.Xuid);
+        Equal("DirectUser", account.Gamertag);
+        Equal(1234, account.Gamerscore);
+    }
+
+    private static async Task CheckLegacyAccountResponseAsync()
+    {
+        const string json = """
+            {"profileUsers":[{"id":"987654321","settings":[
+              {"id":"Gamertag","value":"LegacyUser"},
+              {"id":"Gamerscore","value":"4321"},
+              {"id":"GameDisplayPicRaw","value":"https://example.test/legacy.png"}
+            ]}]}
+            """;
+        var account = await ClientFor(json).GetAccountAsync();
+        Equal("987654321", account.Xuid);
+        Equal("LegacyUser", account.Gamertag);
+        Equal(4321, account.Gamerscore);
+    }
+
+    private static async Task CheckErrorEnvelopeAsync()
+    {
+        const string json = """{"code":28,"content":"Your API pass has expired."}""";
+        try
+        {
+            await ClientFor(json).GetAccountAsync();
+            throw new InvalidOperationException("Expected an XboxApiException for the error envelope.");
+        }
+        catch (XboxApiException ex) when (ex.Message.Contains("Your API pass has expired"))
+        {
+            // The user-facing message carries OpenXBL's own explanation.
+        }
+    }
+
+    private static async Task CheckSuccessEnvelopeAsync()
+    {
+        // Shape captured from a real OpenXBL /account response on 12 July 2026.
+        const string json = """
+            {"content":{"profileUsers":[{"id":"2533274800000000","hostId":"2533274800000000","settings":[
+              {"id":"Gamertag","value":"WrappedUser"},
+              {"id":"Gamerscore","value":"342995"},
+              {"id":"GameDisplayPicRaw","value":"https://example.test/pic.png"}
+            ],"isSponsoredUser":false}]},"code":200}
+            """;
+        var account = await ClientFor(json).GetAccountAsync();
+        Equal("2533274800000000", account.Xuid);
+        Equal("WrappedUser", account.Gamertag);
+        Equal(342995, account.Gamerscore);
+    }
+
+    private static async Task CheckX360FallbackAsync()
+    {
+        // Shapes captured from live responses for "Legendary" (12 July 2026):
+        // the modern endpoint is empty for 360 titles, player/title returns
+        // full definitions all flagged locked (with a placeholder timestamp),
+        // and the x360 endpoint returns only the earned records.
+        const string emptyModern =
+            """{"content":{"achievements":[],"pagingInfo":{"continuationToken":null,"totalRecords":0}},"code":200}""";
+        const string fullDefinitions = """
+            {"content":{"achievements":[
+              {"id":1,"titleId":1196427219,"name":"You Call This Security?","unlockedOnline":false,"unlocked":false,
+               "isSecret":false,"gamerscore":5,"imageId":16,"description":"Bypassed the lock",
+               "lockedDescription":"Bypass the lock","timeUnlocked":"2002-11-15T00:00:00.0000000Z",
+               "rarity":{"currentCategory":"Rare","currentPercentage":5.52}},
+              {"id":2,"titleId":1196427219,"name":"Locked Two","unlockedOnline":false,"unlocked":false,
+               "isSecret":true,"gamerscore":10,"imageId":17,"description":"","lockedDescription":"Secret",
+               "timeUnlocked":"2002-11-15T00:00:00.0000000Z","rarity":{"currentCategory":"Common","currentPercentage":44.1}},
+              {"id":4,"titleId":1196427219,"name":"Righty Tighty","unlockedOnline":false,"unlocked":false,
+               "isSecret":false,"gamerscore":15,"imageId":18,"description":"Did the thing",
+               "lockedDescription":"Do the thing","timeUnlocked":"2002-11-15T00:00:00.0000000Z",
+               "rarity":{"currentCategory":"Rare","currentPercentage":8.9}}
+            ]},"code":200}
+            """;
+        const string earnedOnly = """
+            {"content":{"achievements":[
+              {"id":4,"titleId":1196427219,"name":"Righty Tighty","unlockedOnline":true,"unlocked":true,
+               "isSecret":false,"gamerscore":15,"imageId":18,"description":"Did the thing",
+               "lockedDescription":"Do the thing","timeUnlocked":"2012-05-02T10:00:00Z"}
+            ]},"code":200}
+            """;
+        var handler = new SequencedJsonHandler(emptyModern, fullDefinitions, earnedOnly);
+        var client = new OpenXblClient(new HttpClient(handler), "not-a-real-key");
+
+        var snapshot = await client.GetAchievementsAsync("123", "1196427219", expectedTotal: 3);
+        Equal(3, snapshot.Defs.Count);
+        Equal(1, snapshot.PlayerState.Values.Count(s => s.Unlocked));
+        True(handler.RequestedPaths.Any(p => p.Contains("/title/", StringComparison.OrdinalIgnoreCase)));
+        True(handler.RequestedPaths.Any(p => p.Contains("/achievements/x360/", StringComparison.OrdinalIgnoreCase)));
+
+        // The earned record carries the real unlock time; locked rows must not
+        // inherit the placeholder date and must keep their rarity.
+        var unlockedState = snapshot.PlayerState.Values.Single(s => s.Unlocked);
+        Equal("4", unlockedState.Id);
+        True(unlockedState.UnlockTime?.Year == 2012);
+        var lockedDef = snapshot.Defs.First(d => d.Id == "1");
+        True(lockedDef.RarityPercent is > 5 and < 6);
+        True(lockedDef.IconUrl.Contains("image.xboxlive.com", StringComparison.OrdinalIgnoreCase));
+        True(snapshot.PlayerState.Values.First(s => s.Id == "1").UnlockTime is null);
+
+        // A non-empty, non-truncated modern list is trusted as-is (one request).
+        const string healthyModern = """
+            {"content":{"achievements":[
+              {"id":"10","serviceConfigId":"scid","name":"Modern One","progressState":"Achieved",
+               "progression":{"timeUnlocked":"2024-01-01T10:00:00Z"},"isSecret":false,
+               "description":"d","lockedDescription":"","rewards":[{"type":"Gamerscore","value":"10"}]}
+            ]},"code":200}
+            """;
+        var trusting = new SequencedJsonHandler(healthyModern);
+        var snapshot2 = await new OpenXblClient(new HttpClient(trusting), "not-a-real-key")
+            .GetAchievementsAsync("123", "555", expectedTotal: 1);
+        Equal(1, snapshot2.Defs.Count);
+        Equal(1, trusting.RequestedPaths.Count);
+    }
+
+    private static async Task CheckApiHostnameAsync()
+    {
+        const string json = """{"xuid":"1","gamertag":"HostCheck"}""";
+        var handler = new StaticJsonHandler(json);
+        var client = new OpenXblClient(new HttpClient(handler), "not-a-real-key");
+        await client.GetAccountAsync();
+        Equal("xbl.io", handler.LastRequestUri?.Host);
+    }
+
+    private static Task CheckAccountScopedCacheAsync()
+    {
+        WithCache(cache =>
+        {
+            cache.UpsertXboxGames("account-a",
+                [new XboxGame("title", "A game", null, null, 1, 2, 10, 20)]);
+            cache.UpsertXboxGames("account-b",
+                [new XboxGame("title", "B game", null, null, 0, 2, 0, 20)]);
+
+            Equal("A game", cache.GetXboxGames("account-a").Single().Name);
+            Equal("B game", cache.GetXboxGames("account-b").Single().Name);
+
+            cache.SaveXboxSnapshot("account-a", Snapshot("title", true));
+            cache.SaveXboxSnapshot("account-b", Snapshot("title", false));
+            True(cache.TryLoadXboxSnapshot("account-a", "title")!.PlayerState.Values.Single().Unlocked);
+            True(!cache.TryLoadXboxSnapshot("account-b", "title")!.PlayerState.Values.Single().Unlocked);
+
+            True(cache.RecordXboxUnlock("account-a", "title", "1", "scid", DateTimeOffset.UtcNow));
+            True(cache.RecordXboxUnlock("account-b", "title", "1", "scid", DateTimeOffset.UtcNow));
+
+            cache.SetXboxPinned("account-a", "title", "scid:1", true);
+            True(cache.GetXboxPins("account-a", "title").Contains("scid:1"));
+            True(!cache.GetXboxPins("account-b", "title").Contains("scid:1"));
+            True(!cache.GetXboxPins("account-a", "other-title").Contains("scid:1"));
+            cache.SetXboxPinned("account-a", "title", "scid:1", false);
+            True(!cache.GetXboxPins("account-a", "title").Contains("scid:1"));
+        });
+        return Task.CompletedTask;
+    }
+
+    private static async Task CheckWatcherBaselineAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            cache.UpsertXboxGames("account", [new XboxGame("title", "Game", null, null, 1, 2, 10, 20)]);
+            var source = new FakeXboxSource { CurrentSnapshot = Snapshot("title", true) };
+            var options = new XboxWatcherOptions(
+                TimeSpan.FromMilliseconds(5), TimeSpan.FromMilliseconds(10),
+                TimeSpan.FromMilliseconds(20), TimeSpan.FromMilliseconds(10), TimeSpan.FromSeconds(1));
+            await using var watcher = new XboxWatcher(source, cache, "account", () => 0, options);
+            var notifications = 0;
+            watcher.AchievementUnlocked += (_, _, _) => Interlocked.Increment(ref notifications);
+            watcher.Start();
+
+            await WaitUntilAsync(() => source.AchievementCalls >= 1);
+            Equal(0, notifications); // historical baseline is silent
+
+            source.CurrentSnapshot = SnapshotWithSecondUnlock("title");
+            await WaitUntilAsync(() => Volatile.Read(ref notifications) == 1);
+            Equal(1, notifications);
+        });
+    }
+
+    private static async Task CheckMultiplePresenceAsync()
+    {
+        const string json = """
+            {"state":"Online","devices":[
+              {"type":"PC","titles":[{"id":"pc-title","name":"PC Game","state":"Active","placement":"Full"}]},
+              {"type":"XboxSeries","titles":[{"id":"console-title","name":"Console Game","state":"Active","placement":"Full"}]}
+            ]}
+            """;
+        var presence = await ClientFor(json).GetPresenceAsync("123");
+        Equal(2, presence.ActiveTitles.Count);
+        True(presence.ActiveTitles.Any(t => t.TitleId == "pc-title"));
+        True(presence.ActiveTitles.Any(t => t.TitleId == "console-title"));
+    }
+
+    private static Task CheckSettingsSerializationAsync()
+    {
+        var json = JsonSerializer.Serialize(new AppSettings
+        {
+            XboxAutoSyncPaused = true,
+            SteamAccountInput = "https://steamcommunity.com/id/example",
+            XboxGamerscore = 123456,
+            PsnTrophyTotal = 1450,
+            PsnBronzeTrophies = 1200,
+            PsnSilverTrophies = 200,
+            PsnGoldTrophies = 40,
+            PsnPlatinumTrophies = 10,
+        });
+        var restored = JsonSerializer.Deserialize<AppSettings>(json);
+        True(restored?.XboxAutoSyncPaused == true);
+        Equal("https://steamcommunity.com/id/example", restored?.SteamAccountInput);
+        Equal(123456, restored?.XboxGamerscore);
+        Equal(1450, restored?.PsnTrophyTotal);
+        Equal(1200, restored?.PsnBronzeTrophies);
+        Equal(200, restored?.PsnSilverTrophies);
+        Equal(40, restored?.PsnGoldTrophies);
+        Equal(10, restored?.PsnPlatinumTrophies);
+        return Task.CompletedTask;
+    }
+
+    private static async Task CheckWatcherPauseAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            cache.UpsertXboxGames("account", [new XboxGame("title", "Game", null, null, 0, 1, 0, 10)]);
+            var source = new FakeXboxSource { CurrentSnapshot = Snapshot("title", false) };
+            var options = new XboxWatcherOptions(
+                TimeSpan.FromMilliseconds(5), TimeSpan.FromMilliseconds(10),
+                TimeSpan.FromMilliseconds(10), TimeSpan.FromMilliseconds(10), TimeSpan.FromSeconds(1));
+            await using var watcher = new XboxWatcher(source, cache, "account", () => 0, options);
+            watcher.Start();
+
+            await WaitUntilAsync(() => source.PresenceCalls > 0 && source.AchievementCalls > 0);
+            watcher.SetPaused(true);
+            await Task.Delay(30); // let an already-started request finish
+            var presenceCalls = Volatile.Read(ref source.PresenceCalls);
+            var achievementCalls = Volatile.Read(ref source.AchievementCalls);
+            await Task.Delay(60);
+            Equal(presenceCalls, Volatile.Read(ref source.PresenceCalls));
+            Equal(achievementCalls, Volatile.Read(ref source.AchievementCalls));
+
+            watcher.SetPaused(false);
+            await WaitUntilAsync(() => Volatile.Read(ref source.PresenceCalls) > presenceCalls);
+        });
+    }
+
+    private static OpenXblClient ClientFor(string json) =>
+        new(new HttpClient(new StaticJsonHandler(json)), "not-a-real-key");
+
+    private const string PsnTokenJson =
+        """{"access_token":"fake-access","expires_in":3599,"refresh_token":"fake-refresh","refresh_token_expires_in":5184000}""";
+
+    private static PsnResponseHandler PsnAuthResponses() => new(
+        PsnResponseHandler.Redirect("com.scee.psxandroid.scecompcall://redirect?code=v3.ABC123&cipher=x"),
+        PsnResponseHandler.Json(PsnTokenJson));
+
+    private static async Task CheckPsnAuthAsync()
+    {
+        var handler = new PsnResponseHandler(
+            PsnResponseHandler.Redirect("com.scee.psxandroid.scecompcall://redirect?code=v3.CODE42&cipher=x"),
+            PsnResponseHandler.Json(PsnTokenJson));
+        var auth = new AchievementTracker.Core.Psn.PsnAuthenticator("fake-npsso", new HttpClient(handler));
+        var token = await auth.GetAccessTokenAsync();
+        Equal("fake-access", token);
+        // Second call must reuse the cached token (no extra HTTP traffic).
+        await auth.GetAccessTokenAsync();
+        Equal(2, handler.RequestCount);
+
+        // A redirect without a code means the NPSSO has expired.
+        var dead = new AchievementTracker.Core.Psn.PsnAuthenticator("expired", new HttpClient(
+            new PsnResponseHandler(PsnResponseHandler.Redirect("https://sony.example/error?authentication_error=true"))));
+        try
+        {
+            await dead.GetAccessTokenAsync();
+            throw new InvalidOperationException("Expected an unauthorized PsnApiException.");
+        }
+        catch (AchievementTracker.Core.Psn.PsnApiException ex) when (ex.Unauthorized)
+        {
+        }
+    }
+
+    private static async Task CheckPsnTrophyMergeAsync()
+    {
+        const string defsJson = """
+            {"trophySetVersion":"1.00","totalItemCount":3,"trophies":[
+              {"trophyId":0,"trophyHidden":false,"trophyType":"platinum","trophyName":"All Done","trophyDetail":"Earn everything","trophyIconUrl":"https://img/p.png"},
+              {"trophyId":1,"trophyHidden":false,"trophyType":"gold","trophyName":"Big One","trophyDetail":"Do the big thing","trophyIconUrl":"https://img/g.png","trophyProgressTargetValue":"50"},
+              {"trophyId":2,"trophyHidden":true,"trophyType":"bronze","trophyName":"Secret","trophyDetail":"Shh","trophyIconUrl":"https://img/b.png"}
+            ]}
+            """;
+        const string earnedJson = """
+            {"totalItemCount":3,"trophies":[
+              {"trophyId":0,"earned":false,"trophyType":"platinum","trophyRare":0,"trophyEarnedRate":"1.1"},
+              {"trophyId":1,"earned":true,"earnedDateTime":"2026-07-01T18:30:00Z","trophyType":"gold","trophyRare":1,"trophyEarnedRate":"5.52","progress":"32"},
+              {"trophyId":2,"earned":false,"trophyType":"bronze","trophyRare":3,"trophyEarnedRate":"44.9"}
+            ]}
+            """;
+        var auth = new AchievementTracker.Core.Psn.PsnAuthenticator("fake", new HttpClient(PsnAuthResponses()));
+        var api = new PsnResponseHandler(
+            PsnResponseHandler.Json(defsJson),
+            PsnResponseHandler.Json(earnedJson));
+        var client = new AchievementTracker.Core.Psn.PsnClient(new HttpClient(api), auth);
+
+        var snapshot = await client.GetTrophiesAsync("NPWR12345_00", "trophy2");
+        Equal(3, snapshot.Defs.Count);
+        Equal(1, snapshot.PlayerState.Values.Count(s => s.Earned));
+        var gold = snapshot.PlayerState[1];
+        True(gold.Earned);
+        True(gold.EarnedAt?.Year == 2026);
+        True(gold.RarityPercent is > 5 and < 6);
+        True(gold.ProgressCurrent == 32);
+        True(snapshot.Defs.First(d => d.TrophyId == 1).ProgressTarget == 50);
+        True(snapshot.Defs.First(d => d.TrophyId == 2).Hidden);
+    }
+
+    private static async Task CheckPsnPresenceAsync()
+    {
+        const string presenceJson = """
+            {"basicPresence":{"availability":"availableToPlay","primaryPlatformInfo":{"onlineStatus":"online","platform":"PS5"},"gameTitleInfoList":[{"npTitleId":"PPSA01234_00","titleName":"Test Game","launchPlatform":"PS5","npTitleIconUrl":"https://img/game.png"}]}}
+            """;
+        var auth = new AchievementTracker.Core.Psn.PsnAuthenticator("fake", new HttpClient(PsnAuthResponses()));
+        var api = new PsnResponseHandler(PsnResponseHandler.Json(presenceJson));
+        var presence = await new AchievementTracker.Core.Psn.PsnClient(new HttpClient(api), auth)
+            .GetPresenceAsync("acct-123");
+        True(presence.IsOnline);
+        Equal("PS5", presence.Platform);
+        Equal("PPSA01234_00", presence.TitleId);
+        Equal("Test Game", presence.GameName);
+        Equal("https://img/game.png", presence.IconUrl);
+    }
+
+    private static async Task CheckPsnAccountSummaryAsync()
+    {
+        const string summaryJson = """
+            {"accountId":"acct-123","earnedTrophies":{"bronze":1200,"silver":"200","gold":40,"platinum":10}}
+            """;
+        const string profileJson = """{"onlineId":"TrophyPlayer"}""";
+        var auth = new AchievementTracker.Core.Psn.PsnAuthenticator("fake", new HttpClient(PsnAuthResponses()));
+        var api = new PsnResponseHandler(
+            PsnResponseHandler.Json(summaryJson),
+            PsnResponseHandler.Json(profileJson));
+        var account = await new AchievementTracker.Core.Psn.PsnClient(new HttpClient(api), auth).GetAccountAsync();
+        Equal("acct-123", account.AccountId);
+        Equal("TrophyPlayer", account.OnlineId);
+        Equal(1450, account.TrophyTotal);
+        Equal(1200, account.EarnedTrophies?.Bronze);
+        Equal(200, account.EarnedTrophies?.Silver);
+        Equal(40, account.EarnedTrophies?.Gold);
+        Equal(10, account.EarnedTrophies?.Platinum);
+    }
+
+    private static Task CheckPsnCacheScopingAsync()
+    {
+        WithCache(cache =>
+        {
+            var game = new AchievementTracker.Core.Psn.PsnGame(
+                "NPWR1_00", "trophy2", "A game", null, "PS5", DateTimeOffset.UtcNow, 50,
+                new AchievementTracker.Core.Psn.PsnTrophyCounts(1, 0, 0, 0),
+                new AchievementTracker.Core.Psn.PsnTrophyCounts(2, 1, 1, 1));
+            cache.UpsertPsnGames("acct-a", [game]);
+            cache.UpsertPsnGames("acct-b", [game with { Name = "B game" }]);
+            Equal("A game", cache.GetPsnGames("acct-a").Single().Name);
+            Equal("B game", cache.GetPsnGames("acct-b").Single().Name);
+
+            var def = new AchievementTracker.Core.Psn.PsnTrophyDef(1, "gold", "Big One", "", "", false, null);
+            var earnedState = new AchievementTracker.Core.Psn.PsnTrophyState(1, true, DateTimeOffset.UtcNow, 5.5, null);
+            var snapshot = new AchievementTracker.Core.Psn.PsnSnapshot("NPWR1_00", [def],
+                new Dictionary<int, AchievementTracker.Core.Psn.PsnTrophyState> { [1] = earnedState },
+                DateTimeOffset.UtcNow);
+            cache.SavePsnSnapshot("acct-a", snapshot);
+            True(cache.TryLoadPsnSnapshot("acct-a", "NPWR1_00")!.PlayerState[1].Earned);
+            True(cache.TryLoadPsnSnapshot("acct-b", "NPWR1_00") is null);
+
+            True(cache.RecordPsnUnlock("acct-a", "NPWR1_00", 1, DateTimeOffset.UtcNow));
+            True(!cache.RecordPsnUnlock("acct-a", "NPWR1_00", 1, DateTimeOffset.UtcNow)); // idempotent
+
+            cache.SetPsnPinned("acct-a", "NPWR1_00", 1, true);
+            True(cache.GetPsnPins("acct-a", "NPWR1_00").Contains(1));
+            True(!cache.GetPsnPins("acct-b", "NPWR1_00").Contains(1));
+            cache.SetPsnPinned("acct-a", "NPWR1_00", 1, false);
+            True(!cache.GetPsnPins("acct-a", "NPWR1_00").Contains(1));
+        });
+        return Task.CompletedTask;
+    }
+
+    private static async Task CheckPsnWatcherBaselineAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            var source = new FakePsnSource();
+            var options = new AchievementTracker.Core.Psn.PsnWatcherOptions(
+                TimeSpan.FromMilliseconds(5), TimeSpan.FromMilliseconds(10), TimeSpan.FromSeconds(1));
+            await using var watcher = new AchievementTracker.Core.Psn.PsnWatcher(
+                source, cache, "acct", () => 0, options);
+            var notifications = 0;
+            var presenceEvents = 0;
+            watcher.TrophyEarned += (_, _, _) => Interlocked.Increment(ref notifications);
+            watcher.PresenceChanged += _ => Interlocked.Increment(ref presenceEvents);
+            watcher.Start();
+
+            await WaitUntilAsync(() => source.SnapshotCalls >= 1 && Volatile.Read(ref presenceEvents) > 0);
+            Equal(0, notifications); // historical baseline is silent
+
+            source.AdvanceWithNewTrophy();
+            await WaitUntilAsync(() => Volatile.Read(ref notifications) == 1);
+            Equal(1, notifications);
+        });
+    }
+
+    private static XboxSnapshot Snapshot(string titleId, bool unlocked)
+    {
+        var def = new XboxAchievementDef("1", "scid", "First", "", "", false, "", 10, null);
+        var state = new XboxAchievementState("1", "scid", unlocked ? "achieved" : "notStarted",
+            unlocked ? DateTimeOffset.UtcNow.AddDays(-1) : null, null, null);
+        return new XboxSnapshot(titleId, [def], new Dictionary<string, XboxAchievementState>
+        {
+            [state.Key] = state,
+        }, DateTimeOffset.UtcNow);
+    }
+
+    private static XboxSnapshot SnapshotWithSecondUnlock(string titleId)
+    {
+        var first = Snapshot(titleId, true);
+        var secondDef = new XboxAchievementDef("2", "scid", "Second", "", "", false, "", 10, null);
+        var second = new XboxAchievementState("2", "scid", "achieved", DateTimeOffset.UtcNow, null, null);
+        return new XboxSnapshot(titleId, [first.Defs[0], secondDef],
+            new Dictionary<string, XboxAchievementState>(first.PlayerState, StringComparer.OrdinalIgnoreCase)
+            {
+                [second.Key] = second,
+            }, DateTimeOffset.UtcNow);
+    }
+
+    private static Task CheckLibrarySyncPlannerAsync()
+    {
+        var now = DateTimeOffset.UtcNow;
+        long Ago(TimeSpan span) => now.Subtract(span).ToUnixTimeSeconds();
+
+        // Never cached at all → check.
+        True(LibrarySyncPlanner.ShouldSync(null, now));
+        // Unknown support, never attempted (pre-migration rows) → check.
+        True(LibrarySyncPlanner.ShouldSync(new SteamGameSyncInfo(0, null, 0, 0), now));
+        // Unknown support, failed an hour ago → throttled (was: retried every launch).
+        True(!LibrarySyncPlanner.ShouldSync(new SteamGameSyncInfo(0, null, 0, Ago(TimeSpan.FromHours(1))), now));
+        // Unknown support, failed two days ago → retry.
+        True(LibrarySyncPlanner.ShouldSync(new SteamGameSyncInfo(0, null, 0, Ago(TimeSpan.FromDays(2))), now));
+        // Confirmed counts: fresh → skip, stale → re-check.
+        True(!LibrarySyncPlanner.ShouldSync(new SteamGameSyncInfo(3, 10, Ago(TimeSpan.FromDays(1)), Ago(TimeSpan.FromDays(1))), now));
+        True(LibrarySyncPlanner.ShouldSync(new SteamGameSyncInfo(3, 10, Ago(TimeSpan.FromDays(4)), Ago(TimeSpan.FromDays(4))), now));
+        // Confirmed no achievements: revalidated occasionally, not on the 3-day cadence.
+        True(!LibrarySyncPlanner.ShouldSync(new SteamGameSyncInfo(0, 0, Ago(TimeSpan.FromDays(5)), Ago(TimeSpan.FromDays(5))), now));
+        True(LibrarySyncPlanner.ShouldSync(new SteamGameSyncInfo(0, 0, Ago(TimeSpan.FromDays(15)), Ago(TimeSpan.FromDays(15))), now));
+        return Task.CompletedTask;
+    }
+
+    private static Task CheckSyncAttemptPersistenceAsync()
+    {
+        WithCache(cache =>
+        {
+            cache.UpsertOwnedGames([new AchievementTracker.Core.Models.OwnedGame(42, "Fails Forever", 0, null)]);
+            var fresh = cache.GetGameSyncInfo()[42u];
+            Equal(null, fresh.Total);
+            Equal(0L, fresh.AttemptedAt);
+
+            cache.MarkSyncAttempt(42);
+            var attempted = cache.GetGameSyncInfo()[42u];
+            Equal(null, attempted.Total); // support still unknown — only the attempt is stamped
+            True(attempted.AttemptedAt > 0);
+
+            cache.UpdateGameCounts(42, 1, 12);
+            var counted = cache.GetGameSyncInfo()[42u];
+            Equal((int?)12, counted.Total);
+            Equal(1, counted.Unlocked);
+            True(counted.SyncedAt > 0);
+        });
+        return Task.CompletedTask;
+    }
+
+    private static void WithCache(Action<CacheDb> action)
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try { action(new CacheDb(Path.Combine(dir, "cache.db"))); }
+        finally { DeleteCheckDirectory(dir); }
+    }
+
+    private static async Task WithCacheAsync(Func<CacheDb, Task> action)
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try { await action(new CacheDb(Path.Combine(dir, "cache.db"))); }
+        finally { DeleteCheckDirectory(dir); }
+    }
+
+    private static void DeleteCheckDirectory(string dir)
+    {
+        SqliteConnection.ClearAllPools();
+        Directory.Delete(dir, true);
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        while (!condition())
+        {
+            await Task.Delay(10, timeout.Token);
+        }
+    }
+
+    private static void Equal<T>(T expected, T actual)
+    {
+        if (!EqualityComparer<T>.Default.Equals(expected, actual))
+            throw new InvalidOperationException($"Expected '{expected}', got '{actual}'.");
+    }
+
+    private static void True(bool value)
+    {
+        if (!value) throw new InvalidOperationException("Expected condition to be true.");
+    }
+}
+
+internal sealed class StaticJsonHandler(string json) : HttpMessageHandler
+{
+    public Uri? LastRequestUri { get; private set; }
+
+    protected override Task<HttpResponseMessage> SendAsync(
+        HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        LastRequestUri = request.RequestUri;
+        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(json, Encoding.UTF8, "application/json"),
+        });
+    }
+}
+
+internal sealed class SequencedJsonHandler(params string[] bodies) : HttpMessageHandler
+{
+    private int _index;
+
+    public List<string> RequestedPaths { get; } = [];
+
+    protected override Task<HttpResponseMessage> SendAsync(
+        HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        RequestedPaths.Add(request.RequestUri?.AbsolutePath ?? "");
+        var body = bodies[Math.Min(_index++, bodies.Length - 1)];
+        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(body, Encoding.UTF8, "application/json"),
+        });
+    }
+}
+
+/// <summary>Serves a scripted sequence of HTTP responses (status + headers + body).</summary>
+internal sealed class PsnResponseHandler(params Func<HttpResponseMessage>[] responses) : HttpMessageHandler
+{
+    private int _index;
+
+    public int RequestCount { get; private set; }
+
+    public static Func<HttpResponseMessage> Json(string json) => () =>
+        new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(json, Encoding.UTF8, "application/json"),
+        };
+
+    public static Func<HttpResponseMessage> Redirect(string location) => () =>
+    {
+        var response = new HttpResponseMessage(HttpStatusCode.Redirect);
+        response.Headers.TryAddWithoutValidation("Location", location);
+        response.Content = new StringContent("");
+        return response;
+    };
+
+    protected override Task<HttpResponseMessage> SendAsync(
+        HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        RequestCount++;
+        var factory = responses[Math.Min(_index++, responses.Length - 1)];
+        return Task.FromResult(factory());
+    }
+}
+
+internal sealed class FakePsnSource : AchievementTracker.Core.Psn.IPsnDataSource
+{
+    private DateTimeOffset _lastUpdated = DateTimeOffset.UtcNow.AddDays(-1);
+    private bool _hasNewTrophy;
+    public int SnapshotCalls;
+    public int PresenceCalls;
+
+    public void AdvanceWithNewTrophy()
+    {
+        _lastUpdated = DateTimeOffset.UtcNow;
+        _hasNewTrophy = true;
+    }
+
+    public Task<AchievementTracker.Core.Psn.PsnAccount> GetAccountAsync(CancellationToken ct = default) =>
+        Task.FromResult(new AchievementTracker.Core.Psn.PsnAccount("acct", "Player"));
+
+    public Task<AchievementTracker.Core.Psn.PsnPresence> GetPresenceAsync(
+        string accountId, CancellationToken ct = default)
+    {
+        Interlocked.Increment(ref PresenceCalls);
+        return Task.FromResult(new AchievementTracker.Core.Psn.PsnPresence(
+            true, "PS5", "PPSA01234_00", "Game", null));
+    }
+
+    public Task<IReadOnlyList<AchievementTracker.Core.Psn.PsnGame>> GetTrophyTitlesAsync(
+        int maxTitles = int.MaxValue, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<AchievementTracker.Core.Psn.PsnGame>>(
+        [
+            new AchievementTracker.Core.Psn.PsnGame(
+                "NPWR1_00", "trophy2", "Game", null, "PS5", _lastUpdated, 50,
+                new AchievementTracker.Core.Psn.PsnTrophyCounts(_hasNewTrophy ? 2 : 1, 0, 0, 0),
+                new AchievementTracker.Core.Psn.PsnTrophyCounts(3, 0, 0, 0)),
+        ]);
+
+    public Task<AchievementTracker.Core.Psn.PsnSnapshot> GetTrophiesAsync(
+        string npCommunicationId, string npServiceName, CancellationToken ct = default)
+    {
+        Interlocked.Increment(ref SnapshotCalls);
+        var defs = new List<AchievementTracker.Core.Psn.PsnTrophyDef>
+        {
+            new(1, "bronze", "First", "", "", false, null),
+            new(2, "bronze", "Second", "", "", false, null),
+            new(3, "bronze", "Third", "", "", false, null),
+        };
+        var state = new Dictionary<int, AchievementTracker.Core.Psn.PsnTrophyState>
+        {
+            [1] = new(1, true, DateTimeOffset.UtcNow.AddDays(-2), 40, null),
+            [2] = new(2, _hasNewTrophy, _hasNewTrophy ? DateTimeOffset.UtcNow : null, 20, null),
+            [3] = new(3, false, null, 5, null),
+        };
+        return Task.FromResult(new AchievementTracker.Core.Psn.PsnSnapshot(
+            npCommunicationId, defs, state, DateTimeOffset.UtcNow));
+    }
+}
+
+internal sealed class FakeXboxSource : IXboxDataSource
+{
+    public XboxSnapshot CurrentSnapshot { get; set; } = ProgramSnapshot();
+    public int AchievementCalls;
+    public int PresenceCalls;
+
+    public Task<XboxAccount> GetAccountAsync(CancellationToken ct = default) =>
+        Task.FromResult(new XboxAccount("account", "Player", null, 0));
+
+    public Task<IReadOnlyList<XboxGame>> GetTitleHistoryAsync(CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<XboxGame>>([]);
+
+    public Task<XboxPresence> GetPresenceAsync(string xuid, CancellationToken ct = default)
+    {
+        Interlocked.Increment(ref PresenceCalls);
+        return Task.FromResult(new XboxPresence(true, [new XboxActiveTitle("title", "Game", "PC")]));
+    }
+
+    public Task<XboxSnapshot> GetAchievementsAsync(string xuid, string titleId, int expectedTotal = 0, CancellationToken ct = default)
+    {
+        Interlocked.Increment(ref AchievementCalls);
+        return Task.FromResult(CurrentSnapshot);
+    }
+
+    private static XboxSnapshot ProgramSnapshot() =>
+        new("title", [], new Dictionary<string, XboxAchievementState>(), DateTimeOffset.UtcNow);
+}

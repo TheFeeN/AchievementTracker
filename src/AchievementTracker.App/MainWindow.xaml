@@ -1,0 +1,697 @@
+<Window x:Class="AchievementTracker.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:vm="clr-namespace:AchievementTracker.App.ViewModels"
+        mc:Ignorable="d"
+        d:DataContext="{d:DesignInstance Type=vm:MainViewModel}"
+        Title="Achievement Tracker" Height="800" Width="1260"
+        WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource BgDark}">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Top bar -->
+        <Border Grid.Row="0" Background="{DynamicResource BgPanel}" Padding="14,10">
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Left" x:Name="AppTitleText" Text="🏆 Achievement Tracker"
+                           FontSize="16" FontWeight="Bold"
+                           Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center" />
+
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <!-- Linked accounts: Steam persona and Xbox gamertag -->
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0"
+                                Visibility="{Binding IsConfigured, Converter={StaticResource BoolToVis}}">
+                        <Border Background="#2A475E" CornerRadius="3" Padding="5,1" VerticalAlignment="Center"
+                                ToolTip="Steam account">
+                            <TextBlock Text="S" FontSize="10" FontWeight="Bold" Foreground="#66C0F4" />
+                        </Border>
+                        <TextBlock Text="{Binding PersonaName}" Foreground="{StaticResource TextMuted}"
+                                   VerticalAlignment="Center" Margin="5,0,0,0" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0"
+                                Visibility="{Binding Xbox.IsConfigured, Converter={StaticResource BoolToVis}}"
+                                ToolTip="{Binding Xbox.AccountSummaryText}">
+                        <Border Background="#107C10" CornerRadius="3" Padding="5,1" VerticalAlignment="Center"
+                                ToolTip="Xbox account">
+                            <TextBlock Text="X" FontSize="10" FontWeight="Bold" Foreground="White" />
+                        </Border>
+                        <TextBlock Text="{Binding Xbox.Gamertag}" Foreground="{StaticResource TextMuted}"
+                                   VerticalAlignment="Center" Margin="5,0,0,0" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,14,0"
+                                Visibility="{Binding Psn.IsConfigured, Converter={StaticResource BoolToVis}}"
+                                ToolTip="{Binding Psn.AccountSummaryText}">
+                        <Border Background="#0070D1" CornerRadius="3" Padding="5,1" VerticalAlignment="Center"
+                                ToolTip="PlayStation account">
+                            <TextBlock Text="P" FontSize="10" FontWeight="Bold" Foreground="White" />
+                        </Border>
+                        <TextBlock Text="{Binding Psn.OnlineId}" Foreground="{StaticResource TextMuted}"
+                                   VerticalAlignment="Center" Margin="5,0,0,0" />
+                    </StackPanel>
+                    <Button Content="Settings" Style="{StaticResource ActionButton}"
+                            Command="{Binding OpenSettingsCommand}" />
+                </StackPanel>
+
+                <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal">
+                        <StackPanel.Style>
+                            <Style TargetType="StackPanel">
+                                <Setter Property="Visibility" Value="Visible" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsUnlockBannerVisible}" Value="True">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </StackPanel.Style>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center"
+                                    Visibility="{Binding IsGameRunning, Converter={StaticResource BoolToVis}}">
+                            <Ellipse Width="9" Height="9" Fill="{StaticResource UnlockGreen}" Margin="0,1,8,0"
+                                     VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding CurrentlyPlayingText}" Foreground="{DynamicResource Accent}"
+                                       FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,10,0" />
+                            <Button Content="View" Style="{StaticResource ActionButton}" Padding="10,2"
+                                    Command="{Binding ViewRunningGameCommand}" />
+                        </StackPanel>
+                        <Button Content="{Binding RecentUnlockButtonText}" Style="{StaticResource ActionButton}"
+                                Padding="10,2" Margin="8,0,0,0" Command="{Binding ToggleRecentUnlocksCommand}"
+                                Visibility="{Binding HasRecentUnlocks, Converter={StaticResource BoolToVis}}" />
+                    </StackPanel>
+
+                    <Button Command="{Binding ToggleRecentUnlocksCommand}" Padding="14,4"
+                            Background="{DynamicResource BgControl}" BorderBrush="{DynamicResource Accent}"
+                            BorderThickness="2" Cursor="Hand"
+                            Visibility="{Binding IsUnlockBannerVisible, Converter={StaticResource BoolToVis}}"
+                            ToolTip="Click to view recent unlocks from this app session">
+                        <TextBlock Text="{Binding UnlockBannerText}" Foreground="{DynamicResource Accent}"
+                                   FontWeight="Bold" FontSize="13" TextTrimming="CharacterEllipsis"
+                                   MaxWidth="650" />
+                    </Button>
+                </Grid>
+            </DockPanel>
+        </Border>
+
+        <!-- Platform tabs -->
+        <TabControl x:Name="PlatformTabs" Grid.Row="1">
+            <TabItem Header="Steam">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="320" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Steam library -->
+                    <Border Grid.Column="0" Background="{DynamicResource BgPanel}" Margin="10,10,5,10"
+                            CornerRadius="8" Padding="10">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <DockPanel Grid.Row="0" Margin="2,0,2,6">
+                                <Button DockPanel.Dock="Right" Content="Refresh library"
+                                        Style="{StaticResource ActionButton}" Padding="8,2"
+                                        Command="{Binding RefreshLibraryCommand}"
+                                        ToolTip="Refresh the Steam game library" />
+                            </DockPanel>
+                            <TextBox Grid.Row="1" Margin="0,0,0,8" Padding="6,4"
+                                     Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
+                                     BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}"
+                                     ToolTip="Type to filter your games"
+                                     Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}" />
+                            <ListBox Grid.Row="2" Background="Transparent" BorderThickness="0"
+                                     ItemsSource="{Binding GamesView}"
+                                     SelectedItem="{Binding SelectedGame}"
+                                     ItemTemplate="{StaticResource GameRowTemplate}"
+                                     HorizontalContentAlignment="Stretch"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                     VirtualizingPanel.ScrollUnit="Pixel" />
+                        </Grid>
+                    </Border>
+
+                    <!-- Steam achievements -->
+                    <Border Grid.Column="1" Background="{DynamicResource BgPanel}" Margin="5,10,10,10"
+                            CornerRadius="8" Padding="14">
+                        <Grid>
+                            <TextBlock Text="Select a game on the left to see its achievements."
+                                       Foreground="{StaticResource TextMuted}" FontSize="14"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       Visibility="{Binding SelectedGame, Converter={StaticResource NullToVis}}" />
+
+                            <Grid Visibility="{Binding SelectedGame, Converter={StaticResource NotNullToVis}}">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                </Grid.RowDefinitions>
+
+                                <DockPanel Grid.Row="0" Margin="0,0,0,10">
+                                    <Button DockPanel.Dock="Right" Content="Refresh" Style="{StaticResource ActionButton}"
+                                            VerticalAlignment="Top" Command="{Binding RefreshGameCommand}" />
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding SelectedGame.Name}" FontSize="20" FontWeight="Bold"
+                                                   Foreground="{StaticResource TextPrimary}" TextTrimming="CharacterEllipsis" />
+                                        <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                                            <TextBlock Foreground="{StaticResource TextMuted}" VerticalAlignment="Center">
+                                                <Run Text="{Binding UnlockedCount, Mode=OneWay}" />
+                                                <Run Text="/" />
+                                                <Run Text="{Binding TotalCount, Mode=OneWay}" />
+                                                <Run Text="unlocked" />
+                                            </TextBlock>
+                                            <ProgressBar Width="220" Height="8" Margin="12,0,0,0" VerticalAlignment="Center"
+                                                         Minimum="0" Maximum="100" Value="{Binding CompletionPercent, Mode=OneWay}"
+                                                         Background="{DynamicResource BgItem}" Foreground="{StaticResource UnlockGreen}"
+                                                         BorderThickness="0" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </DockPanel>
+
+                                <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,8">
+                                    <RadioButton Content="All" GroupName="Filter" IsChecked="True"
+                                                 Style="{StaticResource FilterRadio}"
+                                                 Command="{Binding SetFilterCommand}" CommandParameter="All" />
+                                    <RadioButton Content="Locked (closest first)" GroupName="Filter"
+                                                 Style="{StaticResource FilterRadio}"
+                                                 Command="{Binding SetFilterCommand}" CommandParameter="Locked" />
+                                    <RadioButton Content="Unlocked" GroupName="Filter"
+                                                 Style="{StaticResource FilterRadio}"
+                                                 Command="{Binding SetFilterCommand}" CommandParameter="Unlocked" />
+                                </StackPanel>
+
+                                <ListBox Grid.Row="2" Background="Transparent" BorderThickness="0"
+                                         ItemsSource="{Binding AchievementsView}"
+                                         ItemTemplate="{StaticResource AchievementRowTemplate}"
+                                         ItemContainerStyle="{StaticResource PlainListItem}"
+                                         HorizontalContentAlignment="Stretch"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                         VirtualizingPanel.ScrollUnit="Pixel" />
+                            </Grid>
+                        </Grid>
+                    </Border>
+                </Grid>
+            </TabItem>
+
+            <TabItem Header="Xbox">
+                <Grid DataContext="{Binding Xbox}">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <!-- Xbox presence banner -->
+                    <Border Grid.Row="0" Background="{DynamicResource BgPanel}" CornerRadius="8"
+                            Margin="10,10,10,0" Padding="12,6"
+                            Visibility="{Binding IsGameRunning, Converter={StaticResource BoolToVis}}">
+                        <StackPanel Orientation="Horizontal">
+                            <Ellipse Width="9" Height="9" Fill="{StaticResource UnlockGreen}" Margin="0,1,8,0"
+                                     VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding CurrentlyPlayingText}" Foreground="{DynamicResource Accent}"
+                                       FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,10,0" />
+                            <Button Content="View" Style="{StaticResource ActionButton}" Padding="10,2"
+                                    Command="{Binding ViewRunningGameCommand}" />
+                        </StackPanel>
+                    </Border>
+
+                    <Grid Grid.Row="1">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="320" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+
+                        <!-- Xbox library -->
+                        <Border Grid.Column="0" Background="{DynamicResource BgPanel}" Margin="10,10,5,10"
+                                CornerRadius="8" Padding="10">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                </Grid.RowDefinitions>
+                                <DockPanel Grid.Row="0" Margin="2,0,2,6">
+                                    <Button DockPanel.Dock="Right" Content="Sync" Style="{StaticResource ActionButton}"
+                                            Padding="8,2" Command="{Binding RefreshLibraryCommand}"
+                                            ToolTip="Refresh the Xbox title history" />
+                                </DockPanel>
+                                <TextBox Grid.Row="1" Margin="0,0,0,8" Padding="6,4"
+                                         Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
+                                         BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}"
+                                         ToolTip="Type to filter your games"
+                                         Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}" />
+                                <ListBox Grid.Row="2" Background="Transparent" BorderThickness="0"
+                                         ItemsSource="{Binding GamesView}"
+                                         SelectedItem="{Binding SelectedGame}"
+                                         ItemTemplate="{StaticResource GameRowTemplate}"
+                                         HorizontalContentAlignment="Stretch"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                         VirtualizingPanel.ScrollUnit="Pixel" />
+                            </Grid>
+                        </Border>
+
+                        <!-- Xbox achievements -->
+                        <Border Grid.Column="1" Background="{DynamicResource BgPanel}" Margin="5,10,10,10"
+                                CornerRadius="8" Padding="14">
+                            <Grid>
+                                <TextBlock Text="Select a game on the left to see its achievements."
+                                           Foreground="{StaticResource TextMuted}" FontSize="14"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Visibility="{Binding SelectedGame, Converter={StaticResource NullToVis}}" />
+
+                                <Grid Visibility="{Binding SelectedGame, Converter={StaticResource NotNullToVis}}">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="*" />
+                                    </Grid.RowDefinitions>
+
+                                    <DockPanel Grid.Row="0" Margin="0,0,0,10">
+                                        <Button DockPanel.Dock="Right" Content="Refresh" Style="{StaticResource ActionButton}"
+                                                VerticalAlignment="Top" Command="{Binding RefreshGameCommand}" />
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding SelectedGame.Name}" FontSize="20" FontWeight="Bold"
+                                                       Foreground="{StaticResource TextPrimary}" TextTrimming="CharacterEllipsis" />
+                                            <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                                                <TextBlock Foreground="{StaticResource TextMuted}" VerticalAlignment="Center">
+                                                    <Run Text="{Binding UnlockedCount, Mode=OneWay}" />
+                                                    <Run Text="/" />
+                                                    <Run Text="{Binding TotalCount, Mode=OneWay}" />
+                                                    <Run Text="unlocked" />
+                                                </TextBlock>
+                                                <ProgressBar Width="220" Height="8" Margin="12,0,0,0" VerticalAlignment="Center"
+                                                             Minimum="0" Maximum="100" Value="{Binding CompletionPercent, Mode=OneWay}"
+                                                             Background="{DynamicResource BgItem}" Foreground="{StaticResource UnlockGreen}"
+                                                             BorderThickness="0" />
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </DockPanel>
+
+                                    <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,8">
+                                        <RadioButton Content="All" GroupName="XboxFilter" IsChecked="True"
+                                                     Style="{StaticResource FilterRadio}"
+                                                     Command="{Binding SetFilterCommand}" CommandParameter="All" />
+                                        <RadioButton Content="Locked (closest first)" GroupName="XboxFilter"
+                                                     Style="{StaticResource FilterRadio}"
+                                                     Command="{Binding SetFilterCommand}" CommandParameter="Locked" />
+                                        <RadioButton Content="Unlocked" GroupName="XboxFilter"
+                                                     Style="{StaticResource FilterRadio}"
+                                                     Command="{Binding SetFilterCommand}" CommandParameter="Unlocked" />
+                                    </StackPanel>
+
+                                    <ListBox Grid.Row="2" Background="Transparent" BorderThickness="0"
+                                             ItemsSource="{Binding AchievementsView}"
+                                             ItemTemplate="{StaticResource AchievementRowTemplate}"
+                                             ItemContainerStyle="{StaticResource PlainListItem}"
+                                             HorizontalContentAlignment="Stretch"
+                                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                             VirtualizingPanel.ScrollUnit="Pixel" />
+                                </Grid>
+                            </Grid>
+                        </Border>
+                    </Grid>
+
+                    <!-- Xbox connect overlay -->
+                    <Border Grid.Row="0" Grid.RowSpan="2" Background="#D0121214"
+                            Visibility="{Binding IsConfigured, Converter={StaticResource InvBoolToVis}}">
+                        <Border Background="{DynamicResource BgPanel}" CornerRadius="10" Padding="30"
+                                HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="560">
+                            <StackPanel>
+                                <TextBlock Text="Connect your Xbox account" FontSize="20" FontWeight="Bold"
+                                           Foreground="{StaticResource TextPrimary}" Margin="0,0,0,10" />
+                                <TextBlock Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,14"
+                                           Text="Xbox data comes through OpenXBL (xbl.io), an independent third-party service. Create a free account there, sign in with your Xbox profile, generate an API key, and paste it into this app's Settings. One connection covers both console and PC play — achievements live on your Xbox account, not on a device." />
+                                <Button Content="Open Settings" Style="{StaticResource ActionButton}" FontSize="14"
+                                        Padding="16,8" HorizontalAlignment="Left"
+                                        Command="{Binding DataContext.OpenSettingsCommand, RelativeSource={RelativeSource AncestorType=Window}}" />
+                            </StackPanel>
+                        </Border>
+                    </Border>
+                </Grid>
+            </TabItem>
+
+            <TabItem Header="PlayStation">
+                <Grid DataContext="{Binding Psn}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="320" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <!-- PlayStation presence banner -->
+                    <Border Grid.Row="0" Grid.ColumnSpan="2" Background="{DynamicResource BgPanel}"
+                            CornerRadius="8" Margin="10,10,10,0" Padding="12,6"
+                            Visibility="{Binding IsGameRunning, Converter={StaticResource BoolToVis}}">
+                        <StackPanel Orientation="Horizontal">
+                            <Ellipse Width="9" Height="9" Fill="{StaticResource UnlockGreen}" Margin="0,1,8,0"
+                                     VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding CurrentlyPlayingText}" Foreground="{DynamicResource Accent}"
+                                       FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,10,0" />
+                            <Button Content="View" Style="{StaticResource ActionButton}" Padding="10,2"
+                                    Command="{Binding ViewRunningGameCommand}" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- PlayStation library -->
+                    <Border Grid.Row="1" Grid.Column="0" Background="{DynamicResource BgPanel}" Margin="10,10,5,10"
+                            CornerRadius="8" Padding="10">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <DockPanel Grid.Row="0" Margin="2,0,2,6">
+                                <Button DockPanel.Dock="Right" Content="Sync" Style="{StaticResource ActionButton}"
+                                        Padding="8,2" Command="{Binding RefreshLibraryCommand}"
+                                        ToolTip="Refresh the PlayStation trophy title list" />
+                            </DockPanel>
+                            <TextBox Grid.Row="1" Margin="0,0,0,8" Padding="6,4"
+                                     Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
+                                     BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}"
+                                     ToolTip="Type to filter your games"
+                                     Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}" />
+                            <ListBox Grid.Row="2" Background="Transparent" BorderThickness="0"
+                                     ItemsSource="{Binding GamesView}"
+                                     SelectedItem="{Binding SelectedGame}"
+                                     ItemTemplate="{StaticResource GameRowTemplate}"
+                                     HorizontalContentAlignment="Stretch"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                     VirtualizingPanel.ScrollUnit="Pixel" />
+                        </Grid>
+                    </Border>
+
+                    <!-- PlayStation trophies -->
+                    <Border Grid.Row="1" Grid.Column="1" Background="{DynamicResource BgPanel}" Margin="5,10,10,10"
+                            CornerRadius="8" Padding="14">
+                        <Grid>
+                            <TextBlock Text="Select a game on the left to see its trophies."
+                                       Foreground="{StaticResource TextMuted}" FontSize="14"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       Visibility="{Binding SelectedGame, Converter={StaticResource NullToVis}}" />
+
+                            <Grid Visibility="{Binding SelectedGame, Converter={StaticResource NotNullToVis}}">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                </Grid.RowDefinitions>
+
+                                <DockPanel Grid.Row="0" Margin="0,0,0,10">
+                                    <Button DockPanel.Dock="Right" Content="Refresh" Style="{StaticResource ActionButton}"
+                                            VerticalAlignment="Top" Command="{Binding RefreshGameCommand}" />
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding SelectedGame.Name}" FontSize="20" FontWeight="Bold"
+                                                   Foreground="{StaticResource TextPrimary}" TextTrimming="CharacterEllipsis" />
+                                        <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                                            <TextBlock Foreground="{StaticResource TextMuted}" VerticalAlignment="Center">
+                                                <Run Text="{Binding UnlockedCount, Mode=OneWay}" />
+                                                <Run Text="/" />
+                                                <Run Text="{Binding TotalCount, Mode=OneWay}" />
+                                                <Run Text="earned" />
+                                            </TextBlock>
+                                            <ProgressBar Width="220" Height="8" Margin="12,0,0,0" VerticalAlignment="Center"
+                                                         Minimum="0" Maximum="100" Value="{Binding CompletionPercent, Mode=OneWay}"
+                                                         Background="{DynamicResource BgItem}" Foreground="{StaticResource UnlockGreen}"
+                                                         BorderThickness="0" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </DockPanel>
+
+                                <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,8">
+                                    <RadioButton Content="All" GroupName="PsnFilter" IsChecked="True"
+                                                 Style="{StaticResource FilterRadio}"
+                                                 Command="{Binding SetFilterCommand}" CommandParameter="All" />
+                                    <RadioButton Content="Locked (closest first)" GroupName="PsnFilter"
+                                                 Style="{StaticResource FilterRadio}"
+                                                 Command="{Binding SetFilterCommand}" CommandParameter="Locked" />
+                                    <RadioButton Content="Earned" GroupName="PsnFilter"
+                                                 Style="{StaticResource FilterRadio}"
+                                                 Command="{Binding SetFilterCommand}" CommandParameter="Unlocked" />
+                                </StackPanel>
+
+                                <ListBox Grid.Row="2" Background="Transparent" BorderThickness="0"
+                                         ItemsSource="{Binding AchievementsView}"
+                                         ItemTemplate="{StaticResource AchievementRowTemplate}"
+                                         ItemContainerStyle="{StaticResource PlainListItem}"
+                                         HorizontalContentAlignment="Stretch"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                         VirtualizingPanel.ScrollUnit="Pixel" />
+                            </Grid>
+                        </Grid>
+                    </Border>
+
+                    <!-- PlayStation connect overlay -->
+                    <Border Grid.RowSpan="2" Grid.ColumnSpan="2" Background="#D0121214"
+                            Visibility="{Binding IsConfigured, Converter={StaticResource InvBoolToVis}}">
+                        <Border Background="{DynamicResource BgPanel}" CornerRadius="10" Padding="30"
+                                HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="560">
+                            <StackPanel>
+                                <TextBlock Text="Connect your PlayStation account" FontSize="20" FontWeight="Bold"
+                                           Foreground="{StaticResource TextPrimary}" Margin="0,0,0,10" />
+                                <TextBlock Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,14"
+                                           Text="PlayStation trophies come from Sony's mobile-app API using an NPSSO token: sign in at playstation.com in your browser, open ca.account.sony.com/api/v1/ssocookie, and paste the 64-character token into this app's Settings. One connection covers PS3, PS4, and PS5 — trophies live on your PSN account. The token needs re-pasting roughly every two months." />
+                                <Button Content="Open Settings" Style="{StaticResource ActionButton}" FontSize="14"
+                                        Padding="16,8" HorizontalAlignment="Left"
+                                        Command="{Binding DataContext.OpenSettingsCommand, RelativeSource={RelativeSource AncestorType=Window}}" />
+                            </StackPanel>
+                        </Border>
+                    </Border>
+                </Grid>
+            </TabItem>
+        </TabControl>
+
+        <!-- Session-only recent unlock history, grouped by platform and game. -->
+        <Border Grid.Row="1" Width="680" MaxHeight="470" Margin="0,8,0,0"
+                HorizontalAlignment="Center" VerticalAlignment="Top" Panel.ZIndex="20"
+                Background="{DynamicResource BgPanel}" BorderBrush="{DynamicResource Accent}"
+                BorderThickness="2" CornerRadius="8" Padding="14"
+                Visibility="{Binding IsRecentUnlocksOpen, Converter={StaticResource BoolToVis}}">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <DockPanel Margin="0,0,0,10">
+                    <Button DockPanel.Dock="Right" Content="Close" Style="{StaticResource ActionButton}"
+                            Padding="10,3" Command="{Binding CloseRecentUnlocksCommand}" />
+                    <Button DockPanel.Dock="Right" Content="Clear" Style="{StaticResource ActionButton}"
+                            Padding="10,3" Margin="0,0,8,0"
+                            ToolTip="Dismiss all recent unlocks and clear every game-row new badge"
+                            Command="{Binding ClearRecentUnlocksCommand}" />
+                    <TextBlock Text="Recent unlocks this session" Foreground="{DynamicResource Accent}"
+                               FontSize="17" FontWeight="Bold" VerticalAlignment="Center" />
+                </DockPanel>
+                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                    <ItemsControl ItemsSource="{Binding RecentUnlockGroups}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Background="{DynamicResource BgItem}" CornerRadius="6"
+                                        Padding="10" Margin="0,0,0,8">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding HeaderText}" Foreground="{DynamicResource Accent}"
+                                                   FontWeight="SemiBold" FontSize="14" Margin="0,0,0,6" />
+                                        <ItemsControl ItemsSource="{Binding Items}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Grid Margin="4,3">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock Text="{Binding AchievementName}"
+                                                                   Foreground="{StaticResource TextPrimary}"
+                                                                   TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock Grid.Column="1" Text="{Binding DetailText}"
+                                                                   Foreground="{StaticResource RareGold}"
+                                                                   Margin="12,0,0,0" />
+                                                        <TextBlock Grid.Column="2" Text="{Binding UnlockTimeText}"
+                                                                   Foreground="{StaticResource TextMuted}"
+                                                                   Margin="12,0,2,0" />
+                                                    </Grid>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </Grid>
+        </Border>
+
+        <!-- Shared platform status: content switches between Steam and Xbox with the selected tab. -->
+        <Border Grid.Row="2" Background="{DynamicResource BgPanel}" Padding="14,6">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"
+                            ToolTip="When each platform's data was last fetched from its service (manual or automatic)">
+                    <TextBlock Text="{Binding SteamRefreshText}" Foreground="{StaticResource TextMuted}"
+                               FontSize="11" VerticalAlignment="Center" />
+                    <TextBlock Text="  ·  " Foreground="{StaticResource TextMuted}" FontSize="11"
+                               VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding Xbox.LastRefreshText}" Foreground="{StaticResource TextMuted}"
+                               FontSize="11" VerticalAlignment="Center" />
+                    <TextBlock Text="  ·  " Foreground="{StaticResource TextMuted}" FontSize="11"
+                               VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding Psn.LastRefreshText}" Foreground="{StaticResource TextMuted}"
+                               FontSize="11" VerticalAlignment="Center" />
+                </StackPanel>
+                <TextBlock DockPanel.Dock="Right" Text="Xbox auto-sync paused" Margin="12,0,14,0"
+                           Foreground="{StaticResource RareGold}" FontWeight="SemiBold" FontSize="12">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <MultiDataTrigger>
+                                    <MultiDataTrigger.Conditions>
+                                        <Condition Binding="{Binding SelectedIndex, ElementName=PlatformTabs}" Value="1" />
+                                        <Condition Binding="{Binding Xbox.IsAutoSyncPaused}" Value="True" />
+                                    </MultiDataTrigger.Conditions>
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </MultiDataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+                <TextBlock DockPanel.Dock="Right" Text="PlayStation auto-sync paused" Margin="12,0,14,0"
+                           Foreground="{StaticResource RareGold}" FontWeight="SemiBold" FontSize="12">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <MultiDataTrigger>
+                                    <MultiDataTrigger.Conditions>
+                                        <Condition Binding="{Binding SelectedIndex, ElementName=PlatformTabs}" Value="2" />
+                                        <Condition Binding="{Binding Psn.IsAutoSyncPaused}" Value="True" />
+                                    </MultiDataTrigger.Conditions>
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </MultiDataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+                <Grid DockPanel.Dock="Right" Width="120" Height="5" Margin="0,0,14,0"
+                      VerticalAlignment="Center">
+                    <ProgressBar IsIndeterminate="True" BorderThickness="0"
+                                 Background="{DynamicResource BgItem}" Foreground="{DynamicResource Accent}">
+                        <ProgressBar.Style>
+                            <Style TargetType="ProgressBar">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <MultiDataTrigger>
+                                        <MultiDataTrigger.Conditions>
+                                            <Condition Binding="{Binding SelectedIndex, ElementName=PlatformTabs}" Value="0" />
+                                            <Condition Binding="{Binding IsBusy}" Value="True" />
+                                        </MultiDataTrigger.Conditions>
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </MultiDataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </ProgressBar.Style>
+                    </ProgressBar>
+                    <ProgressBar IsIndeterminate="True" BorderThickness="0"
+                                 Background="{DynamicResource BgItem}" Foreground="{DynamicResource Accent}">
+                        <ProgressBar.Style>
+                            <Style TargetType="ProgressBar">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <MultiDataTrigger>
+                                        <MultiDataTrigger.Conditions>
+                                            <Condition Binding="{Binding SelectedIndex, ElementName=PlatformTabs}" Value="1" />
+                                            <Condition Binding="{Binding Xbox.IsBusy}" Value="True" />
+                                        </MultiDataTrigger.Conditions>
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </MultiDataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </ProgressBar.Style>
+                    </ProgressBar>
+                    <ProgressBar IsIndeterminate="True" BorderThickness="0"
+                                 Background="{DynamicResource BgItem}" Foreground="{DynamicResource Accent}">
+                        <ProgressBar.Style>
+                            <Style TargetType="ProgressBar">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <MultiDataTrigger>
+                                        <MultiDataTrigger.Conditions>
+                                            <Condition Binding="{Binding SelectedIndex, ElementName=PlatformTabs}" Value="2" />
+                                            <Condition Binding="{Binding Psn.IsBusy}" Value="True" />
+                                        </MultiDataTrigger.Conditions>
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </MultiDataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </ProgressBar.Style>
+                    </ProgressBar>
+                </Grid>
+                <Grid>
+                    <TextBlock Text="{Binding StatusMessage}" Foreground="{StaticResource TextMuted}"
+                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding SelectedIndex, ElementName=PlatformTabs}" Value="0">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                    <TextBlock Text="{Binding Xbox.StatusMessage}" Foreground="{StaticResource TextMuted}"
+                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding SelectedIndex, ElementName=PlatformTabs}" Value="1">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                    <TextBlock Text="{Binding Psn.StatusMessage}" Foreground="{StaticResource TextMuted}"
+                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding SelectedIndex, ElementName=PlatformTabs}" Value="2">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                </Grid>
+            </DockPanel>
+        </Border>
+
+        <!-- First-run overlay (Steam) -->
+        <Border Grid.Row="0" Grid.RowSpan="3" Background="#E0171A21"
+                Visibility="{Binding IsConfigured, Converter={StaticResource InvBoolToVis}}">
+            <Border Background="{DynamicResource BgPanel}" CornerRadius="10" Padding="30"
+                    HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="520">
+                <StackPanel>
+                    <TextBlock Text="Connect your Steam account" FontSize="20" FontWeight="Bold"
+                               Foreground="{StaticResource TextPrimary}" Margin="0,0,0,10" />
+                    <TextBlock Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,16"
+                               Text="You'll need a free Steam Web API key and your profile URL or SteamID. The Settings window walks you through both — it takes about two minutes. Xbox can be connected there too." />
+                    <Button Content="Open Settings" Style="{StaticResource ActionButton}" FontSize="14"
+                            Padding="16,8" HorizontalAlignment="Left"
+                            Command="{Binding OpenSettingsCommand}" />
+                </StackPanel>
+            </Border>
+        </Border>
+    </Grid>
+</Window>

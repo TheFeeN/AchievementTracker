@@ -1,0 +1,49 @@
+namespace AchievementTracker.Core.Models;
+
+/// <summary>A game in the user's library.</summary>
+public sealed record OwnedGame(uint AppId, string Name, int PlaytimeMinutes, string? IconHash, long LastPlayedUnix = 0)
+{
+    public string? IconUrl => string.IsNullOrEmpty(IconHash)
+        ? null
+        : $"https://media.steampowered.com/steamcommunity/public/images/apps/{AppId}/{IconHash}.jpg";
+}
+
+/// <summary>An achievement definition from the game's schema (same for every player).</summary>
+public sealed record AchievementDef(
+    string ApiName,
+    string DisplayName,
+    string Description,
+    bool Hidden,
+    string IconUrl,
+    string IconGrayUrl);
+
+/// <summary>
+/// One player's state for a single achievement. Progress values are best-effort
+/// (scraped from the community page, since the Web API does not expose the
+/// stat→achievement mapping) and null when the game doesn't track progress.
+/// </summary>
+public sealed record PlayerAchievement(
+    string ApiName,
+    bool Unlocked,
+    DateTimeOffset? UnlockTime,
+    double? ProgressCurrent = null,
+    double? ProgressTarget = null);
+
+/// <summary>Everything known about one game's achievements for one player at a point in time.</summary>
+public sealed record GameAchievementSnapshot(
+    uint AppId,
+    IReadOnlyList<AchievementDef> Defs,
+    IReadOnlyDictionary<string, PlayerAchievement> PlayerState,
+    IReadOnlyDictionary<string, double> GlobalPercent,
+    DateTimeOffset FetchedAt);
+
+/// <summary>Basic profile info, including the game currently being played (if public).</summary>
+public sealed record PlayerSummary(
+    string SteamId,
+    string PersonaName,
+    string? AvatarUrl,
+    uint? CurrentGameAppId,
+    string? CurrentGameName);
+
+/// <summary>Raised when the unlock watcher detects a newly unlocked achievement.</summary>
+public sealed record UnlockedAchievement(uint AppId, AchievementDef Def, DateTimeOffset UnlockTime);

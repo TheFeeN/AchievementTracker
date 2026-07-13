@@ -1,0 +1,90 @@
+using AchievementTracker.Core.Models;
+using CommunityToolkit.Mvvm.ComponentModel;
+
+namespace AchievementTracker.App.ViewModels;
+
+public partial class GameItemViewModel : ObservableObject
+{
+    public GameItemViewModel(OwnedGame game)
+    {
+        AppId = game.AppId;
+        Name = game.Name;
+        IconUrl = game.IconUrl;
+        LastPlayedUnix = game.LastPlayedUnix;
+        PlaytimeText = game.PlaytimeMinutes switch
+        {
+            0 => "Never played",
+            < 60 => $"{game.PlaytimeMinutes} min played",
+            _ => $"{game.PlaytimeMinutes / 60.0:0.#} h played",
+        };
+    }
+
+    public uint AppId { get; }
+    public string Name { get; }
+    public string? IconUrl { get; }
+    public string PlaytimeText { get; }
+
+    /// <summary>Unix time the game was last played (0 = unknown). Drives list order.</summary>
+    public long LastPlayedUnix { get; }
+
+    public string ToolTipText => LastPlayedUnix > 0
+        ? $"{PlaytimeText}\nLast played {DateTimeOffset.FromUnixTimeSeconds(LastPlayedUnix).LocalDateTime:d MMM yyyy}"
+        : PlaytimeText;
+
+    [ObservableProperty]
+    private int? achievementUnlocked;
+
+    [ObservableProperty]
+    private int? achievementTotal;
+
+    [ObservableProperty]
+    private int unreadUnlockCount;
+
+    public bool HasUnreadUnlocks => UnreadUnlockCount > 0;
+    public string UnreadUnlockText => $"{UnreadUnlockCount} new";
+
+    /// <summary>Shown under the game name in the library list.</summary>
+    public string AchievementText => AchievementTotal switch
+    {
+        null => "…",
+        0 => "No achievements",
+        _ => $"🏆 {AchievementUnlocked ?? 0} / {AchievementTotal}",
+    };
+
+    /// <summary>Every achievement unlocked — the game is 100% completed.</summary>
+    public bool IsCompleted => AchievementTotal is > 0 && AchievementUnlocked == AchievementTotal;
+
+    /// <summary>The game has no achievement support at all (e.g. R.E.P.O).</summary>
+    public bool HasNoAchievements => AchievementTotal == 0;
+
+    /// <summary>Confirmed to have achievements (unknown-support games are excluded).</summary>
+    public bool HasAchievements => AchievementTotal is > 0;
+
+    public void SetCounts(int unlocked, int total)
+    {
+        AchievementUnlocked = unlocked;
+        AchievementTotal = total;
+    }
+
+    public void AddUnreadUnlock() => UnreadUnlockCount++;
+
+    public void ClearUnreadUnlocks() => UnreadUnlockCount = 0;
+
+    partial void OnAchievementUnlockedChanged(int? value) => RaiseDerived();
+
+    partial void OnAchievementTotalChanged(int? value) => RaiseDerived();
+
+    partial void OnUnreadUnlockCountChanged(int value)
+    {
+        OnPropertyChanged(nameof(HasUnreadUnlocks));
+        OnPropertyChanged(nameof(UnreadUnlockText));
+    }
+
+    private void RaiseDerived()
+    {
+        OnPropertyChanged(nameof(AchievementText));
+        OnPropertyChanged(nameof(IsCompleted));
+        OnPropertyChanged(nameof(HasNoAchievements));
+        OnPropertyChanged(nameof(HasAchievements));
+    }
+}

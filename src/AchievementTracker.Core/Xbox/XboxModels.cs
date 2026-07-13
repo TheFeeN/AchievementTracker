@@ -1,0 +1,106 @@
+namespace AchievementTracker.Core.Xbox;
+
+/// <summary>The connected Xbox network account (never contains credentials).</summary>
+public sealed record XboxAccount(string Xuid, string Gamertag, string? AvatarUrl, int Gamerscore);
+
+/// <summary>A title from the account's Xbox title history ("games played", not owned).</summary>
+public sealed record XboxGame(
+    string TitleId,
+    string Name,
+    string? IconUrl,
+    DateTimeOffset? LastPlayed,
+    int AchUnlocked,
+    int AchTotal,          // 0 = unknown until the achievement list is fetched
+    int ScoreEarned,
+    int ScoreTotal);
+
+public sealed record XboxAchievementDef(
+    string Id,
+    string Scid,           // service config id; part of achievement identity
+    string Name,
+    string Description,
+    string LockedDescription,
+    bool Secret,
+    string IconUrl,
+    int Gamerscore,
+    double? RarityPercent);
+
+public sealed record XboxAchievementState(
+    string Id,
+    string Scid,
+    string State,          // achieved | inProgress | notStarted | unknown
+    DateTimeOffset? UnlockTime,
+    double? ProgressCurrent,
+    double? ProgressTarget)
+{
+    public bool Unlocked => State.Equals("achieved", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Composite identity — never match achievements by display name.</summary>
+    public string Key => $"{Scid}:{Id}";
+}
+
+public sealed record XboxSnapshot(
+    string TitleId,
+    IReadOnlyList<XboxAchievementDef> Defs,
+    IReadOnlyDictionary<string, XboxAchievementState> PlayerState, // keyed by "{scid}:{id}"
+    DateTimeOffset FetchedAt);
+
+public sealed record XboxActiveTitle(string TitleId, string? Name, string? DeviceType);
+
+public sealed record XboxPresence(bool Online, IReadOnlyList<XboxActiveTitle> ActiveTitles)
+{
+    // Convenience properties for the UI's primary-title banner.
+    public string? ActiveTitleId => ActiveTitles.FirstOrDefault()?.TitleId;
+    public string? ActiveTitleName => ActiveTitles.FirstOrDefault()?.Name;
+    public string? DeviceType => ActiveTitles.FirstOrDefault()?.DeviceType;
+}
+
+public sealed record XboxWatcherOptions(
+    TimeSpan TickInterval,
+    TimeSpan PresenceInterval,
+    TimeSpan MinimumAchievementInterval,
+    TimeSpan FinalRefreshDelay,
+    TimeSpan MaxBackoff)
+{
+    public static XboxWatcherOptions Default { get; } = new(
+        TimeSpan.FromSeconds(5),
+        TimeSpan.FromSeconds(60),
+        TimeSpan.FromSeconds(60),
+        TimeSpan.FromSeconds(45),
+        TimeSpan.FromMinutes(15));
+}
+
+/// <summary>
+/// Abstracts where Xbox data comes from (OpenXBL today, official Microsoft
+/// services later). The rest of the app only sees the normalized models above.
+/// </summary>
+public interface IXboxDataSource
+{
+    Task<XboxAccount> GetAccountAsync(CancellationToken ct = default);
+    Task<IReadOnlyList<XboxGame>> GetTitleHistoryAsync(CancellationToken ct = default);
+    Task<XboxPresence> GetPresenceAsync(string xuid, CancellationToken ct = default);
+
+    /// <summary>
+    /// Fetches per-title achievements. <paramref name="expectedTotal"/> is the
+    /// achievement count title history reported (0 = unknown); for Xbox 360
+    /// titles the modern endpoint returns only EARNED achievements, so a list
+    /// shorter than the expected total triggers the legacy x360 fallback.
+    /// </summary>
+    Task<XboxSnapshot> GetAchievementsAsync(string xuid, string titleId, int expectedTotal = 0, CancellationToken ct = default);
+}
+
+public sealed class XboxApiException : Exception
+{
+    public XboxApiException(string message, bool unauthorized = false, TimeSpan? retryAfter = null)
+        : base(message)
+    {
+        Unauthorized = unauthorized;
+        RetryAfter = retryAfter;
+    }
+
+    /// <summary>The API key was rejected — stop retrying and ask the user to reconnect.</summary>
+    public bool Unauthorized { get; }
+
+    /// <summary>Populated from Retry-After on 429 responses; honor it exactly.</summary>
+    public TimeSpan? RetryAfter { get; }
+}

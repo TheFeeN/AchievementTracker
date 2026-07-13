@@ -1,0 +1,544 @@
+using System.Globalization;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text.Json;
+
+namespace AchievementTracker.Core.Xbox;
+
+/// <summary>
+/// OpenXBL (xbl.io) implementation of <see cref="IXboxDataSource"/>. OpenXBL is
+/// an independent third-party bridge to Xbox network data; the user supplies a
+/// personal API key generated on their OpenXBL account. All JSON parsing here
+/// is deliberately tolerant — fields may be strings or numbers, missing, or
+/// renamed between service versions, and the app must degrade rather than crash.
+/// </summary>
+public sealed class OpenXblClient : IXboxDataSource
+{
+    // Official OpenXBL API host (matches xbl.io's own PHP client and docs
+    // examples). api.xbl.io serves the docs site, not the account API — its
+    // /api/v2/account endpoint returns HTTP 500, whereas xbl.io returns a
+    // correct 401 for a missing/invalid key.
+    private const string BaseUrl = "https://xbl.io/api/v2";
+    private readonly HttpClient _http;
+    private readonly string _apiKey;
+
+    /// <summary>Raw body of the most recent response; used only for local diagnostics.</summary>
+    private string? _lastBody;
+
+    public OpenXblClient(HttpClient http, string apiKey)
+    {
+        _http = http;
+        _apiKey = apiKey.Trim();
+    }
+
+    public async Task<XboxAccount> GetAccountAsync(CancellationToken ct = default)
+    {
+        using var doc = await GetAsync("account", ct);
+
+        // OpenXBL's newer profile response is a compact object. Keep support
+        // for the older Xbox profileUsers/settings payload below as the
+        // service has returned both shapes over its lifetime.
+        var directXuid = FlexString(doc.RootElement, "xuid")
+                         ?? FlexString(doc.RootElement, "id");
+        if (!string.IsNullOrWhiteSpace(directXuid))
+        {
+            var directGamertag = FlexString(doc.RootElement, "gamertag")
+                                ?? FlexString(doc.RootElement, "displayName")
+                                ?? "Xbox player";
+            var directAvatar = FlexString(doc.RootElement, "profilePicture")
+                               ?? FlexString(doc.RootElement, "avatarUrl")
+                               ?? FlexString(doc.RootElement, "displayPicRaw");
+            var directGamerscore = FlexInt(doc.RootElement, "gamerscore");
+            return new XboxAccount(directXuid, directGamertag, directAvatar, directGamerscore);
+        }
+
+        if (doc.RootElement.TryGetProperty("profileUsers", out var users))
+        {
+            foreach (var user in users.EnumerateArray())
+            {
+                var xuid = FlexString(user, "id") ?? "";
+                string gamertag = "", avatar = "";
+                var gamerscore = 0;
+                if (user.TryGetProperty("settings", out var settings))
+                {
+                    foreach (var setting in settings.EnumerateArray())
+                    {
+                        var settingId = FlexString(setting, "id");
+                        var value = FlexString(setting, "value") ?? "";
+                        switch (settingId)
+                        {
+                            case "Gamertag": gamertag = value; break;
+                            case "GameDisplayPicRaw": avatar = value; break;
+                            case "Gamerscore": int.TryParse(value, out gamerscore); break;
+                        }
+                    }
+                }
+                if (xuid.Length > 0)
+                    return new XboxAccount(xuid, gamertag, avatar.Length > 0 ? avatar : null, gamerscore);
+            }
+        }
+
+        if (doc.RootElement.TryGetProperty("content_code", out _))
+        {
+            throw new XboxApiException(
+                "OpenXBL returned website content instead of Xbox account data. " +
+                "The request did not reach the account API; update the app or try again shortly.");
+        }
+
+        var fields = doc.RootElement.ValueKind == JsonValueKind.Object
+            ? string.Join(", ", doc.RootElement.EnumerateObject().Select(p => p.Name).Take(8))
+            : doc.RootElement.ValueKind.ToString();
+        DumpDiagnostic("xbox-last-response.json");
+        throw new XboxApiException(
+            "OpenXBL accepted the key but returned an unrecognized account response " +
+            $"(fields: {fields}). The raw response was saved to " +
+            @"%APPDATA%\AchievementTracker\xbox-last-response.json for troubleshooting.");
+    }
+
+    /// <summary>
+    /// Saves the most recent raw response body locally so unexpected shapes can
+    /// be inspected. Response bodies never contain the API key.
+    /// </summary>
+    private void DumpDiagnostic(string fileName)
+    {
+        try
+        {
+            Storage.AppPaths.EnsureDataDir();
+            File.WriteAllText(Path.Combine(Storage.AppPaths.DataDir, fileName), _lastBody ?? "");
+        }
+        catch (Exception)
+        {
+            // Diagnostics must never break the actual error path.
+        }
+    }
+
+    private static string Truncate(string text, int max) =>
+        text.Length <= max ? text : text[..max] + "…";
+
+    public async Task<IReadOnlyList<XboxGame>> GetTitleHistoryAsync(CancellationToken ct = default)
+    {
+        using var doc = await GetAsync("player/titleHistory", ct);
+        var games = new List<XboxGame>();
+        if (!doc.RootElement.TryGetProperty("titles", out var titles))
+            return games;
+
+        foreach (var title in titles.EnumerateArray())
+        {
+            var titleId = FlexString(title, "titleId");
+            var name = FlexString(title, "name") ?? "";
+            if (titleId is null || name.Length == 0) continue;
+
+            // Skip non-game entries (apps etc.) when the type field is present.
+            if (FlexString(title, "type") is { } type &&
+                !type.Contains("Game", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            int achUnlocked = 0, achTotal = 0, scoreEarned = 0, scoreTotal = 0;
+            if (title.TryGetProperty("achievement", out var ach))
+            {
+                achUnlocked = FlexInt(ach, "currentAchievements");
+                achTotal = FlexInt(ach, "totalAchievements");
+                scoreEarned = FlexInt(ach, "currentGamerscore");
+                scoreTotal = FlexInt(ach, "totalGamerscore");
+            }
+
+            DateTimeOffset? lastPlayed = null;
+            if (title.TryGetProperty("titleHistory", out var history) &&
+                FlexString(history, "lastTimePlayed") is { } played &&
+                DateTimeOffset.TryParse(played, CultureInfo.InvariantCulture,
+                    DateTimeStyles.AdjustToUniversal, out var playedAt))
+            {
+                lastPlayed = playedAt;
+            }
+
+            games.Add(new XboxGame(
+                titleId, name, FlexString(title, "displayImage"),
+                lastPlayed, achUnlocked, achTotal, scoreEarned, scoreTotal));
+        }
+        return games;
+    }
+
+    public async Task<XboxPresence> GetPresenceAsync(string xuid, CancellationToken ct = default)
+    {
+        using var doc = await GetAsync($"{xuid}/presence", ct);
+        var root = doc.RootElement;
+        var entries = root.ValueKind == JsonValueKind.Array
+            ? root.EnumerateArray().ToList()
+            : [root];
+
+        var activeTitles = new List<XboxActiveTitle>();
+        var anyOnline = false;
+
+        foreach (var entry in entries)
+        {
+            var online = FlexString(entry, "state")?.Equals("Online", StringComparison.OrdinalIgnoreCase) == true;
+            anyOnline |= online;
+            if (!entry.TryGetProperty("devices", out var devices))
+                continue;
+
+            foreach (var device in devices.EnumerateArray())
+            {
+                var deviceType = FlexString(device, "type");
+                if (!device.TryGetProperty("titles", out var titles)) continue;
+                foreach (var title in titles.EnumerateArray())
+                {
+                    // The dashboard/home screen also reports as a title; a real
+                    // game is Active with Full placement.
+                    var state = FlexString(title, "state");
+                    var placement = FlexString(title, "placement");
+                    var titleName = FlexString(title, "name") ?? "";
+                    if (state?.Equals("Active", StringComparison.OrdinalIgnoreCase) == true &&
+                        placement?.Equals("Full", StringComparison.OrdinalIgnoreCase) != false &&
+                        !titleName.Equals("Home", StringComparison.OrdinalIgnoreCase) &&
+                        !titleName.Equals("Online", StringComparison.OrdinalIgnoreCase) &&
+                        FlexString(title, "id") is { } titleId)
+                    {
+                        if (!activeTitles.Any(t => t.TitleId.Equals(titleId, StringComparison.OrdinalIgnoreCase)))
+                            activeTitles.Add(new XboxActiveTitle(titleId, titleName, deviceType));
+                    }
+                }
+            }
+        }
+        return new XboxPresence(anyOnline || activeTitles.Count > 0, activeTitles);
+    }
+
+    public async Task<XboxSnapshot> GetAchievementsAsync(string xuid, string titleId, int expectedTotal = 0, CancellationToken ct = default)
+    {
+        using var doc = await GetAsync($"achievements/player/{xuid}/{titleId}", ct);
+        var modern = ParseModernAchievements(doc, titleId);
+
+        var looksTruncated = modern.Defs.Count == 0 ||
+                             (expectedTotal > 0 && modern.Defs.Count < expectedTotal);
+        if (!looksTruncated)
+            return modern;
+
+        // Xbox 360 titles (verified live against "Legendary"): the modern
+        // endpoint returns nothing, the player/title legacy variant returns
+        // the FULL definition list but with every entry marked locked, and the
+        // x360 endpoint returns only the player's EARNED records with real
+        // unlock times. Merge the last two.
+        XboxSnapshot fullDefs;
+        try
+        {
+            using var defsDoc = await GetAsync($"achievements/player/{xuid}/title/{titleId}", ct);
+            fullDefs = ParseLegacyTitleList(defsDoc, titleId);
+        }
+        catch (XboxApiException) when (modern.Defs.Count > 0)
+        {
+            return modern; // keep the partial modern list rather than fail
+        }
+
+        XboxSnapshot? earned = null;
+        try
+        {
+            using var earnedDoc = await GetAsync($"achievements/x360/{xuid}/title/{titleId}", ct);
+            earned = ParseLegacyTitleList(earnedDoc, titleId);
+        }
+        catch (XboxApiException ex) when (!ex.Unauthorized)
+        {
+            // Earned overlay unavailable — definitions still render as locked.
+        }
+
+        if (fullDefs.Defs.Count == 0)
+        {
+            DumpDiagnostic("xbox-x360-response.json");
+            return earned is { Defs.Count: > 0 } ? earned : modern;
+        }
+
+        return MergeLegacy(titleId, fullDefs, earned);
+    }
+
+    private static XboxSnapshot MergeLegacy(string titleId, XboxSnapshot fullDefs, XboxSnapshot? earned)
+    {
+        var defs = new List<XboxAchievementDef>(fullDefs.Defs);
+        var state = new Dictionary<string, XboxAchievementState>(fullDefs.PlayerState, StringComparer.OrdinalIgnoreCase);
+
+        if (earned is not null)
+        {
+            var known = defs.Select(d => d.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var extra in earned.Defs.Where(d => !known.Contains(d.Id)))
+                defs.Add(extra);
+            foreach (var earnedState in earned.PlayerState.Values.Where(s => s.Unlocked))
+                state[earnedState.Key] = earnedState;
+        }
+
+        return new XboxSnapshot(titleId, defs, state, DateTimeOffset.UtcNow);
+    }
+
+    private static XboxSnapshot ParseModernAchievements(JsonDocument doc, string titleId)
+    {
+        var defs = new List<XboxAchievementDef>();
+        var state = new Dictionary<string, XboxAchievementState>(StringComparer.OrdinalIgnoreCase);
+
+        if (doc.RootElement.TryGetProperty("achievements", out var achievements))
+        {
+            foreach (var a in achievements.EnumerateArray())
+            {
+                var id = FlexString(a, "id");
+                if (id is null) continue;
+                var scid = FlexString(a, "serviceConfigId") ?? "";
+
+                var gamerscore = 0;
+                if (a.TryGetProperty("rewards", out var rewards))
+                {
+                    foreach (var reward in rewards.EnumerateArray())
+                    {
+                        if (FlexString(reward, "type")?.Equals("Gamerscore", StringComparison.OrdinalIgnoreCase) == true)
+                            gamerscore = FlexInt(reward, "value");
+                    }
+                }
+
+                var icon = "";
+                if (a.TryGetProperty("mediaAssets", out var media))
+                {
+                    foreach (var asset in media.EnumerateArray())
+                    {
+                        if (FlexString(asset, "type")?.Equals("Icon", StringComparison.OrdinalIgnoreCase) == true &&
+                            FlexString(asset, "url") is { } url)
+                        {
+                            icon = url;
+                            break;
+                        }
+                    }
+                }
+
+                double? rarity = null;
+                if (a.TryGetProperty("rarity", out var rarityEl))
+                {
+                    var pct = FlexDouble(rarityEl, "currentPercentage");
+                    if (pct > 0) rarity = pct;
+                }
+
+                DateTimeOffset? unlockTime = null;
+                double? progressCurrent = null, progressTarget = null;
+                if (a.TryGetProperty("progression", out var progression))
+                {
+                    if (FlexString(progression, "timeUnlocked") is { } time &&
+                        DateTimeOffset.TryParse(time, CultureInfo.InvariantCulture,
+                            DateTimeStyles.AdjustToUniversal, out var unlocked) &&
+                        unlocked.Year > 2000)
+                    {
+                        unlockTime = unlocked;
+                    }
+                    if (progression.TryGetProperty("requirements", out var requirements))
+                    {
+                        foreach (var req in requirements.EnumerateArray())
+                        {
+                            var target = FlexDouble(req, "target");
+                            if (target > Math.Max(1, progressTarget ?? 0))
+                            {
+                                progressTarget = target;
+                                progressCurrent = FlexDouble(req, "current");
+                            }
+                        }
+                    }
+                }
+
+                var progressState = FlexString(a, "progressState") ?? "unknown";
+                defs.Add(new XboxAchievementDef(
+                    id, scid,
+                    FlexString(a, "name") ?? id,
+                    FlexString(a, "description") ?? "",
+                    FlexString(a, "lockedDescription") ?? "",
+                    a.TryGetProperty("isSecret", out var secret) && secret.ValueKind == JsonValueKind.True,
+                    icon, gamerscore, rarity));
+
+                var key = $"{scid}:{id}";
+                state[key] = new XboxAchievementState(
+                    id, scid,
+                    progressState.Equals("Achieved", StringComparison.OrdinalIgnoreCase) ? "achieved"
+                        : progressState.Equals("InProgress", StringComparison.OrdinalIgnoreCase) ? "inProgress"
+                        : progressState.Equals("NotStarted", StringComparison.OrdinalIgnoreCase) ? "notStarted"
+                        : "unknown",
+                    unlockTime, progressCurrent, progressTarget);
+            }
+        }
+        return new XboxSnapshot(titleId, defs, state, DateTimeOffset.UtcNow);
+    }
+
+    /// <summary>
+    /// Parses the legacy Xbox 360 achievement shape shared by
+    /// achievements/player/{xuid}/title/{titleId} (full definitions, all
+    /// flagged locked) and achievements/x360/{xuid}/title/{titleId} (earned
+    /// records only). Shape captured from a live response on 12 July 2026:
+    /// id (number), name, unlocked (bool), isSecret, gamerscore, description,
+    /// lockedDescription, imageId, timeUnlocked (placeholder date when
+    /// locked), rarity.currentPercentage.
+    /// </summary>
+    private static XboxSnapshot ParseLegacyTitleList(JsonDocument doc, string titleId)
+    {
+        var defs = new List<XboxAchievementDef>();
+        var state = new Dictionary<string, XboxAchievementState>(StringComparer.OrdinalIgnoreCase);
+
+        if (doc.RootElement.TryGetProperty("achievements", out var achievements))
+        {
+            foreach (var a in achievements.EnumerateArray())
+            {
+                var id = FlexString(a, "id");
+                if (id is null) continue;
+
+                var unlocked =
+                    (a.TryGetProperty("unlocked", out var u) && u.ValueKind == JsonValueKind.True) ||
+                    (a.TryGetProperty("unlockedOnline", out var uo) && uo.ValueKind == JsonValueKind.True);
+
+                // Locked entries carry a placeholder timestamp — trust it only
+                // on unlocked rows.
+                DateTimeOffset? unlockTime = null;
+                if (unlocked &&
+                    FlexString(a, "timeUnlocked") is { } time &&
+                    DateTimeOffset.TryParse(time, CultureInfo.InvariantCulture,
+                        DateTimeStyles.AdjustToUniversal, out var at) && at.Year > 2005)
+                {
+                    unlockTime = at;
+                }
+
+                // Classic 360 tile URL (verified live: returns image/png).
+                var icon = "";
+                var imageId = FlexInt(a, "imageId");
+                if (imageId > 0 && uint.TryParse(titleId, out var titleNum))
+                    icon = $"http://image.xboxlive.com/global/t.{titleNum:x}/ach/0/{imageId:x}";
+
+                double? rarity = null;
+                if (a.TryGetProperty("rarity", out var rarityEl))
+                {
+                    var pct = FlexDouble(rarityEl, "currentPercentage");
+                    if (pct > 0) rarity = pct;
+                }
+
+                defs.Add(new XboxAchievementDef(
+                    id, "x360",
+                    FlexString(a, "name") ?? id,
+                    FlexString(a, "description") ?? "",
+                    FlexString(a, "lockedDescription") ?? "",
+                    a.TryGetProperty("isSecret", out var secret) && secret.ValueKind == JsonValueKind.True,
+                    icon,
+                    FlexInt(a, "gamerscore"),
+                    rarity));
+
+                var entry = new XboxAchievementState(
+                    id, "x360", unlocked ? "achieved" : "notStarted", unlockTime, null, null);
+                state[entry.Key] = entry;
+            }
+        }
+        return new XboxSnapshot(titleId, defs, state, DateTimeOffset.UtcNow);
+    }
+
+    private async Task<JsonDocument> GetAsync(string path, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"{BaseUrl}/{path}");
+        request.Headers.Add("X-Authorization", _apiKey);
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+
+        HttpResponseMessage response;
+        string body;
+        try
+        {
+            response = await _http.SendAsync(request, ct).ConfigureAwait(false);
+            body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            _lastBody = body;
+        }
+        catch (HttpRequestException)
+        {
+            throw new XboxApiException("Could not reach OpenXBL (xbl.io). Check your internet connection.");
+        }
+
+        using (response)
+        {
+            if (response.IsSuccessStatusCode)
+            {
+                JsonDocument doc;
+                try { doc = JsonDocument.Parse(body); }
+                catch (JsonException)
+                {
+                    throw new XboxApiException("OpenXBL returned a response the app couldn't parse.");
+                }
+
+                // OpenXBL wraps responses in an envelope: {"content": <payload>,
+                // "code": <status>}. Verified against a real account response —
+                // code 200 carries the actual data inside "content"; anything
+                // else carries an explanation there instead.
+                if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                    doc.RootElement.TryGetProperty("code", out var codeEl) &&
+                    doc.RootElement.TryGetProperty("content", out var contentEl))
+                {
+                    var code = codeEl.ValueKind == JsonValueKind.Number
+                        ? codeEl.GetRawText()
+                        : codeEl.GetString() ?? "?";
+                    if (code == "200")
+                    {
+                        var inner = JsonDocument.Parse(contentEl.GetRawText());
+                        doc.Dispose();
+                        return inner;
+                    }
+
+                    var message = contentEl.ValueKind == JsonValueKind.String
+                        ? contentEl.GetString() ?? "unspecified error"
+                        : Truncate(contentEl.GetRawText(), 260);
+                    doc.Dispose();
+                    DumpDiagnostic("xbox-last-response.json");
+                    throw new XboxApiException($"OpenXBL says: \"{message}\" (code {code}). " +
+                        "Check your OpenXBL profile at xbl.io — this usually means the API plan/pass " +
+                        "isn't active or the key needs regenerating.");
+                }
+
+                return doc;
+            }
+
+            switch (response.StatusCode)
+            {
+                case HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden:
+                    throw new XboxApiException(
+                        "OpenXBL rejected the API key. Generate a new key at xbl.io and reconnect.",
+                        unauthorized: true);
+                case HttpStatusCode.TooManyRequests:
+                    var retryAfter = response.Headers.RetryAfter?.Delta
+                        ?? (response.Headers.RetryAfter?.Date is { } date ? date - DateTimeOffset.UtcNow : null);
+                    throw new XboxApiException(
+                        "OpenXBL rate limit reached — pausing Xbox sync briefly.",
+                        retryAfter: retryAfter ?? TimeSpan.FromMinutes(5));
+                case HttpStatusCode.NotFound:
+                    throw new XboxApiException("OpenXBL has no data for this request (unsupported or legacy title).");
+                default:
+                    throw new XboxApiException($"OpenXBL error {(int)response.StatusCode} ({response.ReasonPhrase}).");
+            }
+        }
+    }
+
+    private static string? FlexString(JsonElement element, string property)
+    {
+        if (!element.TryGetProperty(property, out var value)) return null;
+        return value.ValueKind switch
+        {
+            JsonValueKind.String => value.GetString(),
+            JsonValueKind.Number => value.GetRawText(),
+            JsonValueKind.True => "true",
+            JsonValueKind.False => "false",
+            _ => null,
+        };
+    }
+
+    private static int FlexInt(JsonElement element, string property)
+    {
+        if (!element.TryGetProperty(property, out var value)) return 0;
+        return value.ValueKind switch
+        {
+            JsonValueKind.Number => value.TryGetInt32(out var i) ? i : (int)value.GetDouble(),
+            JsonValueKind.String => int.TryParse(value.GetString(), out var parsed) ? parsed : 0,
+            _ => 0,
+        };
+    }
+
+    private static double FlexDouble(JsonElement element, string property)
+    {
+        if (!element.TryGetProperty(property, out var value)) return 0;
+        return value.ValueKind switch
+        {
+            JsonValueKind.Number => value.GetDouble(),
+            JsonValueKind.String => double.TryParse(value.GetString(), NumberStyles.Float,
+                CultureInfo.InvariantCulture, out var parsed) ? parsed : 0,
+            _ => 0,
+        };
+    }
+}

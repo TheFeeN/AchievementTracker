@@ -1,0 +1,612 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Windows;
+using System.Windows.Data;
+using AchievementTracker.Core.Models;
+using AchievementTracker.Core.Psn;
+using AchievementTracker.Core.Storage;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+
+namespace AchievementTracker.App.ViewModels;
+
+/// <summary>
+/// Drives the PlayStation tab: Sony's unofficial mobile API for the trophy
+/// library and per-title trophies, poll-based unlock detection, cache-first
+/// loading. Mirrors XboxViewModel's shape deliberately.
+/// </summary>
+public partial class PsnViewModel : ObservableObject
+{
+    private AppSettings _settings = new();
+    private CacheDb? _cache;
+    private PsnClient? _client;
+    private PsnWatcher? _watcher;
+    private string? _activePresenceTitleId;
+    private string? _activePresenceGameName;
+    private string? _activePresencePlatform;
+    private readonly Dictionary<string, PsnTrophyCounts> _earnedByTitle =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    public event Action<InAppUnlockInfo>? InAppAchievementUnlocked;
+
+    public PsnViewModel()
+    {
+        GamesView = CollectionViewSource.GetDefaultView(Games);
+        GamesView.Filter = o =>
+        {
+            var game = (PsnGameItemViewModel)o;
+            if (ShowOnlyTrophyGames && game.HasNoAchievements) return false;
+            return string.IsNullOrWhiteSpace(SearchText) ||
+                   game.Name.Contains(SearchText, StringComparison.OrdinalIgnoreCase);
+        };
+        GamesView.SortDescriptions.Add(new SortDescription(nameof(PsnGameItemViewModel.HasNoAchievements), ListSortDirection.Ascending));
+        GamesView.SortDescriptions.Add(new SortDescription(nameof(PsnGameItemViewModel.LastPlayedUnix), ListSortDirection.Descending));
+        if (GamesView is ICollectionViewLiveShaping liveGames)
+        {
+            liveGames.LiveSortingProperties.Add(nameof(PsnGameItemViewModel.HasNoAchievements));
+            liveGames.IsLiveSorting = true;
+            // With the filter on, a title vanishes/appears live if a sync
+            // changes whether it reports any trophies.
+            liveGames.LiveFilteringProperties.Add(nameof(PsnGameItemViewModel.HasNoAchievements));
+            liveGames.IsLiveFiltering = true;
+        }
+
+        AchievementsView = CollectionViewSource.GetDefaultView(Achievements);
+        AchievementsView.Filter = o => FilterMode switch
+        {
+            "Locked" => !((AchievementItemViewModel)o).Unlocked,
+            "Unlocked" => ((AchievementItemViewModel)o).Unlocked,
+            _ => true,
+        };
+        AchievementsView.SortDescriptions.Add(new SortDescription(nameof(AchievementItemViewModel.SortBucket), ListSortDirection.Ascending));
+        AchievementsView.SortDescriptions.Add(new SortDescription(nameof(AchievementItemViewModel.SortRank), ListSortDirection.Descending));
+        if (AchievementsView is ICollectionViewLiveShaping liveAch)
+        {
+            liveAch.LiveSortingProperties.Add(nameof(AchievementItemViewModel.SortBucket));
+            liveAch.LiveSortingProperties.Add(nameof(AchievementItemViewModel.SortRank));
+            liveAch.IsLiveSorting = true;
+        }
+    }
+
+    public ObservableCollection<PsnGameItemViewModel> Games { get; } = [];
+    public ObservableCollection<AchievementItemViewModel> Achievements { get; } = [];
+    public ICollectionView GamesView { get; }
+    public ICollectionView AchievementsView { get; }
+
+    [ObservableProperty]
+    private bool isConfigured;
+
+    [ObservableProperty]
+    private string onlineId = "";
+
+    [ObservableProperty]
+    private PsnTrophyCounts? earnedTrophies;
+
+    public string AccountSummaryText => EarnedTrophies is { } earned
+        ? $"P {earned.Platinum:N0} · G {earned.Gold:N0} · S {earned.Silver:N0} · B {earned.Bronze:N0}"
+        : "Trophies earned: Sync to update";
+
+    [ObservableProperty]
+    private string statusMessage = "";
+
+    [ObservableProperty]
+    private bool isBusy;
+
+    [ObservableProperty]
+    private bool isAutoSyncPaused;
+
+    [ObservableProperty]
+    private string searchText = "";
+
+    /// <summary>Hides titles reporting no trophies at all. Persisted via Settings > PlayStation.</summary>
+    [ObservableProperty]
+    private bool showOnlyTrophyGames;
+
+    [ObservableProperty]
+    private PsnGameItemViewModel? selectedGame;
+
+    [ObservableProperty]
+    private string filterMode = "All";
+
+    [ObservableProperty]
+    private bool isGameRunning;
+
+    [ObservableProperty]
+    private string currentlyPlayingText = "";
+
+    [ObservableProperty]
+    private int unlockedCount;
+
+    [ObservableProperty]
+    private int totalCount;
+
+    [ObservableProperty]
+    private double completionPercent;
+
+    /// <summary>"P: 5 min ago" — when PSN data was last fetched (any trigger).</summary>
+    [ObservableProperty]
+    private string lastRefreshText = "P: never";
+
+    private DateTimeOffset? _lastRefresh;
+
+    private void MarkRefreshed()
+    {
+        _lastRefresh = DateTimeOffset.UtcNow;
+        UpdateRefreshText();
+    }
+
+    /// <summary>Re-renders the relative time; called by the main view model's clock.</summary>
+    public void UpdateRefreshText() => LastRefreshText = $"P: {TimeText.Ago(_lastRefresh)}";
+
+    public async Task InitializeAsync(AppSettings settings, CacheDb cache)
+    {
+        _settings = settings;
+        _cache = cache;
+        ShowOnlyTrophyGames = settings.PsnShowOnlyTrophyGames;
+        var npsso = SettingsStore.TryGetPsnNpsso(settings);
+        if (settings.IsPsnConfigured && npsso is not null)
+        {
+            Configure(npsso);
+            if (IsAutoSyncPaused) LoadCachedLibraryWhilePaused();
+            else await LoadLibraryAsync();
+        }
+        else
+        {
+            IsConfigured = false;
+            StatusMessage = "PlayStation not connected — open Settings to link your account with an NPSSO token.";
+        }
+    }
+
+    public async Task ReconfigureAsync(AppSettings settings)
+    {
+        _settings = settings;
+        ShowOnlyTrophyGames = settings.PsnShowOnlyTrophyGames;
+        if (_watcher is not null)
+        {
+            await _watcher.DisposeAsync();
+            _watcher = null;
+        }
+
+        var npsso = SettingsStore.TryGetPsnNpsso(settings);
+        if (settings.IsPsnConfigured && npsso is not null)
+        {
+            Configure(npsso);
+            if (IsAutoSyncPaused) LoadCachedLibraryWhilePaused();
+            else await LoadLibraryAsync();
+        }
+        else
+        {
+            _client = null;
+            IsConfigured = false;
+            Games.Clear();
+            Achievements.Clear();
+            OnlineId = "";
+            EarnedTrophies = null;
+            IsGameRunning = false;
+            CurrentlyPlayingText = "";
+            StatusMessage = "PlayStation not connected.";
+        }
+    }
+
+    private void Configure(string npsso)
+    {
+        IsAutoSyncPaused = _settings.PsnAutoSyncPaused;
+        _client = new PsnClient(App.Http, new PsnAuthenticator(npsso));
+        OnlineId = _settings.PsnOnlineId ?? "";
+        EarnedTrophies = LoadStoredTrophyCounts();
+        IsConfigured = true;
+
+        _watcher = new PsnWatcher(_client, _cache!, _settings.PsnAccountId!,
+            () => _settings.PsnPollIntervalSeconds);
+        _watcher.TrophyEarned += (commId, def, state) => RunOnUi(() => OnTrophyEarned(commId, def, state));
+        _watcher.StateRefreshed += s => RunOnUi(() => OnStateRefreshed(s));
+        _watcher.TitlesRefreshed += titles => RunOnUi(() => OnTitlesRefreshed(titles));
+        _watcher.PresenceChanged += presence => RunOnUi(() => OnPresenceChanged(presence));
+        _watcher.StatusChanged += s => RunOnUi(() => StatusMessage = s);
+        _watcher.SetPaused(IsAutoSyncPaused);
+        _watcher.Start();
+    }
+
+    [RelayCommand]
+    private Task RefreshLibrary() => LoadLibraryAsync();
+
+    [RelayCommand]
+    private Task RefreshGame() => LoadTrophiesAsync(SelectedGame, forceRefresh: true);
+
+    [RelayCommand]
+    private void SetFilter(string mode) => FilterMode = mode;
+
+    [RelayCommand]
+    private void ViewRunningGame()
+    {
+        var game = FindActivePresenceGame();
+        if (game is null)
+        {
+            StatusMessage = "The active PlayStation game could not be matched to a trophy title in your library.";
+            return;
+        }
+
+        SearchText = "";
+        SelectedGame = game;
+    }
+
+    private async Task LoadLibraryAsync()
+    {
+        if (_client is null || _cache is null) return;
+
+        // Cached library first so the tab is instantly browsable offline.
+        ReplaceGames(_cache.GetPsnGames(_settings.PsnAccountId!));
+
+        IsBusy = true;
+        StatusMessage = "Syncing PlayStation trophy titles…";
+        try
+        {
+            var live = await _client.GetTrophyTitlesAsync();
+            _cache.UpsertPsnGames(_settings.PsnAccountId!, live);
+            ReplaceGames(_cache.GetPsnGames(_settings.PsnAccountId!));
+            UpdateTrophyCounts(SumTrophyCounts(live.Select(title => title.Earned)));
+            MarkRefreshed();
+            StatusMessage = $"Loaded {Games.Count} PlayStation titles (games with trophy data on this account).";
+        }
+        catch (PsnApiException ex)
+        {
+            StatusMessage = Games.Count > 0
+                ? $"{ex.Message} Showing cached PlayStation library."
+                : ex.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private void ReplaceGames(IReadOnlyList<PsnGame> games)
+    {
+        var unread = Games.ToDictionary(g => g.NpCommunicationId, g => g.UnreadUnlockCount,
+            StringComparer.OrdinalIgnoreCase);
+        _earnedByTitle.Clear();
+        Games.Clear();
+        foreach (var game in games)
+        {
+            _earnedByTitle[game.NpCommunicationId] = game.Earned;
+            var item = new PsnGameItemViewModel(game);
+            if (unread.TryGetValue(game.NpCommunicationId, out var count)) item.UnreadUnlockCount = count;
+            Games.Add(item);
+        }
+    }
+
+    private void LoadCachedLibraryWhilePaused()
+    {
+        ReplaceGames(_cache!.GetPsnGames(_settings.PsnAccountId!));
+        StatusMessage = Games.Count > 0
+            ? "PlayStation auto-sync paused — showing the cached library. Manual Sync and Refresh still work."
+            : "PlayStation auto-sync paused — no cached library yet. Use Sync to load it manually.";
+    }
+
+    private async Task LoadTrophiesAsync(PsnGameItemViewModel? game, bool forceRefresh = false)
+    {
+        Achievements.Clear();
+        UnlockedCount = 0;
+        TotalCount = 0;
+        CompletionPercent = 0;
+        if (game is null || _client is null || _cache is null) return;
+
+        IsBusy = true;
+        try
+        {
+            // Cache-first: a previously viewed game costs zero API calls.
+            PsnSnapshot? snapshot = null;
+            var fromCache = false;
+            if (!forceRefresh)
+            {
+                snapshot = _cache.TryLoadPsnSnapshot(_settings.PsnAccountId!, game.NpCommunicationId);
+                if (snapshot is not null && snapshot.Defs.Count < game.DefinedTotal)
+                    snapshot = null; // incomplete — re-fetch
+                fromCache = snapshot is not null;
+            }
+
+            if (snapshot is null)
+            {
+                StatusMessage = $"Loading trophies for {game.Name} from PlayStation Network…";
+                try
+                {
+                    snapshot = await _client.GetTrophiesAsync(game.NpCommunicationId, game.NpServiceName);
+                    if (snapshot.Defs.Count > 0)
+                        _cache.SavePsnSnapshot(_settings.PsnAccountId!, snapshot);
+                    MarkRefreshed();
+                }
+                catch (PsnApiException)
+                {
+                    snapshot = _cache.TryLoadPsnSnapshot(_settings.PsnAccountId!, game.NpCommunicationId)
+                        ?? throw new PsnApiException(
+                            "Could not load trophies from PlayStation and nothing is cached for this game yet.");
+                    fromCache = true;
+                }
+            }
+
+            if (SelectedGame?.NpCommunicationId != game.NpCommunicationId) return; // user moved on
+
+            foreach (var item in BuildItems(snapshot, game.Name))
+                Achievements.Add(item);
+            RecalculateCounts();
+            game.SetCounts(UnlockedCount, Math.Max(TotalCount, game.DefinedTotal));
+
+            var cacheNote = "";
+            if (fromCache)
+            {
+                var syncedAt = _cache.GetPsnLastSynced(_settings.PsnAccountId!, game.NpCommunicationId);
+                cacheNote = syncedAt is { } at
+                    ? $" (cached {TimeText.Ago(at)} — Refresh to re-check)"
+                    : " (cached — Refresh to re-check)";
+            }
+
+            StatusMessage = snapshot.Defs.Count == 0
+                ? $"{game.Name} has no trophies."
+                : $"{game.Name}: {UnlockedCount}/{TotalCount} earned.{cacheNote}";
+        }
+        catch (PsnApiException ex)
+        {
+            StatusMessage = ex.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private IEnumerable<AchievementItemViewModel> BuildItems(PsnSnapshot snapshot, string gameName)
+    {
+        var pins = _cache?.GetPsnPins(_settings.PsnAccountId!, snapshot.NpCommunicationId) ?? new HashSet<int>();
+        foreach (var def in snapshot.Defs)
+        {
+            snapshot.PlayerState.TryGetValue(def.TrophyId, out var state);
+            var earned = state?.Earned ?? false;
+
+            yield return new AchievementItemViewModel(
+                def.TrophyId.ToString(), def.Name, def.Detail, def.Hidden,
+                def.IconUrl, def.IconUrl, state?.RarityPercent,
+                earned, state?.EarnedAt,
+                state?.ProgressCurrent, def.ProgressTarget,
+                gamerscore: 0, isPinnable: true)
+            {
+                GameName = gameName,
+                StateKey = $"psn:{def.TrophyId}",
+                TrophyTier = def.Type,
+                IsPinned = pins.Contains(def.TrophyId),
+            };
+        }
+    }
+
+    public void TogglePin(AchievementItemViewModel item)
+    {
+        if (!item.IsPinnable || SelectedGame is null || _cache is null ||
+            _settings.PsnAccountId is null ||
+            !int.TryParse(item.ApiName, out var trophyId))
+            return;
+
+        item.IsPinned = !item.IsPinned;
+        _cache.SetPsnPinned(_settings.PsnAccountId, SelectedGame.NpCommunicationId, trophyId, item.IsPinned);
+    }
+
+    public void AddUnreadUnlock(string npCommunicationId) =>
+        Games.FirstOrDefault(g => g.NpCommunicationId.Equals(npCommunicationId, StringComparison.OrdinalIgnoreCase))
+            ?.AddUnreadUnlock();
+
+    private void RecalculateCounts()
+    {
+        TotalCount = Achievements.Count;
+        UnlockedCount = Achievements.Count(a => a.Unlocked);
+        CompletionPercent = TotalCount > 0 ? UnlockedCount * 100.0 / TotalCount : 0;
+    }
+
+    private void OnPresenceChanged(PsnPresence presence)
+    {
+        MarkRefreshed();
+        IsGameRunning = presence.IsOnline && !string.IsNullOrWhiteSpace(presence.GameName);
+        if (IsGameRunning)
+        {
+            _activePresenceTitleId = presence.TitleId;
+            _activePresenceGameName = presence.GameName;
+            _activePresencePlatform = presence.Platform;
+            var platform = !string.IsNullOrWhiteSpace(presence.Platform)
+                ? $" on {presence.Platform}"
+                : "";
+            CurrentlyPlayingText = $"Now playing: {presence.GameName}{platform}";
+            StatusMessage = $"PlayStation: {presence.GameName} active — checking trophies every " +
+                            $"{Math.Max(60, _settings.PsnPollIntervalSeconds)} s.";
+        }
+        else
+        {
+            _activePresenceTitleId = null;
+            _activePresenceGameName = null;
+            _activePresencePlatform = null;
+            CurrentlyPlayingText = "";
+        }
+    }
+
+    private PsnGameItemViewModel? FindActivePresenceGame()
+    {
+        if (!string.IsNullOrWhiteSpace(_activePresenceTitleId))
+        {
+            var idMatch = Games.FirstOrDefault(game => game.NpCommunicationId.Equals(
+                _activePresenceTitleId, StringComparison.OrdinalIgnoreCase));
+            if (idMatch is not null) return idMatch;
+        }
+
+        var activeName = NormalizeGameName(_activePresenceGameName);
+        if (activeName.Length == 0) return null;
+
+        var exact = Games.Where(game => NormalizeGameName(game.Name) == activeName).ToList();
+        if (ChoosePresenceMatch(exact) is { } exactMatch) return exactMatch;
+
+        var partial = Games.Where(game =>
+        {
+            var candidate = NormalizeGameName(game.Name);
+            return candidate.Length > 0 &&
+                   (candidate.Contains(activeName, StringComparison.Ordinal) ||
+                    activeName.Contains(candidate, StringComparison.Ordinal));
+        }).ToList();
+        return ChoosePresenceMatch(partial);
+    }
+
+    private PsnGameItemViewModel? ChoosePresenceMatch(List<PsnGameItemViewModel> candidates)
+    {
+        if (candidates.Count == 1) return candidates[0];
+        if (candidates.Count == 0) return null;
+
+        if (!string.IsNullOrWhiteSpace(_activePresencePlatform))
+        {
+            var platformMatches = candidates.Where(game => game.Platform.Contains(
+                _activePresencePlatform, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (platformMatches.Count == 1) return platformMatches[0];
+            if (platformMatches.Count > 1) candidates = platformMatches;
+        }
+
+        return SelectedGame is not null && candidates.Contains(SelectedGame)
+            ? SelectedGame
+            : null;
+    }
+
+    private static string NormalizeGameName(string? value) => string.Concat(
+        (value ?? "").Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant));
+
+    private void OnTrophyEarned(string npCommunicationId, PsnTrophyDef def, PsnTrophyState state)
+    {
+        StatusMessage = $"Trophy earned: {def.Name}!";
+        var gameName = Games.FirstOrDefault(g =>
+            g.NpCommunicationId.Equals(npCommunicationId, StringComparison.OrdinalIgnoreCase))?.Name
+            ?? npCommunicationId;
+        var earnedAt = state.EarnedAt ?? DateTimeOffset.Now;
+
+        InAppAchievementUnlocked?.Invoke(new InAppUnlockInfo(
+            "PlayStation", npCommunicationId, gameName, $"{TierEmoji(def.Type)} {def.Name}",
+            state.RarityPercent, 0, earnedAt));
+
+        try
+        {
+            var tier = def.Type.Length > 0
+                ? $"{TierEmoji(def.Type)} {char.ToUpperInvariant(def.Type[0])}{def.Type[1..]} trophy"
+                : "";
+            var description = tier.Length > 0 ? $"{def.Detail}  ({tier})" : def.Detail;
+            Views.NotificationWindow.ShowUnlock(new UnlockedAchievement(
+                0, new AchievementDef(def.TrophyId.ToString(), def.Name, description, def.Hidden, def.IconUrl, def.IconUrl),
+                earnedAt));
+        }
+        catch (Exception)
+        {
+            // Toast failure must never break the watcher chain.
+        }
+    }
+
+    internal static string TierEmoji(string type) => type.ToLowerInvariant() switch
+    {
+        "platinum" => "💎",
+        "gold" => "🥇",
+        "silver" => "🥈",
+        _ => "🥉",
+    };
+
+    private void OnTitlesRefreshed(IReadOnlyList<PsnGame> titles)
+    {
+        MarkRefreshed();
+        foreach (var title in titles)
+        {
+            _earnedByTitle[title.NpCommunicationId] = title.Earned;
+            var row = Games.FirstOrDefault(g =>
+                g.NpCommunicationId.Equals(title.NpCommunicationId, StringComparison.OrdinalIgnoreCase));
+            if (row is not null)
+            {
+                row.SetCounts(title.Earned.Total, title.Defined.Total);
+                row.HasPlatinum = title.Earned.Platinum > 0;
+            }
+            else
+            {
+                Games.Add(new PsnGameItemViewModel(title));
+            }
+        }
+        UpdateTrophyCounts(SumTrophyCounts(_earnedByTitle.Values));
+    }
+
+    private PsnTrophyCounts? LoadStoredTrophyCounts()
+    {
+        if (_settings.PsnBronzeTrophies is not { } bronze ||
+            _settings.PsnSilverTrophies is not { } silver ||
+            _settings.PsnGoldTrophies is not { } gold ||
+            _settings.PsnPlatinumTrophies is not { } platinum)
+            return null;
+        return new PsnTrophyCounts(bronze, silver, gold, platinum);
+    }
+
+    private static PsnTrophyCounts SumTrophyCounts(IEnumerable<PsnTrophyCounts> counts) =>
+        counts.Aggregate(PsnTrophyCounts.Zero, (total, next) => new PsnTrophyCounts(
+            total.Bronze + next.Bronze,
+            total.Silver + next.Silver,
+            total.Gold + next.Gold,
+            total.Platinum + next.Platinum));
+
+    private void UpdateTrophyCounts(PsnTrophyCounts counts)
+    {
+        if (EarnedTrophies == counts) return;
+        EarnedTrophies = counts;
+        _settings.PsnTrophyTotal = counts.Total;
+        _settings.PsnBronzeTrophies = counts.Bronze;
+        _settings.PsnSilverTrophies = counts.Silver;
+        _settings.PsnGoldTrophies = counts.Gold;
+        _settings.PsnPlatinumTrophies = counts.Platinum;
+        SettingsStore.Save(_settings);
+    }
+
+    partial void OnEarnedTrophiesChanged(PsnTrophyCounts? value) =>
+        OnPropertyChanged(nameof(AccountSummaryText));
+
+    private void OnStateRefreshed(PsnSnapshot snapshot)
+    {
+        MarkRefreshed();
+        var earned = snapshot.PlayerState.Values.Count(s => s.Earned);
+        Games.FirstOrDefault(g => g.NpCommunicationId.Equals(snapshot.NpCommunicationId, StringComparison.OrdinalIgnoreCase))
+            ?.SetCounts(earned, snapshot.Defs.Count);
+
+        if (SelectedGame?.NpCommunicationId != snapshot.NpCommunicationId || Achievements.Count == 0) return;
+
+        var changed = false;
+        foreach (var item in Achievements)
+        {
+            if (!int.TryParse(item.ApiName, out var trophyId) ||
+                !snapshot.PlayerState.TryGetValue(trophyId, out var fresh)) continue;
+
+            if (item.ProgressCurrent != fresh.ProgressCurrent)
+            {
+                item.ProgressCurrent = fresh.ProgressCurrent;
+                changed = true;
+            }
+            // Only ever upgrade to earned from a live poll.
+            if (fresh.Earned && !item.Unlocked)
+            {
+                item.Unlocked = true;
+                item.UnlockTime = fresh.EarnedAt ?? item.UnlockTime;
+                changed = true;
+            }
+        }
+        if (changed)
+        {
+            RecalculateCounts();
+            SelectedGame?.SetCounts(UnlockedCount, TotalCount);
+            AchievementsView.Refresh();
+        }
+    }
+
+    partial void OnSearchTextChanged(string value) => GamesView.Refresh();
+
+    partial void OnShowOnlyTrophyGamesChanged(bool value) => GamesView.Refresh();
+
+    partial void OnFilterModeChanged(string value) => AchievementsView.Refresh();
+
+    partial void OnSelectedGameChanged(PsnGameItemViewModel? value) => _ = LoadTrophiesAsync(value);
+
+    private static void RunOnUi(Action action)
+    {
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is null || dispatcher.CheckAccess()) action();
+        else dispatcher.Invoke(action);
+    }
+}

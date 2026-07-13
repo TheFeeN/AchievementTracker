@@ -1,0 +1,543 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Windows;
+using System.Windows.Data;
+using AchievementTracker.Core.Models;
+using AchievementTracker.Core.Storage;
+using AchievementTracker.Core.Xbox;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+
+namespace AchievementTracker.App.ViewModels;
+
+/// <summary>
+/// Drives the Xbox tab: OpenXBL-backed library, per-title achievements,
+/// presence-driven "now playing", and unlock toasts. Independent of the Steam
+/// view model apart from sharing the cache and the achievement row VM.
+/// </summary>
+public partial class XboxViewModel : ObservableObject
+{
+    private AppSettings _settings = new();
+    private CacheDb? _cache;
+    private OpenXblClient? _client;
+    private XboxWatcher? _watcher;
+    private string? _activeTitleId;
+
+    public event Action<InAppUnlockInfo>? InAppAchievementUnlocked;
+
+    public XboxViewModel()
+    {
+        GamesView = CollectionViewSource.GetDefaultView(Games);
+        GamesView.Filter = o =>
+        {
+            var game = (XboxGameItemViewModel)o;
+            if (ShowOnlyAchievementGames && game.HasNoAchievements) return false;
+            return string.IsNullOrWhiteSpace(SearchText) ||
+                   game.Name.Contains(SearchText, StringComparison.OrdinalIgnoreCase);
+        };
+        GamesView.SortDescriptions.Add(new SortDescription(nameof(XboxGameItemViewModel.HasNoAchievements), ListSortDirection.Ascending));
+        GamesView.SortDescriptions.Add(new SortDescription(nameof(XboxGameItemViewModel.LastPlayedUnix), ListSortDirection.Descending));
+        if (GamesView is ICollectionViewLiveShaping liveGames)
+        {
+            liveGames.LiveSortingProperties.Add(nameof(XboxGameItemViewModel.HasNoAchievements));
+            liveGames.IsLiveSorting = true;
+            // With the filter on, a title vanishes/appears live if a sync
+            // changes whether it reports any achievements or Gamerscore.
+            liveGames.LiveFilteringProperties.Add(nameof(XboxGameItemViewModel.HasNoAchievements));
+            liveGames.IsLiveFiltering = true;
+        }
+
+        AchievementsView = CollectionViewSource.GetDefaultView(Achievements);
+        AchievementsView.Filter = o => FilterMode switch
+        {
+            "Locked" => !((AchievementItemViewModel)o).Unlocked,
+            "Unlocked" => ((AchievementItemViewModel)o).Unlocked,
+            _ => true,
+        };
+        AchievementsView.SortDescriptions.Add(new SortDescription(nameof(AchievementItemViewModel.SortBucket), ListSortDirection.Ascending));
+        AchievementsView.SortDescriptions.Add(new SortDescription(nameof(AchievementItemViewModel.SortRank), ListSortDirection.Descending));
+        if (AchievementsView is ICollectionViewLiveShaping liveAch)
+        {
+            liveAch.LiveSortingProperties.Add(nameof(AchievementItemViewModel.SortBucket));
+            liveAch.LiveSortingProperties.Add(nameof(AchievementItemViewModel.SortRank));
+            liveAch.IsLiveSorting = true;
+        }
+    }
+
+    public ObservableCollection<XboxGameItemViewModel> Games { get; } = [];
+    public ObservableCollection<AchievementItemViewModel> Achievements { get; } = [];
+    public ICollectionView GamesView { get; }
+    public ICollectionView AchievementsView { get; }
+
+    [ObservableProperty]
+    private bool isConfigured;
+
+    [ObservableProperty]
+    private string gamertag = "";
+
+    [ObservableProperty]
+    private int? gamerscore;
+
+    public string AccountSummaryText => Gamerscore is { } score
+        ? $"Gamerscore: {score:N0} G"
+        : "Gamerscore: Sync to update";
+
+    [ObservableProperty]
+    private string statusMessage = "";
+
+    [ObservableProperty]
+    private bool isBusy;
+
+    [ObservableProperty]
+    private bool isAutoSyncPaused;
+
+    [ObservableProperty]
+    private string searchText = "";
+
+    /// <summary>Hides titles with no achievements and no Gamerscore (apps, demos, betas). Persisted via Settings > Xbox.</summary>
+    [ObservableProperty]
+    private bool showOnlyAchievementGames;
+
+    [ObservableProperty]
+    private XboxGameItemViewModel? selectedGame;
+
+    [ObservableProperty]
+    private string filterMode = "All";
+
+    [ObservableProperty]
+    private bool isGameRunning;
+
+    [ObservableProperty]
+    private string currentlyPlayingText = "";
+
+    [ObservableProperty]
+    private int unlockedCount;
+
+    [ObservableProperty]
+    private int totalCount;
+
+    [ObservableProperty]
+    private double completionPercent;
+
+    /// <summary>"X: 5 min ago" — when Xbox data was last fetched from OpenXBL (any trigger).</summary>
+    [ObservableProperty]
+    private string lastRefreshText = "X: never";
+
+    private DateTimeOffset? _lastRefresh;
+
+    private void MarkRefreshed()
+    {
+        _lastRefresh = DateTimeOffset.UtcNow;
+        UpdateRefreshText();
+    }
+
+    /// <summary>Re-renders the relative time; called by the main view model's clock.</summary>
+    public void UpdateRefreshText() => LastRefreshText = $"X: {TimeText.Ago(_lastRefresh)}";
+
+    public async Task InitializeAsync(AppSettings settings, CacheDb cache)
+    {
+        _settings = settings;
+        _cache = cache;
+        ShowOnlyAchievementGames = settings.XboxShowOnlyAchievementGames;
+        var apiKey = SettingsStore.TryGetXboxApiKey(settings);
+        if (settings.IsXboxConfigured && apiKey is not null)
+        {
+            Configure(apiKey);
+            if (IsAutoSyncPaused) LoadCachedLibraryWhilePaused();
+            else await LoadLibraryAsync();
+        }
+        else
+        {
+            IsConfigured = false;
+            StatusMessage = "Xbox not connected — open Settings to link your account via OpenXBL.";
+        }
+    }
+
+    public async Task ReconfigureAsync(AppSettings settings)
+    {
+        _settings = settings;
+        ShowOnlyAchievementGames = settings.XboxShowOnlyAchievementGames;
+        if (_watcher is not null)
+        {
+            await _watcher.DisposeAsync();
+            _watcher = null;
+        }
+
+        var apiKey = SettingsStore.TryGetXboxApiKey(settings);
+        if (settings.IsXboxConfigured && apiKey is not null)
+        {
+            Configure(apiKey);
+            if (IsAutoSyncPaused) LoadCachedLibraryWhilePaused();
+            else await LoadLibraryAsync();
+        }
+        else
+        {
+            _client = null;
+            IsConfigured = false;
+            Games.Clear();
+            Achievements.Clear();
+            Gamertag = "";
+            Gamerscore = null;
+            IsGameRunning = false;
+            StatusMessage = "Xbox not connected.";
+        }
+    }
+
+    private void Configure(string apiKey)
+    {
+        IsAutoSyncPaused = _settings.XboxAutoSyncPaused;
+        _client = new OpenXblClient(App.Http, apiKey);
+        Gamertag = _settings.XboxGamertag ?? "";
+        Gamerscore = _settings.XboxGamerscore;
+        IsConfigured = true;
+
+        _watcher = new XboxWatcher(_client, _cache!, _settings.XboxXuid!,
+            () => _settings.XboxPollIntervalSeconds);
+        _watcher.PresenceChanged += p => RunOnUi(() => OnPresenceChanged(p));
+        _watcher.AchievementUnlocked += (titleId, def, at) => RunOnUi(() => OnAchievementUnlocked(titleId, def, at));
+        _watcher.StateRefreshed += s => RunOnUi(() => OnStateRefreshed(s));
+        _watcher.StatusChanged += s => RunOnUi(() => StatusMessage = s);
+        _watcher.SetPaused(IsAutoSyncPaused);
+        _watcher.Start();
+    }
+
+    [RelayCommand]
+    private Task RefreshLibrary() => LoadLibraryAsync();
+
+    [RelayCommand]
+    private Task RefreshGame() => LoadAchievementsAsync(SelectedGame, forceRefresh: true);
+
+    [RelayCommand]
+    private void SetFilter(string mode) => FilterMode = mode;
+
+    [RelayCommand]
+    private void ViewRunningGame()
+    {
+        var game = Games.FirstOrDefault(g =>
+            g.TitleId.Equals(_activeTitleId, StringComparison.OrdinalIgnoreCase));
+        if (game is null)
+        {
+            StatusMessage = "The active Xbox game is not present in the synced library yet. Use Sync and try again.";
+            return;
+        }
+
+        SearchText = "";
+        SelectedGame = game;
+    }
+
+    private async Task LoadLibraryAsync()
+    {
+        if (_client is null || _cache is null) return;
+
+        // Cached library first so the tab is instantly browsable offline.
+        ReplaceGames(_cache.GetXboxGames(_settings.XboxXuid!));
+
+        IsBusy = true;
+        StatusMessage = "Syncing Xbox title history…";
+        try
+        {
+            var live = await _client.GetTitleHistoryAsync();
+            _cache.UpsertXboxGames(_settings.XboxXuid!, live);
+            ReplaceGames(_cache.GetXboxGames(_settings.XboxXuid!));
+            await RefreshAccountSummaryAsync();
+            MarkRefreshed();
+            StatusMessage = $"Loaded {Games.Count} Xbox titles (games you've played on this account).";
+        }
+        catch (XboxApiException ex)
+        {
+            StatusMessage = Games.Count > 0
+                ? $"{ex.Message} Showing cached Xbox library."
+                : ex.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task RefreshAccountSummaryAsync()
+    {
+        if (_client is null) return;
+        try
+        {
+            var account = await _client.GetAccountAsync();
+            Gamertag = account.Gamertag;
+            Gamerscore = account.Gamerscore;
+            _settings.XboxGamertag = account.Gamertag;
+            _settings.XboxGamerscore = account.Gamerscore;
+            SettingsStore.Save(_settings);
+        }
+        catch (XboxApiException)
+        {
+            // Keep the successful title-history sync if this optional call is rate-limited.
+        }
+    }
+
+    private void ReplaceGames(IReadOnlyList<XboxGame> games)
+    {
+        var unread = Games.ToDictionary(g => g.TitleId, g => g.UnreadUnlockCount,
+            StringComparer.OrdinalIgnoreCase);
+        Games.Clear();
+        foreach (var game in games)
+        {
+            var item = new XboxGameItemViewModel(game);
+            if (unread.TryGetValue(game.TitleId, out var count)) item.UnreadUnlockCount = count;
+            Games.Add(item);
+        }
+    }
+
+    private void LoadCachedLibraryWhilePaused()
+    {
+        ReplaceGames(_cache!.GetXboxGames(_settings.XboxXuid!));
+        StatusMessage = Games.Count > 0
+            ? "Xbox auto-sync paused — showing the cached library. Manual Sync and Refresh still work."
+            : "Xbox auto-sync paused — no cached Xbox library yet. Use Sync to load it manually.";
+    }
+
+    private async Task LoadAchievementsAsync(XboxGameItemViewModel? game, bool forceRefresh = false)
+    {
+        Achievements.Clear();
+        UnlockedCount = 0;
+        TotalCount = 0;
+        CompletionPercent = 0;
+        if (game is null || _client is null || _cache is null) return;
+
+        IsBusy = true;
+        try
+        {
+            // Cache-first: a previously viewed game costs zero API calls.
+            // The service is only called for never-synced games, a cache that
+            // is obviously incomplete (fewer defs than title history reports,
+            // e.g. saved by an older app version), or an explicit Refresh.
+            // The unlock watcher keeps the actively played game current.
+            XboxSnapshot? snapshot = null;
+            var fromCache = false;
+            if (!forceRefresh)
+            {
+                snapshot = _cache.TryLoadXboxSnapshot(_settings.XboxXuid!, game.TitleId);
+                if (snapshot is not null && snapshot.Defs.Count < game.AchievementTotal)
+                    snapshot = null; // incomplete — re-fetch
+                fromCache = snapshot is not null;
+            }
+
+            if (snapshot is null)
+            {
+                StatusMessage = $"Loading Xbox achievements for {game.Name} from OpenXBL…";
+                try
+                {
+                    snapshot = await _client.GetAchievementsAsync(
+                        _settings.XboxXuid!, game.TitleId, game.AchievementTotal);
+                    if (snapshot.Defs.Count > 0)
+                        _cache.SaveXboxSnapshot(_settings.XboxXuid!, snapshot);
+                    MarkRefreshed();
+                }
+                catch (XboxApiException)
+                {
+                    snapshot = _cache.TryLoadXboxSnapshot(_settings.XboxXuid!, game.TitleId)
+                        ?? throw new XboxApiException(
+                            "Could not load achievements from OpenXBL and nothing is cached for this game yet.");
+                    fromCache = true;
+                }
+            }
+
+            if (SelectedGame?.TitleId != game.TitleId) return; // user moved on
+
+            foreach (var item in BuildItems(snapshot, game.Name))
+                Achievements.Add(item);
+            RecalculateCounts();
+            // A truncated (earned-only) Xbox 360 list must not shrink the
+            // known total from title history.
+            game.SetCounts(UnlockedCount, Math.Max(TotalCount, game.AchievementTotal));
+
+            var cacheNote = "";
+            if (fromCache)
+            {
+                var syncedAt = _cache.GetXboxLastSynced(_settings.XboxXuid!, game.TitleId);
+                cacheNote = syncedAt is { } at
+                    ? $" (cached {DescribeAge(DateTimeOffset.UtcNow - at)} — Refresh to re-check)"
+                    : " (cached — Refresh to re-check)";
+            }
+
+            StatusMessage = snapshot.Defs.Count == 0
+                ? $"{game.Name} has no Xbox achievements."
+                : TotalCount < game.AchievementTotal
+                    ? $"{game.Name}: showing only your {UnlockedCount} earned achievements — " +
+                      $"the full Xbox 360 list ({game.AchievementTotal} total) isn't available from the data source."
+                    : $"{game.Name}: {UnlockedCount}/{TotalCount} unlocked.{cacheNote}";
+        }
+        catch (XboxApiException ex)
+        {
+            StatusMessage = ex.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private static string DescribeAge(TimeSpan age) => age switch
+    {
+        { TotalMinutes: < 2 } => "moments ago",
+        { TotalHours: < 1 } => $"{(int)age.TotalMinutes} min ago",
+        { TotalDays: < 1 } => $"{(int)age.TotalHours} h ago",
+        _ => $"{(int)age.TotalDays} d ago",
+    };
+
+    private IEnumerable<AchievementItemViewModel> BuildItems(XboxSnapshot snapshot, string gameName)
+    {
+        var pins = _cache?.GetXboxPins(_settings.XboxXuid!, snapshot.TitleId) ?? new HashSet<string>();
+        foreach (var def in snapshot.Defs)
+        {
+            var stateKey = $"{def.Scid}:{def.Id}";
+            snapshot.PlayerState.TryGetValue(stateKey, out var state);
+            var unlocked = state?.Unlocked ?? false;
+            // Xbox supplies a separate pre-unlock description; use it while locked.
+            var description = unlocked
+                ? def.Description
+                : def.LockedDescription.Length > 0 ? def.LockedDescription : def.Description;
+
+            yield return new AchievementItemViewModel(
+                def.Id, def.Name, description, def.Secret,
+                def.IconUrl, def.IconUrl, def.RarityPercent,
+                unlocked, state?.UnlockTime,
+                state?.ProgressCurrent, state?.ProgressTarget,
+                def.Gamerscore, isPinnable: true)
+            {
+                GameName = gameName,
+                StateKey = stateKey,
+                IsPinned = pins.Contains(stateKey),
+            };
+        }
+    }
+
+    public void TogglePin(AchievementItemViewModel item)
+    {
+        if (!item.IsPinnable || item.StateKey.Length == 0 ||
+            SelectedGame is null || _cache is null || _settings.XboxXuid is null)
+            return;
+
+        item.IsPinned = !item.IsPinned;
+        _cache.SetXboxPinned(_settings.XboxXuid, SelectedGame.TitleId, item.StateKey, item.IsPinned);
+    }
+
+    public void AddUnreadUnlock(string titleId) =>
+        Games.FirstOrDefault(g => g.TitleId.Equals(titleId, StringComparison.OrdinalIgnoreCase))
+            ?.AddUnreadUnlock();
+
+    private void RecalculateCounts()
+    {
+        TotalCount = Achievements.Count;
+        UnlockedCount = Achievements.Count(a => a.Unlocked);
+        CompletionPercent = TotalCount > 0 ? UnlockedCount * 100.0 / TotalCount : 0;
+    }
+
+    private void OnPresenceChanged(XboxPresence presence)
+    {
+        IsGameRunning = presence.ActiveTitles.Count > 0;
+        if (presence.ActiveTitles.Count > 0)
+        {
+            var primary = presence.ActiveTitles[0];
+            var titleId = primary.TitleId;
+            _activeTitleId = titleId;
+            var name = primary.Name
+                       ?? Games.FirstOrDefault(g => g.TitleId == titleId)?.Name
+                       ?? $"Title {titleId}";
+            var device = primary.DeviceType is { } d ? $" on {d}" : "";
+            CurrentlyPlayingText = $"Now playing: {name}{device}";
+            StatusMessage = $"Xbox: {name} active — checking achievements every " +
+                            $"{Math.Max(60, _settings.XboxPollIntervalSeconds)} s.";
+        }
+        else
+        {
+            _activeTitleId = null;
+            CurrentlyPlayingText = "";
+        }
+    }
+
+    private void OnAchievementUnlocked(string titleId, XboxAchievementDef def, DateTimeOffset unlockedAt)
+    {
+        StatusMessage = $"Xbox achievement unlocked: {def.Name}!";
+        if (Gamerscore is { } score && def.Gamerscore > 0)
+        {
+            Gamerscore = score + def.Gamerscore;
+            _settings.XboxGamerscore = Gamerscore;
+            SettingsStore.Save(_settings);
+        }
+        var gameName = Games.FirstOrDefault(g =>
+            g.TitleId.Equals(titleId, StringComparison.OrdinalIgnoreCase))?.Name ?? $"Title {titleId}";
+        InAppAchievementUnlocked?.Invoke(new InAppUnlockInfo(
+            "Xbox", titleId, gameName, def.Name, def.RarityPercent, def.Gamerscore, unlockedAt));
+        try
+        {
+            var description = def.Gamerscore > 0 ? $"{def.Description}  (+{def.Gamerscore} G)" : def.Description;
+            Views.NotificationWindow.ShowUnlock(new UnlockedAchievement(
+                0, new AchievementDef(def.Id, def.Name, description, def.Secret, def.IconUrl, def.IconUrl),
+                unlockedAt));
+        }
+        catch (Exception)
+        {
+            // Toast failure must never break the watcher chain.
+        }
+    }
+
+    partial void OnGamerscoreChanged(int? value) => OnPropertyChanged(nameof(AccountSummaryText));
+
+    private void OnStateRefreshed(XboxSnapshot snapshot)
+    {
+        MarkRefreshed();
+        // Keep the library row's counts current (never shrinking a known total).
+        var unlocked = snapshot.PlayerState.Values.Count(s => s.Unlocked);
+        var row = Games.FirstOrDefault(g => g.TitleId == snapshot.TitleId);
+        row?.SetCounts(unlocked, Math.Max(snapshot.Defs.Count, row.AchievementTotal));
+
+        if (SelectedGame?.TitleId != snapshot.TitleId || Achievements.Count == 0) return;
+
+        var byId = snapshot.PlayerState.Values
+            .ToDictionary(s => s.Key, StringComparer.OrdinalIgnoreCase);
+
+        var changed = false;
+        foreach (var item in Achievements)
+        {
+            if (!byId.TryGetValue(item.StateKey, out var fresh)) continue;
+            if (item.ProgressCurrent != fresh.ProgressCurrent)
+            {
+                item.ProgressCurrent = fresh.ProgressCurrent;
+                changed = true;
+            }
+            if (item.ProgressTarget != fresh.ProgressTarget)
+            {
+                item.ProgressTarget = fresh.ProgressTarget;
+                changed = true;
+            }
+            // Only ever upgrade to unlocked from a live poll (see plan: never
+            // regress an unlock from a partial response).
+            if (fresh.Unlocked && !item.Unlocked)
+            {
+                item.Unlocked = true;
+                item.UnlockTime = fresh.UnlockTime ?? item.UnlockTime;
+                changed = true;
+            }
+        }
+        if (changed)
+        {
+            RecalculateCounts();
+            SelectedGame?.SetCounts(UnlockedCount, TotalCount);
+            AchievementsView.Refresh();
+        }
+    }
+
+    partial void OnSearchTextChanged(string value) => GamesView.Refresh();
+
+    partial void OnShowOnlyAchievementGamesChanged(bool value) => GamesView.Refresh();
+
+    partial void OnFilterModeChanged(string value) => AchievementsView.Refresh();
+
+    partial void OnSelectedGameChanged(XboxGameItemViewModel? value) => _ = LoadAchievementsAsync(value);
+
+    private static void RunOnUi(Action action)
+    {
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is null || dispatcher.CheckAccess()) action();
+        else dispatcher.Invoke(action);
+    }
+}

@@ -1,0 +1,265 @@
+using System.Globalization;
+using System.Net;
+using System.Text.Json;
+using AchievementTracker.Core.Models;
+
+namespace AchievementTracker.Core.Steam;
+
+/// <summary>
+/// Thin client over the official Steam Web API (api.steampowered.com).
+/// All endpoints used here are documented, stable, consumer-key endpoints.
+/// </summary>
+public sealed class SteamWebApiClient
+{
+    private const string BaseUrl = "https://api.steampowered.com";
+    private readonly HttpClient _http;
+    private readonly string _apiKey;
+
+    public SteamWebApiClient(HttpClient http, string apiKey)
+    {
+        _http = http;
+        _apiKey = apiKey.Trim();
+    }
+
+    /// <summary>Shared HttpClient, reused by the community-page progress scraper.</summary>
+    internal HttpClient Http => _http;
+
+    public async Task<IReadOnlyList<OwnedGame>> GetOwnedGamesAsync(string steamId64, CancellationToken ct = default)
+    {
+        using var doc = await GetAsync(
+            "IPlayerService/GetOwnedGames/v1",
+            $"key={_apiKey}&steamid={steamId64}&include_appinfo=1&include_played_free_games=1", ct);
+
+        var games = new List<OwnedGame>();
+        if (doc.RootElement.TryGetProperty("response", out var response) &&
+            response.TryGetProperty("games", out var arr))
+        {
+            foreach (var g in arr.EnumerateArray())
+            {
+                games.Add(new OwnedGame(
+                    g.GetProperty("appid").GetUInt32(),
+                    g.TryGetProperty("name", out var n) ? n.GetString() ?? "" : $"App {g.GetProperty("appid").GetUInt32()}",
+                    g.TryGetProperty("playtime_forever", out var p) ? p.GetInt32() : 0,
+                    g.TryGetProperty("img_icon_url", out var i) ? i.GetString() : null,
+                    g.TryGetProperty("rtime_last_played", out var lp) ? lp.GetInt64() : 0));
+            }
+        }
+        return games;
+    }
+
+    public async Task<IReadOnlyList<AchievementDef>> GetSchemaForGameAsync(uint appId, CancellationToken ct = default)
+    {
+        using var doc = await GetAsync(
+            "ISteamUserStats/GetSchemaForGame/v2",
+            $"key={_apiKey}&appid={appId}&l=english", ct);
+
+        var defs = new List<AchievementDef>();
+        if (doc.RootElement.TryGetProperty("game", out var game) &&
+            game.TryGetProperty("availableGameStats", out var stats) &&
+            stats.TryGetProperty("achievements", out var arr))
+        {
+            foreach (var a in arr.EnumerateArray())
+            {
+                defs.Add(new AchievementDef(
+                    a.GetProperty("name").GetString() ?? "",
+                    a.TryGetProperty("displayName", out var dn) ? dn.GetString() ?? "" : "",
+                    a.TryGetProperty("description", out var d) ? d.GetString() ?? "" : "",
+                    a.TryGetProperty("hidden", out var h) && h.GetInt32() == 1,
+                    a.TryGetProperty("icon", out var ic) ? ic.GetString() ?? "" : "",
+                    a.TryGetProperty("icongray", out var ig) ? ig.GetString() ?? "" : ""));
+            }
+        }
+        return defs;
+    }
+
+    /// <summary>
+    /// Returns the player's locked/unlocked state per achievement.
+    /// Games without achievements return an empty list rather than an error.
+    /// </summary>
+    public async Task<IReadOnlyList<PlayerAchievement>> GetPlayerAchievementsAsync(
+        string steamId64, uint appId, CancellationToken ct = default)
+    {
+        using var doc = await GetAsync(
+            "ISteamUserStats/GetPlayerAchievements/v1",
+            $"key={_apiKey}&steamid={steamId64}&appid={appId}&l=english", ct,
+            treatNoStatsAsEmpty: true);
+
+        var result = new List<PlayerAchievement>();
+        if (!doc.RootElement.TryGetProperty("playerstats", out var ps))
+            return result;
+
+        if (ps.TryGetProperty("success", out var ok) && !ok.GetBoolean())
+        {
+            var error = ps.TryGetProperty("error", out var e) ? e.GetString() : null;
+            if (IsNoStatsError(error)) return result;
+            throw new SteamApiException(FriendlyError(error));
+        }
+
+        if (ps.TryGetProperty("achievements", out var arr))
+        {
+            foreach (var a in arr.EnumerateArray())
+            {
+                var unlockTime = a.TryGetProperty("unlocktime", out var t) ? t.GetInt64() : 0;
+                result.Add(new PlayerAchievement(
+                    a.GetProperty("apiname").GetString() ?? "",
+                    a.TryGetProperty("achieved", out var ach) && ach.GetInt32() == 1,
+                    unlockTime > 0 ? DateTimeOffset.FromUnixTimeSeconds(unlockTime) : null));
+            }
+        }
+        return result;
+    }
+
+    /// <summary>Global unlock percentage per achievement. No API key required by Steam for this one.</summary>
+    public async Task<IReadOnlyDictionary<string, double>> GetGlobalPercentagesAsync(uint appId, CancellationToken ct = default)
+    {
+        var percents = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            using var doc = await GetAsync(
+                "ISteamUserStats/GetGlobalAchievementPercentagesForApp/v2",
+                $"gameid={appId}", ct);
+
+            if (doc.RootElement.TryGetProperty("achievementpercentages", out var root) &&
+                root.TryGetProperty("achievements", out var arr))
+            {
+                foreach (var a in arr.EnumerateArray())
+                {
+                    var name = a.GetProperty("name").GetString() ?? "";
+                    var pctEl = a.GetProperty("percent");
+                    // v2 returns a number; be tolerant of the string form some versions use.
+                    var pct = pctEl.ValueKind == JsonValueKind.String
+                        ? double.Parse(pctEl.GetString() ?? "0", CultureInfo.InvariantCulture)
+                        : pctEl.GetDouble();
+                    percents[name] = pct;
+                }
+            }
+        }
+        catch (SteamApiException)
+        {
+            // Global percentages are a nice-to-have; missing data must not block the schema view.
+        }
+        return percents;
+    }
+
+    public async Task<PlayerSummary> GetPlayerSummaryAsync(string steamId64, CancellationToken ct = default)
+    {
+        using var doc = await GetAsync(
+            "ISteamUser/GetPlayerSummaries/v2",
+            $"key={_apiKey}&steamids={steamId64}", ct);
+
+        if (doc.RootElement.TryGetProperty("response", out var response) &&
+            response.TryGetProperty("players", out var players))
+        {
+            foreach (var p in players.EnumerateArray())
+            {
+                uint? gameId = null;
+                if (p.TryGetProperty("gameid", out var g) &&
+                    uint.TryParse(g.GetString(), out var parsed))
+                {
+                    gameId = parsed;
+                }
+                return new PlayerSummary(
+                    p.GetProperty("steamid").GetString() ?? steamId64,
+                    p.TryGetProperty("personaname", out var n) ? n.GetString() ?? "" : "",
+                    p.TryGetProperty("avatarfull", out var av) ? av.GetString() : null,
+                    gameId,
+                    p.TryGetProperty("gameextrainfo", out var ge) ? ge.GetString() : null);
+            }
+        }
+        throw new SteamApiException(
+            "Steam returned no profile for that SteamID. Double-check the ID or profile URL.");
+    }
+
+    /// <summary>Resolves a custom profile name (vanity URL) to a SteamID64.</summary>
+    public async Task<string?> ResolveVanityUrlAsync(string vanityName, CancellationToken ct = default)
+    {
+        using var doc = await GetAsync(
+            "ISteamUser/ResolveVanityURL/v1",
+            $"key={_apiKey}&vanityurl={Uri.EscapeDataString(vanityName)}", ct);
+
+        if (doc.RootElement.TryGetProperty("response", out var response) &&
+            response.TryGetProperty("success", out var ok) && ok.GetInt32() == 1)
+        {
+            return response.GetProperty("steamid").GetString();
+        }
+        return null;
+    }
+
+    private async Task<JsonDocument> GetAsync(string path, string query, CancellationToken ct,
+        bool treatNoStatsAsEmpty = false)
+    {
+        HttpResponseMessage resp;
+        string body;
+        try
+        {
+            resp = await _http.GetAsync($"{BaseUrl}/{path}/?{query}", ct).ConfigureAwait(false);
+            body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new SteamApiException("Could not reach the Steam Web API. Check your internet connection.", ex);
+        }
+
+        using (resp)
+        {
+            if (resp.IsSuccessStatusCode)
+                return JsonDocument.Parse(body);
+
+            // Steam often reports "expected" failures (private profile, no stats) as
+            // 400/403 with a JSON body explaining why. Surface that explanation.
+            string? apiError = TryExtractError(body);
+            if (treatNoStatsAsEmpty && IsNoStatsError(apiError))
+                return JsonDocument.Parse("""{"playerstats":{"success":false,"error":"Requested app has no stats"}}""");
+
+            var message = resp.StatusCode switch
+            {
+                HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden =>
+                    apiError is not null
+                        ? FriendlyError(apiError)
+                        : "Steam rejected the request (403). Check that your API key is correct and that your " +
+                          "profile's \"Game details\" privacy setting is set to Public.",
+                HttpStatusCode.TooManyRequests =>
+                    "Steam is rate-limiting requests. The app will retry automatically; consider a longer poll interval.",
+                _ => apiError is not null
+                    ? FriendlyError(apiError)
+                    : $"Steam Web API error {(int)resp.StatusCode} ({resp.ReasonPhrase}) calling {path}.",
+            };
+            throw new SteamApiException(message);
+        }
+    }
+
+    private static string? TryExtractError(string body)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var prop in doc.RootElement.EnumerateObject())
+                {
+                    if (prop.Value.ValueKind == JsonValueKind.Object &&
+                        prop.Value.TryGetProperty("error", out var err))
+                    {
+                        return err.GetString();
+                    }
+                }
+            }
+        }
+        catch (JsonException) { }
+        return null;
+    }
+
+    private static bool IsNoStatsError(string? error) =>
+        error is not null && error.Contains("no stats", StringComparison.OrdinalIgnoreCase);
+
+    private static string FriendlyError(string? error)
+    {
+        if (error is null) return "Steam Web API reported an unspecified error.";
+        if (error.Contains("not public", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Steam says this profile's game data is not public. Open Steam → your profile → Edit Profile → " +
+                   "Privacy Settings and set \"Game details\" to Public, then try again.";
+        }
+        return $"Steam Web API error: {error}";
+    }
+}

@@ -1,0 +1,254 @@
+<Window x:Class="AchievementTracker.App.Views.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Settings" Width="650" Height="640"
+        WindowStartupLocation="CenterOwner" ResizeMode="NoResize" ShowInTaskbar="False"
+        Background="{DynamicResource BgPanel}">
+    <Grid Margin="14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TabControl x:Name="SettingsTabs" Grid.Row="0">
+            <TabItem Header="App Settings">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="20">
+                        <TextBlock Text="Appearance" FontSize="18" FontWeight="Bold"
+                                   Foreground="{StaticResource TextPrimary}" Margin="0,0,0,16" />
+
+                        <TextBlock Text="Accent colour" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,4" />
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,16">
+                            <Button Tag="#F28C28" Background="#F28C28" Width="26" Height="26" Margin="0,0,6,0"
+                                    BorderThickness="0" Cursor="Hand" ToolTip="Orange (default)" Click="Swatch_Click" />
+                            <Button Tag="#66C0F4" Background="#66C0F4" Width="26" Height="26" Margin="0,0,6,0"
+                                    BorderThickness="0" Cursor="Hand" ToolTip="Steam blue" Click="Swatch_Click" />
+                            <Button Tag="#A4D007" Background="#A4D007" Width="26" Height="26" Margin="0,0,6,0"
+                                    BorderThickness="0" Cursor="Hand" ToolTip="Green" Click="Swatch_Click" />
+                            <Button Tag="#B57EDC" Background="#B57EDC" Width="26" Height="26" Margin="0,0,6,0"
+                                    BorderThickness="0" Cursor="Hand" ToolTip="Purple" Click="Swatch_Click" />
+                            <Button Tag="#FF5C5C" Background="#FF5C5C" Width="26" Height="26" Margin="0,0,6,0"
+                                    BorderThickness="0" Cursor="Hand" ToolTip="Red" Click="Swatch_Click" />
+                            <Button Tag="#FFD700" Background="#FFD700" Width="26" Height="26" Margin="0,0,10,0"
+                                    BorderThickness="0" Cursor="Hand" ToolTip="Gold" Click="Swatch_Click" />
+                            <TextBox x:Name="AccentBox" Width="90" Padding="6,4" VerticalAlignment="Center"
+                                     Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
+                                     BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}"
+                                     ToolTip="Any hex colour, e.g. #F28C28" />
+                        </StackPanel>
+
+                        <TextBlock Text="Background colour" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,4" />
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                            <Button Tag="#121214" Background="#121214" Width="26" Height="26" Margin="0,0,6,0"
+                                    BorderThickness="1" BorderBrush="{DynamicResource BorderMuted}" Cursor="Hand"
+                                    ToolTip="Dark grey (default)" Click="BackgroundSwatch_Click" />
+                            <Button Tag="#0A0A0B" Background="#0A0A0B" Width="26" Height="26" Margin="0,0,6,0"
+                                    BorderThickness="1" BorderBrush="{DynamicResource BorderMuted}" Cursor="Hand"
+                                    ToolTip="Black" Click="BackgroundSwatch_Click" />
+                            <Button Tag="#1E1E22" Background="#1E1E22" Width="26" Height="26" Margin="0,0,6,0"
+                                    BorderThickness="1" BorderBrush="{DynamicResource BorderMuted}" Cursor="Hand"
+                                    ToolTip="Charcoal" Click="BackgroundSwatch_Click" />
+                            <Button Tag="#171A21" Background="#171A21" Width="26" Height="26" Margin="0,0,6,0"
+                                    BorderThickness="1" BorderBrush="{DynamicResource BorderMuted}" Cursor="Hand"
+                                    ToolTip="Steam navy (original)" Click="BackgroundSwatch_Click" />
+                            <Button Tag="#14181A" Background="#14181A" Width="26" Height="26" Margin="0,0,10,0"
+                                    BorderThickness="1" BorderBrush="{DynamicResource BorderMuted}" Cursor="Hand"
+                                    ToolTip="Dark slate" Click="BackgroundSwatch_Click" />
+                            <TextBox x:Name="BackgroundBox" Width="90" Padding="6,4" VerticalAlignment="Center"
+                                     Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
+                                     BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}"
+                                     ToolTip="Any dark hex colour, e.g. #121214" />
+                        </StackPanel>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem Header="Steam">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="20">
+                        <TextBlock Text="Connect your Steam account" FontSize="18" FontWeight="Bold"
+                                   Foreground="{StaticResource TextPrimary}" Margin="0,0,0,12" />
+
+                        <TextBlock Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,4">
+                            <Run Text="1." FontWeight="Bold" />
+                            <Run Text="Get a free Steam Web API key (any domain name works — e.g. &quot;localhost&quot;):" />
+                            <Hyperlink NavigateUri="https://steamcommunity.com/dev/apikey"
+                                       RequestNavigate="Hyperlink_RequestNavigate" Foreground="{StaticResource Accent}">steamcommunity.com/dev/apikey</Hyperlink>
+                        </TextBlock>
+                        <TextBlock Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,4">
+                            <Run Text="2." FontWeight="Bold" />
+                            <Run Text="Set your profile privacy so achievements are readable — &quot;Game details&quot; must be Public:" />
+                            <Hyperlink NavigateUri="https://steamcommunity.com/my/edit/settings"
+                                       RequestNavigate="Hyperlink_RequestNavigate" Foreground="{StaticResource Accent}">privacy settings</Hyperlink>
+                        </TextBlock>
+                        <TextBlock Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,16">
+                            <Run Text="3." FontWeight="Bold" />
+                            <Run Text="Paste both below. Your key is stored encrypted on this PC (Windows DPAPI) and is only sent to Steam." />
+                        </TextBlock>
+
+                        <TextBlock Text="Steam Web API key" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,4" />
+                        <PasswordBox x:Name="ApiKeyBox" Padding="6,4" Background="{DynamicResource BgItem}"
+                                     Foreground="{StaticResource TextPrimary}" BorderBrush="{DynamicResource BorderMuted}"
+                                     CaretBrush="{StaticResource TextPrimary}" Margin="0,0,0,12" />
+
+                        <TextBlock Text="SteamID64 or profile URL" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,4" />
+                        <TextBox x:Name="SteamIdBox" Padding="6,4" Background="{DynamicResource BgItem}"
+                                 Foreground="{StaticResource TextPrimary}" BorderBrush="{DynamicResource BorderMuted}"
+                                 CaretBrush="{StaticResource TextPrimary}" Margin="0,0,0,12"
+                                 ToolTip="e.g. https://steamcommunity.com/id/yourname or 7656119…" />
+
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                            <TextBlock Text="Check for new unlocks every" Foreground="{StaticResource TextPrimary}"
+                                       VerticalAlignment="Center" />
+                            <TextBox x:Name="PollBox" Width="50" Padding="6,4" Margin="8,0"
+                                     Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
+                                     BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}" Text="20" />
+                            <TextBlock Text="seconds while a game is running (minimum 15)."
+                                       Foreground="{StaticResource TextMuted}" VerticalAlignment="Center" />
+                        </StackPanel>
+
+                        <CheckBox x:Name="SteamOnlyAchievementsBox" Margin="0,0,0,14"
+                                  Foreground="{StaticResource TextPrimary}">
+                            <TextBlock TextWrapping="Wrap">
+                                <Run Text="Only show games with achievements" FontWeight="SemiBold" />
+                                <Run Text=" — hides library games with no achievements, or whose achievement support hasn't been confirmed by the background check yet." />
+                            </TextBlock>
+                        </CheckBox>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem Header="Xbox">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="20">
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                            <TextBlock Text="Xbox connection" FontSize="18" FontWeight="Bold"
+                                       Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center" />
+                            <TextBlock x:Name="XboxStatusText" Foreground="{StaticResource UnlockGreen}" FontSize="12"
+                                       VerticalAlignment="Center" Margin="10,2,0,0" />
+                        </StackPanel>
+
+                        <TextBlock Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,8">
+                            <Run Text="Xbox data is provided by " />
+                            <Hyperlink NavigateUri="https://xbl.io" RequestNavigate="Hyperlink_RequestNavigate"
+                                       Foreground="{DynamicResource Accent}">OpenXBL (xbl.io)</Hyperlink>
+                            <Run Text=", an independent third-party service. Create a free account there, sign in with your Xbox profile, then create an API key under Profile → API. This app never sees your Microsoft password." />
+                        </TextBlock>
+
+                        <TextBlock Text="OpenXBL API key (leave empty to disconnect Xbox)"
+                                   Foreground="{StaticResource TextPrimary}" Margin="0,6,0,4" />
+                        <PasswordBox x:Name="XboxKeyBox" Padding="6,4" Background="{DynamicResource BgItem}"
+                                     Foreground="{StaticResource TextPrimary}" BorderBrush="{DynamicResource BorderMuted}"
+                                     CaretBrush="{StaticResource TextPrimary}" Margin="0,0,0,12" />
+
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
+                            <TextBlock Text="Check Xbox achievements every" Foreground="{StaticResource TextPrimary}"
+                                       VerticalAlignment="Center" />
+                            <TextBox x:Name="XboxPollBox" Width="50" Padding="6,4" Margin="8,0"
+                                     Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
+                                     BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}" Text="60" />
+                            <TextBlock Text="seconds while playing (minimum 60 — OpenXBL free-tier limit)."
+                                       Foreground="{StaticResource TextMuted}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                        </StackPanel>
+
+                        <CheckBox x:Name="XboxAutoSyncPausedBox" Margin="0,0,0,14"
+                                  Foreground="{StaticResource TextPrimary}">
+                            <TextBlock TextWrapping="Wrap">
+                                <Run Text="Pause automatic Xbox syncing" FontWeight="SemiBold" />
+                                <Run Text=" — stops automatic presence and achievement checks. Manual Sync and Refresh remain available." />
+                            </TextBlock>
+                        </CheckBox>
+
+                        <CheckBox x:Name="XboxOnlyAchievementsBox" Margin="0,0,0,14"
+                                  Foreground="{StaticResource TextPrimary}">
+                            <TextBlock TextWrapping="Wrap">
+                                <Run Text="Only show titles with achievements" FontWeight="SemiBold" />
+                                <Run Text=" — hides titles reporting no achievements and no Gamerscore, typically apps, demos/betas, or games played on another platform." />
+                            </TextBlock>
+                        </CheckBox>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem Header="PlayStation">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="20">
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                            <TextBlock Text="PlayStation connection" FontSize="18" FontWeight="Bold"
+                                       Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center" />
+                            <TextBlock x:Name="PsnStatusText" Foreground="{StaticResource UnlockGreen}" FontSize="12"
+                                       VerticalAlignment="Center" Margin="10,2,0,0" />
+                        </StackPanel>
+
+                        <TextBlock Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,4">
+                            <Run Text="1." FontWeight="Bold" />
+                            <Run Text="Sign in to " />
+                            <Hyperlink NavigateUri="https://www.playstation.com" RequestNavigate="Hyperlink_RequestNavigate"
+                                       Foreground="{DynamicResource Accent}">playstation.com</Hyperlink>
+                            <Run Text=" in your browser." />
+                        </TextBlock>
+                        <TextBlock Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,4">
+                            <Run Text="2." FontWeight="Bold" />
+                            <Run Text="In the same browser, open " />
+                            <Hyperlink NavigateUri="https://ca.account.sony.com/api/v1/ssocookie"
+                                       RequestNavigate="Hyperlink_RequestNavigate"
+                                       Foreground="{DynamicResource Accent}">ca.account.sony.com/api/v1/ssocookie</Hyperlink>
+                            <Run Text=" and copy the 64-character npsso value (without quotes)." />
+                        </TextBlock>
+                        <TextBlock Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,8">
+                            <Run Text="3." FontWeight="Bold" />
+                            <Run Text="Paste it below. The token is stored encrypted (Windows DPAPI), only sent to Sony, and needs re-pasting roughly every two months when it expires. This uses Sony's unofficial mobile-app API." />
+                        </TextBlock>
+
+                        <TextBlock Text="NPSSO token (leave empty to disconnect PlayStation)"
+                                   Foreground="{StaticResource TextPrimary}" Margin="0,6,0,4" />
+                        <PasswordBox x:Name="PsnNpssoBox" Padding="6,4" Background="{DynamicResource BgItem}"
+                                     Foreground="{StaticResource TextPrimary}" BorderBrush="{DynamicResource BorderMuted}"
+                                     CaretBrush="{StaticResource TextPrimary}" Margin="0,0,0,12" />
+
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
+                            <TextBlock Text="Check for trophy activity every" Foreground="{StaticResource TextPrimary}"
+                                       VerticalAlignment="Center" />
+                            <TextBox x:Name="PsnPollBox" Width="50" Padding="6,4" Margin="8,0"
+                                     Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
+                                     BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}" Text="60" />
+                            <TextBlock Text="seconds (minimum 60 — Sony rate-limits this API)."
+                                       Foreground="{StaticResource TextMuted}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                        </StackPanel>
+
+                        <CheckBox x:Name="PsnAutoSyncPausedBox" Margin="0,0,0,14"
+                                  Foreground="{StaticResource TextPrimary}">
+                            <TextBlock TextWrapping="Wrap">
+                                <Run Text="Pause automatic PlayStation syncing" FontWeight="SemiBold" />
+                                <Run Text=" — stops automatic presence and trophy-activity checks. Manual Sync and Refresh remain available." />
+                            </TextBlock>
+                        </CheckBox>
+
+                        <CheckBox x:Name="PsnOnlyTrophiesBox" Margin="0,0,0,14"
+                                  Foreground="{StaticResource TextPrimary}">
+                            <TextBlock TextWrapping="Wrap">
+                                <Run Text="Only show games with trophies" FontWeight="SemiBold" />
+                                <Run Text=" — hides titles reporting no trophies at all." />
+                            </TextBlock>
+                        </CheckBox>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+        </TabControl>
+
+        <TextBlock Grid.Row="1" x:Name="ErrorText" Foreground="#FF8A8A"
+                   TextWrapping="Wrap" Margin="10,8,10,10" />
+
+        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,10,4">
+            <Button x:Name="SaveOnlyButton" Content="Save" Style="{StaticResource ActionButton}"
+                    Padding="16,7" Click="SaveOnlyButton_Click"
+                    ToolTip="Save without contacting Steam, OpenXBL, or PlayStation" />
+            <Button x:Name="SaveButton" Content="Test &amp; Save" Style="{StaticResource ActionButton}"
+                    Padding="16,7" Margin="10,0,0,0" Click="SaveButton_Click"
+                    ToolTip="Test the credential on the selected platform tab, then save all settings" />
+            <Button Content="Cancel" Style="{StaticResource ActionButton}" Padding="16,7"
+                    Margin="10,0,0,0" Click="CancelButton_Click" />
+        </StackPanel>
+    </Grid>
+</Window>

@@ -1,0 +1,57 @@
+# Achievement Tracker
+
+A Windows desktop app that tracks and displays Steam achievements, Xbox
+achievements, and PlayStation trophies in one cache-first interface.
+
+## What it does
+
+- Browses Steam, Xbox, and PlayStation libraries with completion counts.
+- Shows achievement/trophy icons, descriptions, unlock dates, rarity,
+  Gamerscore/trophy tiers, progress where available, guide links, and pins.
+- Detects the current Steam, Xbox, or PlayStation game and offers a View button
+  to open its achievement/trophy list.
+- Watches for new unlocks and drives Windows toasts, the in-app unlock banner,
+  game-row `X new` badges, and session Recent unlocks.
+- Caches everything in SQLite so previously synced data works offline.
+
+## Running it
+
+```
+dotnet run --project src/AchievementTracker.App
+```
+
+Or build a standalone exe:
+
+```
+dotnet publish src/AchievementTracker.App -c Release
+```
+
+## First-time setup
+
+1. **API key** — get a free personal key at
+   <https://steamcommunity.com/dev/apikey> (any domain name works, e.g.
+   `localhost`). Your Steam account must not be limited (i.e. has made at
+   least one purchase).
+2. **Privacy** — in your Steam profile's Privacy Settings, set **Game details**
+   to **Public**. This is a separate toggle from overall profile visibility,
+   and the achievement API fails without it.
+3. Launch the app, open **Settings → Steam**, paste the key and your profile URL (or
+   17-digit SteamID64), and hit **Test & Save**.
+
+Xbox uses a personal OpenXBL key from xbl.io. PlayStation uses an NPSSO token
+copied from Sony's `ssocookie` endpoint while signed in to playstation.com.
+Each platform has its own Settings tab and can be used independently.
+
+Credentials are stored DPAPI-encrypted in
+`%APPDATA%\AchievementTracker\settings.json` — only your Windows account can
+decrypt them, and each credential is sent only to its corresponding service.
+
+## Project layout
+
+- `src/AchievementTracker.Core` — Steam, OpenXBL/Xbox, and Sony/PlayStation
+  clients and watchers; normalized models; SQLite cache; protected settings.
+- `src/AchievementTracker.App` — WPF desktop UI (.NET 10).
+- `src/AchievementTracker.Checks` — offline fixture checks for all platforms.
+
+Current source build is v0.30.0. The published desktop shortcut remains v0.25
+until the remaining PlayStation real-trophy path is confirmed and a publish is requested.

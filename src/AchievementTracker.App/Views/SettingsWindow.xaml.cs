@@ -1,0 +1,369 @@
+using System.Diagnostics;
+using System.Windows;
+using System.Windows.Navigation;
+using AchievementTracker.Core.Steam;
+using AchievementTracker.Core.Storage;
+
+namespace AchievementTracker.App.Views;
+
+public partial class SettingsWindow : Window
+{
+    private readonly AppSettings _settings;
+    public bool HasSaved { get; private set; }
+
+    public SettingsWindow(AppSettings settings)
+    {
+        InitializeComponent();
+        _settings = settings;
+        SteamIdBox.Text = settings.SteamAccountInput ?? settings.SteamId64 ?? "";
+        PollBox.Text = settings.PollIntervalSeconds.ToString();
+        AccentBox.Text = settings.AccentColor ?? ThemeManager.DefaultAccent;
+        BackgroundBox.Text = settings.BackgroundColor ?? ThemeManager.DefaultBackground;
+        if (SettingsStore.TryGetApiKey(settings) is { } existingKey)
+            ApiKeyBox.Password = existingKey;
+        SteamOnlyAchievementsBox.IsChecked = settings.SteamShowOnlyAchievementGames;
+
+        XboxPollBox.Text = settings.XboxPollIntervalSeconds.ToString();
+        XboxAutoSyncPausedBox.IsChecked = settings.XboxAutoSyncPaused;
+        XboxOnlyAchievementsBox.IsChecked = settings.XboxShowOnlyAchievementGames;
+        if (SettingsStore.TryGetXboxApiKey(settings) is { } existingXboxKey)
+            XboxKeyBox.Password = existingXboxKey;
+        XboxStatusText.Text = settings.IsXboxConfigured
+            ? $"connected as {settings.XboxGamertag}"
+            : "";
+
+        PsnPollBox.Text = settings.PsnPollIntervalSeconds.ToString();
+        PsnAutoSyncPausedBox.IsChecked = settings.PsnAutoSyncPaused;
+        PsnOnlyTrophiesBox.IsChecked = settings.PsnShowOnlyTrophyGames;
+        if (SettingsStore.TryGetPsnNpsso(settings) is { } existingNpsso)
+            PsnNpssoBox.Password = existingNpsso;
+        PsnStatusText.Text = settings.IsPsnConfigured
+            ? $"connected as {settings.PsnOnlineId}"
+            : "";
+    }
+
+    private void Swatch_Click(object sender, RoutedEventArgs e) =>
+        AccentBox.Text = ((System.Windows.Controls.Button)sender).Tag?.ToString() ?? ThemeManager.DefaultAccent;
+
+    private void BackgroundSwatch_Click(object sender, RoutedEventArgs e) =>
+        BackgroundBox.Text = ((System.Windows.Controls.Button)sender).Tag?.ToString() ?? ThemeManager.DefaultBackground;
+
+    private void SaveOnlyButton_Click(object sender, RoutedEventArgs e)
+    {
+        ErrorText.Text = "";
+        ErrorText.Foreground = new System.Windows.Media.SolidColorBrush(
+            System.Windows.Media.Color.FromRgb(0xFF, 0x8A, 0x8A));
+        var apiKey = ApiKeyBox.Password.Trim();
+        var idInput = SteamIdBox.Text.Trim();
+        if (!ValidateLocalFields(apiKey, idInput)) return;
+
+        var existingApiKey = SettingsStore.TryGetApiKey(_settings);
+        var previousInput = _settings.SteamAccountInput ?? _settings.SteamId64 ?? "";
+        if (apiKey.Length == 0)
+        {
+            _settings.SteamAccountInput = null;
+            _settings.SteamId64 = null;
+            _settings.PersonaName = null;
+            _settings.ApiKeyProtected = null;
+        }
+        else
+        {
+            var connectionUnchanged = apiKey == existingApiKey && idInput == previousInput;
+            _settings.SteamAccountInput = idInput;
+            SettingsStore.SetApiKey(_settings, apiKey);
+            if (!connectionUnchanged)
+            {
+                var isId64 = idInput.Length == 17 && idInput.StartsWith("765", StringComparison.Ordinal) &&
+                             ulong.TryParse(idInput, out _);
+                _settings.SteamId64 = isId64 ? idInput : null;
+                _settings.PersonaName = null;
+            }
+        }
+
+        var xboxKey = XboxKeyBox.Password.Trim();
+        var existingXboxKey = SettingsStore.TryGetXboxApiKey(_settings);
+        if (xboxKey.Length == 0)
+        {
+            _settings.XboxXuid = null;
+            _settings.XboxGamertag = null;
+            _settings.XboxGamerscore = null;
+            _settings.XboxApiKeyProtected = null;
+        }
+        else
+        {
+            SettingsStore.SetXboxApiKey(_settings, xboxKey);
+            if (xboxKey != existingXboxKey)
+            {
+                // A changed key may belong to another account. It remains
+                // encrypted, but is not activated until Test & Save identifies it.
+                _settings.XboxXuid = null;
+                _settings.XboxGamertag = null;
+                _settings.XboxGamerscore = null;
+            }
+        }
+
+        var npsso = PsnNpssoBox.Password.Trim();
+        var existingNpsso = SettingsStore.TryGetPsnNpsso(_settings);
+        if (npsso.Length == 0)
+        {
+            _settings.PsnAccountId = null;
+            _settings.PsnOnlineId = null;
+            ClearPsnTrophyCounts();
+            _settings.PsnNpssoProtected = null;
+        }
+        else
+        {
+            SettingsStore.SetPsnNpsso(_settings, npsso);
+            if (npsso != existingNpsso)
+            {
+                // Same rule as Xbox: an unvalidated token is stored but not
+                // activated until Test & Save identifies the account.
+                _settings.PsnAccountId = null;
+                _settings.PsnOnlineId = null;
+                ClearPsnTrophyCounts();
+            }
+        }
+
+        CommitLocalFields();
+        SettingsStore.Save(_settings);
+        HasSaved = true;
+        ErrorText.Foreground = (System.Windows.Media.Brush)FindResource("UnlockGreen");
+        ErrorText.Text = "Settings saved. You can continue making changes or close this window.";
+    }
+
+    private async void SaveButton_Click(object sender, RoutedEventArgs e)
+    {
+        ErrorText.Text = "";
+        ErrorText.Foreground = new System.Windows.Media.SolidColorBrush(
+            System.Windows.Media.Color.FromRgb(0xFF, 0x8A, 0x8A));
+        var apiKey = ApiKeyBox.Password.Trim();
+        var idInput = SteamIdBox.Text.Trim();
+
+        if ((apiKey.Length == 0) != (idInput.Length == 0))
+        {
+            ErrorText.Text = "To connect Steam, enter both its API key and SteamID/profile URL. Leave both empty to use Xbox only.";
+            return;
+        }
+
+        if (!ThemeManager.TryApplyAccent(AccentBox.Text))
+        {
+            ErrorText.Text = "That accent colour isn't a valid hex colour (e.g. #F28C28).";
+            return;
+        }
+        if (!ThemeManager.TryApplyBackground(BackgroundBox.Text))
+        {
+            ErrorText.Text = "That background colour isn't a valid hex colour (e.g. #121214).";
+            return;
+        }
+
+        SetBusy(true);
+        try
+        {
+            // Test only the selected platform. Retesting every populated field made an
+            // unrelated service failure (for example an OpenXBL 429) block PSN setup.
+            var selectedTab = SettingsTabs.SelectedIndex;
+            string? steamId = null;
+            Core.Models.PlayerSummary? summary = null;
+            if (selectedTab == 1 && apiKey.Length > 0)
+            {
+                var client = new SteamWebApiClient(App.Http, apiKey);
+                steamId = await SteamIdResolver.ResolveAsync(client, idInput);
+                summary = await client.GetPlayerSummaryAsync(steamId);
+            }
+
+            var xboxKey = XboxKeyBox.Password.Trim();
+            Core.Xbox.XboxAccount? xboxAccount = null;
+            if (selectedTab == 2 && xboxKey.Length > 0)
+            {
+                var xboxClient = new Core.Xbox.OpenXblClient(App.Http, xboxKey);
+                xboxAccount = await xboxClient.GetAccountAsync();
+            }
+
+            var npsso = PsnNpssoBox.Password.Trim();
+            Core.Psn.PsnAccount? psnAccount = null;
+            if (selectedTab == 3 && npsso.Length > 0)
+            {
+                var psnClient = new Core.Psn.PsnClient(App.Http, new Core.Psn.PsnAuthenticator(npsso));
+                psnAccount = await psnClient.GetAccountAsync();
+            }
+
+            // No settings mutate until the selected platform check succeeds.
+            ApplySteamConnection(apiKey, idInput, selectedTab == 1, steamId, summary);
+            ApplyXboxConnection(xboxKey, selectedTab == 2, xboxAccount);
+            ApplyPsnConnection(npsso, selectedTab == 3, psnAccount);
+
+            CommitLocalFields();
+            SettingsStore.Save(_settings);
+            DialogResult = true;
+        }
+        catch (SteamApiException ex)
+        {
+            ErrorText.Text = ex.Message;
+        }
+        catch (Core.Xbox.XboxApiException ex)
+        {
+            ErrorText.Text = $"Xbox: {ex.Message}";
+        }
+        catch (Core.Psn.PsnApiException ex)
+        {
+            ErrorText.Text = $"PlayStation: {ex.Message}";
+        }
+        catch (Exception ex)
+        {
+            ErrorText.Text = $"Unexpected error: {ex.Message}";
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
+    private void ApplySteamConnection(
+        string apiKey,
+        string idInput,
+        bool wasTested,
+        string? steamId,
+        Core.Models.PlayerSummary? summary)
+    {
+        if (apiKey.Length == 0)
+        {
+            _settings.SteamAccountInput = null;
+            _settings.SteamId64 = null;
+            _settings.PersonaName = null;
+            _settings.ApiKeyProtected = null;
+            return;
+        }
+
+        var existingApiKey = SettingsStore.TryGetApiKey(_settings);
+        var previousInput = _settings.SteamAccountInput ?? _settings.SteamId64 ?? "";
+        _settings.SteamAccountInput = idInput;
+        SettingsStore.SetApiKey(_settings, apiKey);
+        if (wasTested)
+        {
+            _settings.SteamId64 = steamId;
+            _settings.PersonaName = summary?.PersonaName;
+        }
+        else if (apiKey != existingApiKey || idInput != previousInput)
+        {
+            _settings.SteamId64 = null;
+            _settings.PersonaName = null;
+        }
+    }
+
+    private void ApplyXboxConnection(string xboxKey, bool wasTested, Core.Xbox.XboxAccount? account)
+    {
+        if (xboxKey.Length == 0)
+        {
+            _settings.XboxXuid = null;
+            _settings.XboxGamertag = null;
+            _settings.XboxGamerscore = null;
+            _settings.XboxApiKeyProtected = null;
+            return;
+        }
+
+        var existingKey = SettingsStore.TryGetXboxApiKey(_settings);
+        SettingsStore.SetXboxApiKey(_settings, xboxKey);
+        if (wasTested)
+        {
+            _settings.XboxXuid = account?.Xuid;
+            _settings.XboxGamertag = account?.Gamertag;
+            _settings.XboxGamerscore = account?.Gamerscore;
+        }
+        else if (xboxKey != existingKey)
+        {
+            _settings.XboxXuid = null;
+            _settings.XboxGamertag = null;
+            _settings.XboxGamerscore = null;
+        }
+    }
+
+    private void ApplyPsnConnection(string npsso, bool wasTested, Core.Psn.PsnAccount? account)
+    {
+        if (npsso.Length == 0)
+        {
+            _settings.PsnAccountId = null;
+            _settings.PsnOnlineId = null;
+            ClearPsnTrophyCounts();
+            _settings.PsnNpssoProtected = null;
+            return;
+        }
+
+        var existingNpsso = SettingsStore.TryGetPsnNpsso(_settings);
+        SettingsStore.SetPsnNpsso(_settings, npsso);
+        if (wasTested)
+        {
+            _settings.PsnAccountId = account?.AccountId;
+            _settings.PsnOnlineId = account?.OnlineId;
+            SetPsnTrophyCounts(account?.EarnedTrophies);
+        }
+        else if (npsso != existingNpsso)
+        {
+            _settings.PsnAccountId = null;
+            _settings.PsnOnlineId = null;
+            ClearPsnTrophyCounts();
+        }
+    }
+
+    private void SetPsnTrophyCounts(Core.Psn.PsnTrophyCounts? counts)
+    {
+        _settings.PsnTrophyTotal = counts?.Total;
+        _settings.PsnBronzeTrophies = counts?.Bronze;
+        _settings.PsnSilverTrophies = counts?.Silver;
+        _settings.PsnGoldTrophies = counts?.Gold;
+        _settings.PsnPlatinumTrophies = counts?.Platinum;
+    }
+
+    private void ClearPsnTrophyCounts() => SetPsnTrophyCounts(null);
+
+    private void CancelButton_Click(object sender, RoutedEventArgs e) => DialogResult = false;
+
+    private bool ValidateLocalFields(string apiKey, string idInput)
+    {
+        if ((apiKey.Length == 0) != (idInput.Length == 0))
+        {
+            ErrorText.Text = "To connect Steam, enter both its API key and SteamID/profile URL. Leave both empty to use Xbox only.";
+            return false;
+        }
+        if (!ThemeManager.TryApplyAccent(AccentBox.Text))
+        {
+            ErrorText.Text = "That accent colour isn't a valid hex colour (e.g. #F28C28).";
+            return false;
+        }
+        if (!ThemeManager.TryApplyBackground(BackgroundBox.Text))
+        {
+            ErrorText.Text = "That background colour isn't a valid hex colour (e.g. #121214).";
+            return false;
+        }
+        return true;
+    }
+
+    private void CommitLocalFields()
+    {
+        if (int.TryParse(PollBox.Text.Trim(), out var poll))
+            _settings.PollIntervalSeconds = Math.Max(15, poll);
+        _settings.SteamShowOnlyAchievementGames = SteamOnlyAchievementsBox.IsChecked == true;
+        if (int.TryParse(XboxPollBox.Text.Trim(), out var xboxPoll))
+            _settings.XboxPollIntervalSeconds = Math.Max(60, xboxPoll);
+        _settings.XboxAutoSyncPaused = XboxAutoSyncPausedBox.IsChecked == true;
+        _settings.XboxShowOnlyAchievementGames = XboxOnlyAchievementsBox.IsChecked == true;
+        if (int.TryParse(PsnPollBox.Text.Trim(), out var psnPoll))
+            _settings.PsnPollIntervalSeconds = Math.Max(60, psnPoll);
+        _settings.PsnAutoSyncPaused = PsnAutoSyncPausedBox.IsChecked == true;
+        _settings.PsnShowOnlyTrophyGames = PsnOnlyTrophiesBox.IsChecked == true;
+        _settings.AccentColor = AccentBox.Text.Trim();
+        _settings.BackgroundColor = BackgroundBox.Text.Trim();
+    }
+
+    private void SetBusy(bool busy)
+    {
+        SaveOnlyButton.IsEnabled = !busy;
+        SaveButton.IsEnabled = !busy;
+        SaveButton.Content = busy ? "Testing…" : "Test & Save";
+    }
+
+    private void Hyperlink_RequestNavigate(object sender, RequestNavigateEventArgs e)
+    {
+        Process.Start(new ProcessStartInfo(e.Uri.AbsoluteUri) { UseShellExecute = true });
+        e.Handled = true;
+    }
+}

@@ -1,0 +1,99 @@
+using AchievementTracker.Core.Xbox;
+using CommunityToolkit.Mvvm.ComponentModel;
+
+namespace AchievementTracker.App.ViewModels;
+
+/// <summary>
+/// Xbox library row. Property names deliberately mirror GameItemViewModel so
+/// both platforms share the same game-row DataTemplate.
+/// </summary>
+public partial class XboxGameItemViewModel : ObservableObject
+{
+    public XboxGameItemViewModel(XboxGame game)
+    {
+        TitleId = game.TitleId;
+        Name = game.Name;
+        IconUrl = game.IconUrl;
+        LastPlayedUnix = game.LastPlayed?.ToUnixTimeSeconds() ?? 0;
+        achievementUnlocked = game.AchUnlocked;
+        achievementTotal = game.AchTotal;
+        scoreEarned = game.ScoreEarned;
+        scoreTotal = game.ScoreTotal;
+    }
+
+    public string TitleId { get; }
+    public string Name { get; }
+    public string? IconUrl { get; }
+    public long LastPlayedUnix { get; }
+
+    [ObservableProperty]
+    private int achievementUnlocked;
+
+    [ObservableProperty]
+    private int achievementTotal;
+
+    [ObservableProperty]
+    private int scoreEarned;
+
+    [ObservableProperty]
+    private int scoreTotal;
+
+    [ObservableProperty]
+    private int unreadUnlockCount;
+
+    public bool HasUnreadUnlocks => UnreadUnlockCount > 0;
+    public string UnreadUnlockText => $"{UnreadUnlockCount} new";
+
+    public string AchievementText
+    {
+        get
+        {
+            var counts = AchievementTotal > 0
+                ? $"🏆 {AchievementUnlocked} / {AchievementTotal}"
+                : $"🏆 {AchievementUnlocked}";
+            return ScoreTotal > 0 ? $"{counts}   🅶 {ScoreEarned} / {ScoreTotal}" : counts;
+        }
+    }
+
+    public bool IsCompleted =>
+        (AchievementTotal > 0 && AchievementUnlocked == AchievementTotal) ||
+        (AchievementTotal == 0 && ScoreTotal > 0 && ScoreEarned == ScoreTotal);
+
+    /// <summary>Titles reporting no achievements and no Gamerscore (apps, demos).</summary>
+    public bool HasNoAchievements => AchievementTotal == 0 && ScoreTotal == 0 && AchievementUnlocked == 0;
+
+    public string ToolTipText => LastPlayedUnix > 0
+        ? $"Last played {DateTimeOffset.FromUnixTimeSeconds(LastPlayedUnix).LocalDateTime:d MMM yyyy}"
+        : Name;
+
+    public void SetCounts(int unlocked, int total)
+    {
+        AchievementUnlocked = unlocked;
+        AchievementTotal = total;
+    }
+
+    public void AddUnreadUnlock() => UnreadUnlockCount++;
+
+    public void ClearUnreadUnlocks() => UnreadUnlockCount = 0;
+
+    partial void OnAchievementUnlockedChanged(int value) => RaiseDerived();
+
+    partial void OnAchievementTotalChanged(int value) => RaiseDerived();
+
+    partial void OnScoreEarnedChanged(int value) => RaiseDerived();
+
+    partial void OnScoreTotalChanged(int value) => RaiseDerived();
+
+    partial void OnUnreadUnlockCountChanged(int value)
+    {
+        OnPropertyChanged(nameof(HasUnreadUnlocks));
+        OnPropertyChanged(nameof(UnreadUnlockText));
+    }
+
+    private void RaiseDerived()
+    {
+        OnPropertyChanged(nameof(AchievementText));
+        OnPropertyChanged(nameof(IsCompleted));
+        OnPropertyChanged(nameof(HasNoAchievements));
+    }
+}

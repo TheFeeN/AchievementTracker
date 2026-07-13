@@ -1,0 +1,227 @@
+using AchievementTracker.Core.Models;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+
+namespace AchievementTracker.App.ViewModels;
+
+public partial class AchievementItemViewModel : ObservableObject
+{
+    /// <summary>Steam constructor.</summary>
+    public AchievementItemViewModel(AchievementDef def, PlayerAchievement? state, double? globalPercent)
+        : this(
+            def.ApiName,
+            def.DisplayName.Length > 0 ? def.DisplayName : def.ApiName,
+            def.Description,
+            def.Hidden,
+            def.IconUrl,
+            def.IconGrayUrl,
+            globalPercent,
+            state?.Unlocked ?? false,
+            state?.UnlockTime,
+            state?.ProgressCurrent,
+            state?.ProgressTarget,
+            gamerscore: 0,
+            isPinnable: true)
+    {
+    }
+
+    /// <summary>Platform-neutral constructor (used directly by the Xbox view).</summary>
+    public AchievementItemViewModel(
+        string apiName, string displayName, string description, bool hidden,
+        string iconUrl, string iconGrayUrl, double? globalPercent,
+        bool unlocked, DateTimeOffset? unlockTime,
+        double? progressCurrent, double? progressTarget,
+        int gamerscore, bool isPinnable)
+    {
+        ApiName = apiName;
+        DisplayName = displayName;
+        Description = description;
+        Hidden = hidden;
+        IconUrl = iconUrl;
+        IconGrayUrl = iconGrayUrl;
+        GlobalPercent = globalPercent;
+        this.progressCurrent = progressCurrent;
+        this.progressTarget = progressTarget;
+        Gamerscore = gamerscore;
+        IsPinnable = isPinnable;
+        this.unlocked = unlocked;
+        this.unlockTime = unlockTime;
+    }
+
+    public string ApiName { get; }
+
+    /// <summary>Provider-specific state identity. Xbox uses SCID:ID; Steam uses ApiName.</summary>
+    public string StateKey { get; init; } = "";
+    public string DisplayName { get; }
+    public string Description { get; }
+    public bool Hidden { get; }
+    public string IconUrl { get; }
+    public string IconGrayUrl { get; }
+    public double? GlobalPercent { get; }
+    [ObservableProperty]
+    private double? progressCurrent;
+
+    [ObservableProperty]
+    private double? progressTarget;
+
+    /// <summary>Xbox Gamerscore reward; 0 for Steam.</summary>
+    public int Gamerscore { get; }
+
+    public string GamerscoreText => Gamerscore > 0 ? $"🅶 {Gamerscore}" : "";
+
+    /// <summary>PSN trophy tier ("bronze"…"platinum"); empty for other platforms.</summary>
+    public string TrophyTier { get; init; } = "";
+
+    public string TrophyTierText => TrophyTier.ToLowerInvariant() switch
+    {
+        "platinum" => "💎 Platinum",
+        "gold" => "🥇 Gold",
+        "silver" => "🥈 Silver",
+        "bronze" => "🥉 Bronze",
+        _ => "",
+    };
+
+    /// <summary>Whether this platform supports persistent pinning for the row.</summary>
+    public bool IsPinnable { get; }
+
+    /// <summary>Game this achievement belongs to (used for guide searches).</summary>
+    public string GameName { get; init; } = "";
+
+    [ObservableProperty]
+    private bool unlocked;
+
+    [ObservableProperty]
+    private DateTimeOffset? unlockTime;
+
+    /// <summary>User clicked a hidden achievement to see what it is (session-only).</summary>
+    [ObservableProperty]
+    private bool isRevealed;
+
+    /// <summary>Unlock detected in Steam's local files, not yet confirmed by the Web API.</summary>
+    [ObservableProperty]
+    private bool isProvisional;
+
+    /// <summary>User pinned this achievement to the top of the list (persisted).</summary>
+    [ObservableProperty]
+    private bool isPinned;
+
+    public string PinText => IsPinned ? "📌 Unpin" : "📌 Pin";
+
+    /// <summary>0..1 completion fraction, or -1 when the game exposes no tracking.</summary>
+    public double ProgressFraction =>
+        ProgressTarget is > 0 && ProgressCurrent is not null
+            ? Math.Min(1, ProgressCurrent.Value / ProgressTarget.Value)
+            : -1;
+
+    /// <summary>
+    /// List ordering group: pinned → locked-with-progress → locked-untracked → unlocked.
+    /// </summary>
+    public int SortBucket => IsPinned ? 0 : !Unlocked ? (ProgressFraction >= 0 ? 1 : 2) : 3;
+
+    /// <summary>Descending rank within the bucket (closest progress / newest unlock first).</summary>
+    public double SortRank => SortBucket switch
+    {
+        0 or 1 => ProgressFraction,
+        2 => GlobalPercent ?? -1,
+        _ => UnlockTime?.ToUnixTimeSeconds() ?? 0,
+    };
+
+    /// <summary>Hidden, still locked, and not yet revealed by the user.</summary>
+    public bool IsMasked => Hidden && !Unlocked && !IsRevealed;
+
+    public string DisplayNameText => IsMasked ? "Hidden achievement" : DisplayName;
+
+    public string DescriptionText => IsMasked
+        ? "Click to reveal what this achievement is."
+        : Description.Length > 0
+            ? Description
+            : Hidden
+                ? "The description stays hidden until you unlock it — try Find guide."
+                : "";
+
+    public string GlobalPercentText =>
+        GlobalPercent is { } p ? $"{p:0.#}% of players" : "";
+
+    /// <summary>Under 10% of players — worth calling out as rare.</summary>
+    public bool IsRare => GlobalPercent is < 10;
+
+    public bool HasProgress => !Unlocked && ProgressTarget is > 0 && ProgressCurrent is not null;
+
+    public double ProgressPercent => HasProgress
+        ? Math.Min(100, ProgressCurrent!.Value / ProgressTarget!.Value * 100)
+        : 0;
+
+    public string ProgressText => HasProgress
+        ? $"{ProgressCurrent:#,0.#} / {ProgressTarget:#,0.#}"
+        : "";
+
+    public string? DisplayIcon
+    {
+        get
+        {
+            var url = Unlocked ? IconUrl : (IconGrayUrl.Length > 0 ? IconGrayUrl : IconUrl);
+            return url.Length > 0 ? url : null;
+        }
+    }
+
+    public string UnlockText => Unlocked
+        ? IsProvisional
+            ? "Unlocked — syncing to Steam…"
+            : UnlockTime is { } t ? $"Unlocked {t.LocalDateTime:d MMM yyyy HH:mm}" : "Unlocked"
+        : "Locked";
+
+    [RelayCommand]
+    private void Reveal()
+    {
+        if (IsMasked) IsRevealed = true;
+    }
+
+    partial void OnUnlockedChanged(bool value)
+    {
+        OnPropertyChanged(nameof(DisplayIcon));
+        OnPropertyChanged(nameof(UnlockText));
+        OnPropertyChanged(nameof(HasProgress));
+        RaiseSortChanged();
+        RaiseMaskChanged();
+    }
+
+    partial void OnIsPinnedChanged(bool value)
+    {
+        OnPropertyChanged(nameof(PinText));
+        RaiseSortChanged();
+    }
+
+    private void RaiseSortChanged()
+    {
+        OnPropertyChanged(nameof(SortBucket));
+        OnPropertyChanged(nameof(SortRank));
+    }
+
+    partial void OnUnlockTimeChanged(DateTimeOffset? value) =>
+        OnPropertyChanged(nameof(UnlockText));
+
+    partial void OnProgressCurrentChanged(double? value) => RaiseProgressChanged();
+
+    partial void OnProgressTargetChanged(double? value) => RaiseProgressChanged();
+
+    partial void OnIsProvisionalChanged(bool value) =>
+        OnPropertyChanged(nameof(UnlockText));
+
+    partial void OnIsRevealedChanged(bool value) => RaiseMaskChanged();
+
+    private void RaiseProgressChanged()
+    {
+        OnPropertyChanged(nameof(ProgressFraction));
+        OnPropertyChanged(nameof(HasProgress));
+        OnPropertyChanged(nameof(ProgressPercent));
+        OnPropertyChanged(nameof(ProgressText));
+        RaiseSortChanged();
+    }
+
+    private void RaiseMaskChanged()
+    {
+        OnPropertyChanged(nameof(IsMasked));
+        OnPropertyChanged(nameof(DisplayNameText));
+        OnPropertyChanged(nameof(DescriptionText));
+    }
+}
