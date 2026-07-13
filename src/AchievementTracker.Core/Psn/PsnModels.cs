@@ -56,7 +56,8 @@ public sealed record PsnSnapshot(
     string NpCommunicationId,
     IReadOnlyList<PsnTrophyDef> Defs,
     IReadOnlyDictionary<int, PsnTrophyState> PlayerState,
-    DateTimeOffset FetchedAt);
+    DateTimeOffset FetchedAt,
+    bool IsComplete = true);
 
 /// <summary>
 /// Abstracts where PlayStation data comes from (Sony's unofficial mobile API

@@ -43,7 +43,8 @@ public sealed record XboxSnapshot(
     string TitleId,
     IReadOnlyList<XboxAchievementDef> Defs,
     IReadOnlyDictionary<string, XboxAchievementState> PlayerState, // keyed by "{scid}:{id}"
-    DateTimeOffset FetchedAt);
+    DateTimeOffset FetchedAt,
+    bool IsComplete = true);
 
 public sealed record XboxActiveTitle(string TitleId, string? Name, string? DeviceType);
 

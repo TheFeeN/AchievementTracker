@@ -318,8 +318,9 @@ public sealed class CacheDb
         using var conn = Open();
         using var tx = conn.BeginTransaction();
 
-        using (var del = conn.CreateCommand())
+        if (snapshot.IsComplete)
         {
+            using var del = conn.CreateCommand();
             del.CommandText = "DELETE FROM achievement_defs WHERE app_id = $id";
             del.Parameters.AddWithValue("$id", (long)snapshot.AppId);
             del.ExecuteNonQuery();
@@ -330,7 +331,14 @@ public sealed class CacheDb
             cmd.CommandText = """
                 INSERT INTO achievement_defs
                     (app_id, api_name, display_name, description, hidden, icon_url, icon_gray_url, global_percent)
-                VALUES ($id, $api, $name, $desc, $hidden, $icon, $gray, $pct);
+                VALUES ($id, $api, $name, $desc, $hidden, $icon, $gray, $pct)
+                ON CONFLICT(app_id, api_name) DO UPDATE SET
+                    display_name = excluded.display_name,
+                    description = excluded.description,
+                    hidden = excluded.hidden,
+                    icon_url = excluded.icon_url,
+                    icon_gray_url = excluded.icon_gray_url,
+                    global_percent = COALESCE(excluded.global_percent, achievement_defs.global_percent);
                 """;
             var pApi = cmd.Parameters.Add("$api", SqliteType.Text);
             var pName = cmd.Parameters.Add("$name", SqliteType.Text);
@@ -354,7 +362,7 @@ public sealed class CacheDb
             }
         }
 
-        WritePlayerState(conn, snapshot.AppId, snapshot.PlayerState.Values);
+        WritePlayerState(conn, snapshot.AppId, snapshot.PlayerState.Values, snapshot.IsComplete);
 
         using (var touch = conn.CreateCommand())
         {
@@ -371,11 +379,12 @@ public sealed class CacheDb
     {
         using var conn = Open();
         using var tx = conn.BeginTransaction();
-        WritePlayerState(conn, appId, state);
+        WritePlayerState(conn, appId, state, isComplete: true);
         tx.Commit();
     }
 
-    private static void WritePlayerState(SqliteConnection conn, uint appId, IEnumerable<PlayerAchievement> state)
+    private static void WritePlayerState(
+        SqliteConnection conn, uint appId, IEnumerable<PlayerAchievement> state, bool isComplete)
     {
         using var cmd = conn.CreateCommand();
         // COALESCE keeps previously scraped progress when a plain API poll
@@ -384,8 +393,8 @@ public sealed class CacheDb
             INSERT INTO player_achievements(app_id, api_name, unlocked, unlock_time, progress_current, progress_target)
             VALUES ($id, $api, $unlocked, $time, $cur, $target)
             ON CONFLICT(app_id, api_name) DO UPDATE SET
-                unlocked = excluded.unlocked,
-                unlock_time = excluded.unlock_time,
+                unlocked = MAX(player_achievements.unlocked, excluded.unlocked),
+                unlock_time = COALESCE(player_achievements.unlock_time, excluded.unlock_time),
                 progress_current = COALESCE(excluded.progress_current, player_achievements.progress_current),
                 progress_target = COALESCE(excluded.progress_target, player_achievements.progress_target);
             """;
@@ -411,18 +420,23 @@ public sealed class CacheDb
         }
 
         if (total > 0)
-            WriteGameCounts(conn, appId, unlockedCount, total);
+            WriteGameCounts(conn, appId, unlockedCount, total, isComplete);
     }
 
-    private static void WriteGameCounts(SqliteConnection conn, uint appId, int unlocked, int total)
+    private static void WriteGameCounts(
+        SqliteConnection conn, uint appId, int unlocked, int total, bool isComplete = true)
     {
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
-            UPDATE games SET ach_unlocked = $unlocked, ach_total = $total, ach_synced = $now, ach_attempted = $now
+            UPDATE games SET
+                ach_unlocked = MAX(COALESCE(ach_unlocked, 0), $unlocked),
+                ach_total = CASE WHEN $complete = 1 THEN $total ELSE MAX(COALESCE(ach_total, 0), $total) END,
+                ach_synced = $now, ach_attempted = $now
             WHERE app_id = $id
             """;
         cmd.Parameters.AddWithValue("$unlocked", unlocked);
         cmd.Parameters.AddWithValue("$total", total);
+        cmd.Parameters.AddWithValue("$complete", isComplete ? 1 : 0);
         cmd.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
         cmd.Parameters.AddWithValue("$id", (long)appId);
         cmd.ExecuteNonQuery();
@@ -756,8 +770,9 @@ public sealed class CacheDb
         using var conn = Open();
         using var tx = conn.BeginTransaction();
 
-        using (var del = conn.CreateCommand())
+        if (snapshot.IsComplete)
         {
+            using var del = conn.CreateCommand();
             del.CommandText = "DELETE FROM psn_trophy_defs WHERE account_id = $account AND np_comm_id = $id";
             del.Parameters.AddWithValue("$account", accountId);
             del.Parameters.AddWithValue("$id", snapshot.NpCommunicationId);
@@ -768,7 +783,14 @@ public sealed class CacheDb
         {
             cmd.CommandText = """
                 INSERT INTO psn_trophy_defs(account_id, np_comm_id, trophy_id, type, name, detail, icon_url, hidden, progress_target)
-                VALUES ($account, $comm, $id, $type, $name, $detail, $icon, $hidden, $target);
+                VALUES ($account, $comm, $id, $type, $name, $detail, $icon, $hidden, $target)
+                ON CONFLICT(account_id, np_comm_id, trophy_id) DO UPDATE SET
+                    type = excluded.type,
+                    name = excluded.name,
+                    detail = excluded.detail,
+                    icon_url = excluded.icon_url,
+                    hidden = excluded.hidden,
+                    progress_target = COALESCE(excluded.progress_target, psn_trophy_defs.progress_target);
                 """;
             var pId = cmd.Parameters.Add("$id", SqliteType.Integer);
             var pType = cmd.Parameters.Add("$type", SqliteType.Text);
@@ -949,8 +971,9 @@ public sealed class CacheDb
         using var conn = Open();
         using var tx = conn.BeginTransaction();
 
-        using (var del = conn.CreateCommand())
+        if (snapshot.IsComplete)
         {
+            using var del = conn.CreateCommand();
             del.CommandText = "DELETE FROM xbox_achievement_defs_v2 WHERE account_id = $account AND title_id = $id";
             del.Parameters.AddWithValue("$account", accountId);
             del.Parameters.AddWithValue("$id", snapshot.TitleId);
@@ -962,7 +985,15 @@ public sealed class CacheDb
             cmd.CommandText = """
                 INSERT INTO xbox_achievement_defs_v2
                     (account_id, title_id, achievement_id, scid, name, description, locked_description, secret, icon_url, gamerscore, rarity)
-                VALUES ($account, $title, $id, $scid, $name, $desc, $locked, $secret, $icon, $score, $rarity);
+                VALUES ($account, $title, $id, $scid, $name, $desc, $locked, $secret, $icon, $score, $rarity)
+                ON CONFLICT(account_id, title_id, achievement_id, scid) DO UPDATE SET
+                    name = excluded.name,
+                    description = excluded.description,
+                    locked_description = excluded.locked_description,
+                    secret = excluded.secret,
+                    icon_url = excluded.icon_url,
+                    gamerscore = excluded.gamerscore,
+                    rarity = COALESCE(excluded.rarity, xbox_achievement_defs_v2.rarity);
                 """;
             var pId = cmd.Parameters.Add("$id", SqliteType.Text);
             var pScid = cmd.Parameters.Add("$scid", SqliteType.Text);

@@ -24,6 +24,7 @@ internal static partial class Program
             ("Xbox 360 fallback engages on truncated earned-only lists", CheckX360FallbackAsync),
             ("Known Xbox 360 title uses one physical poll request", CheckXbox360PhysicalRequestCostAsync),
             ("Xbox physical scheduler stays below the hourly allowance", CheckXboxHourlyBudgetAsync),
+            ("OpenXBL title and achievement pagination is complete", CheckXboxPaginationAsync),
             ("PSN auth extracts the code and parses tokens", CheckPsnAuthAsync),
             ("PSN basic presence parses current game", CheckPsnPresenceAsync),
             ("PSN account summary parses earned trophy tiers", CheckPsnAccountSummaryAsync),
@@ -44,6 +45,7 @@ internal static partial class Program
             ("Failed Steam checks persist a retry timestamp", CheckSyncAttemptPersistenceAsync),
             ("Steam cache fallback retains failure provenance", CheckSteamFallbackProvenanceAsync),
             ("Steam background sync opens its transient-failure circuit", CheckSteamSyncCircuitBreakerAsync),
+            ("Partial snapshots preserve complete cached data", CheckPartialSnapshotPreservationAsync),
         };
 
         foreach (var check in checks)
@@ -625,7 +627,7 @@ internal sealed class SequencedJsonHandler(params string[] bodies) : HttpMessage
     protected override Task<HttpResponseMessage> SendAsync(
         HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        RequestedPaths.Add(request.RequestUri?.AbsolutePath ?? "");
+        RequestedPaths.Add(request.RequestUri?.PathAndQuery ?? "");
         var body = bodies[Math.Min(_index++, bodies.Length - 1)];
         return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
         {

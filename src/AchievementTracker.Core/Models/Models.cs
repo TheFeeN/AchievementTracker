@@ -35,7 +35,8 @@ public sealed record GameAchievementSnapshot(
     IReadOnlyList<AchievementDef> Defs,
     IReadOnlyDictionary<string, PlayerAchievement> PlayerState,
     IReadOnlyDictionary<string, double> GlobalPercent,
-    DateTimeOffset FetchedAt);
+    DateTimeOffset FetchedAt,
+    bool IsComplete = true);
 
 /// <summary>Basic profile info, including the game currently being played (if public).</summary>
 public sealed record PlayerSummary(

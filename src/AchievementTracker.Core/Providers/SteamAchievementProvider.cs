@@ -71,15 +71,25 @@ public sealed class SteamAchievementProvider : IAchievementProvider
                 }
             }
 
+            var isComplete = schemaTask.Result.Count == state.Count;
             var snapshot = new GameAchievementSnapshot(
                 appId,
                 schemaTask.Result,
                 state,
                 percentTask.Result,
-                DateTimeOffset.UtcNow);
+                DateTimeOffset.UtcNow,
+                isComplete);
 
             if (snapshot.Defs.Count > 0)
                 Cache.SaveSnapshot(snapshot);
+            if (!isComplete)
+            {
+                var failure = new SteamApiException(
+                    "Steam returned an incomplete achievement snapshot; the last complete cache was preserved.",
+                    SteamFailureKind.MalformedResponse);
+                return new ProviderResult<GameAchievementSnapshot>(
+                    Cache.TryLoadSnapshot(appId) ?? snapshot, DataProvenance.CacheFallback, failure);
+            }
             return new ProviderResult<GameAchievementSnapshot>(snapshot, DataProvenance.Live);
         }
         catch (SteamApiException ex)

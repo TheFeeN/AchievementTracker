@@ -122,7 +122,7 @@ public sealed class OpenXblClient : IXboxDataSource
 
     public async Task<IReadOnlyList<XboxGame>> GetTitleHistoryAsync(CancellationToken ct = default)
     {
-        using var doc = await GetAsync("player/titleHistory", ct);
+        using var doc = await GetPagedAsync("player/titleHistory", "titles", ct);
         var games = new List<XboxGame>();
         if (!doc.RootElement.TryGetProperty("titles", out var titles))
             return games;
@@ -216,7 +216,8 @@ public sealed class OpenXblClient : IXboxDataSource
         {
             try
             {
-                using var earnedDoc = await GetAsync($"achievements/x360/{xuid}/title/{titleId}", ct);
+                using var earnedDoc = await GetPagedAsync(
+                    $"achievements/x360/{xuid}/title/{titleId}", "achievements", ct);
                 var earnedOverlay = ParseLegacyTitleList(earnedDoc, titleId);
                 var refreshed = MergeLegacy(titleId, knownLegacy, earnedOverlay);
                 _legacySnapshots[legacyKey] = refreshed;
@@ -228,7 +229,8 @@ public sealed class OpenXblClient : IXboxDataSource
             }
         }
 
-        using var doc = await GetAsync($"achievements/player/{xuid}/{titleId}", ct);
+        using var doc = await GetPagedAsync(
+            $"achievements/player/{xuid}/{titleId}", "achievements", ct);
         var modern = ParseModernAchievements(doc, titleId);
 
         var looksTruncated = modern.Defs.Count == 0 ||
@@ -244,7 +246,8 @@ public sealed class OpenXblClient : IXboxDataSource
         XboxSnapshot fullDefs;
         try
         {
-            using var defsDoc = await GetAsync($"achievements/player/{xuid}/title/{titleId}", ct);
+            using var defsDoc = await GetPagedAsync(
+                $"achievements/player/{xuid}/title/{titleId}", "achievements", ct);
             fullDefs = ParseLegacyTitleList(defsDoc, titleId);
         }
         catch (XboxApiException) when (modern.Defs.Count > 0)
@@ -255,7 +258,8 @@ public sealed class OpenXblClient : IXboxDataSource
         XboxSnapshot? earned = null;
         try
         {
-            using var earnedDoc = await GetAsync($"achievements/x360/{xuid}/title/{titleId}", ct);
+            using var earnedDoc = await GetPagedAsync(
+                $"achievements/x360/{xuid}/title/{titleId}", "achievements", ct);
             earned = ParseLegacyTitleList(earnedDoc, titleId);
         }
         catch (XboxApiException ex) when (!ex.Unauthorized)
@@ -529,6 +533,81 @@ public sealed class OpenXblClient : IXboxDataSource
                     throw new XboxApiException($"OpenXBL error {(int)response.StatusCode} ({response.ReasonPhrase}).");
             }
         }
+    }
+
+    private async Task<JsonDocument> GetPagedAsync(
+        string basePath, string collectionProperty, CancellationToken ct)
+    {
+        const int maxPages = 100;
+        var items = new List<JsonElement>();
+        var seenTokens = new HashSet<string>(StringComparer.Ordinal);
+        string? token = null;
+        int? declaredTotal = null;
+
+        for (var page = 0; page < maxPages; page++)
+        {
+            var path = token is null
+                ? basePath
+                : $"{basePath}{(basePath.Contains('?') ? '&' : '?')}continuationToken={Uri.EscapeDataString(token)}";
+            using var doc = await GetAsync(path, ct);
+            var root = doc.RootElement;
+            if (root.TryGetProperty(collectionProperty, out var collection) &&
+                collection.ValueKind == JsonValueKind.Array)
+            {
+                items.AddRange(collection.EnumerateArray().Select(item => item.Clone()));
+            }
+
+            var paging = root.TryGetProperty("pagingInfo", out var pagingInfo) &&
+                         pagingInfo.ValueKind == JsonValueKind.Object
+                ? pagingInfo
+                : root;
+            declaredTotal ??= FlexNullableInt(paging, "totalRecords")
+                              ?? FlexNullableInt(root, "totalItemCount");
+            var next = FlexString(paging, "continuationToken")
+                       ?? FlexString(paging, "nextPageToken");
+            if (string.IsNullOrWhiteSpace(next))
+            {
+                if (declaredTotal is { } total && items.Count < total)
+                    throw new XboxApiException(
+                        $"OpenXBL returned only {items.Count} of {total} {collectionProperty}; the complete cache was preserved.");
+                return BuildCollectionDocument(collectionProperty, items);
+            }
+
+            if (!seenTokens.Add(next))
+                throw new XboxApiException(
+                    $"OpenXBL repeated a continuation token while paging {collectionProperty}; the complete cache was preserved.");
+            token = next;
+        }
+
+        throw new XboxApiException(
+            $"OpenXBL exceeded the {maxPages}-page safety limit for {collectionProperty}; the complete cache was preserved.");
+    }
+
+    private static JsonDocument BuildCollectionDocument(
+        string collectionProperty, IReadOnlyList<JsonElement> items)
+    {
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream))
+        {
+            writer.WriteStartObject();
+            writer.WritePropertyName(collectionProperty);
+            writer.WriteStartArray();
+            foreach (var item in items) item.WriteTo(writer);
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+        }
+        return JsonDocument.Parse(stream.ToArray());
+    }
+
+    private static int? FlexNullableInt(JsonElement element, string property)
+    {
+        if (!element.TryGetProperty(property, out var value)) return null;
+        return value.ValueKind switch
+        {
+            JsonValueKind.Number when value.TryGetInt32(out var number) => number,
+            JsonValueKind.String when int.TryParse(value.GetString(), out var parsed) => parsed,
+            _ => null,
+        };
     }
 
     private static string? FlexString(JsonElement element, string property)

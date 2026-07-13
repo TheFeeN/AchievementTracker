@@ -15,7 +15,6 @@ internal static partial class Program
     private static (string Name, Func<Task> Run)[] AuditRegressionChecks =>
     [
         ("H-03 Save-only never activates changed Steam credentials", CheckSteamSaveOnlyStagingAsync),
-        ("H-08 partial snapshots do not destroy complete Steam data", CheckPartialSnapshotPreservationAsync),
     ];
 
     private static async Task CheckPsnFailedCheckpointRetryAsync()
@@ -196,6 +195,67 @@ internal static partial class Program
         }
     }
 
+    private static async Task CheckXboxPaginationAsync()
+    {
+        const string titlePage1 = """
+            {"content":{"titles":[{"titleId":"1","name":"One","type":"Game"}],
+             "pagingInfo":{"continuationToken":"title-next","totalRecords":2}},"code":200}
+            """;
+        const string titlePage2 = """
+            {"content":{"titles":[{"titleId":"2","name":"Two","type":"Game"}],
+             "pagingInfo":{"continuationToken":null,"totalRecords":2}},"code":200}
+            """;
+        var titlesHandler = new SequencedJsonHandler(titlePage1, titlePage2);
+        var titles = await new OpenXblClient(new HttpClient(titlesHandler), "key").GetTitleHistoryAsync();
+        Equal(2, titles.Count);
+        True(titlesHandler.RequestedPaths[1].Contains("continuationToken=title-next", StringComparison.Ordinal));
+
+        const string achievementPage1 = """
+            {"content":{"achievements":[
+              {"id":"1","serviceConfigId":"s","name":"One","progressState":"NotStarted","rewards":[]}
+            ],"pagingInfo":{"continuationToken":"ach-next","totalRecords":2}},"code":200}
+            """;
+        const string achievementPage2 = """
+            {"content":{"achievements":[
+              {"id":"2","serviceConfigId":"s","name":"Two","progressState":"Achieved","rewards":[]}
+            ],"pagingInfo":{"continuationToken":null,"totalRecords":2}},"code":200}
+            """;
+        var achievementsHandler = new SequencedJsonHandler(achievementPage1, achievementPage2);
+        var snapshot = await new OpenXblClient(new HttpClient(achievementsHandler), "key")
+            .GetAchievementsAsync("acct", "title", expectedTotal: 2);
+        Equal(2, snapshot.Defs.Count);
+        True(snapshot.IsComplete);
+
+        const string incomplete = """
+            {"content":{"titles":[{"titleId":"1","name":"One","type":"Game"}],
+             "pagingInfo":{"continuationToken":null,"totalRecords":2}},"code":200}
+            """;
+        try
+        {
+            _ = await new OpenXblClient(new HttpClient(new SequencedJsonHandler(incomplete)), "key")
+                .GetTitleHistoryAsync();
+            throw new InvalidOperationException("Expected incomplete title history to be rejected.");
+        }
+        catch (XboxApiException ex) when (ex.Message.Contains("only 1 of 2", StringComparison.Ordinal))
+        {
+        }
+
+        const string repeated = """
+            {"content":{"titles":[{"titleId":"1","name":"One","type":"Game"}],
+             "pagingInfo":{"continuationToken":"repeat","totalRecords":3}},"code":200}
+            """;
+        try
+        {
+            _ = await new OpenXblClient(
+                    new HttpClient(new SequencedJsonHandler(repeated, repeated)), "key")
+                .GetTitleHistoryAsync();
+            throw new InvalidOperationException("Expected a repeated continuation token to be rejected.");
+        }
+        catch (XboxApiException ex) when (ex.Message.Contains("repeated", StringComparison.OrdinalIgnoreCase))
+        {
+        }
+    }
+
     private static Task CheckSelectionCancellationGuardAsync()
     {
         var root = FindRepositoryRoot();
@@ -324,15 +384,68 @@ internal static partial class Program
                     ["first"] = new("first", false, null),
                     ["second"] = new("second", false, null),
                 },
-                new Dictionary<string, double>(), DateTimeOffset.UtcNow));
+                new Dictionary<string, double>(), DateTimeOffset.UtcNow, IsComplete: false));
 
             var loaded = cache.TryLoadSnapshot(42)
                          ?? throw new InvalidOperationException("the snapshot disappeared.");
             var failures = new List<string>();
             if (loaded.Defs.Count != 2) failures.Add("a missing definition was deleted");
             if (!loaded.PlayerState["first"].Unlocked) failures.Add("a prior unlock regressed");
+
+            var xboxFirst = new XboxAchievementDef("1", "scid", "First", "", "", false, "", 10, null);
+            var xboxSecond = new XboxAchievementDef("2", "scid", "Second", "", "", false, "", 10, null);
+            cache.UpsertXboxGames("acct", [new XboxGame("title", "Game", null, null, 1, 2, 10, 20)]);
+            cache.SaveXboxSnapshot("acct", new XboxSnapshot(
+                "title", [xboxFirst, xboxSecond],
+                new Dictionary<string, XboxAchievementState>
+                {
+                    ["scid:1"] = new("1", "scid", "achieved", unlockedAt, null, null),
+                    ["scid:2"] = new("2", "scid", "notStarted", null, null, null),
+                }, DateTimeOffset.UtcNow.AddMinutes(-1)));
+            cache.SaveXboxSnapshot("acct", new XboxSnapshot(
+                "title", [xboxSecond],
+                new Dictionary<string, XboxAchievementState>
+                {
+                    ["scid:1"] = new("1", "scid", "notStarted", null, null, null),
+                    ["scid:2"] = new("2", "scid", "notStarted", null, null, null),
+                }, DateTimeOffset.UtcNow, IsComplete: false));
+            var xboxLoaded = cache.TryLoadXboxSnapshot("acct", "title")!;
+            if (xboxLoaded.Defs.Count != 2) failures.Add("Xbox partial definitions replaced the complete set");
+            if (!xboxLoaded.PlayerState["scid:1"].Unlocked) failures.Add("an Xbox unlock regressed");
+
+            var psnFirst = new PsnTrophyDef(1, "bronze", "First", "", "", false, null);
+            var psnSecond = new PsnTrophyDef(2, "bronze", "Second", "", "", false, null);
+            cache.UpsertPsnGames("acct", [PsnGameAt(DateTimeOffset.UtcNow, earnedBronze: 1)]);
+            cache.SavePsnSnapshot("acct", new PsnSnapshot(
+                "NPWR1_00", [psnFirst, psnSecond],
+                new Dictionary<int, PsnTrophyState>
+                {
+                    [1] = new(1, true, unlockedAt, 10, null),
+                    [2] = new(2, false, null, 20, null),
+                }, DateTimeOffset.UtcNow.AddMinutes(-1)));
+            cache.SavePsnSnapshot("acct", new PsnSnapshot(
+                "NPWR1_00", [psnSecond],
+                new Dictionary<int, PsnTrophyState>
+                {
+                    [1] = new(1, false, null, null, null),
+                    [2] = new(2, false, null, 20, null),
+                }, DateTimeOffset.UtcNow, IsComplete: false));
+            var psnLoaded = cache.TryLoadPsnSnapshot("acct", "NPWR1_00")!;
+            if (psnLoaded.Defs.Count != 2) failures.Add("PSN partial definitions replaced the complete set");
+            if (!psnLoaded.PlayerState[1].Earned) failures.Add("a PSN unlock regressed");
+
             if (failures.Count > 0)
                 throw new InvalidOperationException(string.Join("; ", failures) + ".");
+
+            // A proven-complete schema is allowed to remove obsolete definitions.
+            cache.SaveSnapshot(new GameAchievementSnapshot(
+                42, [second],
+                new Dictionary<string, PlayerAchievement>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["second"] = new("second", false, null),
+                },
+                new Dictionary<string, double>(), DateTimeOffset.UtcNow, IsComplete: true));
+            Equal(1, cache.TryLoadSnapshot(42)!.Defs.Count);
         });
         return Task.CompletedTask;
     }
