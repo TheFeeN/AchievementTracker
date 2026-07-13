@@ -59,26 +59,16 @@ public partial class SettingsWindow : Window
 
         var existingApiKey = SettingsStore.TryGetApiKey(_settings);
         var previousInput = _settings.SteamAccountInput ?? _settings.SteamId64 ?? "";
+        var stagedSteam = SteamConnectionStaging.ForSaveOnly(
+            apiKey, idInput, existingApiKey, previousInput,
+            _settings.SteamId64, _settings.PersonaName);
+        _settings.SteamAccountInput = stagedSteam.AccountInput;
+        _settings.SteamId64 = stagedSteam.ActiveSteamId64;
+        _settings.PersonaName = stagedSteam.PersonaName;
         if (apiKey.Length == 0)
-        {
-            _settings.SteamAccountInput = null;
-            _settings.SteamId64 = null;
-            _settings.PersonaName = null;
             _settings.ApiKeyProtected = null;
-        }
         else
-        {
-            var connectionUnchanged = apiKey == existingApiKey && idInput == previousInput;
-            _settings.SteamAccountInput = idInput;
             SettingsStore.SetApiKey(_settings, apiKey);
-            if (!connectionUnchanged)
-            {
-                var isId64 = idInput.Length == 17 && idInput.StartsWith("765", StringComparison.Ordinal) &&
-                             ulong.TryParse(idInput, out _);
-                _settings.SteamId64 = isId64 ? idInput : null;
-                _settings.PersonaName = null;
-            }
-        }
 
         var xboxKey = XboxKeyBox.Password.Trim();
         var existingXboxKey = SettingsStore.TryGetXboxApiKey(_settings);

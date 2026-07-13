@@ -1,0 +1,274 @@
+using System.Net;
+using System.Text;
+using AchievementTracker.Core.Models;
+using AchievementTracker.Core.Providers;
+using AchievementTracker.Core.Psn;
+using AchievementTracker.Core.Steam;
+using AchievementTracker.Core.Storage;
+using AchievementTracker.Core.Xbox;
+
+namespace AchievementTracker.Checks;
+
+internal static partial class Program
+{
+    private static (string Name, Func<Task> Run)[] AuditRegressionChecks =>
+    [
+        ("H-01 PSN failed detail fetch keeps its checkpoint pending", CheckPsnFailedCheckpointRetryAsync),
+        ("H-03 Save-only never activates changed Steam credentials", CheckSteamSaveOnlyStagingAsync),
+        ("H-04 known Xbox 360 title uses one physical poll request", CheckXbox360PhysicalRequestCostAsync),
+        ("H-06 selection loaders implement latest-operation cancellation", CheckSelectionCancellationGuardAsync),
+        ("H-07 Steam cache fallback retains failure provenance", CheckSteamFallbackProvenanceAsync),
+        ("H-08 partial snapshots do not destroy complete Steam data", CheckPartialSnapshotPreservationAsync),
+    ];
+
+    private static async Task CheckPsnFailedCheckpointRetryAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            var oldUpdated = DateTimeOffset.UtcNow.AddHours(-1);
+            var newUpdated = oldUpdated.AddMinutes(10);
+            var oldGame = PsnGameAt(oldUpdated, earnedBronze: 1);
+            cache.UpsertPsnGames("acct", [oldGame]);
+            cache.SavePsnSnapshot("acct", PsnSnapshotWith(secondEarned: false));
+
+            var source = new FailOncePsnSource(newUpdated);
+            var options = new PsnWatcherOptions(
+                TimeSpan.FromMilliseconds(5), TimeSpan.FromMilliseconds(5), TimeSpan.FromMilliseconds(50));
+            await using var watcher = new PsnWatcher(source, cache, "acct", () => 0, options);
+            var notifications = 0;
+            watcher.TrophyEarned += (_, _, _) => Interlocked.Increment(ref notifications);
+            watcher.Start();
+
+            await WaitUntilAsync(() => Volatile.Read(ref source.SnapshotCalls) >= 1);
+            try
+            {
+                await WaitUntilAsync(() => Volatile.Read(ref source.SnapshotCalls) >= 2);
+            }
+            catch (OperationCanceledException)
+            {
+                throw new InvalidOperationException(
+                    "the unchanged title timestamp was not retried after its first detail fetch failed.");
+            }
+
+            await WaitUntilAsync(() => Volatile.Read(ref notifications) == 1);
+            Equal(2, Volatile.Read(ref source.SnapshotCalls));
+        });
+    }
+
+    private static Task CheckSteamSaveOnlyStagingAsync()
+    {
+        const string oldId = "76561198000000001";
+        const string newId = "76561198000000002";
+        var failures = new List<string>();
+
+        var changedId = SteamConnectionStaging.ForSaveOnly(
+            "same-key", newId, "same-key", oldId, oldId, "Old Player");
+        if (changedId.ActiveSteamId64 is not null) failures.Add("changed ID was activated");
+
+        var changedKey = SteamConnectionStaging.ForSaveOnly(
+            "new-key", oldId, "old-key", oldId, oldId, "Old Player");
+        if (changedKey.ActiveSteamId64 is not null) failures.Add("changed key retained/activated an ID");
+
+        var changedBoth = SteamConnectionStaging.ForSaveOnly(
+            "new-key", newId, "old-key", oldId, oldId, "Old Player");
+        if (changedBoth.ActiveSteamId64 is not null) failures.Add("changed key and ID were activated");
+
+        if (failures.Count > 0)
+            throw new InvalidOperationException(string.Join("; ", failures) + ".");
+        return Task.CompletedTask;
+    }
+
+    private static async Task CheckXbox360PhysicalRequestCostAsync()
+    {
+        const string modern =
+            """{"content":{"achievements":[],"pagingInfo":{"continuationToken":null,"totalRecords":0}},"code":200}""";
+        const string definitions = """
+            {"content":{"achievements":[
+              {"id":1,"titleId":42,"name":"One","unlocked":false,"unlockedOnline":false,
+               "isSecret":false,"gamerscore":10,"description":"","lockedDescription":"","timeUnlocked":"2002-01-01T00:00:00Z"}
+            ]},"code":200}
+            """;
+        const string earned = """{"content":{"achievements":[]},"code":200}""";
+        var handler = new SequencedJsonHandler(modern, definitions, earned, modern, definitions, earned);
+        var client = new OpenXblClient(new HttpClient(handler), "not-a-real-key");
+
+        await client.GetAchievementsAsync("acct", "42", expectedTotal: 1);
+        var afterDiscovery = handler.RequestedPaths.Count;
+        await client.GetAchievementsAsync("acct", "42", expectedTotal: 1);
+        var secondPollCost = handler.RequestedPaths.Count - afterDiscovery;
+
+        Equal(1, secondPollCost);
+    }
+
+    private static Task CheckSelectionCancellationGuardAsync()
+    {
+        var root = FindRepositoryRoot();
+        var files = new[]
+        {
+            "src/AchievementTracker.App/ViewModels/MainViewModel.cs",
+            "src/AchievementTracker.App/ViewModels/XboxViewModel.cs",
+            "src/AchievementTracker.App/ViewModels/PsnViewModel.cs",
+        };
+        var missing = new List<string>();
+        foreach (var relative in files)
+        {
+            var text = File.ReadAllText(Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar)));
+            if (!text.Contains("CancellationTokenSource", StringComparison.Ordinal) ||
+                !text.Contains(".Cancel()", StringComparison.Ordinal))
+            {
+                missing.Add(Path.GetFileName(relative));
+            }
+        }
+
+        if (missing.Count > 0)
+            throw new InvalidOperationException(
+                $"no cancellable latest-selection pipeline exists in {string.Join(", ", missing)}.");
+        return Task.CompletedTask;
+    }
+
+    private static async Task CheckSteamFallbackProvenanceAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            cache.UpsertOwnedGames([new OwnedGame(42, "Cached Game", 0, null)]);
+            var client = new SteamWebApiClient(
+                new HttpClient(new StatusJsonHandler(HttpStatusCode.Unauthorized, "{}")), "invalid-key");
+            var provider = new SteamAchievementProvider(client, cache, "76561198000000001");
+
+            try
+            {
+                _ = await provider.GetOwnedGamesAsync();
+            }
+            catch (SteamApiException)
+            {
+                return;
+            }
+
+            throw new InvalidOperationException(
+                "an authentication failure returned cached games as indistinguishable success.");
+        });
+    }
+
+    private static Task CheckPartialSnapshotPreservationAsync()
+    {
+        WithCache(cache =>
+        {
+            cache.UpsertOwnedGames([new OwnedGame(42, "Game", 0, null)]);
+            var first = new AchievementDef("first", "First", "", false, "", "");
+            var second = new AchievementDef("second", "Second", "", false, "", "");
+            var unlockedAt = DateTimeOffset.UtcNow.AddDays(-1);
+            cache.SaveSnapshot(new GameAchievementSnapshot(
+                42, [first, second],
+                new Dictionary<string, PlayerAchievement>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["first"] = new("first", true, unlockedAt),
+                    ["second"] = new("second", false, null),
+                },
+                new Dictionary<string, double>(), DateTimeOffset.UtcNow.AddMinutes(-1)));
+
+            cache.SaveSnapshot(new GameAchievementSnapshot(
+                42, [second],
+                new Dictionary<string, PlayerAchievement>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["first"] = new("first", false, null),
+                    ["second"] = new("second", false, null),
+                },
+                new Dictionary<string, double>(), DateTimeOffset.UtcNow));
+
+            var loaded = cache.TryLoadSnapshot(42)
+                         ?? throw new InvalidOperationException("the snapshot disappeared.");
+            var failures = new List<string>();
+            if (loaded.Defs.Count != 2) failures.Add("a missing definition was deleted");
+            if (!loaded.PlayerState["first"].Unlocked) failures.Add("a prior unlock regressed");
+            if (failures.Count > 0)
+                throw new InvalidOperationException(string.Join("; ", failures) + ".");
+        });
+        return Task.CompletedTask;
+    }
+
+    private static string FindRepositoryRoot()
+    {
+        var dir = new DirectoryInfo(Directory.GetCurrentDirectory());
+        while (dir is not null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "AchievementTracker.slnx"))) return dir.FullName;
+            dir = dir.Parent;
+        }
+        throw new InvalidOperationException("Could not locate AchievementTracker.slnx for the source-level guard.");
+    }
+
+    private static PsnGame PsnGameAt(DateTimeOffset updated, int earnedBronze) =>
+        new("NPWR1_00", "trophy2", "Game", null, "PS5", updated, 50,
+            new PsnTrophyCounts(earnedBronze, 0, 0, 0), new PsnTrophyCounts(3, 0, 0, 0));
+
+    private static PsnSnapshot PsnSnapshotWith(bool secondEarned)
+    {
+        var defs = new List<PsnTrophyDef>
+        {
+            new(1, "bronze", "First", "", "", false, null),
+            new(2, "bronze", "Second", "", "", false, null),
+            new(3, "bronze", "Third", "", "", false, null),
+        };
+        var state = new Dictionary<int, PsnTrophyState>
+        {
+            [1] = new(1, true, DateTimeOffset.UtcNow.AddDays(-2), 40, null),
+            [2] = new(2, secondEarned, secondEarned ? DateTimeOffset.UtcNow : null, 20, null),
+            [3] = new(3, false, null, 5, null),
+        };
+        return new PsnSnapshot("NPWR1_00", defs, state, DateTimeOffset.UtcNow);
+    }
+}
+
+internal sealed class FailOncePsnSource(DateTimeOffset updated) : IPsnDataSource
+{
+    public int SnapshotCalls;
+
+    public Task<PsnAccount> GetAccountAsync(CancellationToken ct = default) =>
+        Task.FromResult(new PsnAccount("acct", "Player"));
+
+    public Task<PsnPresence> GetPresenceAsync(string accountId, CancellationToken ct = default) =>
+        Task.FromResult(new PsnPresence(false, null, null, null, null));
+
+    public Task<IReadOnlyList<PsnGame>> GetTrophyTitlesAsync(
+        int maxTitles = int.MaxValue, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<PsnGame>>
+        ([
+            new PsnGame("NPWR1_00", "trophy2", "Game", null, "PS5", updated, 50,
+                new PsnTrophyCounts(2, 0, 0, 0), new PsnTrophyCounts(3, 0, 0, 0)),
+        ]);
+
+    public Task<PsnSnapshot> GetTrophiesAsync(
+        string npCommunicationId, string npServiceName, CancellationToken ct = default)
+    {
+        if (Interlocked.Increment(ref SnapshotCalls) == 1)
+            throw new PsnApiException("scripted transient detail failure");
+        return Task.FromResult(CreateSuccessfulSnapshot());
+    }
+
+    private static PsnSnapshot CreateSuccessfulSnapshot()
+    {
+        var defs = new List<PsnTrophyDef>
+        {
+            new(1, "bronze", "First", "", "", false, null),
+            new(2, "bronze", "Second", "", "", false, null),
+            new(3, "bronze", "Third", "", "", false, null),
+        };
+        var state = new Dictionary<int, PsnTrophyState>
+        {
+            [1] = new(1, true, DateTimeOffset.UtcNow.AddDays(-2), 40, null),
+            [2] = new(2, true, DateTimeOffset.UtcNow, 20, null),
+            [3] = new(3, false, null, 5, null),
+        };
+        return new PsnSnapshot("NPWR1_00", defs, state, DateTimeOffset.UtcNow);
+    }
+}
+
+internal sealed class StatusJsonHandler(HttpStatusCode statusCode, string json) : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(
+        HttpRequestMessage request, CancellationToken cancellationToken) =>
+        Task.FromResult(new HttpResponseMessage(statusCode)
+        {
+            Content = new StringContent(json, Encoding.UTF8, "application/json"),
+        });
+}

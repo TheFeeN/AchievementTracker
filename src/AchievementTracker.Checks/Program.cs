@@ -8,7 +8,7 @@ using Microsoft.Data.Sqlite;
 
 namespace AchievementTracker.Checks;
 
-internal static class Program
+internal static partial class Program
 {
     private static int _passed;
 
@@ -51,8 +51,24 @@ internal static class Program
             }
         }
 
-        Console.WriteLine($"{_passed}/{checks.Length} checks passed.");
-        return _passed == checks.Length ? 0 : 1;
+        var knownIssues = AuditRegressionChecks;
+        var reproduced = 0;
+        foreach (var check in knownIssues)
+        {
+            try
+            {
+                await check.Run();
+                Console.Error.WriteLine($"XPASS {check.Name}: remove it from the known-issue list and make it a normal regression check.");
+            }
+            catch (Exception ex)
+            {
+                reproduced++;
+                Console.WriteLine($"XFAIL {check.Name}: {ex.Message}");
+            }
+        }
+
+        Console.WriteLine($"{_passed}/{checks.Length} checks passed; {reproduced}/{knownIssues.Length} audited defects reproduced.");
+        return _passed == checks.Length && reproduced == knownIssues.Length ? 0 : 1;
     }
 
     private static async Task CheckDirectAccountResponseAsync()

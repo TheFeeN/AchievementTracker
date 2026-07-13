@@ -14,6 +14,7 @@ TestResults/
 coverage/
 *.trx
 *.log
+local-backups/
 
 # OS metadata
 Thumbs.db
