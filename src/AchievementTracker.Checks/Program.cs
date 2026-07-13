@@ -49,6 +49,8 @@ internal static partial class Program
             ("Steam cache is isolated by account", CheckSteamCacheScopingAsync),
             ("Legacy Steam cache migrates to one validated account", CheckSteamCacheMigrationAsync),
             ("Save-only never activates changed Steam credentials", CheckSteamSaveOnlyStagingAsync),
+            ("Steam live snapshots preserve previously confirmed unlocks", CheckSteamLiveSnapshotPreservesUnlockAsync),
+            ("Steam background sync publishes and persists player state", CheckSteamSyncPublishesStateAsync),
         };
 
         foreach (var check in checks)

@@ -23,6 +23,8 @@ public partial class MainViewModel : ObservableObject
     private LibrarySyncService? _syncService;
     private readonly LatestOperationCoordinator _foregroundLoad = new();
     private uint? _runningAppId;
+    private uint? _latestSteamStateAppId;
+    private IReadOnlyList<PlayerAchievement>? _latestSteamState;
     private readonly System.Windows.Threading.DispatcherTimer _unlockBannerTimer;
     private int _bannerUnlockCount;
 
@@ -201,6 +203,9 @@ public partial class MainViewModel : ObservableObject
 
     private void Configure(string apiKey)
     {
+        // Buffered UI state belongs to the previously configured Steam account.
+        _latestSteamStateAppId = null;
+        _latestSteamState = null;
         _client = new SteamWebApiClient(App.Http, apiKey);
         _provider = new SteamAchievementProvider(_client, _cache!, _settings.SteamId64!);
         PersonaName = _settings.PersonaName ?? "";
@@ -208,6 +213,7 @@ public partial class MainViewModel : ObservableObject
 
         _syncService = new LibrarySyncService(_client, _cache!, _settings.SteamId64!);
         _syncService.GameSynced += (id, unlocked, total) => RunOnUi(() => OnGameSynced(id, unlocked, total));
+        _syncService.StateRefreshed += (id, state) => RunOnUi(() => OnStateRefreshed(id, state));
         _syncService.ProgressChanged += (done, queued) => RunOnUi(() => OnSyncProgress(done, queued));
         _syncService.Paused += reason => RunOnUi(() => StatusMessage = reason);
 
@@ -376,7 +382,10 @@ public partial class MainViewModel : ObservableObject
 
             foreach (var item in BuildItems(snapshot))
                 Achievements.Add(item);
+            if (_latestSteamStateAppId == game.AppId && _latestSteamState is { } latest)
+                ApplySteamStateToVisibleList(latest);
             RecalculateCounts();
+            AchievementsView.Refresh();
 
             // Viewing a game gives us authoritative fresh counts for the list.
             game.SetCounts(UnlockedCount, TotalCount);
@@ -608,8 +617,31 @@ public partial class MainViewModel : ObservableObject
     private void OnStateRefreshed(uint appId, IReadOnlyList<PlayerAchievement> state)
     {
         MarkSteamRefreshed();
-        if (SelectedGame?.AppId != appId || Achievements.Count == 0) return;
+        if (SelectedGame?.AppId != appId) return;
 
+        // Keep the latest state even while a foreground load is rebuilding the
+        // collection; LoadAchievementsAsync reapplies it after adding rows.
+        _latestSteamStateAppId = appId;
+        _latestSteamState = state.ToArray();
+        if (Achievements.Count == 0) return;
+
+        if (ApplySteamStateToVisibleList(state))
+        {
+            RecalculateCounts();
+            AchievementsView.Refresh();
+        }
+
+        // Keep the library row monotonic while Steam's Web API catches up.
+        if (state.Count > 0 && Games.FirstOrDefault(g => g.AppId == appId) is { } game)
+        {
+            var unlocked = Math.Max(game.AchievementUnlocked ?? 0, state.Count(a => a.Unlocked));
+            var total = Math.Max(game.AchievementTotal ?? 0, state.Count);
+            game.SetCounts(unlocked, total);
+        }
+    }
+
+    private bool ApplySteamStateToVisibleList(IReadOnlyList<PlayerAchievement> state)
+    {
         var byName = new Dictionary<string, PlayerAchievement>(StringComparer.OrdinalIgnoreCase);
         foreach (var a in state) byName[a.ApiName] = a;
 
@@ -618,34 +650,33 @@ public partial class MainViewModel : ObservableObject
         {
             if (!byName.TryGetValue(item.ApiName, out var fresh)) continue;
 
-            if (fresh.Unlocked && item.IsProvisional)
+            if (!fresh.Unlocked)
+            {
+                // Steam may report stale locked state briefly after its local
+                // client has announced an unlock. Achievements are monotonic.
+                continue;
+            }
+
+            if (!item.Unlocked)
+            {
+                item.Unlocked = true;
+                item.UnlockTime = fresh.UnlockTime;
+                changed = true;
+            }
+            else if (item.IsProvisional)
             {
                 // The API caught up with a locally detected unlock.
                 item.IsProvisional = false;
                 item.UnlockTime = fresh.UnlockTime ?? item.UnlockTime;
+                changed = true;
             }
-
-            if (fresh.Unlocked != item.Unlocked)
+            else if (item.UnlockTime is null && fresh.UnlockTime is not null)
             {
-                // Don't flip a locally detected unlock back to locked just
-                // because Steam's server hasn't received it yet.
-                if (!fresh.Unlocked && item.IsProvisional) continue;
-
-                item.Unlocked = fresh.Unlocked;
                 item.UnlockTime = fresh.UnlockTime;
                 changed = true;
             }
         }
-
-        if (changed)
-        {
-            RecalculateCounts();
-            AchievementsView.Refresh();
-        }
-
-        // Keep the library list's "X / Y" figure current for the running game.
-        if (state.Count > 0)
-            Games.FirstOrDefault(g => g.AppId == appId)?.SetCounts(state.Count(a => a.Unlocked), state.Count);
+        return changed;
     }
 
     /// <summary>
@@ -679,7 +710,10 @@ public partial class MainViewModel : ObservableObject
     private void OnGameSynced(uint appId, int unlocked, int total)
     {
         MarkSteamRefreshed();
-        Games.FirstOrDefault(g => g.AppId == appId)?.SetCounts(unlocked, total);
+        if (Games.FirstOrDefault(g => g.AppId == appId) is { } game)
+            game.SetCounts(
+                Math.Max(game.AchievementUnlocked ?? 0, unlocked),
+                Math.Max(game.AchievementTotal ?? 0, total));
     }
 
     private void OnSyncProgress(int done, int queued)

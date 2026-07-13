@@ -426,6 +426,65 @@ internal static partial class Program
         });
     }
 
+    private static async Task CheckSteamLiveSnapshotPreservesUnlockAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            const string account = "76561198000000001";
+            const uint appId = 42;
+            var def = new AchievementDef("one", "One", "", false, "", "");
+            var unlockedAt = DateTimeOffset.UtcNow.AddMinutes(-1);
+            cache.UpsertOwnedGames(account, [new OwnedGame(appId, "Game", 0, null)]);
+            cache.SaveSnapshot(account, new GameAchievementSnapshot(
+                appId, [def],
+                new Dictionary<string, PlayerAchievement> { ["one"] = new("one", true, unlockedAt) },
+                new Dictionary<string, double> { ["one"] = 10 }, DateTimeOffset.UtcNow));
+
+            var handler = new SteamFixtureHandler(playerUnlocked: false);
+            var provider = new SteamAchievementProvider(
+                new SteamWebApiClient(new HttpClient(handler), "key"), cache, account);
+            var result = await provider.GetGameAchievementsAsync(appId);
+
+            Equal(DataProvenance.Live, result.Provenance);
+            True(result.Value.PlayerState["one"].Unlocked);
+            Equal(unlockedAt.ToUnixTimeSeconds(),
+                result.Value.PlayerState["one"].UnlockTime!.Value.ToUnixTimeSeconds());
+        });
+    }
+
+    private static async Task CheckSteamSyncPublishesStateAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            const string account = "76561198000000001";
+            const uint appId = 42;
+            var def = new AchievementDef("one", "One", "", false, "", "");
+            cache.UpsertOwnedGames(account, [new OwnedGame(appId, "Game", 0, null)]);
+            cache.SaveSnapshot(account, new GameAchievementSnapshot(
+                appId, [def],
+                new Dictionary<string, PlayerAchievement> { ["one"] = new("one", false, null) },
+                new Dictionary<string, double>(), DateTimeOffset.UtcNow));
+
+            var handler = new SteamFixtureHandler(playerUnlocked: true);
+            await using var sync = new LibrarySyncService(
+                new SteamWebApiClient(new HttpClient(handler), "key"), cache, account,
+                new LibrarySyncOptions(TimeSpan.Zero, TimeSpan.Zero, 3));
+            var refreshed = new TaskCompletionSource<IReadOnlyList<PlayerAchievement>>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            sync.StateRefreshed += (id, state) =>
+            {
+                if (id == appId) refreshed.TrySetResult(state);
+            };
+            sync.Start([appId]);
+
+            var state = await refreshed.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            await WaitUntilAsync(() => !sync.IsRunning);
+            True(state.Single().Unlocked);
+            True(cache.TryLoadSnapshot(account, appId)!.PlayerState["one"].Unlocked);
+            Equal(1, handler.PlayerRequestCount);
+        });
+    }
+
     private static async Task CheckSteamSyncCircuitBreakerAsync()
     {
         await WithCacheAsync(async cache =>
@@ -648,6 +707,55 @@ internal sealed class StatusJsonHandler(HttpStatusCode statusCode, string json) 
         return Task.FromResult(new HttpResponseMessage(statusCode)
         {
             Content = new StringContent(json, Encoding.UTF8, "application/json"),
+        });
+    }
+}
+
+internal sealed class SteamFixtureHandler(bool playerUnlocked) : HttpMessageHandler
+{
+    public int PlayerRequestCount;
+
+    protected override Task<HttpResponseMessage> SendAsync(
+        HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        var path = request.RequestUri?.AbsolutePath ?? "";
+        string body;
+        string mediaType;
+        if (request.RequestUri?.Host.Equals("steamcommunity.com", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            body = "<html></html>";
+            mediaType = "text/html";
+        }
+        else if (path.Contains("GetSchemaForGame", StringComparison.OrdinalIgnoreCase))
+        {
+            body = """
+                {"game":{"availableGameStats":{"achievements":[
+                  {"name":"one","displayName":"One","description":"","hidden":0,"icon":"","icongray":""}
+                ]}}}
+                """;
+            mediaType = "application/json";
+        }
+        else if (path.Contains("GetPlayerAchievements", StringComparison.OrdinalIgnoreCase))
+        {
+            Interlocked.Increment(ref PlayerRequestCount);
+            var achieved = playerUnlocked ? 1 : 0;
+            var unlockTime = playerUnlocked ? 1700000000 : 0;
+            body = $$$"""
+                {"playerstats":{"success":true,"achievements":[
+                  {"apiname":"one","achieved":{{{achieved}}},"unlocktime":{{{unlockTime}}}}
+                ]}}
+                """;
+            mediaType = "application/json";
+        }
+        else
+        {
+            body = """{"achievementpercentages":{"achievements":[{"name":"one","percent":10}]}}""";
+            mediaType = "application/json";
+        }
+
+        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(body, Encoding.UTF8, mediaType),
         });
     }
 }

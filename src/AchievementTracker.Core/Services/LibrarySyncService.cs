@@ -1,3 +1,4 @@
+using AchievementTracker.Core.Models;
 using AchievementTracker.Core.Steam;
 using AchievementTracker.Core.Storage;
 
@@ -41,6 +42,9 @@ public sealed class LibrarySyncService : IAsyncDisposable
     /// <summary>appId, unlocked, total (total 0 = game has no achievements).</summary>
     public event Action<uint, int, int>? GameSynced;
 
+    /// <summary>The player state already fetched for a background count sync.</summary>
+    public event Action<uint, IReadOnlyList<PlayerAchievement>>? StateRefreshed;
+
     /// <summary>done, queued.</summary>
     public event Action<int, int>? ProgressChanged;
 
@@ -80,7 +84,11 @@ public sealed class LibrarySyncService : IAsyncDisposable
                 var state = await _client.GetPlayerAchievementsAsync(_steamId64, appId, ct);
                 consecutiveTransientFailures = 0;
                 var unlocked = state.Count(a => a.Unlocked);
-                _cache.UpdateGameCounts(_steamId64, appId, unlocked, state.Count);
+                if (state.Count > 0)
+                    _cache.UpdatePlayerState(_steamId64, appId, state);
+                else
+                    _cache.UpdateGameCounts(_steamId64, appId, 0, 0);
+                StateRefreshed?.Invoke(appId, state);
                 GameSynced?.Invoke(appId, unlocked, state.Count);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)

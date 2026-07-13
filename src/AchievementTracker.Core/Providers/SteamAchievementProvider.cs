@@ -81,7 +81,19 @@ public sealed class SteamAchievementProvider : IAchievementProvider
                 isComplete);
 
             if (snapshot.Defs.Count > 0)
+            {
                 Cache.SaveSnapshot(_steamId64, snapshot);
+                // CacheDb applies the monotonic merge rules (an API response may
+                // lag behind Steam's local unlock notification). Return that
+                // persisted view so the UI cannot repaint a confirmed unlock as
+                // locked even though storage correctly preserved it.
+                if (Cache.TryLoadSnapshot(_steamId64, appId) is { } persisted)
+                    snapshot = persisted with
+                    {
+                        FetchedAt = snapshot.FetchedAt,
+                        IsComplete = snapshot.IsComplete,
+                    };
+            }
             if (!isComplete)
             {
                 var failure = new SteamApiException(
