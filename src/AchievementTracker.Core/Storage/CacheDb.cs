@@ -141,6 +141,7 @@ public sealed class CacheDb
                     icon_url     TEXT,
                     platform     TEXT NOT NULL DEFAULT '',
                     last_updated INTEGER,
+                    checkpoint_updated INTEGER,
                     progress     INTEGER NOT NULL DEFAULT 0,
                     e_bronze INTEGER NOT NULL DEFAULT 0,
                     e_silver INTEGER NOT NULL DEFAULT 0,
@@ -202,19 +203,31 @@ public sealed class CacheDb
         TryAddColumn(conn, "games", "ach_attempted INTEGER");
         TryAddColumn(conn, "player_achievements", "progress_current REAL");
         TryAddColumn(conn, "player_achievements", "progress_target REAL");
+        if (TryAddColumn(conn, "psn_games", "checkpoint_updated INTEGER"))
+        {
+            // Existing databases previously used last_updated as both library
+            // metadata and the watcher checkpoint. Adopt that value once; new
+            // writes keep the two concepts separate.
+            using var backfill = conn.CreateCommand();
+            backfill.CommandText = "UPDATE psn_games SET checkpoint_updated = last_updated";
+            backfill.ExecuteNonQuery();
+        }
     }
 
-    private static void TryAddColumn(SqliteConnection conn, string table, string columnDef)
+    private static bool TryAddColumn(SqliteConnection conn, string table, string columnDef)
     {
         try
         {
             using var cmd = conn.CreateCommand();
             cmd.CommandText = $"ALTER TABLE {table} ADD COLUMN {columnDef}";
             cmd.ExecuteNonQuery();
+            return true;
         }
-        catch (SqliteException)
+        catch (SqliteException ex) when (
+            ex.SqliteErrorCode == 1 &&
+            ex.Message.Contains("duplicate column name", StringComparison.OrdinalIgnoreCase))
         {
-            // Column already exists.
+            return false;
         }
     }
 
@@ -700,6 +713,42 @@ public sealed class CacheDb
                 new Psn.PsnTrophyCounts(reader.GetInt32(11), reader.GetInt32(12), reader.GetInt32(13), reader.GetInt32(14))));
         }
         return games;
+    }
+
+    /// <summary>
+    /// Returns only successfully committed activity watermarks. Library
+    /// last_updated metadata may be newer while a detail refresh is pending.
+    /// </summary>
+    public IReadOnlyDictionary<string, DateTimeOffset> GetPsnActivityCheckpoints(string accountId)
+    {
+        var checkpoints = new Dictionary<string, DateTimeOffset>(StringComparer.OrdinalIgnoreCase);
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT np_comm_id, checkpoint_updated FROM psn_games
+            WHERE account_id = $account AND checkpoint_updated IS NOT NULL
+            """;
+        cmd.Parameters.AddWithValue("$account", accountId);
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+            checkpoints[reader.GetString(0)] = DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(1));
+        return checkpoints;
+    }
+
+    public void CommitPsnActivityCheckpoint(
+        string accountId, string npCommunicationId, DateTimeOffset updated)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            UPDATE psn_games SET checkpoint_updated = $updated
+            WHERE account_id = $account AND np_comm_id = $id
+            """;
+        cmd.Parameters.AddWithValue("$updated", updated.ToUnixTimeSeconds());
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$id", npCommunicationId);
+        if (cmd.ExecuteNonQuery() != 1)
+            throw new InvalidOperationException("Cannot commit a PSN checkpoint before its title metadata exists.");
     }
 
     public void SavePsnSnapshot(string accountId, Psn.PsnSnapshot snapshot)

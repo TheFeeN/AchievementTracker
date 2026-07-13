@@ -13,7 +13,6 @@ internal static partial class Program
 {
     private static (string Name, Func<Task> Run)[] AuditRegressionChecks =>
     [
-        ("H-01 PSN failed detail fetch keeps its checkpoint pending", CheckPsnFailedCheckpointRetryAsync),
         ("H-03 Save-only never activates changed Steam credentials", CheckSteamSaveOnlyStagingAsync),
         ("H-04 known Xbox 360 title uses one physical poll request", CheckXbox360PhysicalRequestCostAsync),
         ("H-06 selection loaders implement latest-operation cancellation", CheckSelectionCancellationGuardAsync),
@@ -29,6 +28,7 @@ internal static partial class Program
             var newUpdated = oldUpdated.AddMinutes(10);
             var oldGame = PsnGameAt(oldUpdated, earnedBronze: 1);
             cache.UpsertPsnGames("acct", [oldGame]);
+            cache.CommitPsnActivityCheckpoint("acct", "NPWR1_00", oldUpdated);
             cache.SavePsnSnapshot("acct", PsnSnapshotWith(secondEarned: false));
 
             var source = new FailOncePsnSource(newUpdated);
@@ -52,6 +52,74 @@ internal static partial class Program
 
             await WaitUntilAsync(() => Volatile.Read(ref notifications) == 1);
             Equal(2, Volatile.Read(ref source.SnapshotCalls));
+        });
+    }
+
+    private static async Task CheckPsnPendingCheckpointRestartAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            var oldUpdated = DateTimeOffset.UtcNow.AddHours(-1);
+            var newUpdated = oldUpdated.AddMinutes(10);
+            cache.UpsertPsnGames("acct", [PsnGameAt(oldUpdated, earnedBronze: 1)]);
+            cache.CommitPsnActivityCheckpoint("acct", "NPWR1_00", oldUpdated);
+            cache.SavePsnSnapshot("acct", PsnSnapshotWith(secondEarned: false));
+
+            var slowRetry = new PsnWatcherOptions(
+                TimeSpan.FromMilliseconds(5), TimeSpan.FromMilliseconds(5), TimeSpan.FromSeconds(10));
+            var failing = new FailOncePsnSource(newUpdated, failuresBeforeSuccess: int.MaxValue);
+            await using (var first = new PsnWatcher(failing, cache, "acct", () => 0, slowRetry))
+            {
+                first.Start();
+                await WaitUntilAsync(() => Volatile.Read(ref failing.SnapshotCalls) >= 1);
+            }
+
+            Equal(oldUpdated.ToUnixTimeSeconds(),
+                cache.GetPsnActivityCheckpoints("acct")["NPWR1_00"].ToUnixTimeSeconds());
+
+            var succeeding = new FailOncePsnSource(newUpdated, failuresBeforeSuccess: 0);
+            var fastRetry = new PsnWatcherOptions(
+                TimeSpan.FromMilliseconds(5), TimeSpan.FromMilliseconds(5), TimeSpan.FromMilliseconds(50));
+            await using var second = new PsnWatcher(succeeding, cache, "acct", () => 0, fastRetry);
+            var notifications = 0;
+            second.TrophyEarned += (_, _, _) => Interlocked.Increment(ref notifications);
+            second.Start();
+            await WaitUntilAsync(() => Volatile.Read(ref notifications) == 1);
+            Equal(newUpdated.ToUnixTimeSeconds(),
+                cache.GetPsnActivityCheckpoints("acct")["NPWR1_00"].ToUnixTimeSeconds());
+        });
+    }
+
+    private static async Task CheckPsnCancelledCheckpointRestartAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            var oldUpdated = DateTimeOffset.UtcNow.AddHours(-1);
+            var newUpdated = oldUpdated.AddMinutes(10);
+            cache.UpsertPsnGames("acct", [PsnGameAt(oldUpdated, earnedBronze: 1)]);
+            cache.CommitPsnActivityCheckpoint("acct", "NPWR1_00", oldUpdated);
+            cache.SavePsnSnapshot("acct", PsnSnapshotWith(secondEarned: false));
+
+            var options = new PsnWatcherOptions(
+                TimeSpan.FromMilliseconds(5), TimeSpan.FromMilliseconds(5), TimeSpan.FromMilliseconds(50));
+            var blocking = new BlockingPsnSource(newUpdated);
+            await using (var first = new PsnWatcher(blocking, cache, "acct", () => 0, options))
+            {
+                first.Start();
+                await WaitUntilAsync(() => Volatile.Read(ref blocking.SnapshotCalls) >= 1);
+            }
+
+            Equal(oldUpdated.ToUnixTimeSeconds(),
+                cache.GetPsnActivityCheckpoints("acct")["NPWR1_00"].ToUnixTimeSeconds());
+
+            var succeeding = new FailOncePsnSource(newUpdated, failuresBeforeSuccess: 0);
+            await using var second = new PsnWatcher(succeeding, cache, "acct", () => 0, options);
+            var notifications = 0;
+            second.TrophyEarned += (_, _, _) => Interlocked.Increment(ref notifications);
+            second.Start();
+            await WaitUntilAsync(() => Volatile.Read(ref notifications) == 1);
+            Equal(newUpdated.ToUnixTimeSeconds(),
+                cache.GetPsnActivityCheckpoints("acct")["NPWR1_00"].ToUnixTimeSeconds());
         });
     }
 
@@ -197,11 +265,11 @@ internal static partial class Program
         throw new InvalidOperationException("Could not locate AchievementTracker.slnx for the source-level guard.");
     }
 
-    private static PsnGame PsnGameAt(DateTimeOffset updated, int earnedBronze) =>
+    internal static PsnGame PsnGameAt(DateTimeOffset updated, int earnedBronze) =>
         new("NPWR1_00", "trophy2", "Game", null, "PS5", updated, 50,
             new PsnTrophyCounts(earnedBronze, 0, 0, 0), new PsnTrophyCounts(3, 0, 0, 0));
 
-    private static PsnSnapshot PsnSnapshotWith(bool secondEarned)
+    internal static PsnSnapshot PsnSnapshotWith(bool secondEarned)
     {
         var defs = new List<PsnTrophyDef>
         {
@@ -219,7 +287,7 @@ internal static partial class Program
     }
 }
 
-internal sealed class FailOncePsnSource(DateTimeOffset updated) : IPsnDataSource
+internal sealed class FailOncePsnSource(DateTimeOffset updated, int failuresBeforeSuccess = 1) : IPsnDataSource
 {
     public int SnapshotCalls;
 
@@ -240,7 +308,7 @@ internal sealed class FailOncePsnSource(DateTimeOffset updated) : IPsnDataSource
     public Task<PsnSnapshot> GetTrophiesAsync(
         string npCommunicationId, string npServiceName, CancellationToken ct = default)
     {
-        if (Interlocked.Increment(ref SnapshotCalls) == 1)
+        if (Interlocked.Increment(ref SnapshotCalls) <= failuresBeforeSuccess)
             throw new PsnApiException("scripted transient detail failure");
         return Task.FromResult(CreateSuccessfulSnapshot());
     }
@@ -271,4 +339,27 @@ internal sealed class StatusJsonHandler(HttpStatusCode statusCode, string json) 
         {
             Content = new StringContent(json, Encoding.UTF8, "application/json"),
         });
+}
+
+internal sealed class BlockingPsnSource(DateTimeOffset updated) : IPsnDataSource
+{
+    public int SnapshotCalls;
+
+    public Task<PsnAccount> GetAccountAsync(CancellationToken ct = default) =>
+        Task.FromResult(new PsnAccount("acct", "Player"));
+
+    public Task<PsnPresence> GetPresenceAsync(string accountId, CancellationToken ct = default) =>
+        Task.FromResult(new PsnPresence(false, null, null, null, null));
+
+    public Task<IReadOnlyList<PsnGame>> GetTrophyTitlesAsync(
+        int maxTitles = int.MaxValue, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<PsnGame>>([Program.PsnGameAt(updated, earnedBronze: 2)]);
+
+    public async Task<PsnSnapshot> GetTrophiesAsync(
+        string npCommunicationId, string npServiceName, CancellationToken ct = default)
+    {
+        Interlocked.Increment(ref SnapshotCalls);
+        await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+        return Program.PsnSnapshotWith(secondEarned: true);
+    }
 }

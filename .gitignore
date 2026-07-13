@@ -15,6 +15,7 @@ coverage/
 *.trx
 *.log
 local-backups/
+AchievementTracker-FullBackup-*.zip
 
 # OS metadata
 Thumbs.db

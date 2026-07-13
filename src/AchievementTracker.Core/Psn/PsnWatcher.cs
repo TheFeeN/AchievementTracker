@@ -32,6 +32,12 @@ public sealed class PsnWatcher : IAsyncDisposable
     private Task? _loop;
     private int _isPaused;
 
+    private sealed record PendingTitleRefresh(
+        PsnGame Title,
+        bool NotifyNewUnlocks,
+        DateTimeOffset RetryAt,
+        TimeSpan Backoff);
+
     public PsnWatcher(IPsnDataSource source, CacheDb cache, string accountId,
         Func<int> pollIntervalSeconds, PsnWatcherOptions? options = null)
     {
@@ -81,46 +87,97 @@ public sealed class PsnWatcher : IAsyncDisposable
     {
         var lastPoll = DateTimeOffset.MinValue;
         var backoff = TimeSpan.Zero;
-        // lastUpdated per title as of the previous poll (seeded from cache).
-        var knownUpdated = new Dictionary<string, DateTimeOffset>(StringComparer.OrdinalIgnoreCase);
-        foreach (var cached in _cache.GetPsnGames(_accountId))
-        {
-            if (cached.LastUpdated is { } at) knownUpdated[cached.NpCommunicationId] = at;
-        }
+        var knownUpdated = new Dictionary<string, DateTimeOffset>(
+            _cache.GetPsnActivityCheckpoints(_accountId), StringComparer.OrdinalIgnoreCase);
+        var pending = new Dictionary<string, PendingTitleRefresh>(StringComparer.OrdinalIgnoreCase);
         var firstPoll = true;
 
         while (!ct.IsCancellationRequested && !AuthFailed)
         {
             try
             {
-                if (Volatile.Read(ref _isPaused) == 1 ||
-                    DateTimeOffset.UtcNow - lastPoll < PollInterval())
+                if (Volatile.Read(ref _isPaused) == 1)
                 {
                     await Task.Delay(_options.TickInterval, ct);
                     continue;
                 }
-                lastPoll = DateTimeOffset.UtcNow;
 
-                await PollPresenceAsync(ct);
-                var recent = await _source.GetTrophyTitlesAsync(ActivityPageSize, ct);
-                TitlesRefreshed?.Invoke(recent);
-
-                foreach (var title in recent)
+                var now = DateTimeOffset.UtcNow;
+                if (now - lastPoll >= PollInterval())
                 {
-                    if (title.LastUpdated is not { } updated) continue;
-                    var seen = knownUpdated.TryGetValue(title.NpCommunicationId, out var previous);
-                    if (seen && updated <= previous) continue;
-                    knownUpdated[title.NpCommunicationId] = updated;
+                    lastPoll = now;
+                    await PollPresenceAsync(ct);
+                    var recent = await _source.GetTrophyTitlesAsync(ActivityPageSize, ct);
+                    TitlesRefreshed?.Invoke(recent);
 
-                    // On the very first poll an unseen title just means the
-                    // cache was empty — establish history without notifying.
-                    var notify = !firstPoll || seen;
-                    await RefreshTitleAsync(title, notify, ct);
+                    foreach (var title in recent)
+                    {
+                        if (title.LastUpdated is not { } updated) continue;
+                        var seen = knownUpdated.TryGetValue(title.NpCommunicationId, out var previous);
+                        if (seen && updated <= previous && !pending.ContainsKey(title.NpCommunicationId)) continue;
+
+                        // On the first poll, a title with no committed checkpoint
+                        // is history. A retry of that same signal must stay silent.
+                        var notify = !firstPoll || seen;
+                        if (pending.TryGetValue(title.NpCommunicationId, out var existing))
+                        {
+                            var newerSignal = existing.Title.LastUpdated is { } pendingUpdated && updated > pendingUpdated;
+                            pending[title.NpCommunicationId] = existing with
+                            {
+                                Title = title,
+                                NotifyNewUnlocks = existing.NotifyNewUnlocks || (newerSignal && notify),
+                                RetryAt = newerSignal ? DateTimeOffset.MinValue : existing.RetryAt,
+                            };
+                        }
+                        else
+                        {
+                            pending[title.NpCommunicationId] = new PendingTitleRefresh(
+                                title, notify, DateTimeOffset.MinValue, TimeSpan.Zero);
+                        }
+                    }
+
+                    // Store library metadata first, but never advance the
+                    // separate activity checkpoint until detail refresh succeeds.
+                    _cache.UpsertPsnGames(_accountId, recent);
+                    firstPoll = false;
+                    backoff = TimeSpan.Zero;
                 }
 
-                _cache.UpsertPsnGames(_accountId, recent);
-                firstPoll = false;
-                backoff = TimeSpan.Zero;
+                foreach (var item in pending.Values.Where(p => p.RetryAt <= now).ToArray())
+                {
+                    var id = item.Title.NpCommunicationId;
+                    try
+                    {
+                        if (!await RefreshTitleAsync(item.Title, item.NotifyNewUnlocks, ct))
+                            throw new PsnApiException("PlayStation returned an incomplete trophy snapshot.");
+
+                        var updated = item.Title.LastUpdated!.Value;
+                        _cache.CommitPsnActivityCheckpoint(_accountId, id, updated);
+                        knownUpdated[id] = updated;
+                        pending.Remove(id);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
+                    catch (PsnApiException ex) when (ex.Unauthorized)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        var retry = ex is PsnApiException { RetryAfter: { } retryAfter }
+                            ? NormalizeRetryAfter(retryAfter)
+                            : NextBackoff(item.Backoff);
+                        pending[id] = item with
+                        {
+                            RetryAt = DateTimeOffset.UtcNow + retry,
+                            Backoff = retry,
+                        };
+                        StatusChanged?.Invoke($"PSN trophy retry ({item.Title.Name}): {ex.Message}");
+                    }
+                }
+
                 await Task.Delay(_options.TickInterval, ct);
             }
             catch (OperationCanceledException)
@@ -131,15 +188,13 @@ public sealed class PsnWatcher : IAsyncDisposable
             {
                 AuthFailed = true;
                 StatusChanged?.Invoke(
-                    "PlayStation connection expired — paste a fresh NPSSO token in Settings. Cached data remains available.");
+                    "PlayStation connection expired - paste a fresh NPSSO token in Settings. Cached data remains available.");
             }
             catch (Exception ex)
             {
                 var wait = ex is PsnApiException { RetryAfter: { } retryAfter }
-                    ? retryAfter
-                    : backoff = backoff == TimeSpan.Zero
-                        ? TimeSpan.FromSeconds(15)
-                        : TimeSpan.FromTicks(Math.Min(backoff.Ticks * 2, _options.MaxBackoff.Ticks));
+                    ? NormalizeRetryAfter(retryAfter)
+                    : backoff = NextBackoff(backoff);
                 StatusChanged?.Invoke($"PSN sync: {ex.Message}");
                 try { await Task.Delay(wait, ct); }
                 catch (OperationCanceledException) { break; }
@@ -164,7 +219,7 @@ public sealed class PsnWatcher : IAsyncDisposable
         }
     }
 
-    private async Task RefreshTitleAsync(PsnGame title, bool notifyNewUnlocks, CancellationToken ct)
+    private async Task<bool> RefreshTitleAsync(PsnGame title, bool notifyNewUnlocks, CancellationToken ct)
     {
         // Baseline BEFORE saving the fresh snapshot, so the diff is real.
         var previouslyEarned = new HashSet<int>();
@@ -181,7 +236,7 @@ public sealed class PsnWatcher : IAsyncDisposable
         }
 
         var snapshot = await _source.GetTrophiesAsync(title.NpCommunicationId, title.NpServiceName, ct);
-        if (snapshot.Defs.Count == 0) return;
+        if (snapshot.Defs.Count == 0) return false;
 
         _cache.SavePsnSnapshot(_accountId, snapshot);
         StateRefreshed?.Invoke(snapshot);
@@ -198,7 +253,18 @@ public sealed class PsnWatcher : IAsyncDisposable
                       ?? new PsnTrophyDef(state.TrophyId, "bronze", $"Trophy {state.TrophyId}", "", "", false, null);
             TrophyEarned?.Invoke(title.NpCommunicationId, def, state);
         }
+        return true;
     }
+
+    private TimeSpan NextBackoff(TimeSpan previous)
+    {
+        var initial = TimeSpan.FromTicks(Math.Min(TimeSpan.FromSeconds(15).Ticks, _options.MaxBackoff.Ticks));
+        if (previous <= TimeSpan.Zero) return initial;
+        return TimeSpan.FromTicks(Math.Min(previous.Ticks * 2, _options.MaxBackoff.Ticks));
+    }
+
+    private static TimeSpan NormalizeRetryAfter(TimeSpan retry) =>
+        retry <= TimeSpan.Zero ? TimeSpan.Zero : retry;
 
     private TimeSpan PollInterval()
     {
