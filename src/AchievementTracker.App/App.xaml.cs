@@ -1,12 +1,15 @@
 using System.Net.Http;
 using System.Windows;
+using AchievementTracker.Core.Services;
 
 namespace AchievementTracker.App;
 
 public partial class App : Application
 {
-    /// <summary>Single shared HttpClient for all Steam Web API calls.</summary>
+    /// <summary>Single shared HttpClient for all platform calls.</summary>
     public static readonly HttpClient Http = CreateHttpClient();
+
+    private SingleInstanceCoordinator? _singleInstance;
 
     private static HttpClient CreateHttpClient()
     {
@@ -17,10 +20,24 @@ public partial class App : Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        _singleInstance = SingleInstanceCoordinator.ForCurrentWindowsUser("AchievementTracker");
+        if (!_singleInstance.IsPrimary)
+        {
+            base.OnStartup(e);
+            try
+            {
+                _singleInstance.SignalPrimaryAsync().GetAwaiter().GetResult();
+            }
+            finally
+            {
+                _singleInstance.Dispose();
+                _singleInstance = null;
+                Shutdown();
+            }
+            return;
+        }
+
         base.OnStartup(e);
-        var settings = Core.Storage.SettingsStore.Load();
-        ThemeManager.TryApplyAccent(settings.AccentColor);
-        ThemeManager.TryApplyBackground(settings.BackgroundColor);
         DispatcherUnhandledException += (_, args) =>
         {
             MessageBox.Show(
@@ -28,5 +45,34 @@ public partial class App : Application
                 "Achievement Tracker", MessageBoxButton.OK, MessageBoxImage.Warning);
             args.Handled = true;
         };
+
+        var settings = Core.Storage.SettingsStore.Load();
+        ThemeManager.TryApplyAccent(settings.AccentColor);
+        ThemeManager.TryApplyBackground(settings.BackgroundColor);
+
+        var window = new MainWindow();
+        MainWindow = window;
+        _singleInstance.ActivationRequested += () => Dispatcher.BeginInvoke(ActivateMainWindow);
+        _singleInstance.StartListening();
+        window.Show();
+    }
+
+    private void ActivateMainWindow()
+    {
+        if (MainWindow is not { } window) return;
+        if (window.WindowState == WindowState.Minimized)
+            window.WindowState = WindowState.Normal;
+        if (!window.IsVisible) window.Show();
+        window.Activate();
+        window.Topmost = true;
+        window.Topmost = false;
+        window.Focus();
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        _singleInstance?.Dispose();
+        _singleInstance = null;
+        base.OnExit(e);
     }
 }

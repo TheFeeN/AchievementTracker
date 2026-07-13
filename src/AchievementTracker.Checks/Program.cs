@@ -34,6 +34,7 @@ internal static partial class Program
             ("Xbox cache is isolated by XUID", CheckAccountScopedCacheAsync),
             ("Watcher suppresses historical unlocks and detects new ones", CheckWatcherBaselineAsync),
             ("Paused watcher makes no automatic requests", CheckWatcherPauseAsync),
+            ("Single-instance owner receives activation and can be reacquired", CheckSingleInstanceCoordinatorAsync),
             ("Settings preferences survive serialization", CheckSettingsSerializationAsync),
             ("Presence preserves simultaneous PC and console titles", CheckMultiplePresenceAsync),
             ("Steam sync planner throttles retries and revalidates", CheckLibrarySyncPlannerAsync),

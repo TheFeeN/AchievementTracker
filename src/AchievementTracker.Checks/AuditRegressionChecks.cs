@@ -3,6 +3,7 @@ using System.Text;
 using AchievementTracker.Core.Models;
 using AchievementTracker.Core.Providers;
 using AchievementTracker.Core.Psn;
+using AchievementTracker.Core.Services;
 using AchievementTracker.Core.Steam;
 using AchievementTracker.Core.Storage;
 using AchievementTracker.Core.Xbox;
@@ -215,6 +216,28 @@ internal static partial class Program
             throw new InvalidOperationException(
                 "an authentication failure returned cached games as indistinguishable success.");
         });
+    }
+
+    private static async Task CheckSingleInstanceCoordinatorAsync()
+    {
+        var id = $"AchievementTrackerChecks-{Guid.NewGuid():N}";
+        var mutex = $"Local\\{id}";
+        var pipe = id;
+
+        using (var primary = new SingleInstanceCoordinator(mutex, pipe))
+        using (var secondary = new SingleInstanceCoordinator(mutex, pipe))
+        {
+            True(primary.IsPrimary);
+            True(!secondary.IsPrimary);
+            var activated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            primary.ActivationRequested += () => activated.TrySetResult();
+            primary.StartListening();
+            True(await secondary.SignalPrimaryAsync(TimeSpan.FromSeconds(2)));
+            await activated.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        }
+
+        using var replacement = new SingleInstanceCoordinator(mutex, pipe);
+        True(replacement.IsPrimary);
     }
 
     private static Task CheckPartialSnapshotPreservationAsync()
