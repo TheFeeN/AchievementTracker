@@ -18,6 +18,9 @@ public sealed class AppSettings
     /// <summary>How often to poll for new unlocks while a game is running (min 15).</summary>
     public int PollIntervalSeconds { get; set; } = 20;
 
+    /// <summary>How long the in-app unlock banner stays visible, in seconds (3–60).</summary>
+    public int UnlockBannerSeconds { get; set; } = 10;
+
     /// <summary>Hide Steam games not confirmed to have achievements from the library list.</summary>
     public bool SteamShowOnlyAchievementGames { get; set; }
 

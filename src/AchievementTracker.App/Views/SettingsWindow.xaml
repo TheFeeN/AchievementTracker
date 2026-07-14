@@ -60,6 +60,19 @@
                                      BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}"
                                      ToolTip="Any dark hex colour, e.g. #121214" />
                         </StackPanel>
+
+                        <TextBlock Text="Notifications" FontSize="18" FontWeight="Bold"
+                                   Foreground="{StaticResource TextPrimary}" Margin="0,12,0,16" />
+
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                            <TextBlock Text="Show the in-app unlock banner for" Foreground="{StaticResource TextPrimary}"
+                                       VerticalAlignment="Center" />
+                            <TextBox x:Name="BannerSecondsBox" Width="50" Padding="6,4" Margin="8,0"
+                                     Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
+                                     BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}" Text="10" />
+                            <TextBlock Text="seconds (3–60)." Foreground="{StaticResource TextMuted}"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>

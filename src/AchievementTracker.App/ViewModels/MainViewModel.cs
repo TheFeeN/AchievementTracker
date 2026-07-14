@@ -97,6 +97,10 @@ public partial class MainViewModel : ObservableObject
         Psn.InAppAchievementUnlocked += info => RunOnUi(() => RecordInAppUnlock(info));
     }
 
+    private void ApplyUnlockBannerDuration() =>
+        _unlockBannerTimer.Interval =
+            TimeSpan.FromSeconds(Math.Clamp(_settings.UnlockBannerSeconds, 3, 60));
+
     public ObservableCollection<GameItemViewModel> Games { get; } = [];
     public ObservableCollection<AchievementItemViewModel> Achievements { get; } = [];
     public ObservableCollection<RecentUnlockGroupViewModel> RecentUnlockGroups { get; } = [];
@@ -198,6 +202,7 @@ public partial class MainViewModel : ObservableObject
         _settings = SettingsStore.Load();
         _cache = new CacheDb(AppPaths.CacheDbPath, _settings.SteamId64);
         ShowOnlyAchievementGames = _settings.SteamShowOnlyAchievementGames;
+        ApplyUnlockBannerDuration();
 
         var apiKey = SettingsStore.TryGetApiKey(_settings);
         if (_settings.IsConfigured && apiKey is not null)
@@ -295,6 +300,7 @@ public partial class MainViewModel : ObservableObject
         // can immediately adopt an unmigrated legacy cache without an app restart.
         _cache = new CacheDb(AppPaths.CacheDbPath, _settings.SteamId64);
         ShowOnlyAchievementGames = _settings.SteamShowOnlyAchievementGames;
+        ApplyUnlockBannerDuration();
         await Xbox.ReconfigureAsync(_settings);
         await Psn.ReconfigureAsync(_settings);
 

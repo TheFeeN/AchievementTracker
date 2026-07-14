@@ -17,6 +17,7 @@ public partial class SettingsWindow : Window
         _settings = settings;
         SteamIdBox.Text = settings.SteamAccountInput ?? settings.SteamId64 ?? "";
         PollBox.Text = settings.PollIntervalSeconds.ToString();
+        BannerSecondsBox.Text = settings.UnlockBannerSeconds.ToString();
         AccentBox.Text = settings.AccentColor ?? ThemeManager.DefaultAccent;
         BackgroundBox.Text = settings.BackgroundColor ?? ThemeManager.DefaultBackground;
         if (SettingsStore.TryGetApiKey(settings) is { } existingKey)
@@ -335,6 +336,8 @@ public partial class SettingsWindow : Window
     {
         if (int.TryParse(PollBox.Text.Trim(), out var poll))
             _settings.PollIntervalSeconds = Math.Max(15, poll);
+        if (int.TryParse(BannerSecondsBox.Text.Trim(), out var bannerSeconds))
+            _settings.UnlockBannerSeconds = Math.Clamp(bannerSeconds, 3, 60);
         _settings.SteamShowOnlyAchievementGames = SteamOnlyAchievementsBox.IsChecked == true;
         if (int.TryParse(XboxPollBox.Text.Trim(), out var xboxPoll))
             _settings.XboxPollIntervalSeconds = Math.Max(60, xboxPoll);
