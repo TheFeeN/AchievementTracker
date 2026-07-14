@@ -674,6 +674,68 @@ public sealed class CacheDb
         return cmd.ExecuteNonQuery() == 1;
     }
 
+    /// <summary>
+    /// Atomically persists a locally detected Steam unlock and claims its one
+    /// notification-history row. This deliberately does not stamp API sync
+    /// timestamps: Steam's Web API still needs to confirm the provisional state.
+    /// </summary>
+    public bool RecordLocalSteamUnlock(
+        string accountId, uint appId, string apiName, DateTimeOffset unlockedAt)
+    {
+        using var conn = Open();
+        using var tx = conn.BeginTransaction();
+
+        using (var state = conn.CreateCommand())
+        {
+            state.CommandText = """
+                INSERT INTO steam_player_achievements_v2
+                    (account_id, app_id, api_name, unlocked, unlock_time)
+                VALUES ($account, $id, $api, 1, $time)
+                ON CONFLICT(account_id, app_id, api_name) DO UPDATE SET
+                    unlocked = 1,
+                    unlock_time = COALESCE(steam_player_achievements_v2.unlock_time, excluded.unlock_time);
+                """;
+            state.Parameters.AddWithValue("$account", accountId);
+            state.Parameters.AddWithValue("$id", (long)appId);
+            state.Parameters.AddWithValue("$api", apiName);
+            state.Parameters.AddWithValue("$time", unlockedAt.ToUnixTimeSeconds());
+            state.ExecuteNonQuery();
+        }
+
+        // Keep the library row monotonic without changing its known total or
+        // pretending that a Web API sync has completed.
+        using (var count = conn.CreateCommand())
+        {
+            count.CommandText = """
+                UPDATE steam_games_v2 SET ach_unlocked = MAX(
+                    COALESCE(ach_unlocked, 0),
+                    (SELECT COUNT(*) FROM steam_player_achievements_v2
+                     WHERE account_id = $account AND app_id = $id AND unlocked = 1))
+                WHERE account_id = $account AND app_id = $id;
+                """;
+            count.Parameters.AddWithValue("$account", accountId);
+            count.Parameters.AddWithValue("$id", (long)appId);
+            count.ExecuteNonQuery();
+        }
+
+        int inserted;
+        using (var history = conn.CreateCommand())
+        {
+            history.CommandText = """
+                INSERT OR IGNORE INTO steam_unlock_history_v2(account_id, app_id, api_name, unlocked_at)
+                VALUES ($account, $id, $api, $time)
+                """;
+            history.Parameters.AddWithValue("$account", accountId);
+            history.Parameters.AddWithValue("$id", (long)appId);
+            history.Parameters.AddWithValue("$api", apiName);
+            history.Parameters.AddWithValue("$time", unlockedAt.ToUnixTimeSeconds());
+            inserted = history.ExecuteNonQuery();
+        }
+
+        tx.Commit();
+        return inserted == 1;
+    }
+
     // ---------- Xbox ----------
 
     public void UpsertXboxGames(string accountId, IEnumerable<Xbox.XboxGame> games)

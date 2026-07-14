@@ -14,6 +14,7 @@ public partial class SettingsWindow : Window
     public SettingsWindow(AppSettings settings)
     {
         InitializeComponent();
+        NativeTitleBar.ApplyWhenReady(this);
         _settings = settings;
         SteamIdBox.Text = settings.SteamAccountInput ?? settings.SteamId64 ?? "";
         PollBox.Text = settings.PollIntervalSeconds.ToString();

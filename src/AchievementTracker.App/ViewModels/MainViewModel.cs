@@ -22,6 +22,7 @@ public partial class MainViewModel : ObservableObject
     private UnlockWatcher? _watcher;
     private LibrarySyncService? _syncService;
     private readonly LatestOperationCoordinator _foregroundLoad = new();
+    private readonly SteamProvisionalUnlocks _provisionalSteamUnlocks = new();
     private uint? _runningAppId;
     private uint? _latestSteamStateAppId;
     private IReadOnlyList<PlayerAchievement>? _latestSteamState;
@@ -227,6 +228,7 @@ public partial class MainViewModel : ObservableObject
             _steamSyncActivity.Reset();
             UpdateSteamRefreshText();
             _steamSyncAccountId = _settings.SteamId64;
+            _provisionalSteamUnlocks.Clear();
         }
         // Buffered UI state belongs to the previously configured Steam account.
         _latestSteamStateAppId = null;
@@ -236,13 +238,15 @@ public partial class MainViewModel : ObservableObject
         PersonaName = _settings.PersonaName ?? "";
         IsConfigured = true;
 
-        _syncService = new LibrarySyncService(_client, _cache!, _settings.SteamId64!);
+        _syncService = new LibrarySyncService(
+            _client, _cache!, _settings.SteamId64!, provisionalUnlocks: _provisionalSteamUnlocks);
         _syncService.GameSynced += (id, unlocked, total) => RunOnUi(() => OnGameSynced(id, unlocked, total));
         _syncService.StateRefreshed += (id, state) => RunOnUi(() => OnStateRefreshed(id, state));
         _syncService.ProgressChanged += (done, queued) => RunOnUi(() => OnSyncProgress(done, queued));
         _syncService.Paused += reason => RunOnUi(() => StatusMessage = reason);
 
-        _watcher = new UnlockWatcher(_provider, () => _settings.PollIntervalSeconds, _settings.SteamId64!);
+        _watcher = new UnlockWatcher(
+            _provider, () => _settings.PollIntervalSeconds, _settings.SteamId64!, _provisionalSteamUnlocks);
         _watcher.RunningGameChanged += id => RunOnUi(() => OnRunningGameChanged(id));
         _watcher.AchievementUnlocked += u => RunOnUi(() => OnAchievementUnlocked(u));
         _watcher.AchievementProvisionallyUnlocked += u => RunOnUi(() => OnProvisionalUnlock(u));
@@ -412,7 +416,7 @@ public partial class MainViewModel : ObservableObject
             foreach (var item in BuildItems(snapshot))
                 Achievements.Add(item);
             if (_latestSteamStateAppId == game.AppId && _latestSteamState is { } latest)
-                ApplySteamStateToVisibleList(latest);
+                ApplySteamStateToVisibleList(game.AppId, latest);
             RecalculateCounts();
             AchievementsView.Refresh();
 
@@ -446,11 +450,13 @@ public partial class MainViewModel : ObservableObject
         foreach (var def in snapshot.Defs)
         {
             snapshot.PlayerState.TryGetValue(def.ApiName, out var state);
+            var overlaid = _provisionalSteamUnlocks.Overlay(snapshot.AppId, def.ApiName, state);
             double? percent = snapshot.GlobalPercent.TryGetValue(def.ApiName, out var p) ? p : null;
-            yield return new AchievementItemViewModel(def, state, percent)
+            yield return new AchievementItemViewModel(def, overlaid.State, percent)
             {
                 IsPinned = pins.Contains(def.ApiName),
                 GameName = SelectedGame?.Name ?? "",
+                IsProvisional = overlaid.IsProvisional,
             };
         }
         // Ordering lives in AchievementsView's sort descriptions.
@@ -519,13 +525,17 @@ public partial class MainViewModel : ObservableObject
         {
             var item = Achievements.FirstOrDefault(a =>
                 a.ApiName.Equals(unlock.Def.ApiName, StringComparison.OrdinalIgnoreCase));
-            if (item is not null && !item.Unlocked)
+            if (item is not null)
             {
+                var changed = !item.Unlocked || !item.IsProvisional;
                 item.Unlocked = true;
-                item.UnlockTime = unlock.UnlockTime;
+                item.UnlockTime ??= unlock.UnlockTime;
                 item.IsProvisional = true;
-                RecalculateCounts();
-                AchievementsView.Refresh();
+                if (changed)
+                {
+                    RecalculateCounts();
+                    AchievementsView.Refresh();
+                }
             }
         }
     }
@@ -654,7 +664,7 @@ public partial class MainViewModel : ObservableObject
         _latestSteamState = state.ToArray();
         if (Achievements.Count == 0) return;
 
-        if (ApplySteamStateToVisibleList(state))
+        if (ApplySteamStateToVisibleList(appId, state))
         {
             RecalculateCounts();
             AchievementsView.Refresh();
@@ -669,7 +679,7 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
-    private bool ApplySteamStateToVisibleList(IReadOnlyList<PlayerAchievement> state)
+    private bool ApplySteamStateToVisibleList(uint appId, IReadOnlyList<PlayerAchievement> state)
     {
         var byName = new Dictionary<string, PlayerAchievement>(StringComparer.OrdinalIgnoreCase);
         foreach (var a in state) byName[a.ApiName] = a;
@@ -677,9 +687,11 @@ public partial class MainViewModel : ObservableObject
         var changed = false;
         foreach (var item in Achievements)
         {
-            if (!byName.TryGetValue(item.ApiName, out var fresh)) continue;
+            byName.TryGetValue(item.ApiName, out var fresh);
+            var overlaid = _provisionalSteamUnlocks.Overlay(appId, item.ApiName, fresh);
+            if (overlaid.State is not { } effective) continue;
 
-            if (!fresh.Unlocked)
+            if (!effective.Unlocked)
             {
                 // Steam may report stale locked state briefly after its local
                 // client has announced an unlock. Achievements are monotonic.
@@ -689,19 +701,26 @@ public partial class MainViewModel : ObservableObject
             if (!item.Unlocked)
             {
                 item.Unlocked = true;
-                item.UnlockTime = fresh.UnlockTime;
+                item.UnlockTime = effective.UnlockTime;
+                item.IsProvisional = overlaid.IsProvisional;
                 changed = true;
             }
-            else if (item.IsProvisional)
+            else if (item.IsProvisional && !overlaid.IsProvisional)
             {
                 // The API caught up with a locally detected unlock.
                 item.IsProvisional = false;
-                item.UnlockTime = fresh.UnlockTime ?? item.UnlockTime;
+                item.UnlockTime = effective.UnlockTime ?? item.UnlockTime;
                 changed = true;
             }
-            else if (item.UnlockTime is null && fresh.UnlockTime is not null)
+            else if (!item.IsProvisional && overlaid.IsProvisional)
             {
-                item.UnlockTime = fresh.UnlockTime;
+                item.IsProvisional = true;
+                item.UnlockTime ??= effective.UnlockTime;
+                changed = true;
+            }
+            else if (item.UnlockTime is null && effective.UnlockTime is not null)
+            {
+                item.UnlockTime = effective.UnlockTime;
                 changed = true;
             }
         }

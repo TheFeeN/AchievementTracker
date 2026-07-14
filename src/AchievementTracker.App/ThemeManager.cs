@@ -25,6 +25,7 @@ public static class ThemeManager
         try
         {
             SetBrush("Accent", ParseColor(hex, DefaultAccent));
+            NativeTitleBar.ApplyToOpenWindows();
             return true;
         }
         catch (Exception)
@@ -48,6 +49,7 @@ public static class ThemeManager
             SetBrush("BgItem", Lighten(baseColor, 19));
             SetBrush("BgControl", Lighten(baseColor, 30));
             SetBrush("BorderMuted", Lighten(baseColor, 48));
+            NativeTitleBar.ApplyToOpenWindows();
             return true;
         }
         catch (Exception)

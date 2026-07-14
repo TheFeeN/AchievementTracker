@@ -8,6 +8,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        NativeTitleBar.ApplyWhenReady(this);
         var version = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
         var versionText = $"v{version?.Major}.{version?.Minor}.{version?.Build}";
         Title = $"Achievement Tracker {versionText}";

@@ -51,6 +51,7 @@ internal static partial class Program
             ("Legacy Steam cache migrates to one validated account", CheckSteamCacheMigrationAsync),
             ("Save-only never activates changed Steam credentials", CheckSteamSaveOnlyStagingAsync),
             ("Steam live snapshots preserve previously confirmed unlocks", CheckSteamLiveSnapshotPreservesUnlockAsync),
+            ("Steam provisional unlocks survive stale rebuilds without duplicate confirmation", CheckSteamProvisionalUnlockPersistenceAsync),
             ("Steam background sync publishes and persists player state", CheckSteamSyncPublishesStateAsync),
             ("Platform sync activity separates account and achievement timestamps", CheckSyncActivityTimestampsAsync),
             ("Platform terminology keeps PlayStation trophies distinct", CheckPlatformTerminologyAsync),

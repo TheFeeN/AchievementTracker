@@ -36,6 +36,7 @@ public sealed class LibrarySyncService : IAsyncDisposable
     private readonly CacheDb _cache;
     private readonly string _steamId64;
     private readonly LibrarySyncOptions _options;
+    private readonly SteamProvisionalUnlocks _provisionalUnlocks;
     private CancellationTokenSource? _cts;
     private Task? _run;
 
@@ -43,12 +44,14 @@ public sealed class LibrarySyncService : IAsyncDisposable
         SteamWebApiClient client,
         CacheDb cache,
         string steamId64,
-        LibrarySyncOptions? options = null)
+        LibrarySyncOptions? options = null,
+        SteamProvisionalUnlocks? provisionalUnlocks = null)
     {
         _client = client;
         _cache = cache;
         _steamId64 = steamId64;
         _options = options ?? LibrarySyncOptions.Default;
+        _provisionalUnlocks = provisionalUnlocks ?? new SteamProvisionalUnlocks();
     }
 
     /// <summary>appId, unlocked, total (total 0 = game has no achievements).</summary>
@@ -147,6 +150,7 @@ public sealed class LibrarySyncService : IAsyncDisposable
                     _cache.UpdatePlayerState(_steamId64, appId, state);
                 else
                     _cache.UpdateGameCounts(_steamId64, appId, 0, 0);
+                _provisionalUnlocks.Confirm(appId, state);
                 StateRefreshed?.Invoke(appId, state);
                 GameSynced?.Invoke(appId, unlocked, state.Count);
             }

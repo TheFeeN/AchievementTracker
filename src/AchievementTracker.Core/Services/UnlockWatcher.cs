@@ -29,14 +29,20 @@ public sealed class UnlockWatcher : IAsyncDisposable
     private readonly SteamAchievementProvider _provider;
     private readonly Func<int> _pollIntervalSeconds;
     private readonly string _steamId64;
+    private readonly SteamProvisionalUnlocks _provisionalUnlocks;
     private CancellationTokenSource? _cts;
     private Task? _loop;
 
-    public UnlockWatcher(SteamAchievementProvider provider, Func<int> pollIntervalSeconds, string steamId64)
+    public UnlockWatcher(
+        SteamAchievementProvider provider,
+        Func<int> pollIntervalSeconds,
+        string steamId64,
+        SteamProvisionalUnlocks? provisionalUnlocks = null)
     {
         _provider = provider;
         _pollIntervalSeconds = pollIntervalSeconds;
         _steamId64 = steamId64;
+        _provisionalUnlocks = provisionalUnlocks ?? new SteamProvisionalUnlocks();
     }
 
     /// <summary>Fires with the new App ID when a game starts, or null when it stops.</summary>
@@ -181,6 +187,7 @@ public sealed class UnlockWatcher : IAsyncDisposable
                             lastPoll = now;
                             var state = await _provider.GetPlayerStateAsync(id, ct);
                             _provider.Cache.UpdatePlayerState(_steamId64, id, state);
+                            _provisionalUnlocks.Confirm(id, state);
                             StateRefreshed?.Invoke(id, state);
 
                             foreach (var a in state)
@@ -188,11 +195,15 @@ public sealed class UnlockWatcher : IAsyncDisposable
                                 if (!a.Unlocked || unlockedBaseline.Contains(a.ApiName)) continue;
                                 unlockedBaseline.Add(a.ApiName);
                                 var unlockedAt = a.UnlockTime ?? DateTimeOffset.Now;
-                                _provider.Cache.RecordUnlock(_steamId64, id, a.ApiName, unlockedAt);
+                                var isNewUnlock = _provider.Cache.RecordUnlock(
+                                    _steamId64, id, a.ApiName, unlockedAt);
 
                                 // Already announced from the local files — the API
                                 // fetch just confirmed it; don't toast twice.
                                 if (provisional.Remove(a.ApiName)) continue;
+                                // Durable history is the final notification gate,
+                                // including across watcher resets and app restarts.
+                                if (!isNewUnlock) continue;
 
                                 var def = FindDef(snapshot, a.ApiName);
                                 AchievementUnlocked?.Invoke(new UnlockedAchievement(id, def, unlockedAt));
@@ -246,8 +257,25 @@ public sealed class UnlockWatcher : IAsyncDisposable
             if (def.IconUrl.Length == 0 && local.IconUrl.Length > 0)
                 def = def with { IconUrl = local.IconUrl };
 
+            var unlockedAt = local.UnlockedAt ?? DateTimeOffset.Now;
+            bool isNewUnlock;
+            try
+            {
+                isNewUnlock = _provider.Cache.RecordLocalSteamUnlock(
+                    _steamId64, appId, local.ApiName, unlockedAt);
+            }
+            catch
+            {
+                // Allow API confirmation (or a later local rewrite) to deliver
+                // the notification if the atomic local persistence failed.
+                provisional.Remove(local.ApiName);
+                throw;
+            }
+            _provisionalUnlocks.Mark(appId, local.ApiName, unlockedAt);
+            if (!isNewUnlock) continue;
+
             AchievementProvisionallyUnlocked?.Invoke(
-                new UnlockedAchievement(appId, def, local.UnlockedAt ?? DateTimeOffset.Now));
+                new UnlockedAchievement(appId, def, unlockedAt));
         }
     }
 

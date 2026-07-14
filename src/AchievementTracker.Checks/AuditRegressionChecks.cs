@@ -452,6 +452,60 @@ internal static partial class Program
         });
     }
 
+    private static Task CheckSteamProvisionalUnlockPersistenceAsync()
+    {
+        WithCache(cache =>
+        {
+            const string account = "76561198000000001";
+            const uint appId = 42;
+            var unlockedAt = DateTimeOffset.UtcNow.AddSeconds(-5);
+            var defs = new[]
+            {
+                new AchievementDef("one", "One", "", false, "", ""),
+                new AchievementDef("two", "Two", "", false, "", ""),
+            };
+            var staleState = new Dictionary<string, PlayerAchievement>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["one"] = new("one", false, null, 4, 10),
+                ["two"] = new("two", false, null),
+            };
+            cache.UpsertOwnedGames(account, [new OwnedGame(appId, "Game", 0, null)]);
+            cache.SaveSnapshot(account, new GameAchievementSnapshot(
+                appId, defs, staleState, new Dictionary<string, double>(), DateTimeOffset.UtcNow));
+
+            var provisional = new SteamProvisionalUnlocks();
+            True(cache.RecordLocalSteamUnlock(account, appId, "one", unlockedAt));
+            provisional.Mark(appId, "one", unlockedAt);
+
+            // Repeated local triggers and the later API confirmation must not
+            // claim another notification-history row.
+            True(!cache.RecordLocalSteamUnlock(account, appId, "one", unlockedAt));
+            True(!cache.RecordUnlock(account, appId, "one", unlockedAt));
+
+            var cached = cache.TryLoadSnapshot(account, appId)!;
+            True(cached.PlayerState["one"].Unlocked);
+            Equal(2, cache.GetGameSyncInfo(account)[appId].Total);
+            Equal(1, cache.GetGameSyncInfo(account)[appId].Unlocked);
+
+            // A full stale API snapshot cannot undo the local durable state.
+            cache.SaveSnapshot(account, new GameAchievementSnapshot(
+                appId, defs, staleState, new Dictionary<string, double>(), DateTimeOffset.UtcNow));
+            True(cache.TryLoadSnapshot(account, appId)!.PlayerState["one"].Unlocked);
+
+            // Even an already-materialized stale foreground result is overlaid
+            // until a raw API response actually confirms the unlock.
+            var overlaid = provisional.Overlay(appId, "one", staleState["one"]);
+            True(overlaid.IsProvisional);
+            True(overlaid.State!.Unlocked);
+            Equal(4d, overlaid.State.ProgressCurrent);
+            provisional.Confirm(appId, staleState.Values);
+            True(provisional.IsPending(appId, "one"));
+            provisional.Confirm(appId, [new PlayerAchievement("one", true, unlockedAt)]);
+            True(!provisional.IsPending(appId, "one"));
+        });
+        return Task.CompletedTask;
+    }
+
     private static async Task CheckSteamSyncPublishesStateAsync()
     {
         await WithCacheAsync(async cache =>
@@ -466,9 +520,11 @@ internal static partial class Program
                 new Dictionary<string, double>(), DateTimeOffset.UtcNow));
 
             var handler = new SteamFixtureHandler(playerUnlocked: true);
+            var provisional = new SteamProvisionalUnlocks();
+            provisional.Mark(appId, "one", DateTimeOffset.UtcNow);
             await using var sync = new LibrarySyncService(
                 new SteamWebApiClient(new HttpClient(handler), "key"), cache, account,
-                new LibrarySyncOptions(TimeSpan.Zero, TimeSpan.Zero, 3));
+                new LibrarySyncOptions(TimeSpan.Zero, TimeSpan.Zero, 3), provisional);
             var refreshed = new TaskCompletionSource<IReadOnlyList<PlayerAchievement>>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
             sync.StateRefreshed += (id, state) =>
@@ -481,6 +537,7 @@ internal static partial class Program
             await WaitUntilAsync(() => !sync.IsRunning);
             True(state.Single().Unlocked);
             True(cache.TryLoadSnapshot(account, appId)!.PlayerState["one"].Unlocked);
+            True(!provisional.IsPending(appId, "one"));
             Equal(1, handler.PlayerRequestCount);
         });
     }
