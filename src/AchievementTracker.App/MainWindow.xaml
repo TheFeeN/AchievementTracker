@@ -70,17 +70,11 @@
                                 </Style.Triggers>
                             </Style>
                         </StackPanel.Style>
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center"
-                                    Visibility="{Binding IsGameRunning, Converter={StaticResource BoolToVis}}">
-                            <Ellipse Width="9" Height="9" Fill="{StaticResource UnlockGreen}" Margin="0,1,8,0"
-                                     VerticalAlignment="Center" />
-                            <TextBlock Text="{Binding CurrentlyPlayingText}" Foreground="{DynamicResource Accent}"
-                                       FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,10,0" />
-                            <Button Content="View" Style="{StaticResource ActionButton}" Padding="10,2"
-                                    Command="{Binding ViewRunningGameCommand}" />
-                        </StackPanel>
+                        <!-- The Steam "Now playing" indicator lives inside the Steam tab
+                             (matching the Xbox/PlayStation presence banners); only unlock
+                             notifications remain in this top-centre area. -->
                         <Button Content="{Binding RecentUnlockButtonText}" Style="{StaticResource ActionButton}"
-                                Padding="10,2" Margin="8,0,0,0" Command="{Binding ToggleRecentUnlocksCommand}"
+                                Padding="10,2" Command="{Binding ToggleRecentUnlocksCommand}"
                                 Visibility="{Binding HasRecentUnlocks, Converter={StaticResource BoolToVis}}" />
                     </StackPanel>
 
@@ -105,9 +99,27 @@
                         <ColumnDefinition Width="320" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <!-- Steam presence banner (mirrors the Xbox/PlayStation tabs) -->
+                    <Border Grid.Row="0" Grid.ColumnSpan="2" Background="{DynamicResource BgPanel}"
+                            CornerRadius="8" Margin="10,10,10,0" Padding="12,6"
+                            Visibility="{Binding IsGameRunning, Converter={StaticResource BoolToVis}}">
+                        <StackPanel Orientation="Horizontal">
+                            <Ellipse Width="9" Height="9" Fill="{StaticResource UnlockGreen}" Margin="0,1,8,0"
+                                     VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding CurrentlyPlayingText}" Foreground="{DynamicResource Accent}"
+                                       FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,10,0" />
+                            <Button Content="View" Style="{StaticResource ActionButton}" Padding="10,2"
+                                    Command="{Binding ViewRunningGameCommand}" />
+                        </StackPanel>
+                    </Border>
 
                     <!-- Steam library -->
-                    <Border Grid.Column="0" Background="{DynamicResource BgPanel}" Margin="10,10,5,10"
+                    <Border Grid.Row="1" Grid.Column="0" Background="{DynamicResource BgPanel}" Margin="10,10,5,10"
                             CornerRadius="8" Padding="10">
                         <Grid>
                             <Grid.RowDefinitions>
@@ -137,7 +149,7 @@
                     </Border>
 
                     <!-- Steam achievements -->
-                    <Border Grid.Column="1" Background="{DynamicResource BgPanel}" Margin="5,10,10,10"
+                    <Border Grid.Row="1" Grid.Column="1" Background="{DynamicResource BgPanel}" Margin="5,10,10,10"
                             CornerRadius="8" Padding="14">
                         <Grid>
                             <TextBlock Text="Select a game on the left to see its achievements."
