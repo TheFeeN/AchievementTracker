@@ -45,6 +45,7 @@ internal static partial class Program
             ("Failed Steam checks persist a retry timestamp", CheckSyncAttemptPersistenceAsync),
             ("Steam cache fallback retains failure provenance", CheckSteamFallbackProvenanceAsync),
             ("Steam background sync opens its transient-failure circuit", CheckSteamSyncCircuitBreakerAsync),
+            ("Steam background sync auto-resumes after Steam recovers", CheckSteamSyncAutoResumeAsync),
             ("Partial snapshots preserve complete cached data", CheckPartialSnapshotPreservationAsync),
             ("Steam cache is isolated by account", CheckSteamCacheScopingAsync),
             ("Legacy Steam cache migrates to one validated account", CheckSteamCacheMigrationAsync),

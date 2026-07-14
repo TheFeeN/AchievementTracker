@@ -9,14 +9,26 @@ public sealed record LibrarySyncOptions(
     TimeSpan ErrorSpacing,
     int ConsecutiveTransientLimit)
 {
+    /// <summary>
+    /// How many times the walk automatically resumes after the transient-error
+    /// circuit opens. Each resume waits <see cref="ResumeCooldown"/> and retries
+    /// only the games that were not synced yet. 0 disables auto-resume.
+    /// </summary>
+    public int MaxResumeAttempts { get; init; } = 5;
+
+    /// <summary>How long to wait after the circuit opens before retrying the remaining games.</summary>
+    public TimeSpan ResumeCooldown { get; init; } = TimeSpan.FromMinutes(5);
+
     public static LibrarySyncOptions Default { get; } = new(
         TimeSpan.FromMilliseconds(1200), TimeSpan.FromSeconds(5), 3);
 }
 
 /// <summary>
 /// Slowly walks the Steam library while classifying failures. Authentication,
-/// privacy, malformed data, and an open transient-error circuit stop the walk
-/// instead of sending hundreds of predictably failing requests.
+/// privacy, and malformed data stop the walk immediately. A run of transient
+/// errors (Steam Web API 5xx, timeouts, rate limits) opens a circuit that pauses
+/// the walk instead of hammering a struggling API; the walk then resumes on its
+/// own after a cooldown, retrying only the games it never managed to sync.
 /// </summary>
 public sealed class LibrarySyncService : IAsyncDisposable
 {
@@ -70,15 +82,62 @@ public sealed class LibrarySyncService : IAsyncDisposable
         _run = null;
     }
 
+    private enum PassOutcome
+    {
+        /// <summary>Every game in the batch was attempted; the walk is finished.</summary>
+        Completed,
+
+        /// <summary>A non-recoverable error (auth/privacy/cancellation) stopped the walk.</summary>
+        HardStop,
+
+        /// <summary>Too many consecutive transient errors — the batch was cut short.</summary>
+        CircuitOpen,
+    }
+
     private async Task RunAsync(IReadOnlyList<uint> appIds, CancellationToken ct)
     {
+        IReadOnlyList<uint> batch = appIds;
+        var resumeAttempts = 0;
+        while (!ct.IsCancellationRequested)
+        {
+            var pass = await RunPassAsync(batch, ct);
+            if (pass.Outcome != PassOutcome.CircuitOpen) return;
+
+            if (resumeAttempts >= _options.MaxResumeAttempts || pass.Retry.Count == 0)
+            {
+                Paused?.Invoke(
+                    "Steam kept returning temporary errors, so the background achievement check " +
+                    "has stopped for now. It will try again the next time you open Achievement Tracker.");
+                return;
+            }
+
+            resumeAttempts++;
+            Paused?.Invoke(
+                $"Steam is having temporary problems ({pass.LastTransientError}). Pausing the " +
+                $"background achievement check for {Describe(_options.ResumeCooldown)}, then " +
+                $"automatically retrying {pass.Retry.Count} game(s).");
+            try { await Task.Delay(_options.ResumeCooldown, ct); }
+            catch (OperationCanceledException) { return; }
+            batch = pass.Retry;
+        }
+    }
+
+    private readonly record struct PassResult(
+        PassOutcome Outcome, IReadOnlyList<uint> Retry, string LastTransientError);
+
+    private async Task<PassResult> RunPassAsync(IReadOnlyList<uint> appIds, CancellationToken ct)
+    {
+        var retry = new List<uint>();
+        var lastTransientError = "Steam Web API error";
         var done = 0;
         var consecutiveTransientFailures = 0;
-        foreach (var appId in appIds)
+        for (var index = 0; index < appIds.Count; index++)
         {
-            if (ct.IsCancellationRequested) break;
+            if (ct.IsCancellationRequested)
+                return new PassResult(PassOutcome.HardStop, retry, lastTransientError);
+
+            var appId = appIds[index];
             var spacing = _options.CallSpacing;
-            var stop = false;
             try
             {
                 var state = await _client.GetPlayerAchievementsAsync(_steamId64, appId, ct);
@@ -93,34 +152,49 @@ public sealed class LibrarySyncService : IAsyncDisposable
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
-                break;
+                return new PassResult(PassOutcome.HardStop, retry, lastTransientError);
             }
             catch (SteamApiException ex)
             {
                 _cache.MarkSyncAttempt(_steamId64, appId);
                 if (!ex.IsTransient)
                 {
-                    Paused?.Invoke($"Steam background sync paused: {ex.Message}");
-                    stop = true;
+                    Paused?.Invoke($"Steam background sync stopped: {ex.Message}");
+                    return new PassResult(PassOutcome.HardStop, retry, lastTransientError);
                 }
-                else
+
+                lastTransientError = ex.Message;
+                consecutiveTransientFailures++;
+                retry.Add(appId);
+                if (consecutiveTransientFailures >= _options.ConsecutiveTransientLimit)
                 {
-                    consecutiveTransientFailures++;
-                    spacing = ex.RetryAfter ?? _options.ErrorSpacing;
-                    if (consecutiveTransientFailures >= _options.ConsecutiveTransientLimit)
-                    {
-                        Paused?.Invoke(
-                            $"Steam background sync paused after {consecutiveTransientFailures} consecutive failures: {ex.Message}");
-                        stop = true;
-                    }
+                    // Everything after the current game was never attempted, so it
+                    // belongs in the retry batch alongside the games that just failed.
+                    for (var j = index + 1; j < appIds.Count; j++) retry.Add(appIds[j]);
+                    return new PassResult(PassOutcome.CircuitOpen, retry, lastTransientError);
                 }
+                spacing = ex.RetryAfter ?? _options.ErrorSpacing;
             }
 
             done++;
             ProgressChanged?.Invoke(done, appIds.Count);
-            if (stop) break;
             try { await Task.Delay(spacing, ct); }
-            catch (OperationCanceledException) { break; }
+            catch (OperationCanceledException)
+            {
+                return new PassResult(PassOutcome.HardStop, retry, lastTransientError);
+            }
         }
+        return new PassResult(PassOutcome.Completed, retry, lastTransientError);
+    }
+
+    private static string Describe(TimeSpan span)
+    {
+        if (span.TotalMinutes >= 1)
+        {
+            var minutes = (int)Math.Round(span.TotalMinutes);
+            return $"{minutes} minute{(minutes == 1 ? "" : "s")}";
+        }
+        var seconds = Math.Max(1, (int)Math.Round(span.TotalSeconds));
+        return $"{seconds} second{(seconds == 1 ? "" : "s")}";
     }
 }

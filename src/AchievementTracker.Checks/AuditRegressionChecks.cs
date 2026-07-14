@@ -493,9 +493,11 @@ internal static partial class Program
             cache.UpsertOwnedGames("76561198000000001", ids.Select(id => new OwnedGame(id, $"Game {id}", 0, null)));
             var handler = new StatusJsonHandler(HttpStatusCode.InternalServerError, "{}");
             var client = new SteamWebApiClient(new HttpClient(handler), "key");
+            // MaxResumeAttempts 0 isolates the circuit: it must open after exactly
+            // ConsecutiveTransientLimit requests and stop, not walk all 8 games.
             await using var sync = new LibrarySyncService(
                 client, cache, "76561198000000001",
-                new LibrarySyncOptions(TimeSpan.Zero, TimeSpan.Zero, 3));
+                new LibrarySyncOptions(TimeSpan.Zero, TimeSpan.Zero, 3) { MaxResumeAttempts = 0 });
             var paused = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
             sync.Paused += reason => paused.TrySetResult(reason);
             sync.Start(ids);
@@ -503,7 +505,37 @@ internal static partial class Program
             var reason = await paused.Task.WaitAsync(TimeSpan.FromSeconds(2));
             await WaitUntilAsync(() => !sync.IsRunning);
             Equal(3, Volatile.Read(ref handler.RequestCount));
-            True(reason.Contains("3 consecutive", StringComparison.OrdinalIgnoreCase));
+            True(reason.Contains("stopped", StringComparison.OrdinalIgnoreCase));
+        });
+    }
+
+    private static async Task CheckSteamSyncAutoResumeAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            var ids = new uint[] { 1, 2, 3 };
+            cache.UpsertOwnedGames("76561198000000001", ids.Select(id => new OwnedGame(id, $"Game {id}", 0, null)));
+            // Steam 500s the first three player-achievement calls (opening the
+            // circuit), then recovers — the walk must resume and sync every game.
+            var handler = new FlakyPlayerHandler(failFirst: 3);
+            var client = new SteamWebApiClient(new HttpClient(handler), "key");
+            await using var sync = new LibrarySyncService(
+                client, cache, "76561198000000001",
+                new LibrarySyncOptions(TimeSpan.Zero, TimeSpan.Zero, 3)
+                {
+                    MaxResumeAttempts = 3,
+                    ResumeCooldown = TimeSpan.Zero,
+                });
+            var synced = new HashSet<uint>();
+            var paused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            sync.GameSynced += (id, _, _) => { lock (synced) synced.Add(id); };
+            sync.Paused += _ => paused.TrySetResult();
+            sync.Start(ids);
+
+            await paused.Task.WaitAsync(TimeSpan.FromSeconds(2)); // circuit opened, resuming
+            await WaitUntilAsync(() => !sync.IsRunning);
+            lock (synced) Equal(3, synced.Count); // all games synced after the auto-resume
+            True(Volatile.Read(ref handler.PlayerRequestCount) >= 6); // 3 failed + 3 retried
         });
     }
 
@@ -707,6 +739,38 @@ internal sealed class StatusJsonHandler(HttpStatusCode statusCode, string json) 
         return Task.FromResult(new HttpResponseMessage(statusCode)
         {
             Content = new StringContent(json, Encoding.UTF8, "application/json"),
+        });
+    }
+}
+
+internal sealed class FlakyPlayerHandler(int failFirst) : HttpMessageHandler
+{
+    public int PlayerRequestCount;
+
+    protected override Task<HttpResponseMessage> SendAsync(
+        HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        var path = request.RequestUri?.AbsolutePath ?? "";
+        if (path.Contains("GetPlayerAchievements", StringComparison.OrdinalIgnoreCase))
+        {
+            var n = Interlocked.Increment(ref PlayerRequestCount);
+            if (n <= failFirst)
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError)
+                {
+                    Content = new StringContent("{}", Encoding.UTF8, "application/json"),
+                });
+            }
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    """{"playerstats":{"success":true,"achievements":[{"apiname":"one","achieved":1,"unlocktime":1700000000}]}}""",
+                    Encoding.UTF8, "application/json"),
+            });
+        }
+        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("{}", Encoding.UTF8, "application/json"),
         });
     }
 }
