@@ -21,6 +21,9 @@ public sealed class AppSettings
     /// <summary>How long the in-app unlock banner stays visible, in seconds (3–60).</summary>
     public int UnlockBannerSeconds { get; set; } = 10;
 
+    /// <summary>UI scale as a percentage; 100 is the standard size (100–175).</summary>
+    public int UiScalePercent { get; set; } = 100;
+
     /// <summary>Hide Steam games not confirmed to have achievements from the library list.</summary>
     public bool SteamShowOnlyAchievementGames { get; set; }
 

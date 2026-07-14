@@ -4,7 +4,7 @@
         Title="Settings" Width="650" Height="640"
         WindowStartupLocation="CenterOwner" ResizeMode="NoResize" ShowInTaskbar="False"
         Background="{DynamicResource BgPanel}">
-    <Grid Margin="14">
+    <Grid Margin="14" LayoutTransform="{DynamicResource UiScaleTransform}">
         <Grid.RowDefinitions>
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
@@ -73,6 +73,20 @@
                             <TextBlock Text="seconds (3–60)." Foreground="{StaticResource TextMuted}"
                                        VerticalAlignment="Center" />
                         </StackPanel>
+
+                        <TextBlock Text="Interface" FontSize="18" FontWeight="Bold"
+                                   Foreground="{StaticResource TextPrimary}" Margin="0,12,0,16" />
+
+                        <TextBlock Text="UI scale" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,4" />
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                            <Slider x:Name="UiScaleSlider" Width="260" Minimum="100" Maximum="175"
+                                    TickFrequency="5" IsSnapToTickEnabled="True" VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding ElementName=UiScaleSlider, Path=Value, StringFormat={}{0:0}%}"
+                                       Foreground="{StaticResource TextPrimary}" FontWeight="SemiBold"
+                                       MinWidth="44" Margin="10,0,0,0" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <TextBlock Text="100% is the standard size; larger values enlarge text and controls. Applies when settings are saved."
+                                   Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,12" />
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>

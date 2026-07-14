@@ -18,6 +18,8 @@ public partial class SettingsWindow : Window
         SteamIdBox.Text = settings.SteamAccountInput ?? settings.SteamId64 ?? "";
         PollBox.Text = settings.PollIntervalSeconds.ToString();
         BannerSecondsBox.Text = settings.UnlockBannerSeconds.ToString();
+        UiScaleSlider.Value = Math.Clamp(
+            settings.UiScalePercent, ThemeManager.MinUiScalePercent, ThemeManager.MaxUiScalePercent);
         AccentBox.Text = settings.AccentColor ?? ThemeManager.DefaultAccent;
         BackgroundBox.Text = settings.BackgroundColor ?? ThemeManager.DefaultBackground;
         if (SettingsStore.TryGetApiKey(settings) is { } existingKey)
@@ -349,6 +351,8 @@ public partial class SettingsWindow : Window
         _settings.PsnShowOnlyTrophyGames = PsnOnlyTrophiesBox.IsChecked == true;
         _settings.AccentColor = AccentBox.Text.Trim();
         _settings.BackgroundColor = BackgroundBox.Text.Trim();
+        _settings.UiScalePercent = (int)Math.Round(UiScaleSlider.Value);
+        ThemeManager.ApplyUiScale(_settings.UiScalePercent);
     }
 
     private void SetBusy(bool busy)

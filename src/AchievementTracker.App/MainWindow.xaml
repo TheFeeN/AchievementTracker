@@ -9,7 +9,7 @@
         Title="Achievement Tracker" Height="800" Width="1260"
         WindowStartupLocation="CenterScreen"
         Background="{DynamicResource BgDark}">
-    <Grid>
+    <Grid LayoutTransform="{DynamicResource UiScaleTransform}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />

@@ -49,6 +49,7 @@ public partial class App : Application
         var settings = Core.Storage.SettingsStore.Load();
         ThemeManager.TryApplyAccent(settings.AccentColor);
         ThemeManager.TryApplyBackground(settings.BackgroundColor);
+        ThemeManager.ApplyUiScale(settings.UiScalePercent);
 
         var window = new MainWindow();
         MainWindow = window;

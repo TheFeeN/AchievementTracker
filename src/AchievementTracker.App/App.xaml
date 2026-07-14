@@ -9,6 +9,10 @@
             <conv:NullToVisibilityConverter x:Key="NullToVis" />
             <conv:NotNullToVisibilityConverter x:Key="NotNullToVis" />
 
+            <!-- Replaced by ThemeManager.ApplyUiScale; windows bind their root
+                 LayoutTransform to it so the whole interface scales together. -->
+            <ScaleTransform x:Key="UiScaleTransform" ScaleX="1" ScaleY="1" />
+
             <SolidColorBrush x:Key="BgDark" Color="#121214" />
             <SolidColorBrush x:Key="BgPanel" Color="#1B1B1D" />
             <SolidColorBrush x:Key="BgItem" Color="#252527" />

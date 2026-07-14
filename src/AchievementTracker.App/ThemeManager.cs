@@ -7,6 +7,17 @@ public static class ThemeManager
 {
     public const string DefaultAccent = "#F28C28";
     public const string DefaultBackground = "#121214";
+    public const int MinUiScalePercent = 100;
+    public const int MaxUiScalePercent = 175;
+
+    /// <summary>Swaps the app-wide UiScaleTransform; 100 = standard size.</summary>
+    public static void ApplyUiScale(int percent)
+    {
+        var factor = Math.Clamp(percent, MinUiScalePercent, MaxUiScalePercent) / 100.0;
+        var transform = new ScaleTransform(factor, factor);
+        transform.Freeze();
+        Application.Current.Resources["UiScaleTransform"] = transform;
+    }
 
     /// <summary>Swaps the app-wide Accent brush. Returns false for an unparseable colour.</summary>
     public static bool TryApplyAccent(string? hex)
