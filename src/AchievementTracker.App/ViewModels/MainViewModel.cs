@@ -241,7 +241,8 @@ public partial class MainViewModel : ObservableObject
         _syncService = new LibrarySyncService(
             _client, _cache!, _settings.SteamId64!, provisionalUnlocks: _provisionalSteamUnlocks);
         _syncService.GameSynced += (id, unlocked, total) => RunOnUi(() => OnGameSynced(id, unlocked, total));
-        _syncService.StateRefreshed += (id, state) => RunOnUi(() => OnStateRefreshed(id, state));
+        // The background sync only raises StateRefreshed after a successful live fetch.
+        _syncService.StateRefreshed += (id, state) => RunOnUi(() => OnStateRefreshed(id, state, DataProvenance.Live));
         _syncService.ProgressChanged += (done, queued) => RunOnUi(() => OnSyncProgress(done, queued));
         _syncService.Finished += (succeeded, failed, total) => RunOnUi(() => OnSyncFinished(succeeded, failed, total));
         _syncService.Paused += reason => RunOnUi(() => StatusMessage = reason);
@@ -251,7 +252,7 @@ public partial class MainViewModel : ObservableObject
         _watcher.RunningGameChanged += id => RunOnUi(() => OnRunningGameChanged(id));
         _watcher.AchievementUnlocked += u => RunOnUi(() => OnAchievementUnlocked(u));
         _watcher.AchievementProvisionallyUnlocked += u => RunOnUi(() => OnProvisionalUnlock(u));
-        _watcher.StateRefreshed += (id, state) => RunOnUi(() => OnStateRefreshed(id, state));
+        _watcher.StateRefreshed += (id, state, provenance) => RunOnUi(() => OnStateRefreshed(id, state, provenance));
         _watcher.StatusChanged += s => RunOnUi(() => StatusMessage = s);
         _watcher.Start();
     }
@@ -650,13 +651,14 @@ public partial class MainViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Applies the watcher's freshly polled state to the visible list, so the UI
-    /// stays current (~every poll interval) even if an unlock toast was missed
-    /// or the game was selected before the unlocks happened.
+    /// Applies freshly fetched player state to the visible list, so the UI stays
+    /// current (~every poll interval) even if an unlock toast was missed or the game
+    /// was selected before the unlocks happened. Cached fallbacks still reconcile the
+    /// list, but only a live fetch advances the "last achievement sync" age (D-M02).
     /// </summary>
-    private void OnStateRefreshed(uint appId, IReadOnlyList<PlayerAchievement> state)
+    private void OnStateRefreshed(uint appId, IReadOnlyList<PlayerAchievement> state, DataProvenance provenance)
     {
-        MarkSteamAchievementsRefreshed();
+        if (provenance == DataProvenance.Live) MarkSteamAchievementsRefreshed();
         if (SelectedGame?.AppId != appId) return;
 
         // Keep the latest state even while a foreground load is rebuilding the

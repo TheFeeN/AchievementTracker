@@ -735,6 +735,64 @@ internal static partial class Program
         });
     }
 
+    // D-M02: when the watcher's first snapshot for the running game is a cached fallback
+    // (Steam erroring), it must label the state CacheFallback so the UI does not report a
+    // cached read as a fresh live achievement sync — while the cached list stays usable.
+    private static async Task CheckSteamWatcherCachedFallbackNotLiveAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            const string account = "76561198000000001";
+            const uint appId = 42;
+            var def = new AchievementDef("one", "One", "", false, "", "");
+            cache.UpsertOwnedGames(account, [new OwnedGame(appId, "Game", 0, null)]);
+            cache.SaveSnapshot(account, new GameAchievementSnapshot(
+                appId, [def],
+                new Dictionary<string, PlayerAchievement> { ["one"] = new("one", true, DateTimeOffset.UtcNow.AddMinutes(-5)) },
+                new Dictionary<string, double>(), DateTimeOffset.UtcNow));
+
+            // Steam 500s everything, so GetGameAchievementsAsync falls back to the cached snapshot.
+            var provider = new SteamAchievementProvider(
+                new SteamWebApiClient(
+                    new HttpClient(new StatusJsonHandler(HttpStatusCode.InternalServerError, "{}")), "key"),
+                cache, account);
+            await using var watcher = new UnlockWatcher(provider, () => 3600, account, runningAppId: () => appId);
+
+            var refreshed = new TaskCompletionSource<(DataProvenance Provenance, int Count)>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            watcher.StateRefreshed += (_, state, provenance) => refreshed.TrySetResult((provenance, state.Count));
+            watcher.Start();
+
+            var result = await refreshed.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            Equal(DataProvenance.CacheFallback, result.Provenance); // cached read must not claim liveness
+            True(result.Count > 0);                                 // ...but the cached list is still usable
+        });
+    }
+
+    // D-M02: a genuinely live first snapshot must be labelled Live so the UI can advance freshness.
+    private static async Task CheckSteamWatcherLiveSnapshotIsLiveAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            const string account = "76561198000000001";
+            const uint appId = 42;
+            cache.UpsertOwnedGames(account, [new OwnedGame(appId, "Game", 0, null)]);
+            var provider = new SteamAchievementProvider(
+                new SteamWebApiClient(new HttpClient(new SteamFixtureHandler(playerUnlocked: true)), "key"),
+                cache, account);
+            await using var watcher = new UnlockWatcher(provider, () => 3600, account, runningAppId: () => appId);
+
+            var refreshed = new TaskCompletionSource<(DataProvenance Provenance, int Count)>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            watcher.StateRefreshed += (_, state, provenance) => refreshed.TrySetResult((provenance, state.Count));
+            watcher.Start();
+
+            var result = await refreshed.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            Equal(DataProvenance.Live, result.Provenance);
+            True(result.Count > 0);
+        });
+    }
+
     private static async Task CheckSingleInstanceCoordinatorAsync()
     {
         var id = $"AchievementTrackerChecks-{Guid.NewGuid():N}";

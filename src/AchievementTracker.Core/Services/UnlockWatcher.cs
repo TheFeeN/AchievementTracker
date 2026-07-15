@@ -30,6 +30,7 @@ public sealed class UnlockWatcher : IAsyncDisposable
     private readonly Func<int> _pollIntervalSeconds;
     private readonly string _steamId64;
     private readonly SteamProvisionalUnlocks _provisionalUnlocks;
+    private readonly Func<uint?> _runningAppId;
     private CancellationTokenSource? _cts;
     private Task? _loop;
 
@@ -37,12 +38,16 @@ public sealed class UnlockWatcher : IAsyncDisposable
         SteamAchievementProvider provider,
         Func<int> pollIntervalSeconds,
         string steamId64,
-        SteamProvisionalUnlocks? provisionalUnlocks = null)
+        SteamProvisionalUnlocks? provisionalUnlocks = null,
+        Func<uint?>? runningAppId = null)
     {
         _provider = provider;
         _pollIntervalSeconds = pollIntervalSeconds;
         _steamId64 = steamId64;
         _provisionalUnlocks = provisionalUnlocks ?? new SteamProvisionalUnlocks();
+        // Test seam: overridable so checks can drive the watcher without touching the
+        // real HKCU\Software\Valve\Steam\RunningAppID registry value. Defaults to it.
+        _runningAppId = runningAppId ?? SteamRunningGame.GetRunningAppId;
     }
 
     /// <summary>Fires with the new App ID when a game starts, or null when it stops.</summary>
@@ -54,8 +59,12 @@ public sealed class UnlockWatcher : IAsyncDisposable
     /// <summary>An unlock detected in Steam's local files, not yet confirmed by the Web API.</summary>
     public event Action<UnlockedAchievement>? AchievementProvisionallyUnlocked;
 
-    /// <summary>Full player state after every successful API fetch.</summary>
-    public event Action<uint, IReadOnlyList<PlayerAchievement>>? StateRefreshed;
+    /// <summary>
+    /// Full player state for the running game. The <see cref="DataProvenance"/> says whether it came
+    /// from a live API fetch or a cached fallback — a cached snapshot may still populate the list, but
+    /// the consumer must not advance live achievement freshness for it (D-M02).
+    /// </summary>
+    public event Action<uint, IReadOnlyList<PlayerAchievement>, DataProvenance>? StateRefreshed;
 
     public event Action<string>? StatusChanged;
 
@@ -99,7 +108,7 @@ public sealed class UnlockWatcher : IAsyncDisposable
         {
             try
             {
-                var appId = SteamRunningGame.GetRunningAppId();
+                var appId = _runningAppId();
 
                 if (appId != CurrentAppId)
                 {
@@ -136,7 +145,9 @@ public sealed class UnlockWatcher : IAsyncDisposable
                             if (a.Unlocked) unlockedBaseline.Add(a.ApiName);
                         }
                         lastPoll = DateTimeOffset.UtcNow;
-                        StateRefreshed?.Invoke(id, snapshot.PlayerState.Values.ToList());
+                        // Cached fallbacks still populate the list, but carry their provenance so the
+                        // UI does not report a cached read as a fresh live achievement sync (D-M02).
+                        StateRefreshed?.Invoke(id, snapshot.PlayerState.Values.ToList(), result.Provenance);
 
                         if (paths is not null)
                         {
@@ -188,7 +199,8 @@ public sealed class UnlockWatcher : IAsyncDisposable
                             var state = await _provider.GetPlayerStateAsync(id, ct);
                             _provider.Cache.UpdatePlayerState(_steamId64, id, state);
                             _provisionalUnlocks.Confirm(id, state);
-                            StateRefreshed?.Invoke(id, state);
+                            // A successful poll is a genuine live fetch — safe to advance freshness.
+                            StateRefreshed?.Invoke(id, state, DataProvenance.Live);
 
                             foreach (var a in state)
                             {
