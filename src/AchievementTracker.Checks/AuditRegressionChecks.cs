@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Text;
 using AchievementTracker.Core.Models;
 using AchievementTracker.Core.Providers;
@@ -596,6 +598,76 @@ internal static partial class Program
         });
     }
 
+    // D-H01: when the transient-error circuit opens on a 429, the auto-resume must
+    // not fire before Steam's Retry-After deadline, even when Retry-After is longer
+    // than the configured ResumeCooldown. ConsecutiveTransientLimit is 1 so the circuit
+    // opens on the first failure of each pass — that isolates the resume cooldown from
+    // the ordinary between-game spacing (which already honored Retry-After). With a zero
+    // cooldown and a 400 ms Retry-After, the two circuit openings must each stall the
+    // walk ~400 ms; a build that ignored Retry-After would finish in ~0 ms.
+    private static async Task CheckSteamRetryAfterResumeAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            var ids = new uint[] { 1, 2, 3 };
+            cache.UpsertOwnedGames("76561198000000001", ids.Select(id => new OwnedGame(id, $"Game {id}", 0, null)));
+            var retryAfter = TimeSpan.FromMilliseconds(400);
+            // First two player calls 429 with Retry-After (each opens the circuit at
+            // once), then Steam recovers and the third pass syncs all three games.
+            var handler = new RateLimitedPlayerHandler(failFirst: 2, retryAfter);
+            var client = new SteamWebApiClient(new HttpClient(handler), "key");
+            await using var sync = new LibrarySyncService(
+                client, cache, "76561198000000001",
+                new LibrarySyncOptions(TimeSpan.Zero, TimeSpan.Zero, ConsecutiveTransientLimit: 1)
+                {
+                    MaxResumeAttempts = 3,
+                    ResumeCooldown = TimeSpan.Zero, // deliberately shorter than Retry-After
+                });
+            var synced = new HashSet<uint>();
+            sync.GameSynced += (id, _, _) => { lock (synced) synced.Add(id); };
+
+            var stopwatch = Stopwatch.StartNew();
+            sync.Start(ids);
+            await WaitUntilAsync(() => !sync.IsRunning);
+            stopwatch.Stop();
+
+            // Two enforced Retry-After stalls (~800 ms) must have elapsed; a build that
+            // ignored Retry-After and waited the zero cooldown would return in ~0 ms.
+            True(stopwatch.Elapsed >= TimeSpan.FromMilliseconds(500));
+            lock (synced) Equal(3, synced.Count);
+            Equal(5, Volatile.Read(ref handler.PlayerRequestCount)); // 2 failed, then 3 synced
+        });
+    }
+
+    // D-H01 support: the rate-limit Retry-After the resume now depends on must be
+    // parsed from both the delta (seconds) and HTTP-date header forms.
+    private static async Task CheckSteamRetryAfterParsingAsync()
+    {
+        var deltaClient = new SteamWebApiClient(
+            new HttpClient(new RetryAfterHandler(new RetryConditionHeaderValue(TimeSpan.FromSeconds(90)))), "key");
+        Equal(TimeSpan.FromSeconds(90), await RateLimitRetryAfterAsync(deltaClient));
+
+        var future = DateTimeOffset.UtcNow.AddSeconds(120);
+        var dateClient = new SteamWebApiClient(
+            new HttpClient(new RetryAfterHandler(new RetryConditionHeaderValue(future))), "key");
+        var dated = await RateLimitRetryAfterAsync(dateClient);
+        True(dated > TimeSpan.FromSeconds(60) && dated <= TimeSpan.FromSeconds(121));
+    }
+
+    private static async Task<TimeSpan> RateLimitRetryAfterAsync(SteamWebApiClient client)
+    {
+        try
+        {
+            await client.GetPlayerAchievementsAsync("76561198000000001", 1, CancellationToken.None);
+        }
+        catch (SteamApiException ex) when (ex.Kind == SteamFailureKind.RateLimited)
+        {
+            True(ex.RetryAfter is not null);
+            return ex.RetryAfter!.Value;
+        }
+        throw new InvalidOperationException("Expected a rate-limited SteamApiException with a Retry-After.");
+    }
+
     private static async Task CheckSingleInstanceCoordinatorAsync()
     {
         var id = $"AchievementTrackerChecks-{Guid.NewGuid():N}";
@@ -829,6 +901,59 @@ internal sealed class FlakyPlayerHandler(int failFirst) : HttpMessageHandler
         {
             Content = new StringContent("{}", Encoding.UTF8, "application/json"),
         });
+    }
+}
+
+// 429s the first `failFirst` GetPlayerAchievements calls with a Retry-After (delta
+// form), then serves a normal unlocked payload. Used to prove the auto-resume waits
+// out Retry-After (D-H01).
+internal sealed class RateLimitedPlayerHandler(int failFirst, TimeSpan retryAfter) : HttpMessageHandler
+{
+    public int PlayerRequestCount;
+
+    protected override Task<HttpResponseMessage> SendAsync(
+        HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        var path = request.RequestUri?.AbsolutePath ?? "";
+        if (path.Contains("GetPlayerAchievements", StringComparison.OrdinalIgnoreCase))
+        {
+            var n = Interlocked.Increment(ref PlayerRequestCount);
+            if (n <= failFirst)
+            {
+                var throttled = new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+                {
+                    Content = new StringContent("{}", Encoding.UTF8, "application/json"),
+                };
+                throttled.Headers.RetryAfter = new RetryConditionHeaderValue(retryAfter);
+                return Task.FromResult(throttled);
+            }
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    """{"playerstats":{"success":true,"achievements":[{"apiname":"one","achieved":1,"unlocktime":1700000000}]}}""",
+                    Encoding.UTF8, "application/json"),
+            });
+        }
+        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("{}", Encoding.UTF8, "application/json"),
+        });
+    }
+}
+
+// Always answers 429 with a caller-supplied Retry-After header value, so the client's
+// delta- and HTTP-date-form parsing can both be asserted (D-H01 support).
+internal sealed class RetryAfterHandler(RetryConditionHeaderValue retryAfter) : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(
+        HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        var response = new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+        {
+            Content = new StringContent("{}", Encoding.UTF8, "application/json"),
+        };
+        response.Headers.RetryAfter = retryAfter;
+        return Task.FromResult(response);
     }
 }
 
