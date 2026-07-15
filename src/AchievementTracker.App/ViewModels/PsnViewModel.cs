@@ -270,7 +270,9 @@ public partial class PsnViewModel : ObservableObject
 
         using var operation = _foregroundLoad.Begin();
         IsBusy = true;
-        StatusMessage = "Syncing PlayStation trophy titles…";
+        StatusMessage = Games.Count > 0
+            ? "Showing cached PlayStation library while signing in and checking for trophy updates…"
+            : "Signing in to PlayStation and syncing trophy titles…";
         try
         {
             var live = await _client.GetTrophyTitlesAsync(ct: operation.Token);

@@ -39,6 +39,7 @@ internal static partial class Program
             ("Paused watcher makes no automatic requests", CheckWatcherPauseAsync),
             ("Single-instance owner receives activation and can be reacquired", CheckSingleInstanceCoordinatorAsync),
             ("Rapid selection cancels stale operations on every platform", CheckSelectionCancellationGuardAsync),
+            ("Platform startup publishes cached state before concurrent live completion", CheckConcurrentStartupAsync),
             ("Settings preferences survive serialization", CheckSettingsSerializationAsync),
             ("Presence preserves simultaneous PC and console titles", CheckMultiplePresenceAsync),
             ("Xbox presence maps API device identifiers to friendly labels", CheckFriendlyXboxPresenceLabelsAsync),
@@ -150,6 +151,72 @@ internal static partial class Program
         True(steam.Contains("Last achievement sync: never", StringComparison.Ordinal));
         True(steam.Contains("SyncToolTip(_steamSyncActivity)", StringComparison.Ordinal));
         return Task.CompletedTask;
+    }
+
+    private static async Task CheckConcurrentStartupAsync()
+    {
+        var releasePlayStation = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new List<string>();
+        var playStationCalls = 0;
+        var xboxCalls = 0;
+        var steamCalls = 0;
+
+        var startup = ConcurrentStartup.RunAsync(
+            () =>
+            {
+                playStationCalls++;
+                started.Add("PlayStation");
+                return releasePlayStation.Task;
+            },
+            () =>
+            {
+                xboxCalls++;
+                started.Add("Xbox");
+                return Task.CompletedTask;
+            },
+            () =>
+            {
+                steamCalls++;
+                started.Add("Steam");
+                return Task.CompletedTask;
+            });
+
+        Equal("PlayStation,Xbox,Steam", string.Join(',', started));
+        Equal(1, playStationCalls);
+        Equal(1, xboxCalls);
+        Equal(1, steamCalls);
+        True(!startup.IsCompleted);
+
+        releasePlayStation.SetResult();
+        await startup;
+
+        var mainViewModel = File.ReadAllText(Path.Combine(
+            FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
+        var concurrent = mainViewModel.IndexOf("ConcurrentStartup.RunAsync", StringComparison.Ordinal);
+        var playStation = mainViewModel.IndexOf("() => Psn.InitializeAsync", StringComparison.Ordinal);
+        var xbox = mainViewModel.IndexOf("() => Xbox.InitializeAsync", StringComparison.Ordinal);
+        var steam = mainViewModel.IndexOf("InitializeSteamAsync);", StringComparison.Ordinal);
+        True(concurrent >= 0 && concurrent < playStation && playStation < xbox && xbox < steam);
+        True(!mainViewModel.Contains("await Psn.InitializeAsync", StringComparison.Ordinal));
+
+        var startedAfterFault = false;
+        var faultedStartup = ConcurrentStartup.RunAsync(
+            () => throw new InvalidOperationException("fixture startup failure"),
+            () =>
+            {
+                startedAfterFault = true;
+                return Task.CompletedTask;
+            });
+        True(startedAfterFault);
+        try
+        {
+            await faultedStartup;
+            throw new InvalidOperationException("Expected the combined startup task to preserve the fault.");
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "fixture startup failure")
+        {
+        }
     }
 
     private static async Task CheckLegacyAccountResponseAsync()

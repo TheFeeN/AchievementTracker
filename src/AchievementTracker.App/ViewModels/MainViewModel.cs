@@ -205,20 +205,28 @@ public partial class MainViewModel : ObservableObject
         ShowOnlyAchievementGames = _settings.SteamShowOnlyAchievementGames;
         ApplyUnlockBannerDuration();
 
+        // PlayStation starts first so its configured identity and cached
+        // library are visible before any live platform initialization finishes.
+        // Each initializer keeps its existing request behavior; only the waits
+        // are concurrent instead of Steam -> Xbox -> PlayStation sequential.
+        await ConcurrentStartup.RunAsync(
+            () => Psn.InitializeAsync(_settings, _cache),
+            () => Xbox.InitializeAsync(_settings, _cache),
+            InitializeSteamAsync);
+    }
+
+    private Task InitializeSteamAsync()
+    {
         var apiKey = SettingsStore.TryGetApiKey(_settings);
         if (_settings.IsConfigured && apiKey is not null)
         {
             Configure(apiKey);
-            await LoadLibraryAsync();
-        }
-        else
-        {
-            IsConfigured = false;
-            StatusMessage = "Not connected to Steam yet — open Settings to get started.";
+            return LoadLibraryAsync();
         }
 
-        await Xbox.InitializeAsync(_settings, _cache);
-        await Psn.InitializeAsync(_settings, _cache);
+        IsConfigured = false;
+        StatusMessage = "Not connected to Steam yet — open Settings to get started.";
+        return Task.CompletedTask;
     }
 
     private void Configure(string apiKey)
