@@ -338,10 +338,16 @@ internal static partial class Program
 
     private static Task CheckSettingsSerializationAsync()
     {
+        var defaults = JsonSerializer.Deserialize<AppSettings>("{}");
+        Equal(AppSettings.DefaultUnlockBannerSeconds, defaults?.UnlockBannerSeconds);
+        Equal(AppSettings.DefaultUiScalePercent, defaults?.UiScalePercent);
+
         var json = JsonSerializer.Serialize(new AppSettings
         {
             XboxAutoSyncPaused = true,
             SteamAccountInput = "https://steamcommunity.com/id/example",
+            UnlockBannerSeconds = 24,
+            UiScalePercent = 135,
             XboxGamerscore = 123456,
             PsnTrophyTotal = 1450,
             PsnBronzeTrophies = 1200,
@@ -352,12 +358,25 @@ internal static partial class Program
         var restored = JsonSerializer.Deserialize<AppSettings>(json);
         True(restored?.XboxAutoSyncPaused == true);
         Equal("https://steamcommunity.com/id/example", restored?.SteamAccountInput);
+        Equal(24, restored?.UnlockBannerSeconds);
+        Equal(135, restored?.UiScalePercent);
         Equal(123456, restored?.XboxGamerscore);
         Equal(1450, restored?.PsnTrophyTotal);
         Equal(1200, restored?.PsnBronzeTrophies);
         Equal(200, restored?.PsnSilverTrophies);
         Equal(40, restored?.PsnGoldTrophies);
         Equal(10, restored?.PsnPlatinumTrophies);
+
+        Equal(AppSettings.MinUnlockBannerSeconds,
+            AppSettings.ClampUnlockBannerSeconds(AppSettings.MinUnlockBannerSeconds - 1));
+        Equal(AppSettings.MaxUnlockBannerSeconds,
+            AppSettings.ClampUnlockBannerSeconds(AppSettings.MaxUnlockBannerSeconds + 1));
+        Equal(24, AppSettings.ClampUnlockBannerSeconds(24));
+        Equal(AppSettings.MinUiScalePercent,
+            AppSettings.ClampUiScalePercent(AppSettings.MinUiScalePercent - 1));
+        Equal(AppSettings.MaxUiScalePercent,
+            AppSettings.ClampUiScalePercent(AppSettings.MaxUiScalePercent + 1));
+        Equal(135, AppSettings.ClampUiScalePercent(135));
         return Task.CompletedTask;
     }
 

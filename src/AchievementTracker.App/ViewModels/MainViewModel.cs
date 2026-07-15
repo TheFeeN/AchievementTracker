@@ -100,7 +100,7 @@ public partial class MainViewModel : ObservableObject
 
     private void ApplyUnlockBannerDuration() =>
         _unlockBannerTimer.Interval =
-            TimeSpan.FromSeconds(Math.Clamp(_settings.UnlockBannerSeconds, 3, 60));
+            TimeSpan.FromSeconds(AppSettings.ClampUnlockBannerSeconds(_settings.UnlockBannerSeconds));
 
     public ObservableCollection<GameItemViewModel> Games { get; } = [];
     public ObservableCollection<AchievementItemViewModel> Achievements { get; } = [];

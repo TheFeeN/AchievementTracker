@@ -6,6 +6,13 @@ namespace AchievementTracker.Core.Storage;
 
 public sealed class AppSettings
 {
+    public const int MinUnlockBannerSeconds = 3;
+    public const int MaxUnlockBannerSeconds = 60;
+    public const int DefaultUnlockBannerSeconds = 10;
+    public const int MinUiScalePercent = 100;
+    public const int MaxUiScalePercent = 175;
+    public const int DefaultUiScalePercent = 100;
+
     public string? SteamId64 { get; set; }
     public string? PersonaName { get; set; }
 
@@ -19,10 +26,10 @@ public sealed class AppSettings
     public int PollIntervalSeconds { get; set; } = 20;
 
     /// <summary>How long the in-app unlock banner stays visible, in seconds (3–60).</summary>
-    public int UnlockBannerSeconds { get; set; } = 10;
+    public int UnlockBannerSeconds { get; set; } = DefaultUnlockBannerSeconds;
 
     /// <summary>UI scale as a percentage; 100 is the standard size (100–175).</summary>
-    public int UiScalePercent { get; set; } = 100;
+    public int UiScalePercent { get; set; } = DefaultUiScalePercent;
 
     /// <summary>Hide Steam games not confirmed to have achievements from the library list.</summary>
     public bool SteamShowOnlyAchievementGames { get; set; }
@@ -83,6 +90,12 @@ public sealed class AppSettings
 
     public bool IsConfigured =>
         !string.IsNullOrEmpty(SteamId64) && !string.IsNullOrEmpty(ApiKeyProtected);
+
+    public static int ClampUnlockBannerSeconds(int seconds) =>
+        Math.Clamp(seconds, MinUnlockBannerSeconds, MaxUnlockBannerSeconds);
+
+    public static int ClampUiScalePercent(int percent) =>
+        Math.Clamp(percent, MinUiScalePercent, MaxUiScalePercent);
 }
 
 /// <summary>
