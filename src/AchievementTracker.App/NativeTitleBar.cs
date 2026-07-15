@@ -65,7 +65,10 @@ internal static class NativeTitleBar
     private static int ToColorRef(Color color) =>
         color.R | (color.G << 8) | (color.B << 16);
 
+    // Restrict the native library lookup to System32 — dwmapi.dll is a Windows
+    // system DLL, so this removes an avoidable DLL-search-path risk (CA5392, D-L01).
     [DllImport("dwmapi.dll")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static extern int DwmSetWindowAttribute(
         IntPtr windowHandle, int attribute, ref int value, int valueSize);
 }
