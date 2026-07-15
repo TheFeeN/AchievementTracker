@@ -41,6 +41,7 @@ internal static partial class Program
             ("Rapid selection cancels stale operations on every platform", CheckSelectionCancellationGuardAsync),
             ("Settings preferences survive serialization", CheckSettingsSerializationAsync),
             ("Presence preserves simultaneous PC and console titles", CheckMultiplePresenceAsync),
+            ("Xbox presence maps API device identifiers to friendly labels", CheckFriendlyXboxPresenceLabelsAsync),
             ("Steam sync planner throttles retries and revalidates", CheckLibrarySyncPlannerAsync),
             ("Failed Steam checks persist a retry timestamp", CheckSyncAttemptPersistenceAsync),
             ("Steam cache fallback retains failure provenance", CheckSteamFallbackProvenanceAsync),
@@ -334,6 +335,30 @@ internal static partial class Program
         Equal(2, presence.ActiveTitles.Count);
         True(presence.ActiveTitles.Any(t => t.TitleId == "pc-title"));
         True(presence.ActiveTitles.Any(t => t.TitleId == "console-title"));
+    }
+
+    private static async Task CheckFriendlyXboxPresenceLabelsAsync()
+    {
+        const string json = """
+            {"state":"Online","devices":[
+              {"type":"WindowsOneCore","titles":[{"id":"pc-title","name":"PC Game","state":"Active","placement":"Full"}]},
+              {"type":"Scarlett","titles":[{"id":"console-title","name":"Console Game","state":"Active","placement":"Full"}]},
+              {"type":"XboxSeries","titles":[{"id":"future-title","name":"Future Game","state":"Active","placement":"Full"}]}
+            ]}
+            """;
+        var presence = await ClientFor(json).GetPresenceAsync("123");
+
+        var pc = presence.ActiveTitles.Single(t => t.TitleId == "pc-title");
+        var console = presence.ActiveTitles.Single(t => t.TitleId == "console-title");
+        var unknown = presence.ActiveTitles.Single(t => t.TitleId == "future-title");
+
+        Equal("WindowsOneCore", pc.DeviceType);
+        Equal("Scarlett", console.DeviceType);
+        Equal("PC", XboxPresenceDeviceLabel.Format(pc.DeviceType));
+        Equal("Console", XboxPresenceDeviceLabel.Format(console.DeviceType));
+        Equal("Console", XboxPresenceDeviceLabel.Format("scarlet"));
+        Equal("XboxSeries", XboxPresenceDeviceLabel.Format(unknown.DeviceType));
+        Equal(null, XboxPresenceDeviceLabel.Format("  "));
     }
 
     private static Task CheckSettingsSerializationAsync()

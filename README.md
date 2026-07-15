@@ -53,6 +53,6 @@ decrypt them, and each credential is sent only to its corresponding service.
 - `src/AchievementTracker.App` — WPF desktop UI (.NET 10).
 - `src/AchievementTracker.Checks` — offline fixture checks for all platforms.
 
-Current source build is v0.32.5; all five post-Phase-1 Steam delta findings are fixed and awaiting
-owner confirmation. The published desktop shortcut remains v0.25 until the remaining PlayStation
-real-trophy path is confirmed and a publish is requested.
+Current source build is v0.32.6; friendly Xbox presence labels and all five post-Phase-1 Steam delta
+fixes are awaiting owner confirmation. The published desktop shortcut remains v0.25 until the
+remaining PlayStation real-trophy path is confirmed and a publish is requested.

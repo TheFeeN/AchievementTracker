@@ -490,7 +490,8 @@ public partial class XboxViewModel : ObservableObject
             var name = primary.Name
                        ?? Games.FirstOrDefault(g => g.TitleId == titleId)?.Name
                        ?? $"Title {titleId}";
-            var device = primary.DeviceType is { } d ? $" on {d}" : "";
+            var deviceLabel = XboxPresenceDeviceLabel.Format(primary.DeviceType);
+            var device = deviceLabel is not null ? $" on {deviceLabel}" : "";
             CurrentlyPlayingText = $"Now playing: {name}{device}";
             StatusMessage = $"Xbox: {name} active — checking achievements every " +
                             $"{Math.Max(60, _settings.XboxPollIntervalSeconds)} s.";
