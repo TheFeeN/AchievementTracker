@@ -80,9 +80,7 @@ public partial class XboxViewModel : ObservableObject
     [ObservableProperty]
     private int? gamerscore;
 
-    public string AccountSummaryText => Gamerscore is { } score
-        ? $"Gamerscore: {score:N0} G"
-        : "Gamerscore: Sync to update";
+    public string AccountSummaryText => XboxAccountSummary.Format(Gamerscore);
 
     [ObservableProperty]
     private string statusMessage = "";

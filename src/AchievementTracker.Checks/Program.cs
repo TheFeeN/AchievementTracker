@@ -44,6 +44,7 @@ internal static partial class Program
             ("Settings window applies the UI scale maximum before its minimum", CheckSettingsWindowScaleRangeAsync),
             ("Presence preserves simultaneous PC and console titles", CheckMultiplePresenceAsync),
             ("Xbox presence maps API device identifiers to friendly labels", CheckFriendlyXboxPresenceLabelsAsync),
+            ("Xbox account summary shows a compact Gamerscore with no prefix", CheckCompactXboxGamerscoreSummaryAsync),
             ("Steam sync planner throttles retries and revalidates", CheckLibrarySyncPlannerAsync),
             ("Failed Steam checks persist a retry timestamp", CheckSyncAttemptPersistenceAsync),
             ("Steam cache fallback retains failure provenance", CheckSteamFallbackProvenanceAsync),
@@ -427,6 +428,19 @@ internal static partial class Program
         Equal("Console", XboxPresenceDeviceLabel.Format("scarlet"));
         Equal("XboxSeries", XboxPresenceDeviceLabel.Format(unknown.DeviceType));
         Equal(null, XboxPresenceDeviceLabel.Format("  "));
+    }
+
+    private static Task CheckCompactXboxGamerscoreSummaryAsync()
+    {
+        // Compact hover text: only the formatted score plus its "G" suffix, no "Gamerscore:" prefix.
+        var withScore = XboxAccountSummary.Format(343005);
+        Equal($"{343005:N0} G", withScore);
+        True(!withScore.Contains("Gamerscore", StringComparison.OrdinalIgnoreCase));
+        True(withScore.EndsWith(" G", StringComparison.Ordinal));
+
+        // Before the first sync there is no score to compact; the prompt drops the prefix too.
+        Equal("Sync to update", XboxAccountSummary.Format(null));
+        return Task.CompletedTask;
     }
 
     private static Task CheckSettingsSerializationAsync()
