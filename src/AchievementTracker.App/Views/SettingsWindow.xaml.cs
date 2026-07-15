@@ -14,6 +14,11 @@ public partial class SettingsWindow : Window
     public SettingsWindow(AppSettings settings)
     {
         InitializeComponent();
+        // WPF's Slider starts with Maximum=10. Set the shared maximum before
+        // raising Minimum to 100, otherwise RangeBase rejects the range while
+        // the Settings XAML is being constructed.
+        UiScaleSlider.Maximum = AppSettings.MaxUiScalePercent;
+        UiScaleSlider.Minimum = AppSettings.MinUiScalePercent;
         NativeTitleBar.ApplyWhenReady(this);
         _settings = settings;
         SteamIdBox.Text = settings.SteamAccountInput ?? settings.SteamId64 ?? "";

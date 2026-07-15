@@ -41,6 +41,7 @@ internal static partial class Program
             ("Rapid selection cancels stale operations on every platform", CheckSelectionCancellationGuardAsync),
             ("Platform startup publishes cached state before concurrent live completion", CheckConcurrentStartupAsync),
             ("Settings preferences survive serialization", CheckSettingsSerializationAsync),
+            ("Settings window applies the UI scale maximum before its minimum", CheckSettingsWindowScaleRangeAsync),
             ("Presence preserves simultaneous PC and console titles", CheckMultiplePresenceAsync),
             ("Xbox presence maps API device identifiers to friendly labels", CheckFriendlyXboxPresenceLabelsAsync),
             ("Steam sync planner throttles retries and revalidates", CheckLibrarySyncPlannerAsync),
@@ -469,6 +470,27 @@ internal static partial class Program
         Equal(AppSettings.MaxUiScalePercent,
             AppSettings.ClampUiScalePercent(AppSettings.MaxUiScalePercent + 1));
         Equal(135, AppSettings.ClampUiScalePercent(135));
+        return Task.CompletedTask;
+    }
+
+    private static Task CheckSettingsWindowScaleRangeAsync()
+    {
+        var settingsView = Path.Combine(
+            FindRepositoryRoot(), "src", "AchievementTracker.App", "Views");
+        var xaml = File.ReadAllText(Path.Combine(settingsView, "SettingsWindow.xaml"));
+        var code = File.ReadAllText(Path.Combine(settingsView, "SettingsWindow.xaml.cs"));
+
+        True(!xaml.Contains("AppSettings.MinUiScalePercent", StringComparison.Ordinal));
+        True(!xaml.Contains("AppSettings.MaxUiScalePercent", StringComparison.Ordinal));
+
+        var initialize = code.IndexOf("InitializeComponent();", StringComparison.Ordinal);
+        var maximum = code.IndexOf(
+            "UiScaleSlider.Maximum = AppSettings.MaxUiScalePercent;", StringComparison.Ordinal);
+        var minimum = code.IndexOf(
+            "UiScaleSlider.Minimum = AppSettings.MinUiScalePercent;", StringComparison.Ordinal);
+        var value = code.IndexOf(
+            "UiScaleSlider.Value = AppSettings.ClampUiScalePercent", StringComparison.Ordinal);
+        True(initialize >= 0 && initialize < maximum && maximum < minimum && minimum < value);
         return Task.CompletedTask;
     }
 

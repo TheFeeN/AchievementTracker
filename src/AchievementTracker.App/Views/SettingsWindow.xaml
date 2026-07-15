@@ -1,7 +1,6 @@
 <Window x:Class="AchievementTracker.App.Views.SettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:storage="clr-namespace:AchievementTracker.Core.Storage;assembly=AchievementTracker.Core"
         Title="Settings" Width="650" Height="640"
         WindowStartupLocation="CenterOwner" ResizeMode="NoResize" ShowInTaskbar="False"
         Background="{DynamicResource BgPanel}">
@@ -81,8 +80,6 @@
                         <TextBlock Text="UI scale" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,4" />
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
                             <Slider x:Name="UiScaleSlider" Width="260"
-                                    Minimum="{x:Static storage:AppSettings.MinUiScalePercent}"
-                                    Maximum="{x:Static storage:AppSettings.MaxUiScalePercent}"
                                     TickFrequency="5" IsSnapToTickEnabled="True" VerticalAlignment="Center" />
                             <TextBlock Text="{Binding ElementName=UiScaleSlider, Path=Value, StringFormat={}{0:0}%}"
                                        Foreground="{StaticResource TextPrimary}" FontWeight="SemiBold"
