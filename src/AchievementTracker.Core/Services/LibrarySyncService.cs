@@ -10,13 +10,16 @@ public sealed record LibrarySyncOptions(
     int ConsecutiveTransientLimit)
 {
     /// <summary>
-    /// How many times the walk automatically resumes after the transient-error
-    /// circuit opens. Each resume waits <see cref="ResumeCooldown"/> and retries
-    /// only the games that were not synced yet. 0 disables auto-resume.
+    /// How many times the walk automatically resumes while games remain unsynced —
+    /// whether the transient-error circuit opened or scattered transient failures
+    /// simply didn't reach <see cref="ConsecutiveTransientLimit"/>. Each resume waits
+    /// <see cref="ResumeCooldown"/> (never less than any Retry-After) and retries only
+    /// the games that were not synced yet. 0 disables auto-resume.
     /// </summary>
     public int MaxResumeAttempts { get; init; } = 5;
 
-    /// <summary>How long to wait after the circuit opens before retrying the remaining games.</summary>
+    /// <summary>How long to wait before retrying games left unsynced by a pass. The
+    /// actual wait is never shorter than a failure's HTTP Retry-After (D-H01).</summary>
     public TimeSpan ResumeCooldown { get; init; } = TimeSpan.FromMinutes(5);
 
     public static LibrarySyncOptions Default { get; } = new(
@@ -25,10 +28,13 @@ public sealed record LibrarySyncOptions(
 
 /// <summary>
 /// Slowly walks the Steam library while classifying failures. Authentication,
-/// privacy, and malformed data stop the walk immediately. A run of transient
-/// errors (Steam Web API 5xx, timeouts, rate limits) opens a circuit that pauses
-/// the walk instead of hammering a struggling API; the walk then resumes on its
-/// own after a cooldown, retrying only the games it never managed to sync.
+/// privacy, and malformed data stop the walk immediately. Transient errors (Steam
+/// Web API 5xx, timeouts, rate limits) are retried: a run of them opens a circuit
+/// that pauses instead of hammering a struggling API, and scattered transient
+/// failures that never reach the consecutive limit are retried too. Either way the
+/// walk resumes after a cooldown (never before a Retry-After deadline), retrying
+/// only the games it could not sync, and reports an honest final tally — it never
+/// claims completion while games remain unchecked.
 /// </summary>
 public sealed class LibrarySyncService : IAsyncDisposable
 {
@@ -65,6 +71,14 @@ public sealed class LibrarySyncService : IAsyncDisposable
 
     public event Action<string>? Paused;
 
+    /// <summary>
+    /// Raised once when the walk finishes a full pass over its batch: succeeded,
+    /// failed, total (of the original library). <c>failed &gt; 0</c> means those games
+    /// could not be checked after the retry budget was exhausted. Not raised when a
+    /// hard error (auth/privacy) or cancellation stopped the walk early.
+    /// </summary>
+    public event Action<int, int, int>? Finished;
+
     public bool IsRunning => _run is { IsCompleted: false };
 
     public void Start(IReadOnlyList<uint> appIds)
@@ -87,7 +101,8 @@ public sealed class LibrarySyncService : IAsyncDisposable
 
     private enum PassOutcome
     {
-        /// <summary>Every game in the batch was attempted; the walk is finished.</summary>
+        /// <summary>Every game in the batch was attempted. The retry list may still be
+        /// non-empty if some games failed transiently without opening the circuit.</summary>
         Completed,
 
         /// <summary>A non-recoverable error (auth/privacy/cancellation) stopped the walk.</summary>
@@ -99,18 +114,41 @@ public sealed class LibrarySyncService : IAsyncDisposable
 
     private async Task RunAsync(IReadOnlyList<uint> appIds, CancellationToken ct)
     {
+        var total = appIds.Count;
         IReadOnlyList<uint> batch = appIds;
         var resumeAttempts = 0;
         while (!ct.IsCancellationRequested)
         {
             var pass = await RunPassAsync(batch, ct);
-            if (pass.Outcome != PassOutcome.CircuitOpen) return;
 
-            if (resumeAttempts >= _options.MaxResumeAttempts || pass.Retry.Count == 0)
+            // Auth/privacy/malformed already surfaced their guidance via Paused; a
+            // cancellation is a silent shutdown. Either way there is nothing to retry.
+            if (pass.Outcome == PassOutcome.HardStop) return;
+
+            // Nothing left to retry means every queued game synced. Because each pass
+            // drops synced games from the next retry batch, an empty retry list is a
+            // truthful "all done" for the whole original library.
+            if (pass.Retry.Count == 0)
             {
-                Paused?.Invoke(
-                    "Steam kept returning temporary errors, so the background achievement check " +
-                    "has stopped for now. It will try again the next time you open Achievement Tracker.");
+                Finished?.Invoke(total, 0, total);
+                return;
+            }
+
+            // Games are still unsynced — the circuit opened, or scattered transient
+            // failures never reached the consecutive limit. Both are retryable, and
+            // neither may be reported as a completed walk.
+            var failed = pass.Retry.Count;
+            var succeeded = total - failed;
+
+            if (resumeAttempts >= _options.MaxResumeAttempts)
+            {
+                // Out of automatic retries: report honestly instead of claiming success.
+                if (pass.Outcome == PassOutcome.CircuitOpen)
+                    Paused?.Invoke(
+                        "Steam kept returning temporary errors, so the background achievement check " +
+                        "has stopped for now. It will try again the next time you open Achievement Tracker.");
+                else
+                    Finished?.Invoke(succeeded, failed, total);
                 return;
             }
 
@@ -120,10 +158,15 @@ public sealed class LibrarySyncService : IAsyncDisposable
             var cooldown = _options.ResumeCooldown;
             if (pass.RetryAfter is { } retryAfter && retryAfter > cooldown)
                 cooldown = retryAfter;
-            Paused?.Invoke(
-                $"Steam is having temporary problems ({pass.LastTransientError}). Pausing the " +
-                $"background achievement check for {Describe(cooldown)}, then " +
-                $"automatically retrying {pass.Retry.Count} game(s).");
+            if (pass.Outcome == PassOutcome.CircuitOpen)
+                Paused?.Invoke(
+                    $"Steam is having temporary problems ({pass.LastTransientError}). Pausing the " +
+                    $"background achievement check for {Describe(cooldown)}, then " +
+                    $"automatically retrying {failed} game(s).");
+            else
+                Paused?.Invoke(
+                    $"{failed} game(s) couldn't be reached ({pass.LastTransientError}); retrying in " +
+                    $"{Describe(cooldown)} ({succeeded} of {total} checked so far).");
             try { await Task.Delay(cooldown, ct); }
             catch (OperationCanceledException) { return; }
             batch = pass.Retry;

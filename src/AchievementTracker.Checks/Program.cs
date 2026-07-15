@@ -48,6 +48,8 @@ internal static partial class Program
             ("Steam background sync auto-resumes after Steam recovers", CheckSteamSyncAutoResumeAsync),
             ("Steam circuit resume waits out a long Retry-After", CheckSteamRetryAfterResumeAsync),
             ("Steam rate-limit Retry-After parses delta and date forms", CheckSteamRetryAfterParsingAsync),
+            ("Steam sync retries scattered failures and completes", CheckSteamSyncRetriesScatteredFailuresAsync),
+            ("Steam sync reports games it couldn't check after exhausting retries", CheckSteamSyncReportsExhaustedRetriesAsync),
             ("Partial snapshots preserve complete cached data", CheckPartialSnapshotPreservationAsync),
             ("Steam cache is isolated by account", CheckSteamCacheScopingAsync),
             ("Legacy Steam cache migrates to one validated account", CheckSteamCacheMigrationAsync),

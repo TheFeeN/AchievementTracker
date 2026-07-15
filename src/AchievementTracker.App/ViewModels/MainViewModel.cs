@@ -243,6 +243,7 @@ public partial class MainViewModel : ObservableObject
         _syncService.GameSynced += (id, unlocked, total) => RunOnUi(() => OnGameSynced(id, unlocked, total));
         _syncService.StateRefreshed += (id, state) => RunOnUi(() => OnStateRefreshed(id, state));
         _syncService.ProgressChanged += (done, queued) => RunOnUi(() => OnSyncProgress(done, queued));
+        _syncService.Finished += (succeeded, failed, total) => RunOnUi(() => OnSyncFinished(succeeded, failed, total));
         _syncService.Paused += reason => RunOnUi(() => StatusMessage = reason);
 
         _watcher = new UnlockWatcher(
@@ -766,10 +767,19 @@ public partial class MainViewModel : ObservableObject
 
     private void OnSyncProgress(int done, int queued)
     {
-        if (done == queued)
-            StatusMessage = $"Library achievement check complete ({queued} games).";
-        else if (done % 25 == 0)
+        // Periodic progress only. The terminal message comes from OnSyncFinished so it
+        // can tell success apart from a walk that finished with unchecked games — a raw
+        // attempt count (which includes failures) must never be reported as "complete".
+        if (done != queued && done % 25 == 0)
             StatusMessage = $"Checking library achievements… {done}/{queued}";
+    }
+
+    private void OnSyncFinished(int succeeded, int failed, int total)
+    {
+        StatusMessage = failed == 0
+            ? $"Library achievement check complete ({total} games)."
+            : $"Library achievement check finished — {succeeded} of {total} checked; " +
+              $"{failed} couldn't be reached and will be retried.";
     }
 
     partial void OnSearchTextChanged(string value) => GamesView.Refresh();

@@ -668,6 +668,73 @@ internal static partial class Program
         throw new InvalidOperationException("Expected a rate-limited SteamApiException with a Retry-After.");
     }
 
+    // D-M01: transient failures that don't open the circuit must still be retried, not
+    // silently dropped, and the walk must not report "complete" while games remain.
+    // Games 1/3/5 each fail once (first/middle/last), separated by successful 2/4, so the
+    // consecutive-failure circuit never opens; all five must sync after one resume.
+    private static async Task CheckSteamSyncRetriesScatteredFailuresAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            const string account = "76561198000000001";
+            var ids = new uint[] { 1, 2, 3, 4, 5 };
+            cache.UpsertOwnedGames(account, ids.Select(id => new OwnedGame(id, $"Game {id}", 0, null)));
+            var handler = new MappedPlayerHandler(new Dictionary<uint, int> { [1] = 1, [3] = 1, [5] = 1 });
+            await using var sync = new LibrarySyncService(
+                new SteamWebApiClient(new HttpClient(handler), "key"), cache, account,
+                new LibrarySyncOptions(TimeSpan.Zero, TimeSpan.Zero, 3)
+                {
+                    MaxResumeAttempts = 3,
+                    ResumeCooldown = TimeSpan.Zero,
+                });
+            var synced = new HashSet<uint>();
+            var finished = new TaskCompletionSource<(int Succeeded, int Failed, int Total)>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            sync.GameSynced += (id, _, _) => { lock (synced) synced.Add(id); };
+            sync.Finished += (s, f, t) => finished.TrySetResult((s, f, t));
+            sync.Start(ids);
+
+            var result = await finished.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            await WaitUntilAsync(() => !sync.IsRunning);
+            Equal((5, 0, 5), result); // every game checked, none left behind
+            lock (synced) Equal(5, synced.Count);
+            Equal(8, Volatile.Read(ref handler.PlayerRequestCount)); // 5 first pass + 3 retried
+        });
+    }
+
+    // D-M01: when some games keep failing after the retry budget is exhausted, the walk
+    // must surface an honest partial result (succeeded/failed/total), never "complete".
+    private static async Task CheckSteamSyncReportsExhaustedRetriesAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            const string account = "76561198000000001";
+            var ids = new uint[] { 1, 2, 3 };
+            cache.UpsertOwnedGames(account, ids.Select(id => new OwnedGame(id, $"Game {id}", 0, null)));
+            // Game 1 always succeeds; games 2 and 3 fail every time.
+            var handler = new MappedPlayerHandler(new Dictionary<uint, int> { [2] = 99, [3] = 99 });
+            await using var sync = new LibrarySyncService(
+                new SteamWebApiClient(new HttpClient(handler), "key"), cache, account,
+                new LibrarySyncOptions(TimeSpan.Zero, TimeSpan.Zero, 3)
+                {
+                    MaxResumeAttempts = 2,
+                    ResumeCooldown = TimeSpan.Zero,
+                });
+            var synced = new HashSet<uint>();
+            var finished = new TaskCompletionSource<(int Succeeded, int Failed, int Total)>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            sync.GameSynced += (id, _, _) => { lock (synced) synced.Add(id); };
+            sync.Finished += (s, f, t) => finished.TrySetResult((s, f, t));
+            sync.Start(ids);
+
+            var result = await finished.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            await WaitUntilAsync(() => !sync.IsRunning);
+            Equal((1, 2, 3), result); // 1 checked, 2 could not be reached
+            lock (synced) Equal(1, synced.Count);
+            Equal(7, Volatile.Read(ref handler.PlayerRequestCount)); // 3 + 2 + 2
+        });
+    }
+
     private static async Task CheckSingleInstanceCoordinatorAsync()
     {
         var id = $"AchievementTrackerChecks-{Guid.NewGuid():N}";
@@ -954,6 +1021,60 @@ internal sealed class RetryAfterHandler(RetryConditionHeaderValue retryAfter) : 
         };
         response.Headers.RetryAfter = retryAfter;
         return Task.FromResult(response);
+    }
+}
+
+// Fails a given appId's first N GetPlayerAchievements calls (HTTP 500 = transient
+// Service), then succeeds. Lets a check pick exactly which games fail and how many
+// times, to exercise scattered-failure retry and partial completion (D-M01).
+internal sealed class MappedPlayerHandler(IReadOnlyDictionary<uint, int> failTimes) : HttpMessageHandler
+{
+    private readonly Dictionary<uint, int> _attempts = new();
+    public int PlayerRequestCount;
+
+    protected override Task<HttpResponseMessage> SendAsync(
+        HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        var path = request.RequestUri?.AbsolutePath ?? "";
+        if (path.Contains("GetPlayerAchievements", StringComparison.OrdinalIgnoreCase))
+        {
+            Interlocked.Increment(ref PlayerRequestCount);
+            var appId = ParseAppId(request.RequestUri?.Query ?? "");
+            int soFar;
+            lock (_attempts)
+            {
+                _attempts.TryGetValue(appId, out soFar);
+                _attempts[appId] = soFar + 1;
+            }
+            if (failTimes.TryGetValue(appId, out var n) && soFar < n)
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError)
+                {
+                    Content = new StringContent("{}", Encoding.UTF8, "application/json"),
+                });
+            }
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    """{"playerstats":{"success":true,"achievements":[{"apiname":"one","achieved":1,"unlocktime":1700000000}]}}""",
+                    Encoding.UTF8, "application/json"),
+            });
+        }
+        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("{}", Encoding.UTF8, "application/json"),
+        });
+    }
+
+    private static uint ParseAppId(string query)
+    {
+        foreach (var part in query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (part.StartsWith("appid=", StringComparison.OrdinalIgnoreCase)
+                && uint.TryParse(part.AsSpan("appid=".Length), out var id))
+                return id;
+        }
+        return 0;
     }
 }
 
