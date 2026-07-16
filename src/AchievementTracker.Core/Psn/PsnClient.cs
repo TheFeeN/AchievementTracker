@@ -272,9 +272,7 @@ public sealed class PsnClient : IPsnDataSource
                 case HttpStatusCode.Forbidden when forbiddenMessage is not null:
                     throw new PsnApiException(forbiddenMessage);
                 case HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden:
-                    throw new PsnApiException(
-                        "PlayStation rejected the request. The NPSSO token has likely expired — paste a fresh one in Settings.",
-                        unauthorized: true);
+                    throw new PsnApiException(PsnApiException.ExpiredNpssoMessage, unauthorized: true);
                 case HttpStatusCode.TooManyRequests:
                     // A past HTTP date or skewed clock must not yield a negative or
                     // multi-hour wait (M-10): clamp, then fall back to five minutes.

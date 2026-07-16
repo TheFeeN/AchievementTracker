@@ -64,6 +64,12 @@ public sealed class PsnWatcher : IAsyncDisposable
 
     public event Action<string>? StatusChanged;
 
+    /// <summary>
+    /// Raised once when Sony rejects the saved NPSSO/refresh chain. Carries
+    /// renewal guidance for a persistent PlayStation-tab prompt.
+    /// </summary>
+    public event Action<string>? AuthRequired;
+
     public bool AuthFailed { get; private set; }
 
     public void SetPaused(bool paused) => Volatile.Write(ref _isPaused, paused ? 1 : 0);
@@ -190,8 +196,9 @@ public sealed class PsnWatcher : IAsyncDisposable
             catch (PsnApiException ex) when (ex.Unauthorized)
             {
                 AuthFailed = true;
-                StatusChanged?.Invoke(
-                    "PlayStation connection expired - paste a fresh NPSSO token in Settings. Cached data remains available.");
+                var guidance = PsnApiException.AuthRequiredMessage(ex.Message);
+                StatusChanged?.Invoke(guidance);
+                AuthRequired?.Invoke(guidance);
             }
             catch (Exception ex)
             {

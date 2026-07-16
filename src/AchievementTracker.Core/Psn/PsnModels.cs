@@ -73,6 +73,11 @@ public interface IPsnDataSource
 
 public sealed class PsnApiException : Exception
 {
+    public const string ExpiredNpssoMessage =
+        "PlayStation connection expired — your NPSSO token is no longer valid. Sign in at " +
+        "playstation.com, visit ca.account.sony.com/api/v1/ssocookie to obtain a fresh " +
+        "64-character NPSSO token, then paste it into Settings.";
+
     public PsnApiException(string message, bool unauthorized = false, TimeSpan? retryAfter = null)
         : base(message)
     {
@@ -85,4 +90,8 @@ public sealed class PsnApiException : Exception
 
     /// <summary>Populated from Retry-After on 429 responses; honor it exactly.</summary>
     public TimeSpan? RetryAfter { get; }
+
+    /// <summary>Persistent UI guidance shown after an unrecoverable authentication failure.</summary>
+    public static string AuthRequiredMessage(string failureMessage) =>
+        $"{failureMessage} Automatic PlayStation trophy syncing is stopped; cached data remains available.";
 }

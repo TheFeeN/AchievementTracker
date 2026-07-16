@@ -48,6 +48,17 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
 
     public event Action<InAppUnlockInfo>? InAppAchievementUnlocked;
 
+    /// <summary>
+    /// Persistent PlayStation-tab reminder shown when the saved NPSSO token
+    /// has expired. Cleared only after reconfiguration or disconnect.
+    /// </summary>
+    [ObservableProperty]
+    private string connectionAlert = "";
+
+    public bool HasConnectionAlert => ConnectionAlert.Length > 0;
+
+    partial void OnConnectionAlertChanged(string value) => OnPropertyChanged(nameof(HasConnectionAlert));
+
     public PsnViewModel()
     {
         GamesView = CollectionViewSource.GetDefaultView(Games);
@@ -228,6 +239,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
             UpdateRefreshText();
             _client = null;
             IsConfigured = false;
+            ConnectionAlert = "";
             Games.Clear();
             Achievements.Clear();
             OnlineId = "";
@@ -247,6 +259,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
             _syncAccountId = _settings.PsnAccountId;
         }
         IsAutoSyncPaused = _settings.PsnAutoSyncPaused;
+        ConnectionAlert = ""; // a fresh (re)configuration clears the renewal reminder
         _client = new PsnClient(App.Http, new PsnAuthenticator(npsso));
         OnlineId = _settings.PsnOnlineId ?? "";
         EarnedTrophies = LoadStoredTrophyCounts();
@@ -259,6 +272,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
         _watcher.TitlesRefreshed += titles => RunOnUi(() => OnTitlesRefreshed(titles));
         _watcher.PresenceChanged += presence => RunOnUi(() => OnPresenceChanged(presence));
         _watcher.StatusChanged += s => RunOnUi(() => StatusMessage = s);
+        _watcher.AuthRequired += text => RunOnUi(() => ConnectionAlert = text);
         _watcher.SetPaused(IsAutoSyncPaused);
         _watcher.Start();
     }
@@ -318,9 +332,13 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
         }
         catch (PsnApiException ex)
         {
-            if (operation.IsCurrent) StatusMessage = Games.Count > 0
-                ? $"{ex.Message} Showing cached PlayStation library."
-                : ex.Message;
+            if (operation.IsCurrent)
+            {
+                ShowAuthenticationReminder(ex);
+                StatusMessage = Games.Count > 0
+                    ? $"{ex.Message} Showing cached PlayStation library."
+                    : ex.Message;
+            }
         }
         finally
         {
@@ -371,6 +389,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
             // Cache-first: a previously viewed game costs zero API calls.
             PsnSnapshot? snapshot = null;
             var fromCache = false;
+            PsnApiException? liveFailure = null;
             if (!forceRefresh)
             {
                 snapshot = _cache.TryLoadPsnSnapshot(_settings.PsnAccountId!, game.NpCommunicationId);
@@ -391,11 +410,12 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
                         _cache.SavePsnSnapshot(_settings.PsnAccountId!, snapshot);
                     MarkAchievementsRefreshed();
                 }
-                catch (PsnApiException)
+                catch (PsnApiException ex)
                 {
-                    snapshot = _cache.TryLoadPsnSnapshot(_settings.PsnAccountId!, game.NpCommunicationId)
-                        ?? throw new PsnApiException(
-                            "Could not load trophies from PlayStation and nothing is cached for this game yet.");
+                    ShowAuthenticationReminder(ex);
+                    snapshot = _cache.TryLoadPsnSnapshot(_settings.PsnAccountId!, game.NpCommunicationId);
+                    if (snapshot is null) throw;
+                    liveFailure = ex;
                     fromCache = true;
                 }
             }
@@ -416,21 +436,33 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
                     : " (cached — Refresh to re-check)";
             }
 
-            StatusMessage = snapshot.Defs.Count == 0
-                ? $"{game.Name} has no trophies."
-                : $"{game.Name}: {UnlockedCount}/{TotalCount} earned.{cacheNote}";
+            StatusMessage = liveFailure?.Unauthorized == true
+                ? $"{liveFailure.Message} Showing cached trophies for {game.Name}."
+                : snapshot.Defs.Count == 0
+                    ? $"{game.Name} has no trophies."
+                    : $"{game.Name}: {UnlockedCount}/{TotalCount} earned.{cacheNote}";
         }
         catch (OperationCanceledException) when (operation.Token.IsCancellationRequested)
         {
         }
         catch (PsnApiException ex)
         {
-            if (operation.IsCurrent) StatusMessage = ex.Message;
+            if (operation.IsCurrent)
+            {
+                ShowAuthenticationReminder(ex);
+                StatusMessage = ex.Message;
+            }
         }
         finally
         {
             if (operation.IsCurrent) IsBusy = false;
         }
+    }
+
+    private void ShowAuthenticationReminder(PsnApiException ex)
+    {
+        if (ex.Unauthorized)
+            ConnectionAlert = PsnApiException.AuthRequiredMessage(ex.Message);
     }
 
     private IEnumerable<AchievementItemViewModel> BuildItems(PsnSnapshot snapshot, string gameName)

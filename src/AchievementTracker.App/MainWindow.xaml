@@ -410,11 +410,34 @@
                     </Grid.ColumnDefinitions>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
 
-                    <!-- PlayStation presence banner -->
+                    <!-- PlayStation connection alert: the saved NPSSO has expired and
+                         automatic trophy syncing stopped. Persistent until reconfigured. -->
                     <Border Grid.Row="0" Grid.ColumnSpan="2" Background="{DynamicResource BgPanel}"
+                            CornerRadius="8" Margin="10,10,10,0" Padding="12,6"
+                            Visibility="{Binding HasConnectionAlert, Converter={StaticResource BoolToVis}}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="⚠" Foreground="#E8A33D" FontWeight="Bold"
+                                       Margin="0,0,8,0" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="1" Text="{Binding ConnectionAlert}" Foreground="#E8A33D"
+                                       FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" />
+                            <Button Grid.Column="2" Content="Open Settings" Style="{StaticResource ActionButton}"
+                                    Margin="12,0,0,0" VerticalAlignment="Center"
+                                    AutomationProperties.Name="Renew expired PlayStation connection"
+                                    Command="{Binding DataContext.OpenSettingsCommand, RelativeSource={RelativeSource AncestorType=Window}}" />
+                        </Grid>
+                    </Border>
+
+                    <!-- PlayStation presence banner -->
+                    <Border Grid.Row="1" Grid.ColumnSpan="2" Background="{DynamicResource BgPanel}"
                             CornerRadius="8" Margin="10,10,10,0" Padding="12,6"
                             Visibility="{Binding IsGameRunning, Converter={StaticResource BoolToVis}}">
                         <StackPanel Orientation="Horizontal">
@@ -428,7 +451,7 @@
                     </Border>
 
                     <!-- PlayStation library -->
-                    <Border Grid.Row="1" Grid.Column="0" Background="{DynamicResource BgPanel}" Margin="10,10,5,10"
+                    <Border Grid.Row="2" Grid.Column="0" Background="{DynamicResource BgPanel}" Margin="10,10,5,10"
                             CornerRadius="8" Padding="10">
                         <Grid>
                             <Grid.RowDefinitions>
@@ -457,7 +480,7 @@
                     </Border>
 
                     <!-- PlayStation trophies -->
-                    <Border Grid.Row="1" Grid.Column="1" Background="{DynamicResource BgPanel}" Margin="5,10,10,10"
+                    <Border Grid.Row="2" Grid.Column="1" Background="{DynamicResource BgPanel}" Margin="5,10,10,10"
                             CornerRadius="8" Padding="14">
                         <Grid>
                             <TextBlock Text="Select a game on the left to see its trophies."
@@ -533,7 +556,7 @@
                     </Border>
 
                     <!-- PlayStation connect overlay -->
-                    <Border Grid.RowSpan="2" Grid.ColumnSpan="2" Background="#D0121214"
+                    <Border Grid.RowSpan="3" Grid.ColumnSpan="2" Background="#D0121214"
                             Visibility="{Binding IsConfigured, Converter={StaticResource InvBoolToVis}}">
                         <Border Background="{DynamicResource BgPanel}" CornerRadius="10" Padding="30"
                                 HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="560">

@@ -123,10 +123,7 @@ public sealed class PsnAuthenticator
                            ?? (response.Headers.TryGetValues("Location", out var values) ? values.FirstOrDefault() : null);
             if (location is null || !location.Contains("code=", StringComparison.Ordinal))
             {
-                throw new PsnApiException(
-                    "PlayStation rejected the NPSSO token — it has likely expired. Sign in at playstation.com, " +
-                    "visit ca.account.sony.com/api/v1/ssocookie, and paste the fresh 64-character token.",
-                    unauthorized: true);
+                throw new PsnApiException(PsnApiException.ExpiredNpssoMessage, unauthorized: true);
             }
 
             // Location: com.scee.psxandroid.scecompcall://redirect?code=v3.XXXX&cipher=...
@@ -137,7 +134,7 @@ public sealed class PsnAuthenticator
                 if (separator > 0 && pair[..separator] == "code")
                     return Uri.UnescapeDataString(pair[(separator + 1)..]);
             }
-            throw new PsnApiException("PlayStation's sign-in response did not include an access code.", unauthorized: true);
+            throw new PsnApiException(PsnApiException.ExpiredNpssoMessage, unauthorized: true);
         }
     }
 
@@ -165,11 +162,13 @@ public sealed class PsnAuthenticator
         {
             if (!response.IsSuccessStatusCode)
             {
+                var unauthorized = response.StatusCode is System.Net.HttpStatusCode.BadRequest
+                    or System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden;
                 throw new PsnApiException(
-                    $"PlayStation token exchange failed ({(int)response.StatusCode}). " +
-                    "The NPSSO token may have expired — paste a fresh one in Settings.",
-                    unauthorized: response.StatusCode is System.Net.HttpStatusCode.BadRequest
-                        or System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden);
+                    unauthorized
+                        ? PsnApiException.ExpiredNpssoMessage
+                        : $"PlayStation token exchange failed ({(int)response.StatusCode}).",
+                    unauthorized: unauthorized);
             }
 
             try

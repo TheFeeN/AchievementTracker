@@ -34,6 +34,7 @@ internal static partial class Program
             ("PSN trophy defs and earned state merge with rarity", CheckPsnTrophyMergeAsync),
             ("PSN cache is isolated by account and pins are scoped", CheckPsnCacheScopingAsync),
             ("PSN watcher suppresses history and detects new trophies", CheckPsnWatcherBaselineAsync),
+            ("Expired PlayStation NPSSO stops sync and prompts renewal", CheckPsnExpiredCredentialAsync),
             ("PSN failed detail fetch retains checkpoint and retries", CheckPsnFailedCheckpointRetryAsync),
             ("PSN pending checkpoint survives watcher restart", CheckPsnPendingCheckpointRestartAsync),
             ("PSN cancellation does not consume a pending checkpoint", CheckPsnCancelledCheckpointRestartAsync),
@@ -669,7 +670,12 @@ internal static partial class Program
         await auth.GetAccessTokenAsync();
         Equal(2, handler.RequestCount);
 
-        // A redirect without a code means the NPSSO has expired.
+    }
+
+    private static async Task CheckPsnExpiredCredentialAsync()
+    {
+        // A redirect without a code means the NPSSO has expired. The exception
+        // must name the fix rather than surfacing a generic authentication error.
         var dead = new AchievementTracker.Core.Psn.PsnAuthenticator("expired", new HttpClient(
             new PsnResponseHandler(PsnResponseHandler.Redirect("https://sony.example/error?authentication_error=true"))));
         try
@@ -679,7 +685,32 @@ internal static partial class Program
         }
         catch (AchievementTracker.Core.Psn.PsnApiException ex) when (ex.Unauthorized)
         {
+            Equal(AchievementTracker.Core.Psn.PsnApiException.ExpiredNpssoMessage, ex.Message);
+            True(ex.Message.Contains("fresh", StringComparison.OrdinalIgnoreCase));
+            True(ex.Message.Contains("NPSSO", StringComparison.Ordinal));
+            True(ex.Message.Contains("Settings", StringComparison.Ordinal));
         }
+
+        var message = AchievementTracker.Core.Psn.PsnApiException.AuthRequiredMessage(
+            AchievementTracker.Core.Psn.PsnApiException.ExpiredNpssoMessage);
+        True(message.Contains("fresh", StringComparison.OrdinalIgnoreCase));
+        True(message.Contains("Automatic PlayStation trophy syncing is stopped", StringComparison.Ordinal));
+        True(message.Contains("cached data remains available", StringComparison.OrdinalIgnoreCase));
+
+        var root = FindRepositoryRoot();
+        var watcher = await File.ReadAllTextAsync(Path.Combine(
+            root, "src", "AchievementTracker.Core", "Psn", "PsnWatcher.cs"));
+        True(watcher.Contains("catch (PsnApiException ex) when (ex.Unauthorized)", StringComparison.Ordinal));
+        True(watcher.Contains("AuthFailed = true;", StringComparison.Ordinal));
+        True(watcher.Contains("AuthRequired?.Invoke(guidance);", StringComparison.Ordinal));
+        var viewModel = await File.ReadAllTextAsync(Path.Combine(
+            root, "src", "AchievementTracker.App", "ViewModels", "PsnViewModel.cs"));
+        True(viewModel.Contains("_watcher.AuthRequired", StringComparison.Ordinal));
+        True(viewModel.Contains("ShowAuthenticationReminder(ex)", StringComparison.Ordinal));
+        var xaml = await File.ReadAllTextAsync(Path.Combine(
+            root, "src", "AchievementTracker.App", "MainWindow.xaml"));
+        True(xaml.Contains(
+            "AutomationProperties.Name=\"Renew expired PlayStation connection\"", StringComparison.Ordinal));
     }
 
     private static async Task CheckPsnTrophyMergeAsync()
