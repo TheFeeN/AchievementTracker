@@ -4,6 +4,21 @@ using AchievementTracker.Core.Steam;
 
 namespace AchievementTracker.Core.Services;
 
+public sealed record UnlockWatcherOptions(
+    TimeSpan TickInterval,
+    TimeSpan MinTriggerPollSpacing,
+    TimeSpan MinProgressRefreshSpacing,
+    TimeSpan ProgressFallbackInterval,
+    TimeSpan MaxBackoff)
+{
+    public static UnlockWatcherOptions Default { get; } = new(
+        TimeSpan.FromSeconds(1),
+        TimeSpan.FromSeconds(2),
+        TimeSpan.FromSeconds(10),
+        TimeSpan.FromMinutes(1),
+        TimeSpan.FromMinutes(2));
+}
+
 /// <summary>
 /// Background loop that watches which Steam game is running and detects
 /// achievement unlocks two ways:
@@ -22,15 +37,13 @@ namespace AchievementTracker.Core.Services;
 /// </summary>
 public sealed class UnlockWatcher : IAsyncDisposable
 {
-    private static readonly TimeSpan TickInterval = TimeSpan.FromSeconds(1);
-    private static readonly TimeSpan MinTriggerPollSpacing = TimeSpan.FromSeconds(2);
-    private static readonly TimeSpan MaxBackoff = TimeSpan.FromMinutes(2);
-
     private readonly SteamAchievementProvider _provider;
     private readonly Func<int> _pollIntervalSeconds;
     private readonly string _steamId64;
     private readonly SteamProvisionalUnlocks _provisionalUnlocks;
     private readonly Func<uint?> _runningAppId;
+    private readonly UnlockWatcherOptions _options;
+    private readonly Func<string, LocalSteamPaths?> _locateLocalFiles;
     private CancellationTokenSource? _cts;
     private Task? _loop;
 
@@ -39,7 +52,9 @@ public sealed class UnlockWatcher : IAsyncDisposable
         Func<int> pollIntervalSeconds,
         string steamId64,
         SteamProvisionalUnlocks? provisionalUnlocks = null,
-        Func<uint?>? runningAppId = null)
+        Func<uint?>? runningAppId = null,
+        UnlockWatcherOptions? options = null,
+        Func<string, LocalSteamPaths?>? locateLocalFiles = null)
     {
         _provider = provider;
         _pollIntervalSeconds = pollIntervalSeconds;
@@ -48,6 +63,8 @@ public sealed class UnlockWatcher : IAsyncDisposable
         // Test seam: overridable so checks can drive the watcher without touching the
         // real HKCU\Software\Valve\Steam\RunningAppID registry value. Defaults to it.
         _runningAppId = runningAppId ?? SteamRunningGame.GetRunningAppId;
+        _options = options ?? UnlockWatcherOptions.Default;
+        _locateLocalFiles = locateLocalFiles ?? LocalSteamFiles.TryLocate;
     }
 
     /// <summary>Fires with the new App ID when a game starts, or null when it stops.</summary>
@@ -65,6 +82,12 @@ public sealed class UnlockWatcher : IAsyncDisposable
     /// the consumer must not advance live achievement freshness for it (D-M02).
     /// </summary>
     public event Action<uint, IReadOnlyList<PlayerAchievement>, DataProvenance>? StateRefreshed;
+
+    /// <summary>
+    /// Fresh Steam Community counters for the running game. Raised only when at least one tracked
+    /// value changed; the values have already been persisted to the local cache.
+    /// </summary>
+    public event Action<uint, IReadOnlyList<AchievementProgress>>? ProgressRefreshed;
 
     public event Action<string>? StatusChanged;
 
@@ -90,13 +113,17 @@ public sealed class UnlockWatcher : IAsyncDisposable
 
     private async Task RunAsync(CancellationToken ct)
     {
-        var paths = LocalSteamFiles.TryLocate(_steamId64);
+        var paths = _locateLocalFiles(_steamId64);
 
         GameAchievementSnapshot? snapshot = null;
         var unlockedBaseline = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var provisional = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var knownProgress = new Dictionary<string, (double Current, double Target)>(
+            StringComparer.OrdinalIgnoreCase);
         var lastPoll = DateTimeOffset.MinValue;
+        var lastProgressRefresh = DateTimeOffset.MinValue;
         var forcePoll = false;
+        var forceProgressRefresh = false;
         var backoff = TimeSpan.Zero;
 
         // Local trigger bookkeeping (reset per game session).
@@ -116,7 +143,9 @@ public sealed class UnlockWatcher : IAsyncDisposable
                     snapshot = null;
                     unlockedBaseline.Clear();
                     provisional.Clear();
+                    knownProgress.Clear();
                     forcePoll = false;
+                    forceProgressRefresh = false;
                     lastCacheWrite = DateTime.MinValue;
                     lastProgressWrite = DateTime.MinValue;
                     lastLogLength = -1;
@@ -143,8 +172,13 @@ public sealed class UnlockWatcher : IAsyncDisposable
                         foreach (var a in snapshot.PlayerState.Values)
                         {
                             if (a.Unlocked) unlockedBaseline.Add(a.ApiName);
+                            if (a.ProgressCurrent is { } current && a.ProgressTarget is { } target)
+                                knownProgress[a.ApiName] = (current, target);
                         }
                         lastPoll = DateTimeOffset.UtcNow;
+                        // The full snapshot just attempted the same Community page scrape, so the
+                        // automatic progress loop can start from its normal cooldown.
+                        lastProgressRefresh = lastPoll;
                         // Cached fallbacks still populate the list, but carry their provenance so the
                         // UI does not report a cached read as a fresh live achievement sync (D-M02).
                         StateRefreshed?.Invoke(id, snapshot.PlayerState.Values.ToList(), result.Provenance);
@@ -176,6 +210,7 @@ public sealed class UnlockWatcher : IAsyncDisposable
                                 lastCacheWrite = cacheWrite;
                                 lastProgressWrite = progressWrite;
                                 forcePoll = true;
+                                forceProgressRefresh = true;
                                 RaiseProvisionalUnlocks(id, snapshot, unlockedBaseline, provisional, paths);
                             }
 
@@ -184,6 +219,7 @@ public sealed class UnlockWatcher : IAsyncDisposable
                                 SafeReadFrom(paths.StatsLogPath, lastLogLength).Contains($"[AppID {id}]"))
                             {
                                 forcePoll = true;
+                                forceProgressRefresh = true;
                             }
                             if (logLength >= 0) lastLogLength = logLength;
                         }
@@ -191,7 +227,7 @@ public sealed class UnlockWatcher : IAsyncDisposable
                         // --- Web API poll (interval, or immediately on trigger) ---
                         var now = DateTimeOffset.UtcNow;
                         var due = now - lastPoll >= PollInterval();
-                        var triggered = forcePoll && now - lastPoll >= MinTriggerPollSpacing;
+                        var triggered = forcePoll && now - lastPoll >= _options.MinTriggerPollSpacing;
                         if (due || triggered)
                         {
                             forcePoll = false;
@@ -221,11 +257,41 @@ public sealed class UnlockWatcher : IAsyncDisposable
                                 AchievementUnlocked?.Invoke(new UnlockedAchievement(id, def, unlockedAt));
                             }
                         }
+
+                        // Steam's local files do not contain per-achievement counters. They provide
+                        // the low-latency activity signal; the Community page remains the numeric
+                        // source. A one-minute fallback also catches games that emit no usable signal.
+                        var progressDue = now - lastProgressRefresh >= _options.ProgressFallbackInterval;
+                        var progressTriggered = forceProgressRefresh &&
+                                                now - lastProgressRefresh >= _options.MinProgressRefreshSpacing;
+                        if (progressDue || progressTriggered)
+                        {
+                            forceProgressRefresh = false;
+                            lastProgressRefresh = now;
+                            var fresh = await _provider.GetGameProgressAsync(id, snapshot.Defs, ct);
+                            var changed = new List<AchievementProgress>();
+                            foreach (var item in fresh)
+                            {
+                                var value = (item.Current, item.Target);
+                                if (knownProgress.TryGetValue(item.ApiName, out var existing) &&
+                                    existing == value)
+                                {
+                                    continue;
+                                }
+                                knownProgress[item.ApiName] = value;
+                                changed.Add(item);
+                            }
+                            if (changed.Count > 0)
+                            {
+                                _provider.Cache.UpdatePlayerProgress(_steamId64, id, changed);
+                                ProgressRefreshed?.Invoke(id, changed);
+                            }
+                        }
                     }
                 }
 
                 backoff = TimeSpan.Zero;
-                await Task.Delay(TickInterval, ct);
+                await Task.Delay(_options.TickInterval, ct);
             }
             catch (OperationCanceledException)
             {
@@ -236,7 +302,7 @@ public sealed class UnlockWatcher : IAsyncDisposable
                 StatusChanged?.Invoke($"Unlock watcher: {ex.Message} (retrying)");
                 backoff = backoff == TimeSpan.Zero
                     ? TimeSpan.FromSeconds(10)
-                    : TimeSpan.FromTicks(Math.Min(backoff.Ticks * 2, MaxBackoff.Ticks));
+                    : TimeSpan.FromTicks(Math.Min(backoff.Ticks * 2, _options.MaxBackoff.Ticks));
                 try { await Task.Delay(backoff, ct); }
                 catch (OperationCanceledException) { break; }
             }

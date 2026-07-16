@@ -29,6 +29,15 @@ public sealed record PlayerAchievement(
     double? ProgressCurrent = null,
     double? ProgressTarget = null);
 
+/// <summary>
+/// A fresh numeric progress value scraped for one Steam achievement. Steam's Web API exposes the
+/// final locked/unlocked state but not the stat-to-achievement mapping required for these counters.
+/// </summary>
+public sealed record AchievementProgress(
+    string ApiName,
+    double Current,
+    double Target);
+
 /// <summary>Everything known about one game's achievements for one player at a point in time.</summary>
 public sealed record GameAchievementSnapshot(
     uint AppId,

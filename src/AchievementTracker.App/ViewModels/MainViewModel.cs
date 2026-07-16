@@ -317,6 +317,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         _watcher.AchievementUnlocked += u => RunOnUi(() => OnAchievementUnlocked(u));
         _watcher.AchievementProvisionallyUnlocked += u => RunOnUi(() => OnProvisionalUnlock(u));
         _watcher.StateRefreshed += (id, state, provenance) => RunOnUi(() => OnStateRefreshed(id, state, provenance));
+        _watcher.ProgressRefreshed += (id, progress) => RunOnUi(() => OnProgressRefreshed(id, progress));
         _watcher.StatusChanged += s => RunOnUi(() => StatusMessage = s);
         _watcher.Start();
     }
@@ -744,6 +745,36 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
             var total = Math.Max(game.AchievementTotal ?? 0, state.Count);
             game.SetCounts(unlocked, total);
         }
+    }
+
+    /// <summary>
+    /// Applies Steam Community progress counters without rebuilding the selected-game collection.
+    /// This keeps the visible bar/text current while preserving selection, search, filters, and pins.
+    /// </summary>
+    private void OnProgressRefreshed(uint appId, IReadOnlyList<AchievementProgress> progress)
+    {
+        if (SelectedGame?.AppId != appId || progress.Count == 0) return;
+
+        var byName = progress.ToDictionary(p => p.ApiName, StringComparer.OrdinalIgnoreCase);
+        var changed = false;
+        foreach (var item in Achievements)
+        {
+            if (!byName.TryGetValue(item.ApiName, out var fresh)) continue;
+            if (item.ProgressCurrent != fresh.Current)
+            {
+                item.ProgressCurrent = fresh.Current;
+                changed = true;
+            }
+            if (item.ProgressTarget != fresh.Target)
+            {
+                item.ProgressTarget = fresh.Target;
+                changed = true;
+            }
+        }
+        if (!changed) return;
+
+        MarkSteamAchievementsRefreshed();
+        AchievementsView.Refresh();
     }
 
     private bool ApplySteamStateToVisibleList(uint appId, IReadOnlyList<PlayerAchievement> state)

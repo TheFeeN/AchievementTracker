@@ -55,19 +55,15 @@ public sealed class SteamAchievementProvider : IAchievementProvider
             var state = stateTask.Result.ToDictionary(a => a.ApiName, StringComparer.OrdinalIgnoreCase);
 
             // Attach scraped progress, matched by display name (unique names only).
-            if (progressTask.Result.Count > 0)
+            foreach (var progress in MatchProgress(schemaTask.Result, progressTask.Result))
             {
-                var apiNameByDisplay = schemaTask.Result
-                    .GroupBy(d => d.DisplayName, StringComparer.Ordinal)
-                    .Where(g => g.Count() == 1)
-                    .ToDictionary(g => g.Key, g => g.First().ApiName, StringComparer.Ordinal);
-                foreach (var (displayName, (current, target)) in progressTask.Result)
+                if (state.TryGetValue(progress.ApiName, out var existing))
                 {
-                    if (apiNameByDisplay.TryGetValue(displayName, out var apiName) &&
-                        state.TryGetValue(apiName, out var existing))
+                    state[progress.ApiName] = existing with
                     {
-                        state[apiName] = existing with { ProgressCurrent = current, ProgressTarget = target };
-                    }
+                        ProgressCurrent = progress.Current,
+                        ProgressTarget = progress.Target,
+                    };
                 }
             }
 
@@ -118,4 +114,37 @@ public sealed class SteamAchievementProvider : IAchievementProvider
     /// <summary>Lightweight poll of just the player's locked/unlocked state (used by the unlock watcher).</summary>
     public Task<IReadOnlyList<PlayerAchievement>> GetPlayerStateAsync(uint appId, CancellationToken ct = default) =>
         _client.GetPlayerAchievementsAsync(_steamId64, appId, ct);
+
+    /// <summary>
+    /// Reloads the Steam Community progress counters without refetching schema, rarity, or unlock
+    /// state. The community page is best-effort and may return no counters when Steam has not
+    /// published them yet or the game does not expose tracked progress.
+    /// </summary>
+    public async Task<IReadOnlyList<AchievementProgress>> GetGameProgressAsync(
+        uint appId, IReadOnlyList<AchievementDef> defs, CancellationToken ct = default)
+    {
+        var progress = await CommunityProgress.FetchAsync(_client.Http, _steamId64, appId, ct);
+        return MatchProgress(defs, progress);
+    }
+
+    private static IReadOnlyList<AchievementProgress> MatchProgress(
+        IReadOnlyList<AchievementDef> defs,
+        IReadOnlyDictionary<string, (double Current, double Target)> byDisplayName)
+    {
+        if (byDisplayName.Count == 0) return [];
+
+        // Duplicate display names cannot be mapped safely because the community page does not expose
+        // Steam's API name. Ignore ambiguous rows rather than assigning a counter to the wrong item.
+        var apiNameByDisplay = defs
+            .GroupBy(d => d.DisplayName, StringComparer.Ordinal)
+            .Where(g => g.Count() == 1)
+            .ToDictionary(g => g.Key, g => g.First().ApiName, StringComparer.Ordinal);
+        var matched = new List<AchievementProgress>();
+        foreach (var (displayName, (current, target)) in byDisplayName)
+        {
+            if (apiNameByDisplay.TryGetValue(displayName, out var apiName))
+                matched.Add(new AchievementProgress(apiName, current, target));
+        }
+        return matched;
+    }
 }

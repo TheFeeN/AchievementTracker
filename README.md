@@ -12,6 +12,8 @@ achievements, and PlayStation trophies in one cache-first interface.
   to open its achievement/trophy list.
 - Watches for new unlocks and drives Windows toasts, the in-app unlock banner,
   game-row `X new` badges, and session Recent unlocks.
+- Automatically refreshes tracked Steam progress counters while a game is running,
+  using local Steam activity as the fast trigger and periodic reconciliation as a fallback.
 - Caches everything in SQLite so previously synced data works offline.
 
 ## Running it
@@ -53,8 +55,9 @@ decrypt them, and each credential is sent only to its corresponding service.
 - `src/AchievementTracker.App` — WPF desktop UI (.NET 10).
 - `src/AchievementTracker.Checks` — offline fixture checks for all platforms.
 
-Current source build is v0.33.7; the expired PlayStation connection reminder and selected-game
-achievement/trophy search are In Testing, and audit Phase 2 has completed coordinated shutdown
+Current source build is v0.33.8; automatic Steam tracked-progress refresh, the expired PlayStation
+connection reminder, and selected-game achievement/trophy search are In Testing. Audit Phase 2 has
+completed coordinated shutdown
 (M-01), atomic settings recovery (M-04), numbered/recoverable SQLite migrations (M-05), and
 OpenXBL/retry-timing hardening (M-10). Selective launch-time refresh, friendly Xbox presence labels,
 Steam background-sync recovery, and the final PlayStation real-trophy path still await owner

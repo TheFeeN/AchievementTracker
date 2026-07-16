@@ -194,6 +194,37 @@ public sealed class CacheDb
         tx.Commit();
     }
 
+    /// <summary>
+    /// Persists a partial Steam Community progress refresh without claiming that the complete player
+    /// state was checked. Rows already exist because the watcher loads a full snapshot before it can
+    /// refresh progress; an unknown API name is deliberately ignored.
+    /// </summary>
+    public void UpdatePlayerProgress(
+        string accountId, uint appId, IEnumerable<AchievementProgress> progress)
+    {
+        using var conn = Open();
+        using var tx = conn.BeginTransaction();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            UPDATE steam_player_achievements_v2
+            SET progress_current = $current, progress_target = $target
+            WHERE account_id = $account AND app_id = $id AND api_name = $api;
+            """;
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$id", (long)appId);
+        var pApi = cmd.Parameters.Add("$api", SqliteType.Text);
+        var pCurrent = cmd.Parameters.Add("$current", SqliteType.Real);
+        var pTarget = cmd.Parameters.Add("$target", SqliteType.Real);
+        foreach (var item in progress)
+        {
+            pApi.Value = item.ApiName;
+            pCurrent.Value = item.Current;
+            pTarget.Value = item.Target;
+            cmd.ExecuteNonQuery();
+        }
+        tx.Commit();
+    }
+
     private static void WritePlayerState(
         SqliteConnection conn, string accountId, uint appId,
         IEnumerable<PlayerAchievement> state, bool isComplete)

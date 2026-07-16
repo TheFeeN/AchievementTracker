@@ -1077,6 +1077,115 @@ internal static partial class Program
         });
     }
 
+    private static async Task CheckSteamLocalProgressRefreshAsync()
+    {
+        const string account = "76561198000000001";
+        const uint appId = 42;
+        var localDir = Path.Combine(Path.GetTempPath(), $"AchievementTracker-progress-{Guid.NewGuid():N}");
+        var libraryCache = Path.Combine(localDir, "librarycache");
+        var statsLog = Path.Combine(localDir, "stats_log.txt");
+        Directory.CreateDirectory(libraryCache);
+        File.WriteAllText(Path.Combine(libraryCache, $"{appId}.json"), "{}");
+        File.WriteAllText(Path.Combine(libraryCache, "achievement_progress.json"), "{}");
+        File.WriteAllText(statsLog, "");
+
+        try
+        {
+            await WithCacheAsync(async cache =>
+            {
+                cache.UpsertOwnedGames(account, [new OwnedGame(appId, "Game", 0, null)]);
+                var handler = new SteamProgressSequenceHandler((1, 5), (2, 6), (2, 6));
+                var provider = new SteamAchievementProvider(
+                    new SteamWebApiClient(new HttpClient(handler), "key"), cache, account);
+                var options = new UnlockWatcherOptions(
+                    TimeSpan.FromMilliseconds(5), TimeSpan.Zero, TimeSpan.FromMilliseconds(80),
+                    TimeSpan.FromHours(1), TimeSpan.FromSeconds(1));
+                var paths = new LocalSteamPaths(localDir, libraryCache, statsLog);
+                await using var watcher = new UnlockWatcher(
+                    provider, () => 3600, account, runningAppId: () => appId,
+                    options: options, locateLocalFiles: _ => paths);
+
+                var refreshed = new TaskCompletionSource<IReadOnlyList<AchievementProgress>>(
+                    TaskCreationOptions.RunContinuationsAsynchronously);
+                watcher.ProgressRefreshed += (_, progress) => refreshed.TrySetResult(progress);
+                watcher.Start();
+
+                await WaitUntilAsync(() => Volatile.Read(ref handler.CommunityRequestCount) == 1);
+                // Let the first-snapshot loop seed file offsets and the progress cooldown.
+                await Task.Delay(100);
+                File.AppendAllText(statsLog, $"{Environment.NewLine}[AppID {appId}] StoreStats");
+
+                var changed = await refreshed.Task.WaitAsync(TimeSpan.FromSeconds(2));
+                Equal(2, changed.Count); // every counter present on the Community page is published
+                Equal(2d, changed.Single(p => p.ApiName == "one").Current);
+                Equal(6d, changed.Single(p => p.ApiName == "two").Current);
+
+                var cached = cache.TryLoadSnapshot(account, appId)!;
+                Equal(2d, cached.PlayerState["one"].ProgressCurrent);
+                Equal(6d, cached.PlayerState["two"].ProgressCurrent);
+
+                // A burst of local activity is coalesced into one rate-limited Community request.
+                for (var i = 0; i < 5; i++)
+                    File.AppendAllText(statsLog, $"{Environment.NewLine}[AppID {appId}] StoreStats burst {i}");
+                await WaitUntilAsync(() => Volatile.Read(ref handler.CommunityRequestCount) == 3);
+                await Task.Delay(100);
+                Equal(3, Volatile.Read(ref handler.CommunityRequestCount));
+            });
+        }
+        finally
+        {
+            Directory.Delete(localDir, recursive: true);
+        }
+    }
+
+    private static async Task CheckSteamProgressFallbackRefreshAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            const string account = "76561198000000001";
+            const uint appId = 42;
+            cache.UpsertOwnedGames(account, [new OwnedGame(appId, "Game", 0, null)]);
+            var handler = new SteamProgressSequenceHandler((10, 20), (11, 21));
+            var provider = new SteamAchievementProvider(
+                new SteamWebApiClient(new HttpClient(handler), "key"), cache, account);
+            var options = new UnlockWatcherOptions(
+                TimeSpan.FromMilliseconds(5), TimeSpan.Zero, TimeSpan.Zero,
+                TimeSpan.FromMilliseconds(30), TimeSpan.FromSeconds(1));
+            await using var watcher = new UnlockWatcher(
+                provider, () => 3600, account, runningAppId: () => appId,
+                options: options, locateLocalFiles: _ => null);
+
+            var refreshed = new TaskCompletionSource<IReadOnlyList<AchievementProgress>>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            watcher.ProgressRefreshed += (_, progress) => refreshed.TrySetResult(progress);
+            watcher.Start();
+
+            var changed = await refreshed.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            Equal(2, changed.Count);
+            Equal(11d, changed.Single(p => p.ApiName == "one").Current);
+            Equal(21d, changed.Single(p => p.ApiName == "two").Current);
+            True(Volatile.Read(ref handler.CommunityRequestCount) >= 2);
+        });
+    }
+
+    private static async Task CheckSteamProgressUiWiringAsync()
+    {
+        var root = FindRepositoryRoot();
+        var mainViewModel = await File.ReadAllTextAsync(Path.Combine(
+            root, "src", "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
+        var mainWindow = await File.ReadAllTextAsync(Path.Combine(
+            root, "src", "AchievementTracker.App", "MainWindow.xaml"));
+        var watcher = await File.ReadAllTextAsync(Path.Combine(
+            root, "src", "AchievementTracker.Core", "Services", "UnlockWatcher.cs"));
+
+        True(mainViewModel.Contains("_watcher.ProgressRefreshed +=", StringComparison.Ordinal));
+        True(mainViewModel.Contains("item.ProgressCurrent = fresh.Current", StringComparison.Ordinal));
+        True(mainViewModel.Contains("item.ProgressTarget = fresh.Target", StringComparison.Ordinal));
+        True(mainWindow.Contains("Command=\"{Binding RefreshGameCommand}\"", StringComparison.Ordinal));
+        True(watcher.Contains("ProgressFallbackInterval", StringComparison.Ordinal));
+        True(watcher.Contains("forceProgressRefresh = true", StringComparison.Ordinal));
+    }
+
     private static async Task CheckSingleInstanceCoordinatorAsync()
     {
         var id = $"AchievementTrackerChecks-{Guid.NewGuid():N}";
@@ -1620,6 +1729,65 @@ internal sealed class SteamFixtureHandler(bool playerUnlocked) : HttpMessageHand
         else
         {
             body = """{"achievementpercentages":{"achievements":[{"name":"one","percent":10}]}}""";
+            mediaType = "application/json";
+        }
+
+        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(body, Encoding.UTF8, mediaType),
+        });
+    }
+}
+
+internal sealed class SteamProgressSequenceHandler(params (int One, int Two)[] progress) : HttpMessageHandler
+{
+    public int CommunityRequestCount;
+
+    protected override Task<HttpResponseMessage> SendAsync(
+        HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        var path = request.RequestUri?.AbsolutePath ?? "";
+        string body;
+        string mediaType;
+        if (request.RequestUri?.Host.Equals("steamcommunity.com", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            var requestNumber = Interlocked.Increment(ref CommunityRequestCount);
+            var value = progress[Math.Min(requestNumber - 1, progress.Length - 1)];
+            body = $$$"""
+                <html>
+                  <div class="achieveRow"><h3>One</h3><div class="progressText">{{{value.One}}} / 100</div></div>
+                  <div class="achieveRow"><h3>Two</h3><div class="progressText detail">{{{value.Two}}} / 200</div></div>
+                </html>
+                """;
+            mediaType = "text/html";
+        }
+        else if (path.Contains("GetSchemaForGame", StringComparison.OrdinalIgnoreCase))
+        {
+            body = """
+                {"game":{"availableGameStats":{"achievements":[
+                  {"name":"one","displayName":"One","description":"","hidden":0,"icon":"","icongray":""},
+                  {"name":"two","displayName":"Two","description":"","hidden":0,"icon":"","icongray":""}
+                ]}}}
+                """;
+            mediaType = "application/json";
+        }
+        else if (path.Contains("GetPlayerAchievements", StringComparison.OrdinalIgnoreCase))
+        {
+            body = """
+                {"playerstats":{"success":true,"achievements":[
+                  {"apiname":"one","achieved":0,"unlocktime":0},
+                  {"apiname":"two","achieved":0,"unlocktime":0}
+                ]}}
+                """;
+            mediaType = "application/json";
+        }
+        else
+        {
+            body = """
+                {"achievementpercentages":{"achievements":[
+                  {"name":"one","percent":10},{"name":"two","percent":20}
+                ]}}
+                """;
             mediaType = "application/json";
         }
 
