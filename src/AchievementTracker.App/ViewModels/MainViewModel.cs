@@ -56,11 +56,17 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         }
 
         AchievementsView = CollectionViewSource.GetDefaultView(Achievements);
-        AchievementsView.Filter = o => FilterMode switch
+        AchievementsView.Filter = o =>
         {
-            "Locked" => !((AchievementItemViewModel)o).Unlocked,
-            "Unlocked" => ((AchievementItemViewModel)o).Unlocked,
-            _ => true,
+            var item = (AchievementItemViewModel)o;
+            var stateMatches = FilterMode switch
+            {
+                "Locked" => !item.Unlocked,
+                "Unlocked" => item.Unlocked,
+                _ => true,
+            };
+            return stateMatches && AchievementTextFilter.Matches(
+                AchievementSearchText, item.DisplayNameText, item.DescriptionText);
         };
         // Pinned first, then locked by closeness to unlocking, then untracked
         // locked, then unlocked (newest first). Live so pins/unlocks re-sort.
@@ -71,6 +77,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
             liveAch.LiveSortingProperties.Add(nameof(AchievementItemViewModel.SortBucket));
             liveAch.LiveSortingProperties.Add(nameof(AchievementItemViewModel.SortRank));
             liveAch.IsLiveSorting = true;
+            liveAch.LiveFilteringProperties.Add(nameof(AchievementItemViewModel.DisplayNameText));
+            liveAch.LiveFilteringProperties.Add(nameof(AchievementItemViewModel.DescriptionText));
+            liveAch.IsLiveFiltering = true;
         }
 
         // Keeps the "last refresh" ages in the status bar honest as time passes.
@@ -183,6 +192,10 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     [ObservableProperty]
     private string filterMode = "All";
+
+    /// <summary>Local filter for the selected game's displayed achievement names/descriptions.</summary>
+    [ObservableProperty]
+    private string achievementSearchText = "";
 
     [ObservableProperty]
     private bool isGameRunning;
@@ -835,7 +848,13 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     partial void OnFilterModeChanged(string value) => AchievementsView.Refresh();
 
-    partial void OnSelectedGameChanged(GameItemViewModel? value) => _ = LoadAchievementsAsync(value);
+    partial void OnAchievementSearchTextChanged(string value) => AchievementsView.Refresh();
+
+    partial void OnSelectedGameChanged(GameItemViewModel? value)
+    {
+        AchievementSearchText = "";
+        _ = LoadAchievementsAsync(value);
+    }
 
     private static void RunOnUi(Action action)
     {

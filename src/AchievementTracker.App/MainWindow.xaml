@@ -161,6 +161,7 @@
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
                                     <RowDefinition Height="*" />
                                 </Grid.RowDefinitions>
 
@@ -197,7 +198,22 @@
                                                  Command="{Binding SetFilterCommand}" CommandParameter="Unlocked" />
                                 </StackPanel>
 
-                                <ListBox Grid.Row="2" Background="Transparent" BorderThickness="0"
+                                <Grid Grid.Row="2" Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Search achievements:" Foreground="{StaticResource TextMuted}"
+                                               Margin="0,0,8,0" VerticalAlignment="Center" />
+                                    <TextBox Grid.Column="1" Padding="6,4"
+                                             Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
+                                             BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}"
+                                             AutomationProperties.Name="Search Steam achievements"
+                                             ToolTip="Filter this game's achievements by name or description"
+                                             Text="{Binding AchievementSearchText, UpdateSourceTrigger=PropertyChanged}" />
+                                </Grid>
+
+                                <ListBox Grid.Row="3" Background="Transparent" BorderThickness="0"
                                          ItemsSource="{Binding AchievementsView}"
                                          ItemTemplate="{StaticResource AchievementRowTemplate}"
                                          ItemContainerStyle="{StaticResource PlainListItem}"
@@ -303,6 +319,7 @@
                                     <Grid.RowDefinitions>
                                         <RowDefinition Height="Auto" />
                                         <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
                                         <RowDefinition Height="*" />
                                     </Grid.RowDefinitions>
 
@@ -339,7 +356,22 @@
                                                      Command="{Binding SetFilterCommand}" CommandParameter="Unlocked" />
                                     </StackPanel>
 
-                                    <ListBox Grid.Row="2" Background="Transparent" BorderThickness="0"
+                                    <Grid Grid.Row="2" Margin="0,0,0,8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="Search achievements:" Foreground="{StaticResource TextMuted}"
+                                                   Margin="0,0,8,0" VerticalAlignment="Center" />
+                                        <TextBox Grid.Column="1" Padding="6,4"
+                                                 Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
+                                                 BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}"
+                                                 AutomationProperties.Name="Search Xbox achievements"
+                                                 ToolTip="Filter this game's achievements by name or description"
+                                                 Text="{Binding AchievementSearchText, UpdateSourceTrigger=PropertyChanged}" />
+                                    </Grid>
+
+                                    <ListBox Grid.Row="3" Background="Transparent" BorderThickness="0"
                                              ItemsSource="{Binding AchievementsView}"
                                              ItemTemplate="{StaticResource AchievementRowTemplate}"
                                              ItemContainerStyle="{StaticResource PlainListItem}"
@@ -437,6 +469,7 @@
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
                                     <RowDefinition Height="*" />
                                 </Grid.RowDefinitions>
 
@@ -473,7 +506,22 @@
                                                  Command="{Binding SetFilterCommand}" CommandParameter="Unlocked" />
                                 </StackPanel>
 
-                                <ListBox Grid.Row="2" Background="Transparent" BorderThickness="0"
+                                <Grid Grid.Row="2" Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Search trophies:" Foreground="{StaticResource TextMuted}"
+                                               Margin="0,0,8,0" VerticalAlignment="Center" />
+                                    <TextBox Grid.Column="1" Padding="6,4"
+                                             Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
+                                             BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}"
+                                             AutomationProperties.Name="Search PlayStation trophies"
+                                             ToolTip="Filter this game's trophies by name or description"
+                                             Text="{Binding AchievementSearchText, UpdateSourceTrigger=PropertyChanged}" />
+                                </Grid>
+
+                                <ListBox Grid.Row="3" Background="Transparent" BorderThickness="0"
                                          ItemsSource="{Binding AchievementsView}"
                                          ItemTemplate="{StaticResource AchievementRowTemplate}"
                                          ItemContainerStyle="{StaticResource PlainListItem}"

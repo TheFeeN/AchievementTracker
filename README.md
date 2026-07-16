@@ -53,8 +53,9 @@ decrypt them, and each credential is sent only to its corresponding service.
 - `src/AchievementTracker.App` — WPF desktop UI (.NET 10).
 - `src/AchievementTracker.Checks` — offline fixture checks for all platforms.
 
-Current source build is v0.33.4; audit Phase 2 has completed coordinated shutdown (M-01), atomic
-settings recovery (M-04), and OpenXBL/retry-timing hardening (M-10). Selective launch-time refresh,
-friendly Xbox presence labels, Steam background-sync recovery, and the final PlayStation real-trophy
-path still await owner confirmation. The published desktop shortcut remains v0.25 until the final
+Current source build is v0.33.5; selected-game achievement/trophy search is In Testing, and audit
+Phase 2 has completed coordinated shutdown (M-01), atomic settings recovery (M-04), and
+OpenXBL/retry-timing hardening (M-10). Selective launch-time refresh, friendly Xbox presence labels,
+Steam background-sync recovery, and the final PlayStation real-trophy path still await owner
+confirmation. The published desktop shortcut remains v0.25 until the final
 PlayStation trophy path is confirmed and publishing is requested.

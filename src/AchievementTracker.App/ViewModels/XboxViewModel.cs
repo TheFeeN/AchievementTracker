@@ -79,11 +79,17 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
         }
 
         AchievementsView = CollectionViewSource.GetDefaultView(Achievements);
-        AchievementsView.Filter = o => FilterMode switch
+        AchievementsView.Filter = o =>
         {
-            "Locked" => !((AchievementItemViewModel)o).Unlocked,
-            "Unlocked" => ((AchievementItemViewModel)o).Unlocked,
-            _ => true,
+            var item = (AchievementItemViewModel)o;
+            var stateMatches = FilterMode switch
+            {
+                "Locked" => !item.Unlocked,
+                "Unlocked" => item.Unlocked,
+                _ => true,
+            };
+            return stateMatches && AchievementTextFilter.Matches(
+                AchievementSearchText, item.DisplayNameText, item.DescriptionText);
         };
         AchievementsView.SortDescriptions.Add(new SortDescription(nameof(AchievementItemViewModel.SortBucket), ListSortDirection.Ascending));
         AchievementsView.SortDescriptions.Add(new SortDescription(nameof(AchievementItemViewModel.SortRank), ListSortDirection.Descending));
@@ -92,6 +98,9 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
             liveAch.LiveSortingProperties.Add(nameof(AchievementItemViewModel.SortBucket));
             liveAch.LiveSortingProperties.Add(nameof(AchievementItemViewModel.SortRank));
             liveAch.IsLiveSorting = true;
+            liveAch.LiveFilteringProperties.Add(nameof(AchievementItemViewModel.DisplayNameText));
+            liveAch.LiveFilteringProperties.Add(nameof(AchievementItemViewModel.DescriptionText));
+            liveAch.IsLiveFiltering = true;
         }
     }
 
@@ -132,6 +141,10 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
 
     [ObservableProperty]
     private string filterMode = "All";
+
+    /// <summary>Local filter for the selected game's displayed achievement names/descriptions.</summary>
+    [ObservableProperty]
+    private string achievementSearchText = "";
 
     [ObservableProperty]
     private bool isGameRunning;
@@ -611,7 +624,13 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
 
     partial void OnFilterModeChanged(string value) => AchievementsView.Refresh();
 
-    partial void OnSelectedGameChanged(XboxGameItemViewModel? value) => _ = LoadAchievementsAsync(value);
+    partial void OnAchievementSearchTextChanged(string value) => AchievementsView.Refresh();
+
+    partial void OnSelectedGameChanged(XboxGameItemViewModel? value)
+    {
+        AchievementSearchText = "";
+        _ = LoadAchievementsAsync(value);
+    }
 
     private static void RunOnUi(Action action)
     {

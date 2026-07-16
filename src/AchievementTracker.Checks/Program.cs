@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using AchievementTracker.Core.Models;
 using AchievementTracker.Core.Services;
 using AchievementTracker.Core.Storage;
 using AchievementTracker.Core.Xbox;
@@ -48,6 +49,7 @@ internal static partial class Program
             ("Presence preserves simultaneous PC and console titles", CheckMultiplePresenceAsync),
             ("Xbox presence maps API device identifiers to friendly labels", CheckFriendlyXboxPresenceLabelsAsync),
             ("Xbox account summary shows a compact Gamerscore with no prefix", CheckCompactXboxGamerscoreSummaryAsync),
+            ("Selected-game search matches displayed achievement and trophy text", CheckSelectedGameTextSearchAsync),
             ("Steam sync planner re-checks played games and skips completed", CheckLibrarySyncPlannerAsync),
             ("Failed Steam checks persist a retry timestamp", CheckSyncAttemptPersistenceAsync),
             ("Steam checked-last-played migration backfills settled games", CheckCheckedLastPlayedMigrationAsync),
@@ -448,6 +450,41 @@ internal static partial class Program
         // Before the first sync there is no score to compact; the prompt drops the prefix too.
         Equal("Sync to update", XboxAccountSummary.Format(null));
         return Task.CompletedTask;
+    }
+
+    private static async Task CheckSelectedGameTextSearchAsync()
+    {
+        True(AchievementTextFilter.Matches("", "First Blood", "Win the opening battle"));
+        True(AchievementTextFilter.Matches("  FIRST  ", "First Blood", "Win the opening battle"));
+        True(AchievementTextFilter.Matches("opening", "First Blood", "Win the opening battle"));
+        True(!AchievementTextFilter.Matches("collectible", "First Blood", "Win the opening battle"));
+
+        // Search receives displayed text only: a masked row cannot match its undisclosed raw text.
+        True(!AchievementTextFilter.Matches(
+            "secret boss", "Hidden achievement", "Click to reveal what this achievement is."));
+        True(AchievementTextFilter.Matches(
+            "hidden", "Hidden achievement", "Click to reveal what this achievement is."));
+
+        var root = FindRepositoryRoot();
+        foreach (var file in new[] { "MainViewModel.cs", "XboxViewModel.cs", "PsnViewModel.cs" })
+        {
+            var source = await File.ReadAllTextAsync(Path.Combine(
+                root, "src", "AchievementTracker.App", "ViewModels", file));
+            True(source.Contains("private string achievementSearchText = \"\";", StringComparison.Ordinal));
+            True(source.Contains("AchievementTextFilter.Matches(", StringComparison.Ordinal));
+            True(source.Contains("AchievementSearchText, item.DisplayNameText, item.DescriptionText",
+                StringComparison.Ordinal));
+            True(source.Contains("OnAchievementSearchTextChanged", StringComparison.Ordinal));
+            True(source.Contains("AchievementSearchText = \"\";", StringComparison.Ordinal));
+        }
+
+        var xaml = await File.ReadAllTextAsync(Path.Combine(
+            root, "src", "AchievementTracker.App", "MainWindow.xaml"));
+        True(xaml.Contains("AutomationProperties.Name=\"Search Steam achievements\"", StringComparison.Ordinal));
+        True(xaml.Contains("AutomationProperties.Name=\"Search Xbox achievements\"", StringComparison.Ordinal));
+        True(xaml.Contains("AutomationProperties.Name=\"Search PlayStation trophies\"", StringComparison.Ordinal));
+        const string binding = "Text=\"{Binding AchievementSearchText, UpdateSourceTrigger=PropertyChanged}\"";
+        Equal(3, (xaml.Length - xaml.Replace(binding, "", StringComparison.Ordinal).Length) / binding.Length);
     }
 
     private static Task CheckSettingsSerializationAsync()
