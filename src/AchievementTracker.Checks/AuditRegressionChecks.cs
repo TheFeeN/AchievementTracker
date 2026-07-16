@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
@@ -155,6 +157,288 @@ internal static partial class Program
         if (failures.Count > 0)
             throw new InvalidOperationException(string.Join("; ", failures) + ".");
         return Task.CompletedTask;
+    }
+
+    [SuppressMessage("Performance", "CA1849", Justification =
+        "This deterministic check intentionally exercises the repository's synchronous SQLite policy.")]
+    [SuppressMessage("Security", "CA2100", Justification =
+        "The future user_version value is derived only from the compile-time schema constant.")]
+    private static Task CheckCacheSchemaPolicyAsync()
+    {
+        var dir = Path.Combine(
+            Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(dir, "cache.db");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var fresh = new CacheDb(path);
+            Equal(null, fresh.RecoveryWarning);
+            Equal(5_000, CacheDb.BusyTimeoutMilliseconds);
+            True(File.Exists(path + ".bak"));
+
+            fresh.UpsertOwnedGames("steam", [new OwnedGame(42, "Schema sentinel", 1, null)]);
+            SqliteConnection.ClearAllPools();
+            using (var connection = OpenUnpooledCache(path))
+            {
+                using var inspect = connection.CreateCommand();
+                inspect.CommandText = """
+                    SELECT
+                        (SELECT user_version FROM pragma_user_version),
+                        (SELECT journal_mode FROM pragma_journal_mode),
+                        (SELECT quick_check FROM pragma_quick_check);
+                    """;
+                using var reader = inspect.ExecuteReader();
+                True(reader.Read());
+                Equal(CacheDb.CurrentSchemaVersion, reader.GetInt32(0));
+                True(string.Equals("wal", reader.GetString(1), StringComparison.OrdinalIgnoreCase));
+                True(string.Equals("ok", reader.GetString(2), StringComparison.OrdinalIgnoreCase));
+
+                using var rewind = connection.CreateCommand();
+                rewind.CommandText = """
+                    CREATE TABLE legacy_extra(value INTEGER NOT NULL);
+                    INSERT INTO legacy_extra(value) VALUES (7);
+                    PRAGMA user_version = 0;
+                    """;
+                rewind.ExecuteNonQuery();
+            }
+
+            // Existing unversioned caches already contain later columns. They
+            // are adopted without destructive rebuilds or repeated backfills.
+            var adopted = new CacheDb(path);
+            Equal("Schema sentinel", adopted.GetOwnedGames("steam").Single().Name);
+            using (var connection = OpenUnpooledCache(path))
+            {
+                using var adoptedState = connection.CreateCommand();
+                adoptedState.CommandText = """
+                    SELECT
+                        (SELECT user_version FROM pragma_user_version),
+                        (SELECT value FROM legacy_extra);
+                    """;
+                using var reader = adoptedState.ExecuteReader();
+                True(reader.Read());
+                Equal(CacheDb.CurrentSchemaVersion, reader.GetInt32(0));
+                Equal(7, reader.GetInt32(1));
+
+                using var future = connection.CreateCommand();
+                future.CommandText = $"PRAGMA user_version = {CacheDb.CurrentSchemaVersion + 1};";
+                future.ExecuteNonQuery();
+            }
+
+            CacheDatabaseException? futureFailure = null;
+            try
+            {
+                _ = new CacheDb(path);
+            }
+            catch (CacheDatabaseException ex)
+            {
+                futureFailure = ex;
+            }
+
+            var observedFutureFailure = futureFailure ?? throw new InvalidOperationException(
+                "A future cache schema was accepted by an older build.");
+            True(observedFutureFailure.Message.Contains(
+                "supports only version", StringComparison.Ordinal));
+            using (var connection = OpenUnpooledCache(path))
+            using (var version = connection.CreateCommand())
+            {
+                version.CommandText = "PRAGMA user_version;";
+                Equal(CacheDb.CurrentSchemaVersion + 1,
+                    Convert.ToInt32(version.ExecuteScalar(), CultureInfo.InvariantCulture));
+            }
+        }
+        finally
+        {
+            DeleteCheckDirectory(dir);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    [SuppressMessage("Performance", "CA1849", Justification =
+        "This deterministic check intentionally exercises the repository's synchronous SQLite policy.")]
+    private static Task CheckCacheMigrationRollbackAsync()
+    {
+        var dir = Path.Combine(
+            Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(dir, "cache.db");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            _ = new CacheDb(path);
+            SqliteConnection.ClearAllPools();
+            using (var connection = OpenUnpooledCache(path))
+            using (var prepare = connection.CreateCommand())
+            {
+                prepare.CommandText = """
+                    ALTER TABLE psn_games DROP COLUMN checkpoint_updated;
+                    PRAGMA user_version = 1;
+                    INSERT INTO psn_games(account_id, np_comm_id, name, last_updated)
+                    VALUES ('acct', 'NPWR1_00', 'Migration sentinel', 1234);
+                    CREATE TRIGGER block_checkpoint_backfill BEFORE UPDATE ON psn_games
+                    BEGIN
+                        SELECT RAISE(ABORT, 'forced migration failure');
+                    END;
+                    """;
+                prepare.ExecuteNonQuery();
+            }
+
+            CacheDatabaseException? migrationFailure = null;
+            try
+            {
+                _ = new CacheDb(path);
+            }
+            catch (CacheDatabaseException ex)
+            {
+                migrationFailure = ex;
+            }
+
+            var observedMigrationFailure = migrationFailure ?? throw new InvalidOperationException(
+                "The forced cache migration failure was not surfaced.");
+            True(observedMigrationFailure.Message.Contains("migration 2", StringComparison.Ordinal));
+            True(observedMigrationFailure.Message.Contains("rolled back", StringComparison.Ordinal));
+
+            using (var connection = OpenUnpooledCache(path))
+            {
+                using var inspect = connection.CreateCommand();
+                inspect.CommandText = """
+                    SELECT
+                        (SELECT user_version FROM pragma_user_version),
+                        (SELECT COUNT(*) FROM pragma_table_info('psn_games')
+                         WHERE name = 'checkpoint_updated');
+                    """;
+                using var reader = inspect.ExecuteReader();
+                True(reader.Read());
+                Equal(1, reader.GetInt32(0));
+                Equal(0, reader.GetInt32(1));
+
+                using var unblock = connection.CreateCommand();
+                unblock.CommandText = "DROP TRIGGER block_checkpoint_backfill;";
+                unblock.ExecuteNonQuery();
+            }
+
+            _ = new CacheDb(path);
+            using (var connection = OpenUnpooledCache(path))
+            using (var inspect = connection.CreateCommand())
+            {
+                inspect.CommandText = """
+                    SELECT user_version,
+                           (SELECT checkpoint_updated FROM psn_games
+                            WHERE account_id = 'acct' AND np_comm_id = 'NPWR1_00')
+                    FROM pragma_user_version;
+                    """;
+                using var reader = inspect.ExecuteReader();
+                True(reader.Read());
+                Equal(CacheDb.CurrentSchemaVersion, reader.GetInt32(0));
+                Equal(1234L, reader.GetInt64(1));
+            }
+        }
+        finally
+        {
+            DeleteCheckDirectory(dir);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    [SuppressMessage("Performance", "CA1849", Justification =
+        "The check deliberately holds a synchronous write transaction while another repository writer waits.")]
+    private static async Task CheckCacheBusyTimeoutAsync()
+    {
+        var dir = Path.Combine(
+            Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(dir, "cache.db");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var cache = new CacheDb(path);
+            using var blocker = OpenUnpooledCache(path);
+            using var transaction = blocker.BeginTransaction();
+            using (var lockWriter = blocker.CreateCommand())
+            {
+                lockWriter.Transaction = transaction;
+                lockWriter.CommandText = """
+                    INSERT OR REPLACE INTO cache_metadata(key, value)
+                    VALUES ('busy-policy-sentinel', 'held');
+                    """;
+                lockWriter.ExecuteNonQuery();
+            }
+
+            var delayedWrite = Task.Run(() =>
+                cache.UpsertOwnedGames("steam", [new OwnedGame(77, "Waited writer", 1, null)]));
+            Thread.Sleep(150);
+            True(!delayedWrite.IsCompleted);
+            transaction.Commit();
+
+            await delayedWrite.WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
+            Equal("Waited writer", cache.GetOwnedGames("steam").Single().Name);
+        }
+        finally
+        {
+            DeleteCheckDirectory(dir);
+        }
+    }
+
+    [SuppressMessage("Performance", "CA1849", Justification =
+        "This deterministic check intentionally exercises synchronous startup and file recovery paths.")]
+    private static Task CheckCacheRecoveryAsync()
+    {
+        var dir = Path.Combine(
+            Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(dir, "cache.db");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var cache = new CacheDb(path);
+            cache.UpsertOwnedGames("steam", [new OwnedGame(88, "Backup sentinel", 1, null)]);
+            _ = new CacheDb(path); // Refresh the verified backup with the sentinel row.
+            SqliteConnection.ClearAllPools();
+            File.WriteAllBytes(path, "not a sqlite database"u8.ToArray());
+
+            var restored = new CacheDb(path);
+            True(restored.RecoveryWarning?.Contains(
+                "last known-good backup was restored", StringComparison.Ordinal) == true);
+            Equal("Backup sentinel", restored.GetOwnedGames("steam").Single().Name);
+            True(Directory.GetFiles(dir, "cache.db.corrupt-*").Length >= 1);
+            Equal(null, new CacheDb(path).RecoveryWarning); // Warning is one recovery event only.
+
+            var resetDir = Path.Combine(dir, "without-backup");
+            var resetPath = Path.Combine(resetDir, "cache.db");
+            Directory.CreateDirectory(resetDir);
+            File.WriteAllBytes(resetPath, "also not sqlite"u8.ToArray());
+            var reset = new CacheDb(resetPath);
+            True(reset.RecoveryWarning?.Contains(
+                "no usable backup existed", StringComparison.Ordinal) == true);
+            True(File.Exists(resetPath + ".bak"));
+            True(Directory.GetFiles(resetDir, "cache.db.corrupt-*").Length == 1);
+            Equal(0, reset.GetOwnedGames("steam").Count);
+
+            var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+            var mainViewModel = File.ReadAllText(
+                Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"));
+            var mainWindow = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml.cs"));
+            True(mainViewModel.Contains(
+                "CacheLoadWarning = _cache.RecoveryWarning", StringComparison.Ordinal));
+            True(mainWindow.Contains(
+                "Achievement Tracker — cache recovered", StringComparison.Ordinal));
+        }
+        finally
+        {
+            DeleteCheckDirectory(dir);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private static SqliteConnection OpenUnpooledCache(string path)
+    {
+        var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = path,
+            Mode = SqliteOpenMode.ReadWrite,
+            Pooling = false,
+        }.ToString());
+        connection.Open();
+        return connection;
     }
 
     private static Task CheckSteamCacheScopingAsync()

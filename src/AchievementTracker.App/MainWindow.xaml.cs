@@ -28,6 +28,9 @@ public partial class MainWindow : Window
             if (viewModel.SettingsLoadWarning is { } warning)
                 MessageBox.Show(this, warning, "Achievement Tracker — settings recovered",
                     MessageBoxButton.OK, MessageBoxImage.Warning);
+            if (viewModel.CacheLoadWarning is { } cacheWarning)
+                MessageBox.Show(this, cacheWarning, "Achievement Tracker — cache recovered",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
         };
 
         // Coordinated shutdown (M-01): the first close request is deferred while

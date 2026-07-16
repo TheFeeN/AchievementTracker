@@ -13,8 +13,10 @@ internal static partial class Program
 {
     private static int _passed;
 
-    private static async Task<int> Main()
+    private static async Task<int> Main(string[] args)
     {
+        if (args.Length > 0) return RunCacheMigrationRehearsal(args);
+
         var checks = new (string Name, Func<Task> Run)[]
         {
             ("OpenXBL direct account response", CheckDirectAccountResponseAsync),
@@ -46,6 +48,10 @@ internal static partial class Program
             ("Platform startup publishes cached state before concurrent live completion", CheckConcurrentStartupAsync),
             ("Settings preferences survive serialization", CheckSettingsSerializationAsync),
             ("Settings save atomically and recover from corruption", CheckSettingsAtomicSaveRecoveryAsync),
+            ("SQLite schema versions adopt legacy caches and reject future builds", CheckCacheSchemaPolicyAsync),
+            ("SQLite migrations roll back their schema version on failure", CheckCacheMigrationRollbackAsync),
+            ("SQLite busy policy waits through a brief writer overlap", CheckCacheBusyTimeoutAsync),
+            ("SQLite cache restores backups and preserves corrupt evidence", CheckCacheRecoveryAsync),
             ("Settings window applies the UI scale maximum before its minimum", CheckSettingsWindowScaleRangeAsync),
             ("Presence preserves simultaneous PC and console titles", CheckMultiplePresenceAsync),
             ("Xbox presence maps API device identifiers to friendly labels", CheckFriendlyXboxPresenceLabelsAsync),
@@ -109,6 +115,40 @@ internal static partial class Program
 
         Console.WriteLine($"{_passed}/{checks.Length} checks passed; {reproduced}/{knownIssues.Length} audited defects reproduced.");
         return _passed == checks.Length && reproduced == knownIssues.Length ? 0 : 1;
+    }
+
+    private static int RunCacheMigrationRehearsal(string[] args)
+    {
+        if (args is not ["--migrate-cache-copy", var requestedPath])
+        {
+            Console.Error.WriteLine("Usage: --migrate-cache-copy <copied-cache.db>");
+            return 2;
+        }
+
+        var path = Path.GetFullPath(requestedPath);
+        if (string.Equals(
+                path,
+                Path.GetFullPath(AppPaths.CacheDbPath),
+                StringComparison.OrdinalIgnoreCase))
+        {
+            Console.Error.WriteLine(
+                "Refusing to rehearse against the live Achievement Tracker cache. Copy it first.");
+            return 2;
+        }
+
+        try
+        {
+            var cache = new CacheDb(path);
+            Console.WriteLine(
+                $"Cache copy initialized at schema v{CacheDb.CurrentSchemaVersion}; " +
+                $"recovery={(cache.RecoveryWarning is null ? "not required" : "performed")}.");
+            return 0;
+        }
+        catch (CacheDatabaseException ex)
+        {
+            Console.Error.WriteLine(ex.Message);
+            return 1;
+        }
     }
 
     private static async Task CheckDirectAccountResponseAsync()
@@ -955,6 +995,7 @@ internal static partial class Program
                 using var seed = conn.CreateCommand();
                 seed.CommandText = """
                     ALTER TABLE steam_games_v2 DROP COLUMN ach_checked_last_played;
+                    PRAGMA user_version = 2;
                     INSERT INTO steam_games_v2(account_id, app_id, name, playtime_minutes,
                         last_played, ach_unlocked, ach_total, ach_synced, ach_attempted) VALUES
                         ('steam', 1, 'Settled', 60, 1000, 3, 10, 2000, 2000),

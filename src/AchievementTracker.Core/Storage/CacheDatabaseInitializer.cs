@@ -1,0 +1,736 @@
+using System.Globalization;
+using System.Diagnostics.CodeAnalysis;
+using Microsoft.Data.Sqlite;
+
+namespace AchievementTracker.Core.Storage;
+
+/// <summary>
+/// A cache initialization failure that must not be mistaken for ordinary cache
+/// corruption. The message deliberately explains that the database was not
+/// reset, so lock, permission, disk, and forward-version problems stay visible.
+/// </summary>
+public sealed class CacheDatabaseException : InvalidOperationException
+{
+    public CacheDatabaseException() { }
+
+    public CacheDatabaseException(string message) : base(message) { }
+
+    public CacheDatabaseException(string message, Exception innerException)
+        : base(message, innerException) { }
+}
+
+internal sealed record CacheDatabaseInitialization(
+    string ConnectionString,
+    string? RecoveryWarning);
+
+/// <summary>
+/// Owns the SQLite lifecycle policy for the personal cache: integrity check,
+/// verified backup recovery, WAL/busy handling, and numbered schema migrations.
+/// </summary>
+internal static class CacheDatabaseInitializer
+{
+    internal const int CurrentSchemaVersion = 3;
+    internal const int BusyTimeoutMilliseconds = 5_000;
+
+    private static readonly string[] RequiredTables =
+    [
+        "games",
+        "achievement_defs",
+        "player_achievements",
+        "unlock_history",
+        "pinned_achievements",
+        "steam_games_v2",
+        "steam_achievement_defs_v2",
+        "steam_player_achievements_v2",
+        "steam_unlock_history_v2",
+        "steam_pinned_achievements_v2",
+        "cache_metadata",
+        "xbox_games_v2",
+        "xbox_achievement_defs_v2",
+        "xbox_player_achievements_v2",
+        "xbox_unlock_history_v2",
+        "xbox_pinned_achievements_v2",
+        "psn_games",
+        "psn_trophy_defs",
+        "psn_player_trophies",
+        "psn_unlock_history",
+        "psn_pinned_trophies",
+    ];
+
+    internal static CacheDatabaseInitialization Initialize(
+        string dbPath,
+        string? steamAccountIdForMigration)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(dbPath);
+        var fullPath = Path.GetFullPath(dbPath);
+        var backupPath = fullPath + ".bak";
+
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
+            var existedAtStartup = File.Exists(fullPath);
+            var recovery = RecoveryResult.None;
+
+            if (existedAtStartup && !IsHealthy(fullPath, readOnly: false))
+                recovery = RecoverCorruptDatabase(fullPath, backupPath);
+
+            var connectionString = BuildConnectionString(
+                fullPath, SqliteOpenMode.ReadWriteCreate, pooling: true);
+            using var connection = new SqliteConnection(connectionString);
+            connection.Open();
+            ConfigureConnection(connection);
+            RequireWal(connection);
+
+            var startingVersion = ReadUserVersion(connection);
+            if (startingVersion > CurrentSchemaVersion)
+            {
+                throw new CacheDatabaseException(
+                    $"The local cache schema is version {startingVersion}, but this build supports " +
+                    $"only version {CurrentSchemaVersion}. Install a newer Achievement Tracker build; " +
+                    "the cache was not changed or reset.");
+            }
+
+            var hasPendingMigrations = startingVersion < CurrentSchemaVersion;
+            if (hasPendingMigrations && existedAtStartup && recovery.Kind == RecoveryKind.None)
+                CreateVerifiedBackup(connection, backupPath);
+
+            ApplyMigrations(connection, startingVersion);
+            ValidateRequiredSchema(connection);
+            MigrateLegacySteam(connection, steamAccountIdForMigration);
+            RequireHealthy(connection);
+
+            // Preserve the pre-migration backup through the first upgraded run.
+            // Fresh/recovered/current databases can safely refresh it now.
+            if (!hasPendingMigrations || !existedAtStartup || recovery.Kind != RecoveryKind.None)
+                CreateVerifiedBackup(connection, backupPath);
+
+            return new CacheDatabaseInitialization(connectionString, recovery.Warning);
+        }
+        catch (CacheDatabaseException)
+        {
+            throw;
+        }
+        catch (Exception ex) when (
+            ex is SqliteException or IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            throw new CacheDatabaseException(
+                $"Achievement Tracker could not prepare its local cache database at '{fullPath}'. " +
+                "The cache was not reset. Close any other copy of the app, then check free disk " +
+                $"space and this folder's permissions before trying again. Detail: {ex.Message}", ex);
+        }
+    }
+
+    internal static void ConfigureConnection(SqliteConnection connection)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = "PRAGMA busy_timeout = 5000;";
+        command.ExecuteNonQuery();
+    }
+
+    private static string BuildConnectionString(
+        string path,
+        SqliteOpenMode mode,
+        bool pooling = false) =>
+        new SqliteConnectionStringBuilder
+        {
+            DataSource = path,
+            Mode = mode,
+            Pooling = pooling,
+            DefaultTimeout = BusyTimeoutMilliseconds / 1_000,
+        }.ToString();
+
+    private static void RequireWal(SqliteConnection connection)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = "PRAGMA journal_mode = WAL;";
+        var actual = Convert.ToString(command.ExecuteScalar(), CultureInfo.InvariantCulture);
+        if (!string.Equals(actual, "wal", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new CacheDatabaseException(
+                $"SQLite did not enable WAL mode for the local cache (reported '{actual ?? "unknown"}'). " +
+                "The cache was not reset.");
+        }
+    }
+
+    private static int ReadUserVersion(SqliteConnection connection)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = "PRAGMA user_version;";
+        return Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture);
+    }
+
+    [SuppressMessage("Security", "CA2100", Justification =
+        "Each user_version command is a compile-time literal selected from the private migration sequence.")]
+    private static void ApplyMigrations(SqliteConnection connection, int startingVersion)
+    {
+        for (var targetVersion = startingVersion + 1;
+             targetVersion <= CurrentSchemaVersion;
+             targetVersion++)
+        {
+            using var transaction = connection.BeginTransaction();
+            try
+            {
+                switch (targetVersion)
+                {
+                    case 1:
+                        CreateBaselineSchema(connection, transaction);
+                        break;
+                    case 2:
+                        AddPsnCheckpoint(connection, transaction);
+                        break;
+                    case 3:
+                        AddSteamCheckedLastPlayed(connection, transaction);
+                        break;
+                    default:
+                        throw new CacheDatabaseException(
+                            $"No cache migration is registered for schema version {targetVersion}.");
+                }
+
+                using var advance = connection.CreateCommand();
+                advance.Transaction = transaction;
+                advance.CommandText = targetVersion switch
+                {
+                    1 => "PRAGMA user_version = 1;",
+                    2 => "PRAGMA user_version = 2;",
+                    3 => "PRAGMA user_version = 3;",
+                    _ => throw new CacheDatabaseException(
+                        $"No cache version pragma is registered for schema version {targetVersion}."),
+                };
+                advance.ExecuteNonQuery();
+                transaction.Commit();
+            }
+            catch (Exception ex) when (ex is not CacheDatabaseException)
+            {
+                throw new CacheDatabaseException(
+                    $"Cache schema migration {targetVersion} failed and was rolled back. " +
+                    "The previous schema version remains intact.", ex);
+            }
+        }
+    }
+
+    private static void CreateBaselineSchema(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        Execute(connection, transaction, """
+            CREATE TABLE IF NOT EXISTS games(
+                app_id            INTEGER PRIMARY KEY,
+                name              TEXT NOT NULL,
+                playtime_minutes  INTEGER NOT NULL DEFAULT 0,
+                icon_hash         TEXT,
+                last_synced       INTEGER,
+                last_played       INTEGER,
+                ach_unlocked      INTEGER,
+                ach_total         INTEGER,
+                ach_synced        INTEGER,
+                ach_attempted     INTEGER
+            );
+            CREATE TABLE IF NOT EXISTS achievement_defs(
+                app_id         INTEGER NOT NULL,
+                api_name       TEXT NOT NULL,
+                display_name   TEXT NOT NULL,
+                description    TEXT NOT NULL DEFAULT '',
+                hidden         INTEGER NOT NULL DEFAULT 0,
+                icon_url       TEXT NOT NULL DEFAULT '',
+                icon_gray_url  TEXT NOT NULL DEFAULT '',
+                global_percent REAL,
+                PRIMARY KEY(app_id, api_name)
+            );
+            CREATE TABLE IF NOT EXISTS player_achievements(
+                app_id           INTEGER NOT NULL,
+                api_name         TEXT NOT NULL,
+                unlocked         INTEGER NOT NULL DEFAULT 0,
+                unlock_time      INTEGER,
+                progress_current REAL,
+                progress_target  REAL,
+                PRIMARY KEY(app_id, api_name)
+            );
+            CREATE TABLE IF NOT EXISTS unlock_history(
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                app_id      INTEGER NOT NULL,
+                api_name    TEXT NOT NULL,
+                unlocked_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS pinned_achievements(
+                app_id   INTEGER NOT NULL,
+                api_name TEXT NOT NULL,
+                PRIMARY KEY(app_id, api_name)
+            );
+
+            CREATE TABLE IF NOT EXISTS steam_games_v2(
+                account_id TEXT NOT NULL,
+                app_id INTEGER NOT NULL,
+                name TEXT NOT NULL,
+                playtime_minutes INTEGER NOT NULL DEFAULT 0,
+                icon_hash TEXT,
+                last_synced INTEGER,
+                last_played INTEGER,
+                ach_unlocked INTEGER,
+                ach_total INTEGER,
+                ach_synced INTEGER,
+                ach_attempted INTEGER,
+                PRIMARY KEY(account_id, app_id)
+            );
+            CREATE TABLE IF NOT EXISTS steam_achievement_defs_v2(
+                account_id TEXT NOT NULL,
+                app_id INTEGER NOT NULL,
+                api_name TEXT NOT NULL,
+                display_name TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                hidden INTEGER NOT NULL DEFAULT 0,
+                icon_url TEXT NOT NULL DEFAULT '',
+                icon_gray_url TEXT NOT NULL DEFAULT '',
+                global_percent REAL,
+                PRIMARY KEY(account_id, app_id, api_name)
+            );
+            CREATE TABLE IF NOT EXISTS steam_player_achievements_v2(
+                account_id TEXT NOT NULL,
+                app_id INTEGER NOT NULL,
+                api_name TEXT NOT NULL,
+                unlocked INTEGER NOT NULL DEFAULT 0,
+                unlock_time INTEGER,
+                progress_current REAL,
+                progress_target REAL,
+                PRIMARY KEY(account_id, app_id, api_name)
+            );
+            CREATE TABLE IF NOT EXISTS steam_unlock_history_v2(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                account_id TEXT NOT NULL,
+                app_id INTEGER NOT NULL,
+                api_name TEXT NOT NULL,
+                unlocked_at INTEGER NOT NULL,
+                UNIQUE(account_id, app_id, api_name)
+            );
+            CREATE TABLE IF NOT EXISTS steam_pinned_achievements_v2(
+                account_id TEXT NOT NULL,
+                app_id INTEGER NOT NULL,
+                api_name TEXT NOT NULL COLLATE NOCASE,
+                PRIMARY KEY(account_id, app_id, api_name)
+            );
+            CREATE TABLE IF NOT EXISTS cache_metadata(
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS xbox_games_v2(
+                account_id   TEXT NOT NULL,
+                title_id     TEXT NOT NULL,
+                name         TEXT NOT NULL,
+                icon_url     TEXT,
+                last_played  INTEGER,
+                ach_unlocked INTEGER NOT NULL DEFAULT 0,
+                ach_total    INTEGER NOT NULL DEFAULT 0,
+                score_earned INTEGER NOT NULL DEFAULT 0,
+                score_total  INTEGER NOT NULL DEFAULT 0,
+                last_synced  INTEGER,
+                PRIMARY KEY(account_id, title_id)
+            );
+            CREATE TABLE IF NOT EXISTS xbox_achievement_defs_v2(
+                account_id     TEXT NOT NULL,
+                title_id       TEXT NOT NULL,
+                achievement_id TEXT NOT NULL,
+                scid           TEXT NOT NULL DEFAULT '',
+                name           TEXT NOT NULL,
+                description    TEXT NOT NULL DEFAULT '',
+                locked_description TEXT NOT NULL DEFAULT '',
+                secret         INTEGER NOT NULL DEFAULT 0,
+                icon_url       TEXT NOT NULL DEFAULT '',
+                gamerscore     INTEGER NOT NULL DEFAULT 0,
+                rarity         REAL,
+                PRIMARY KEY(account_id, title_id, achievement_id, scid)
+            );
+            CREATE TABLE IF NOT EXISTS xbox_player_achievements_v2(
+                account_id     TEXT NOT NULL,
+                title_id       TEXT NOT NULL,
+                achievement_id TEXT NOT NULL,
+                scid           TEXT NOT NULL DEFAULT '',
+                state          TEXT NOT NULL,
+                unlock_time    INTEGER,
+                progress_current REAL,
+                progress_target  REAL,
+                PRIMARY KEY(account_id, title_id, achievement_id, scid)
+            );
+            CREATE TABLE IF NOT EXISTS xbox_unlock_history_v2(
+                id             INTEGER PRIMARY KEY AUTOINCREMENT,
+                account_id     TEXT NOT NULL,
+                title_id       TEXT NOT NULL,
+                achievement_id TEXT NOT NULL,
+                scid           TEXT NOT NULL DEFAULT '',
+                unlocked_at    INTEGER NOT NULL,
+                detected_at    INTEGER NOT NULL,
+                UNIQUE(account_id, title_id, achievement_id, scid)
+            );
+            CREATE TABLE IF NOT EXISTS xbox_pinned_achievements_v2(
+                account_id TEXT NOT NULL,
+                title_id   TEXT NOT NULL,
+                state_key  TEXT NOT NULL COLLATE NOCASE,
+                PRIMARY KEY(account_id, title_id, state_key)
+            );
+
+            CREATE TABLE IF NOT EXISTS psn_games(
+                account_id   TEXT NOT NULL,
+                np_comm_id   TEXT NOT NULL,
+                service      TEXT NOT NULL DEFAULT 'trophy',
+                name         TEXT NOT NULL,
+                icon_url     TEXT,
+                platform     TEXT NOT NULL DEFAULT '',
+                last_updated INTEGER,
+                progress     INTEGER NOT NULL DEFAULT 0,
+                e_bronze INTEGER NOT NULL DEFAULT 0,
+                e_silver INTEGER NOT NULL DEFAULT 0,
+                e_gold INTEGER NOT NULL DEFAULT 0,
+                e_platinum INTEGER NOT NULL DEFAULT 0,
+                d_bronze INTEGER NOT NULL DEFAULT 0,
+                d_silver INTEGER NOT NULL DEFAULT 0,
+                d_gold INTEGER NOT NULL DEFAULT 0,
+                d_platinum INTEGER NOT NULL DEFAULT 0,
+                last_synced  INTEGER,
+                PRIMARY KEY(account_id, np_comm_id)
+            );
+            CREATE TABLE IF NOT EXISTS psn_trophy_defs(
+                account_id  TEXT NOT NULL,
+                np_comm_id  TEXT NOT NULL,
+                trophy_id   INTEGER NOT NULL,
+                type        TEXT NOT NULL DEFAULT 'bronze',
+                name        TEXT NOT NULL,
+                detail      TEXT NOT NULL DEFAULT '',
+                icon_url    TEXT NOT NULL DEFAULT '',
+                hidden      INTEGER NOT NULL DEFAULT 0,
+                progress_target REAL,
+                PRIMARY KEY(account_id, np_comm_id, trophy_id)
+            );
+            CREATE TABLE IF NOT EXISTS psn_player_trophies(
+                account_id  TEXT NOT NULL,
+                np_comm_id  TEXT NOT NULL,
+                trophy_id   INTEGER NOT NULL,
+                earned      INTEGER NOT NULL DEFAULT 0,
+                earned_at   INTEGER,
+                rarity      REAL,
+                progress_current REAL,
+                PRIMARY KEY(account_id, np_comm_id, trophy_id)
+            );
+            CREATE TABLE IF NOT EXISTS psn_unlock_history(
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                account_id  TEXT NOT NULL,
+                np_comm_id  TEXT NOT NULL,
+                trophy_id   INTEGER NOT NULL,
+                earned_at   INTEGER NOT NULL,
+                detected_at INTEGER NOT NULL,
+                UNIQUE(account_id, np_comm_id, trophy_id)
+            );
+            CREATE TABLE IF NOT EXISTS psn_pinned_trophies(
+                account_id TEXT NOT NULL,
+                np_comm_id TEXT NOT NULL,
+                trophy_id  INTEGER NOT NULL,
+                PRIMARY KEY(account_id, np_comm_id, trophy_id)
+            );
+            """);
+
+        // Very early cache shapes predate these columns. Schema discovery is
+        // explicit; failures are never reclassified as "already exists".
+        AddColumnIfMissing(connection, transaction, "games", "last_played", "INTEGER");
+        AddColumnIfMissing(connection, transaction, "games", "ach_unlocked", "INTEGER");
+        AddColumnIfMissing(connection, transaction, "games", "ach_total", "INTEGER");
+        AddColumnIfMissing(connection, transaction, "games", "ach_synced", "INTEGER");
+        AddColumnIfMissing(connection, transaction, "games", "ach_attempted", "INTEGER");
+        AddColumnIfMissing(connection, transaction, "player_achievements", "progress_current", "REAL");
+        AddColumnIfMissing(connection, transaction, "player_achievements", "progress_target", "REAL");
+    }
+
+    private static void AddPsnCheckpoint(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        if (!AddColumnIfMissing(
+                connection, transaction, "psn_games", "checkpoint_updated", "INTEGER"))
+            return;
+
+        Execute(connection, transaction,
+            "UPDATE psn_games SET checkpoint_updated = last_updated;");
+    }
+
+    private static void AddSteamCheckedLastPlayed(
+        SqliteConnection connection,
+        SqliteTransaction transaction)
+    {
+        if (!AddColumnIfMissing(
+                connection, transaction, "steam_games_v2", "ach_checked_last_played", "INTEGER"))
+            return;
+
+        Execute(connection, transaction, """
+            UPDATE steam_games_v2 SET ach_checked_last_played = last_played
+            WHERE ach_synced IS NOT NULL AND last_played IS NOT NULL
+              AND ach_synced >= last_played;
+            """);
+    }
+
+    private static bool AddColumnIfMissing(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        string table,
+        string column,
+        string type)
+    {
+        if (HasColumn(connection, transaction, table, column)) return false;
+        Execute(connection, transaction,
+            $"ALTER TABLE {QuoteIdentifier(table)} ADD COLUMN {QuoteIdentifier(column)} {type};");
+        return true;
+    }
+
+    [SuppressMessage("Security", "CA2100", Justification =
+        "All SQL and identifiers are private migration constants; SQLite cannot parameterize DDL identifiers.")]
+    private static void Execute(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        string sql)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = sql;
+        command.ExecuteNonQuery();
+    }
+
+    private static bool HasColumn(
+        SqliteConnection connection,
+        SqliteTransaction? transaction,
+        string table,
+        string column)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            SELECT 1 FROM pragma_table_info($table)
+            WHERE name = $column COLLATE NOCASE LIMIT 1;
+            """;
+        command.Parameters.AddWithValue("$table", table);
+        command.Parameters.AddWithValue("$column", column);
+        return command.ExecuteScalar() is not null;
+    }
+
+    private static bool HasTable(SqliteConnection connection, string table)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT 1 FROM sqlite_schema
+            WHERE type = 'table' AND name = $table COLLATE NOCASE LIMIT 1;
+            """;
+        command.Parameters.AddWithValue("$table", table);
+        return command.ExecuteScalar() is not null;
+    }
+
+    private static string QuoteIdentifier(string identifier) =>
+        $"\"{identifier.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
+
+    private static void ValidateRequiredSchema(SqliteConnection connection)
+    {
+        foreach (var table in RequiredTables)
+        {
+            if (!HasTable(connection, table))
+            {
+                throw new CacheDatabaseException(
+                    $"The cache reports schema version {CurrentSchemaVersion}, but required table " +
+                    $"'{table}' is missing. The cache was not reset.");
+            }
+        }
+
+        foreach (var (table, column) in new (string Table, string Column)[]
+        {
+            ("games", "last_played"),
+            ("games", "ach_unlocked"),
+            ("games", "ach_total"),
+            ("games", "ach_synced"),
+            ("games", "ach_attempted"),
+            ("player_achievements", "progress_current"),
+            ("player_achievements", "progress_target"),
+            ("psn_games", "checkpoint_updated"),
+            ("steam_games_v2", "ach_checked_last_played"),
+        })
+        {
+            if (!HasColumn(connection, null, table, column))
+            {
+                throw new CacheDatabaseException(
+                    $"The cache reports schema version {CurrentSchemaVersion}, but required column " +
+                    $"'{table}.{column}' is missing. The cache was not reset.");
+            }
+        }
+    }
+
+    [SuppressMessage("Security", "CA2100", Justification =
+        "The command text is selected only from the private constant migration statements below; account data is parameterized.")]
+    private static void MigrateLegacySteam(SqliteConnection connection, string? accountId)
+    {
+        if (string.IsNullOrWhiteSpace(accountId)) return;
+        using (var check = connection.CreateCommand())
+        {
+            check.CommandText = "SELECT 1 FROM cache_metadata WHERE key = 'steam_v2_migrated'";
+            if (check.ExecuteScalar() is not null) return;
+        }
+
+        using var transaction = connection.BeginTransaction();
+        foreach (var sql in new[]
+        {
+            @"INSERT OR IGNORE INTO steam_games_v2(account_id, app_id, name, playtime_minutes,
+                       icon_hash, last_synced, last_played, ach_unlocked, ach_total,
+                       ach_synced, ach_attempted)
+                SELECT $account, app_id, name, playtime_minutes, icon_hash, last_synced,
+                       last_played, ach_unlocked, ach_total, ach_synced, ach_attempted FROM games",
+            @"INSERT OR IGNORE INTO steam_achievement_defs_v2
+                SELECT $account, app_id, api_name, display_name, description, hidden,
+                       icon_url, icon_gray_url, global_percent FROM achievement_defs",
+            @"INSERT OR IGNORE INTO steam_player_achievements_v2
+                SELECT $account, app_id, api_name, unlocked, unlock_time,
+                       progress_current, progress_target FROM player_achievements",
+            @"INSERT OR IGNORE INTO steam_unlock_history_v2(account_id, app_id, api_name, unlocked_at)
+                SELECT $account, app_id, api_name, unlocked_at FROM unlock_history",
+            @"INSERT OR IGNORE INTO steam_pinned_achievements_v2
+                SELECT $account, app_id, api_name FROM pinned_achievements",
+        })
+        {
+            using var copy = connection.CreateCommand();
+            copy.Transaction = transaction;
+            copy.CommandText = sql;
+            copy.Parameters.AddWithValue("$account", accountId);
+            copy.ExecuteNonQuery();
+        }
+
+        using (var mark = connection.CreateCommand())
+        {
+            mark.Transaction = transaction;
+            mark.CommandText =
+                "INSERT INTO cache_metadata(key, value) VALUES ('steam_v2_migrated', $account)";
+            mark.Parameters.AddWithValue("$account", accountId);
+            mark.ExecuteNonQuery();
+        }
+        transaction.Commit();
+    }
+
+    private static bool IsHealthy(string path, bool readOnly)
+    {
+        try
+        {
+            var mode = readOnly ? SqliteOpenMode.ReadOnly : SqliteOpenMode.ReadWrite;
+            using var connection = new SqliteConnection(BuildConnectionString(path, mode));
+            connection.Open();
+            ConfigureConnection(connection);
+            return IsHealthy(connection);
+        }
+        catch (SqliteException ex) when (ex.SqliteErrorCode is 11 or 26)
+        {
+            return false; // SQLITE_CORRUPT / SQLITE_NOTADB only
+        }
+    }
+
+    private static bool IsHealthy(SqliteConnection connection)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = "PRAGMA quick_check;";
+        return string.Equals(
+            Convert.ToString(command.ExecuteScalar(), CultureInfo.InvariantCulture),
+            "ok",
+            StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static void RequireHealthy(SqliteConnection connection)
+    {
+        if (!IsHealthy(connection))
+        {
+            throw new CacheDatabaseException(
+                "SQLite quick_check failed after cache initialization. The database was not " +
+                "accepted as healthy and its backup was not refreshed.");
+        }
+    }
+
+    private static RecoveryResult RecoverCorruptDatabase(string dbPath, string backupPath)
+    {
+        var backupIsHealthy = File.Exists(backupPath) && IsHealthy(backupPath, readOnly: true);
+        var suffix = DateTimeOffset.UtcNow.ToString("yyyyMMdd-HHmmssfff", CultureInfo.InvariantCulture);
+        var evidencePath = UniqueEvidencePath(dbPath + ".corrupt-" + suffix);
+
+        SqliteConnection.ClearAllPools();
+        MoveIfPresent(dbPath + "-wal", evidencePath + "-wal");
+        MoveIfPresent(dbPath + "-shm", evidencePath + "-shm");
+        File.Move(dbPath, evidencePath);
+
+        if (backupIsHealthy)
+        {
+            File.Copy(backupPath, dbPath, overwrite: false);
+            return new RecoveryResult(
+                RecoveryKind.RestoredBackup,
+                "The local cache database was damaged, so its last known-good backup was " +
+                $"restored. The damaged files were kept as {Path.GetFileName(evidencePath)}. " +
+                "Recent cache-only changes may need to sync again.");
+        }
+
+        if (File.Exists(backupPath))
+            File.Move(backupPath, UniqueEvidencePath(backupPath + ".corrupt-" + suffix));
+
+        return new RecoveryResult(
+            RecoveryKind.CreatedFresh,
+            "The local cache database was damaged and no usable backup existed, so a fresh " +
+            $"cache was created. The damaged files were kept as {Path.GetFileName(evidencePath)}. " +
+            "Steam/Xbox achievements and PlayStation trophies will repopulate when they next sync.");
+    }
+
+    private static string UniqueEvidencePath(string preferredPath)
+    {
+        if (!File.Exists(preferredPath)) return preferredPath;
+        for (var attempt = 2; ; attempt++)
+        {
+            var candidate = preferredPath + "-" + attempt.ToString(CultureInfo.InvariantCulture);
+            if (!File.Exists(candidate)) return candidate;
+        }
+    }
+
+    private static void MoveIfPresent(string source, string destination)
+    {
+        if (File.Exists(source)) File.Move(source, destination);
+    }
+
+    private static void CreateVerifiedBackup(SqliteConnection source, string backupPath)
+    {
+        var temporaryPath = backupPath + ".tmp";
+        DeleteIfPresent(temporaryPath);
+        DeleteIfPresent(temporaryPath + "-wal");
+        DeleteIfPresent(temporaryPath + "-shm");
+
+        try
+        {
+            using (var destination = new SqliteConnection(
+                       BuildConnectionString(temporaryPath, SqliteOpenMode.ReadWriteCreate)))
+            {
+                destination.Open();
+                ConfigureConnection(destination);
+                source.BackupDatabase(destination);
+                using var journal = destination.CreateCommand();
+                journal.CommandText = "PRAGMA journal_mode = DELETE;";
+                journal.ExecuteScalar();
+            }
+
+            if (!IsHealthy(temporaryPath, readOnly: true))
+                throw new CacheDatabaseException("The newly written cache backup failed quick_check.");
+
+            DeleteIfPresent(backupPath + "-wal");
+            DeleteIfPresent(backupPath + "-shm");
+            File.Move(temporaryPath, backupPath, overwrite: true);
+        }
+        finally
+        {
+            DeleteIfPresent(temporaryPath);
+            DeleteIfPresent(temporaryPath + "-wal");
+            DeleteIfPresent(temporaryPath + "-shm");
+        }
+    }
+
+    private static void DeleteIfPresent(string path)
+    {
+        if (File.Exists(path)) File.Delete(path);
+    }
+
+    private enum RecoveryKind
+    {
+        None,
+        RestoredBackup,
+        CreatedFresh,
+    }
+
+    private sealed record RecoveryResult(RecoveryKind Kind, string? Warning)
+    {
+        internal static RecoveryResult None { get; } = new(RecoveryKind.None, null);
+    }
+}

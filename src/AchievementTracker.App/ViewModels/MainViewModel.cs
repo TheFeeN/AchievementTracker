@@ -218,12 +218,19 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     /// </summary>
     public string? SettingsLoadWarning { get; private set; }
 
+    /// <summary>
+    /// Non-null when startup restored or reset a damaged SQLite cache. Kept
+    /// separate from settings recovery so each warning names the affected data.
+    /// </summary>
+    public string? CacheLoadWarning { get; private set; }
+
     public async Task InitializeAsync()
     {
         _foregroundLoad.CancelCurrent();
         _settings = SettingsStore.Load(out var settingsWarning);
         SettingsLoadWarning = settingsWarning;
         _cache = new CacheDb(AppPaths.CacheDbPath, _settings.SteamId64);
+        CacheLoadWarning = _cache.RecoveryWarning;
         ShowOnlyAchievementGames = _settings.SteamShowOnlyAchievementGames;
         ApplyUnlockBannerDuration();
 
