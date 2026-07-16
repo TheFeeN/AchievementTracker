@@ -42,6 +42,18 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Persistent Xbox-tab banner shown when automatic sync stopped because only
+    /// the user can fix the connection (expired OpenXBL pass/key). Cleared on
+    /// reconfigure; empty = hidden (M-10).
+    /// </summary>
+    [ObservableProperty]
+    private string connectionAlert = "";
+
+    public bool HasConnectionAlert => ConnectionAlert.Length > 0;
+
+    partial void OnConnectionAlertChanged(string value) => OnPropertyChanged(nameof(HasConnectionAlert));
+
     public event Action<InAppUnlockInfo>? InAppAchievementUnlocked;
 
     public XboxViewModel()
@@ -209,6 +221,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
             UpdateRefreshText();
             _client = null;
             IsConfigured = false;
+            ConnectionAlert = "";
             Games.Clear();
             Achievements.Clear();
             Gamertag = "";
@@ -227,6 +240,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
             _syncAccountId = _settings.XboxXuid;
         }
         IsAutoSyncPaused = _settings.XboxAutoSyncPaused;
+        ConnectionAlert = ""; // a fresh (re)configuration clears the renew prompt
         _client = new OpenXblClient(App.Http, apiKey);
         Gamertag = _settings.XboxGamertag ?? "";
         Gamerscore = _settings.XboxGamerscore;
@@ -238,6 +252,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
         _watcher.AchievementUnlocked += (titleId, def, at) => RunOnUi(() => OnAchievementUnlocked(titleId, def, at));
         _watcher.StateRefreshed += s => RunOnUi(() => OnStateRefreshed(s));
         _watcher.StatusChanged += s => RunOnUi(() => StatusMessage = s);
+        _watcher.AuthRequired += text => RunOnUi(() => ConnectionAlert = text);
         _watcher.SetPaused(IsAutoSyncPaused);
         _watcher.Start();
     }

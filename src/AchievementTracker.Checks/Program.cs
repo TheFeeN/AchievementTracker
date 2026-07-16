@@ -21,6 +21,8 @@ internal static partial class Program
             ("OpenXBL legacy profileUsers response", CheckLegacyAccountResponseAsync),
             ("OpenXBL error envelope surfaces its message", CheckErrorEnvelopeAsync),
             ("OpenXBL success envelope is unwrapped", CheckSuccessEnvelopeAsync),
+            ("OpenXBL expired API pass stops automatic Xbox sync", CheckXboxAuthRequiredStopsWatcherAsync),
+            ("Retry-After clamping and jitter stay within bounds", CheckRetryTimingBoundsAsync),
             ("Xbox 360 fallback engages on truncated earned-only lists", CheckX360FallbackAsync),
             ("Known Xbox 360 title uses one physical poll request", CheckXbox360PhysicalRequestCostAsync),
             ("Xbox physical scheduler stays below the hourly allowance", CheckXboxHourlyBudgetAsync),

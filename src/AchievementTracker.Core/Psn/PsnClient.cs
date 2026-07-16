@@ -276,8 +276,11 @@ public sealed class PsnClient : IPsnDataSource
                         "PlayStation rejected the request. The NPSSO token has likely expired — paste a fresh one in Settings.",
                         unauthorized: true);
                 case HttpStatusCode.TooManyRequests:
-                    var retryAfter = response.Headers.RetryAfter?.Delta
-                        ?? (response.Headers.RetryAfter?.Date is { } date ? date - DateTimeOffset.UtcNow : null);
+                    // A past HTTP date or skewed clock must not yield a negative or
+                    // multi-hour wait (M-10): clamp, then fall back to five minutes.
+                    var retryAfter = Services.RetryTiming.ClampRetryAfter(
+                        response.Headers.RetryAfter?.Delta
+                        ?? (response.Headers.RetryAfter?.Date is { } date ? date - DateTimeOffset.UtcNow : null));
                     throw new PsnApiException(
                         "PlayStation is rate-limiting requests — pausing PSN sync briefly.",
                         retryAfter: retryAfter ?? TimeSpan.FromMinutes(5));

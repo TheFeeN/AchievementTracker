@@ -214,11 +214,35 @@
                 <Grid DataContext="{Binding Xbox}">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
 
-                    <!-- Xbox presence banner -->
+                    <!-- Xbox connection alert: automatic sync stopped, only the user
+                         can fix it (expired OpenXBL pass/key). Persistent until
+                         reconfigured; manual Sync/Refresh still work (M-10). -->
                     <Border Grid.Row="0" Background="{DynamicResource BgPanel}" CornerRadius="8"
+                            Margin="10,10,10,0" Padding="12,6"
+                            Visibility="{Binding HasConnectionAlert, Converter={StaticResource BoolToVis}}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="⚠" Foreground="#E8A33D" FontWeight="Bold"
+                                       Margin="0,0,8,0" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="1" Text="{Binding ConnectionAlert}" Foreground="#E8A33D"
+                                       FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" />
+                            <Button Grid.Column="2" Content="Open Settings" Style="{StaticResource ActionButton}"
+                                    Margin="12,0,0,0" VerticalAlignment="Center"
+                                    AutomationProperties.Name="Open Xbox connection settings"
+                                    Command="{Binding DataContext.OpenSettingsCommand, RelativeSource={RelativeSource AncestorType=Window}}" />
+                        </Grid>
+                    </Border>
+
+                    <!-- Xbox presence banner -->
+                    <Border Grid.Row="1" Background="{DynamicResource BgPanel}" CornerRadius="8"
                             Margin="10,10,10,0" Padding="12,6"
                             Visibility="{Binding IsGameRunning, Converter={StaticResource BoolToVis}}">
                         <StackPanel Orientation="Horizontal">
@@ -231,7 +255,7 @@
                         </StackPanel>
                     </Border>
 
-                    <Grid Grid.Row="1">
+                    <Grid Grid.Row="2">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="320" />
                             <ColumnDefinition Width="*" />
@@ -328,7 +352,7 @@
                     </Grid>
 
                     <!-- Xbox connect overlay -->
-                    <Border Grid.Row="0" Grid.RowSpan="2" Background="#D0121214"
+                    <Border Grid.Row="0" Grid.RowSpan="3" Background="#D0121214"
                             Visibility="{Binding IsConfigured, Converter={StaticResource InvBoolToVis}}">
                         <Border Background="{DynamicResource BgPanel}" CornerRadius="10" Padding="30"
                                 HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="560">

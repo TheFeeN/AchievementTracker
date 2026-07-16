@@ -1,3 +1,4 @@
+using AchievementTracker.Core.Services;
 using AchievementTracker.Core.Storage;
 
 namespace AchievementTracker.Core.Xbox;
@@ -39,6 +40,13 @@ public sealed class XboxWatcher : IAsyncDisposable
     public event Action<string, XboxAchievementDef, DateTimeOffset>? AchievementUnlocked;
     public event Action<XboxSnapshot>? StateRefreshed;
     public event Action<string>? StatusChanged;
+
+    /// <summary>
+    /// Raised once when automatic sync stops because only the user can fix the
+    /// connection (expired API pass, revoked key). Carries the guidance text for
+    /// a persistent UI prompt (M-10).
+    /// </summary>
+    public event Action<string>? AuthRequired;
 
     public bool AuthFailed { get; private set; }
 
@@ -147,16 +155,23 @@ public sealed class XboxWatcher : IAsyncDisposable
             catch (XboxApiException ex) when (ex.Unauthorized)
             {
                 AuthFailed = true;
-                StatusChanged?.Invoke(
-                    "Xbox connection invalid - reconnect in Settings. Cached data remains available.");
+                var guidance =
+                    $"{ex.Message} Automatic Xbox sync is stopped until the connection is fixed; " +
+                    "cached data and manual Sync/Refresh remain available.";
+                StatusChanged?.Invoke(guidance);
+                AuthRequired?.Invoke(guidance);
             }
             catch (Exception ex)
             {
+                // Server Retry-After is honored exactly (already clamped non-negative by
+                // the client); computed backoff gets positive-only jitter (M-10).
                 var wait = ex is XboxApiException { RetryAfter: { } retryAfter }
-                    ? retryAfter
-                    : backoff = backoff == TimeSpan.Zero
-                        ? TimeSpan.FromSeconds(15)
-                        : TimeSpan.FromTicks(Math.Min(backoff.Ticks * 2, _options.MaxBackoff.Ticks));
+                    ? (retryAfter < TimeSpan.Zero ? TimeSpan.Zero : retryAfter)
+                    : RetryTiming.ApplyJitter(
+                        backoff = backoff == TimeSpan.Zero
+                            ? TimeSpan.FromSeconds(15)
+                            : TimeSpan.FromTicks(Math.Min(backoff.Ticks * 2, _options.MaxBackoff.Ticks)),
+                        _options.JitterSource());
                 StatusChanged?.Invoke($"Xbox sync: {ex.Message}");
                 try { await Task.Delay(wait, ct); }
                 catch (OperationCanceledException) { break; }

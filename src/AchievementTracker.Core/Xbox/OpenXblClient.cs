@@ -507,6 +507,17 @@ public sealed class OpenXblClient : IXboxDataSource
                         : Truncate(contentEl.GetRawText(), 260);
                     doc.Dispose();
                     DumpDiagnostic("xbox-last-response.json");
+
+                    // Known envelope codes that mean the key/plan is dead and only the
+                    // user can fix it (M-10): 28 = "Your API pass has expired." (live-
+                    // observed), 401/403 = auth failures wrapped in a 200 envelope.
+                    // These must stop automatic sync, not retry forever at max backoff.
+                    if (code is "28" or "401" or "403")
+                        throw new XboxApiException(
+                            $"OpenXBL says: \"{message}\" (code {code}). Renew your API pass or " +
+                            "regenerate the key at xbl.io, then use Test & Save in Settings.",
+                            unauthorized: true);
+
                     throw new XboxApiException($"OpenXBL says: \"{message}\" (code {code}). " +
                         "Check your OpenXBL profile at xbl.io — this usually means the API plan/pass " +
                         "isn't active or the key needs regenerating.");
@@ -522,8 +533,11 @@ public sealed class OpenXblClient : IXboxDataSource
                         "OpenXBL rejected the API key. Generate a new key at xbl.io and reconnect.",
                         unauthorized: true);
                 case HttpStatusCode.TooManyRequests:
-                    var retryAfter = response.Headers.RetryAfter?.Delta
-                        ?? (response.Headers.RetryAfter?.Date is { } date ? date - DateTimeOffset.UtcNow : null);
+                    // A past HTTP date or skewed clock must not yield a negative or
+                    // multi-hour wait (M-10): clamp, then fall back to five minutes.
+                    var retryAfter = Services.RetryTiming.ClampRetryAfter(
+                        response.Headers.RetryAfter?.Delta
+                        ?? (response.Headers.RetryAfter?.Date is { } date ? date - DateTimeOffset.UtcNow : null));
                     throw new XboxApiException(
                         "OpenXBL rate limit reached — pausing Xbox sync briefly.",
                         retryAfter: retryAfter ?? TimeSpan.FromMinutes(5));

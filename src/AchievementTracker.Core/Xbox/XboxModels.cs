@@ -63,6 +63,9 @@ public sealed record XboxWatcherOptions(
     TimeSpan FinalRefreshDelay,
     TimeSpan MaxBackoff)
 {
+    /// <summary>[0,1) sample source for backoff jitter — injectable so checks stay deterministic (M-10).</summary>
+    public Func<double> JitterSource { get; init; } = Random.Shared.NextDouble;
+
     public static XboxWatcherOptions Default { get; } = new(
         TimeSpan.FromSeconds(5),
         TimeSpan.FromSeconds(60),

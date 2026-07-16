@@ -8,6 +8,9 @@ public sealed record PsnWatcherOptions(
     TimeSpan MinimumPollInterval,
     TimeSpan MaxBackoff)
 {
+    /// <summary>[0,1) sample source for backoff jitter — injectable so checks stay deterministic (M-10).</summary>
+    public Func<double> JitterSource { get; init; } = Random.Shared.NextDouble;
+
     public static PsnWatcherOptions Default { get; } = new(
         TimeSpan.FromSeconds(5),
         TimeSpan.FromSeconds(60),
@@ -259,8 +262,12 @@ public sealed class PsnWatcher : IAsyncDisposable
     private TimeSpan NextBackoff(TimeSpan previous)
     {
         var initial = TimeSpan.FromTicks(Math.Min(TimeSpan.FromSeconds(15).Ticks, _options.MaxBackoff.Ticks));
-        if (previous <= TimeSpan.Zero) return initial;
-        return TimeSpan.FromTicks(Math.Min(previous.Ticks * 2, _options.MaxBackoff.Ticks));
+        var baseBackoff = previous <= TimeSpan.Zero
+            ? initial
+            : TimeSpan.FromTicks(Math.Min(previous.Ticks * 2, _options.MaxBackoff.Ticks));
+        // Positive-only jitter (M-10); the doubling above re-caps at MaxBackoff
+        // every step, so the effective ceiling stays MaxBackoff + 25%.
+        return Services.RetryTiming.ApplyJitter(baseBackoff, _options.JitterSource());
     }
 
     private static TimeSpan NormalizeRetryAfter(TimeSpan retry) =>

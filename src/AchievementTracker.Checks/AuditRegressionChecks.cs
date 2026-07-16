@@ -985,6 +985,87 @@ internal static partial class Program
         return Task.CompletedTask;
     }
 
+    // M-10: an expired OpenXBL API pass arrives as a SUCCESSFUL HTTP envelope
+    // (code 28). It must classify as unauthorized, stop the watcher's automatic
+    // traffic, and raise the persistent renew prompt exactly once.
+    private static async Task CheckXboxAuthRequiredStopsWatcherAsync()
+    {
+        var handler = new StatusJsonHandler(HttpStatusCode.OK,
+            """{"code":28,"content":"Your API pass has expired."}""");
+        var client = new OpenXblClient(new HttpClient(handler), "key");
+        try
+        {
+            await client.GetAccountAsync();
+            True(false); // the envelope error must throw
+        }
+        catch (XboxApiException ex)
+        {
+            True(ex.Unauthorized); // was: generic retryable → infinite watcher retries
+            True(ex.Message.Contains("xbl.io", StringComparison.OrdinalIgnoreCase));
+        }
+
+        await WithCacheAsync(async cache =>
+        {
+            var source = new AuthFailingXboxSource();
+            await using var watcher = new XboxWatcher(source, cache, "xuid", () => 60,
+                new XboxWatcherOptions(TimeSpan.FromMilliseconds(10), TimeSpan.Zero,
+                    TimeSpan.FromMilliseconds(10), TimeSpan.Zero, TimeSpan.FromMilliseconds(50)));
+            var prompt = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var prompts = 0;
+            watcher.AuthRequired += text =>
+            {
+                Interlocked.Increment(ref prompts);
+                prompt.TrySetResult(text);
+            };
+            watcher.Start();
+
+            var text = await prompt.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            True(text.Contains("stopped", StringComparison.OrdinalIgnoreCase));
+            await Task.Delay(200); // the loop must exit, not keep polling at backoff
+            True(watcher.AuthFailed);
+            Equal(1, source.PresenceCalls);
+            Equal(1, prompts);
+        });
+
+        // The stop condition must remain visible after transient status text changes and
+        // give the user a direct way to repair the connection. Checks cannot reference
+        // the WPF project, so pin the small App-layer wiring as source text.
+        var root = FindRepositoryRoot();
+        var xboxVm = await File.ReadAllTextAsync(Path.Combine(root,
+            "src", "AchievementTracker.App", "ViewModels", "XboxViewModel.cs"));
+        var mainWindow = await File.ReadAllTextAsync(Path.Combine(root,
+            "src", "AchievementTracker.App", "MainWindow.xaml"));
+        True(xboxVm.Contains("_watcher.AuthRequired +=", StringComparison.Ordinal));
+        True(xboxVm.Contains("ConnectionAlert = text", StringComparison.Ordinal));
+        True(mainWindow.Contains("Visibility=\"{Binding HasConnectionAlert", StringComparison.Ordinal));
+        True(mainWindow.Contains("Text=\"{Binding ConnectionAlert}\"", StringComparison.Ordinal));
+        True(mainWindow.Contains("AutomationProperties.Name=\"Open Xbox connection settings\"",
+            StringComparison.Ordinal));
+        True(mainWindow.Contains("Command=\"{Binding DataContext.OpenSettingsCommand", StringComparison.Ordinal));
+        True(mainWindow.Contains("Grid.RowSpan=\"3\"", StringComparison.Ordinal));
+    }
+
+    // M-10: server Retry-After values are clamped (a past HTTP date must never
+    // produce a negative Task.Delay) and computed backoff jitter is bounded.
+    private static Task CheckRetryTimingBoundsAsync()
+    {
+        Equal(null, RetryTiming.ClampRetryAfter(null));
+        Equal(null, RetryTiming.ClampRetryAfter(TimeSpan.Zero));
+        Equal(null, RetryTiming.ClampRetryAfter(TimeSpan.FromMinutes(-10))); // past HTTP date
+        Equal((TimeSpan?)TimeSpan.FromSeconds(90), RetryTiming.ClampRetryAfter(TimeSpan.FromSeconds(90)));
+        Equal((TimeSpan?)RetryTiming.MaxRetryAfter, RetryTiming.ClampRetryAfter(TimeSpan.FromHours(6))); // clock skew
+
+        var baseDelay = TimeSpan.FromSeconds(20);
+        Equal(baseDelay, RetryTiming.ApplyJitter(baseDelay, 0));
+        Equal(TimeSpan.FromSeconds(25), RetryTiming.ApplyJitter(baseDelay, 1)); // +25% ceiling
+        True(RetryTiming.ApplyJitter(baseDelay, 0.5) > baseDelay); // positive-only
+        True(RetryTiming.ApplyJitter(baseDelay, 2) <= TimeSpan.FromSeconds(25)); // sample clamped
+        Equal(baseDelay, RetryTiming.ApplyJitter(baseDelay, double.NaN)); // bad injection stays safe
+        Equal(TimeSpan.Zero, RetryTiming.ApplyJitter(TimeSpan.Zero, 0.7));
+        Equal(TimeSpan.Zero, RetryTiming.ApplyJitter(TimeSpan.FromSeconds(-5), 0.3));
+        return Task.CompletedTask;
+    }
+
     private static string FindRepositoryRoot()
     {
         var dir = new DirectoryInfo(Directory.GetCurrentDirectory());
@@ -1286,4 +1367,30 @@ internal sealed class BlockingPsnSource(DateTimeOffset updated) : IPsnDataSource
         await Task.Delay(Timeout.InfiniteTimeSpan, ct);
         return Program.PsnSnapshotWith(secondEarned: true);
     }
+}
+
+// Always fails presence with the classified expired-pass error, so the watcher's
+// stop-for-renewal behavior can be asserted without HTTP (M-10).
+internal sealed class AuthFailingXboxSource : IXboxDataSource
+{
+    public int PresenceCalls;
+
+    public Task<XboxAccount> GetAccountAsync(CancellationToken ct = default) =>
+        Task.FromResult(new XboxAccount("xuid", "Player", null, 0));
+
+    public Task<IReadOnlyList<XboxGame>> GetTitleHistoryAsync(CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<XboxGame>>([]);
+
+    public Task<XboxPresence> GetPresenceAsync(string xuid, CancellationToken ct = default)
+    {
+        Interlocked.Increment(ref PresenceCalls);
+        throw new XboxApiException(
+            "OpenXBL says: \"Your API pass has expired.\" (code 28). Renew your API pass or " +
+            "regenerate the key at xbl.io, then use Test & Save in Settings.",
+            unauthorized: true);
+    }
+
+    public Task<XboxSnapshot> GetAchievementsAsync(
+        string xuid, string titleId, int expectedTotal = 0, CancellationToken ct = default) =>
+        throw new XboxApiException("unexpected achievement call", unauthorized: true);
 }
