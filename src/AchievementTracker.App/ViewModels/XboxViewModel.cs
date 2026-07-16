@@ -16,7 +16,7 @@ namespace AchievementTracker.App.ViewModels;
 /// presence-driven "now playing", and unlock toasts. Independent of the Steam
 /// view model apart from sharing the cache and the achievement row VM.
 /// </summary>
-public partial class XboxViewModel : ObservableObject
+public partial class XboxViewModel : ObservableObject, IAsyncDisposable
 {
     private AppSettings _settings = new();
     private CacheDb? _cache;
@@ -24,6 +24,23 @@ public partial class XboxViewModel : ObservableObject
     private XboxWatcher? _watcher;
     private readonly LatestOperationCoordinator _foregroundLoad = new();
     private string? _activeTitleId;
+    private bool _disposed;
+
+    /// <summary>
+    /// Stops the presence/achievement watcher and cancels any in-flight
+    /// foreground load. Idempotent; part of coordinated window shutdown (M-01).
+    /// </summary>
+    public async ValueTask DisposeAsync()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _foregroundLoad.CancelCurrent();
+        if (_watcher is not null)
+        {
+            await _watcher.DisposeAsync();
+            _watcher = null;
+        }
+    }
 
     public event Action<InAppUnlockInfo>? InAppAchievementUnlocked;
 

@@ -13,7 +13,7 @@ using CommunityToolkit.Mvvm.Input;
 
 namespace AchievementTracker.App.ViewModels;
 
-public partial class MainViewModel : ObservableObject
+public partial class MainViewModel : ObservableObject, IAsyncDisposable
 {
     private AppSettings _settings = new();
     private CacheDb? _cache;
@@ -27,7 +27,9 @@ public partial class MainViewModel : ObservableObject
     private uint? _latestSteamStateAppId;
     private IReadOnlyList<PlayerAchievement>? _latestSteamState;
     private readonly System.Windows.Threading.DispatcherTimer _unlockBannerTimer;
+    private readonly System.Windows.Threading.DispatcherTimer _refreshClock;
     private int _bannerUnlockCount;
+    private bool _disposed;
 
     public MainViewModel()
     {
@@ -72,17 +74,17 @@ public partial class MainViewModel : ObservableObject
         }
 
         // Keeps the "last refresh" ages in the status bar honest as time passes.
-        var refreshClock = new System.Windows.Threading.DispatcherTimer
+        _refreshClock = new System.Windows.Threading.DispatcherTimer
         {
             Interval = TimeSpan.FromSeconds(30),
         };
-        refreshClock.Tick += (_, _) =>
+        _refreshClock.Tick += (_, _) =>
         {
             UpdateSteamRefreshText();
             Xbox.UpdateRefreshText();
             Psn.UpdateRefreshText();
         };
-        refreshClock.Start();
+        _refreshClock.Start();
 
         _unlockBannerTimer = new System.Windows.Threading.DispatcherTimer
         {
@@ -213,6 +215,33 @@ public partial class MainViewModel : ObservableObject
             () => Psn.InitializeAsync(_settings, _cache),
             () => Xbox.InitializeAsync(_settings, _cache),
             InitializeSteamAsync);
+    }
+
+    /// <summary>
+    /// Coordinated shutdown (M-01): stops both UI timers, cancels the in-flight
+    /// foreground operation, drains and disposes the Steam watcher and background
+    /// sync, then disposes the Xbox and PlayStation view models. Idempotent and
+    /// safe to call while initialization or background work is still running.
+    /// </summary>
+    public async ValueTask DisposeAsync()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _refreshClock.Stop();
+        _unlockBannerTimer.Stop();
+        _foregroundLoad.CancelCurrent();
+        if (_watcher is not null)
+        {
+            await _watcher.DisposeAsync();
+            _watcher = null;
+        }
+        if (_syncService is not null)
+        {
+            await _syncService.DisposeAsync();
+            _syncService = null;
+        }
+        await Xbox.DisposeAsync();
+        await Psn.DisposeAsync();
     }
 
     private Task InitializeSteamAsync()

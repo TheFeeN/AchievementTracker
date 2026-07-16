@@ -1,10 +1,15 @@
 using System.Windows;
 using AchievementTracker.App.ViewModels;
+using AchievementTracker.Core.Services;
 
 namespace AchievementTracker.App;
 
 public partial class MainWindow : Window
 {
+    private static readonly TimeSpan CloseTimeout = TimeSpan.FromSeconds(3);
+    private bool _cleanupStarted;
+    private bool _cleanupFinished;
+
     public MainWindow()
     {
         InitializeComponent();
@@ -16,5 +21,19 @@ public partial class MainWindow : Window
         var viewModel = new MainViewModel();
         DataContext = viewModel;
         Loaded += async (_, _) => await viewModel.InitializeAsync();
+
+        // Coordinated shutdown (M-01): the first close request is deferred while
+        // watchers/services drain, bounded so a stalled disposal can never keep
+        // the window open. Re-entrant close clicks during cleanup are ignored.
+        Closing += async (_, e) =>
+        {
+            if (_cleanupFinished) return;
+            e.Cancel = true;
+            if (_cleanupStarted) return;
+            _cleanupStarted = true;
+            await BoundedShutdown.RunAsync(viewModel.DisposeAsync, CloseTimeout);
+            _cleanupFinished = true;
+            Close();
+        };
     }
 }

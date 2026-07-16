@@ -16,7 +16,7 @@ namespace AchievementTracker.App.ViewModels;
 /// library and per-title trophies, poll-based unlock detection, cache-first
 /// loading. Mirrors XboxViewModel's shape deliberately.
 /// </summary>
-public partial class PsnViewModel : ObservableObject
+public partial class PsnViewModel : ObservableObject, IAsyncDisposable
 {
     private AppSettings _settings = new();
     private CacheDb? _cache;
@@ -28,6 +28,23 @@ public partial class PsnViewModel : ObservableObject
     private string? _activePresencePlatform;
     private readonly Dictionary<string, PsnTrophyCounts> _earnedByTitle =
         new(StringComparer.OrdinalIgnoreCase);
+    private bool _disposed;
+
+    /// <summary>
+    /// Stops the presence/trophy watcher and cancels any in-flight foreground
+    /// load. Idempotent; part of coordinated window shutdown (M-01).
+    /// </summary>
+    public async ValueTask DisposeAsync()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _foregroundLoad.CancelCurrent();
+        if (_watcher is not null)
+        {
+            await _watcher.DisposeAsync();
+            _watcher = null;
+        }
+    }
 
     public event Action<InAppUnlockInfo>? InAppAchievementUnlocked;
 

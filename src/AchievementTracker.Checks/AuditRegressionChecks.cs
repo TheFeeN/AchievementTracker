@@ -905,6 +905,86 @@ internal static partial class Program
         return Task.CompletedTask;
     }
 
+    // M-01: window close runs disposal with an upper bound — completes promptly,
+    // never hangs on a stalled cleanup, and failures never block exit.
+    private static async Task CheckBoundedShutdownAsync()
+    {
+        // Fast cleanup completes inside the bound and reports success.
+        True(await BoundedShutdown.RunAsync(() => ValueTask.CompletedTask, TimeSpan.FromSeconds(5)));
+
+        // A stalled disposal times out instead of keeping the window open.
+        var stalled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stopwatch = Stopwatch.StartNew();
+        True(!await BoundedShutdown.RunAsync(
+            () => new ValueTask(stalled.Task), TimeSpan.FromMilliseconds(200)));
+        True(stopwatch.Elapsed < TimeSpan.FromSeconds(5));
+        stalled.TrySetResult(); // release the orphaned cleanup
+
+        // Synchronous and asynchronous dispose failures are swallowed.
+        True(await BoundedShutdown.RunAsync(
+            () => throw new InvalidOperationException("sync failure"), TimeSpan.FromSeconds(5)));
+        True(await BoundedShutdown.RunAsync(async () =>
+        {
+            await Task.Yield();
+            throw new InvalidOperationException("async failure");
+        }, TimeSpan.FromSeconds(5)));
+    }
+
+    // M-01: the services the view models drain at shutdown must tolerate a second
+    // DisposeAsync (settings reconfigure and window close can both dispose).
+    private static async Task CheckShutdownDisposalIdempotenceAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            const string account = "76561198000000001";
+            cache.UpsertOwnedGames(account, [new OwnedGame(1, "Game", 0, null)]);
+
+            var provider = new SteamAchievementProvider(
+                new SteamWebApiClient(
+                    new HttpClient(new SteamFixtureHandler(playerUnlocked: false)), "key"),
+                cache, account);
+            var watcher = new UnlockWatcher(provider, () => 3600, account,
+                runningAppId: () => (uint?)null);
+            watcher.Start();
+            await watcher.DisposeAsync();
+            await watcher.DisposeAsync(); // second dispose must be a safe no-op
+
+            var sync = new LibrarySyncService(
+                new SteamWebApiClient(
+                    new HttpClient(new SteamFixtureHandler(playerUnlocked: false)), "key"),
+                cache, account, new LibrarySyncOptions(TimeSpan.Zero, TimeSpan.Zero, 3));
+            sync.Start([1u]);
+            await sync.DisposeAsync();
+            await sync.DisposeAsync();
+            True(!sync.IsRunning);
+        });
+    }
+
+    // M-01: source-level guard that the App layer stays wired for coordinated
+    // shutdown (the runner cannot reference WPF types directly).
+    private static Task CheckShutdownWiringAsync()
+    {
+        var app = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var main = File.ReadAllText(Path.Combine(app, "ViewModels", "MainViewModel.cs"));
+        var xbox = File.ReadAllText(Path.Combine(app, "ViewModels", "XboxViewModel.cs"));
+        var psn = File.ReadAllText(Path.Combine(app, "ViewModels", "PsnViewModel.cs"));
+        var window = File.ReadAllText(Path.Combine(app, "MainWindow.xaml.cs"));
+
+        // Every view model that owns watchers/services is asynchronously disposable.
+        True(main.Contains("class MainViewModel : ObservableObject, IAsyncDisposable", StringComparison.Ordinal));
+        True(xbox.Contains("class XboxViewModel : ObservableObject, IAsyncDisposable", StringComparison.Ordinal));
+        True(psn.Contains("class PsnViewModel : ObservableObject, IAsyncDisposable", StringComparison.Ordinal));
+
+        // MainViewModel's dispose stops both UI timers (the 30 s clock is a field now).
+        True(main.Contains("_refreshClock.Stop();", StringComparison.Ordinal));
+        True(main.Contains("_unlockBannerTimer.Stop();", StringComparison.Ordinal));
+
+        // The window defers its first close through the bounded shutdown helper.
+        True(window.Contains("Closing +=", StringComparison.Ordinal));
+        True(window.Contains("BoundedShutdown.RunAsync(", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
     private static string FindRepositoryRoot()
     {
         var dir = new DirectoryInfo(Directory.GetCurrentDirectory());
