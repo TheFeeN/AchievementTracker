@@ -273,6 +273,21 @@ public sealed class CacheDb
             backfill.CommandText = "UPDATE psn_games SET checkpoint_updated = last_updated";
             backfill.ExecuteNonQuery();
         }
+        if (TryAddColumn(conn, "steam_games_v2", "ach_checked_last_played INTEGER"))
+        {
+            // Games whose last successful check happened after they were last
+            // played have current counts: adopt their last_played as the checked
+            // snapshot so the first launch doesn't re-walk the whole library.
+            // Games played since their last check stay NULL and get one
+            // baseline re-check.
+            using var backfill = conn.CreateCommand();
+            backfill.CommandText = """
+                UPDATE steam_games_v2 SET ach_checked_last_played = last_played
+                WHERE ach_synced IS NOT NULL AND last_played IS NOT NULL
+                  AND ach_synced >= last_played
+                """;
+            backfill.ExecuteNonQuery();
+        }
         MigrateLegacySteam(conn, steamAccountIdForMigration);
     }
 
@@ -288,7 +303,9 @@ public sealed class CacheDb
         using var tx = conn.BeginTransaction();
         foreach (var sql in new[]
         {
-            @"INSERT OR IGNORE INTO steam_games_v2
+            @"INSERT OR IGNORE INTO steam_games_v2(account_id, app_id, name, playtime_minutes,
+                       icon_hash, last_synced, last_played, ach_unlocked, ach_total,
+                       ach_synced, ach_attempted)
                 SELECT $account, app_id, name, playtime_minutes, icon_hash, last_synced,
                        last_played, ach_unlocked, ach_total, ach_synced, ach_attempted FROM games",
             @"INSERT OR IGNORE INTO steam_achievement_defs_v2
@@ -548,7 +565,9 @@ public sealed class CacheDb
             UPDATE steam_games_v2 SET
                 ach_unlocked = MAX(COALESCE(ach_unlocked, 0), $unlocked),
                 ach_total = CASE WHEN $complete = 1 THEN $total ELSE MAX(COALESCE(ach_total, 0), $total) END,
-                ach_synced = $now, ach_attempted = $now
+                ach_synced = $now, ach_attempted = $now,
+                ach_checked_last_played = CASE WHEN $complete = 1
+                    THEN last_played ELSE ach_checked_last_played END
             WHERE account_id = $account AND app_id = $id
             """;
         cmd.Parameters.AddWithValue("$unlocked", unlocked);
@@ -586,7 +605,8 @@ public sealed class CacheDb
         using var conn = Open();
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
-            SELECT app_id, ach_unlocked, ach_total, ach_synced, ach_attempted
+            SELECT app_id, ach_unlocked, ach_total, ach_synced, ach_attempted,
+                   last_played, ach_checked_last_played
             FROM steam_games_v2 WHERE account_id = $account
             """;
         cmd.Parameters.AddWithValue("$account", accountId);
@@ -597,7 +617,9 @@ public sealed class CacheDb
                 reader.IsDBNull(1) ? 0 : reader.GetInt32(1),
                 reader.IsDBNull(2) ? null : reader.GetInt32(2),
                 reader.IsDBNull(3) ? 0 : reader.GetInt64(3),
-                reader.IsDBNull(4) ? 0 : reader.GetInt64(4));
+                reader.IsDBNull(4) ? 0 : reader.GetInt64(4),
+                reader.IsDBNull(5) ? 0 : reader.GetInt64(5),
+                reader.IsDBNull(6) ? null : reader.GetInt64(6));
         }
         return info;
     }

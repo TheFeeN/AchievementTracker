@@ -45,8 +45,9 @@ internal static partial class Program
             ("Presence preserves simultaneous PC and console titles", CheckMultiplePresenceAsync),
             ("Xbox presence maps API device identifiers to friendly labels", CheckFriendlyXboxPresenceLabelsAsync),
             ("Xbox account summary shows a compact Gamerscore with no prefix", CheckCompactXboxGamerscoreSummaryAsync),
-            ("Steam sync planner throttles retries and revalidates", CheckLibrarySyncPlannerAsync),
+            ("Steam sync planner re-checks played games and skips completed", CheckLibrarySyncPlannerAsync),
             ("Failed Steam checks persist a retry timestamp", CheckSyncAttemptPersistenceAsync),
+            ("Steam checked-last-played migration backfills settled games", CheckCheckedLastPlayedMigrationAsync),
             ("Steam cache fallback retains failure provenance", CheckSteamFallbackProvenanceAsync),
             ("Steam background sync opens its transient-failure circuit", CheckSteamSyncCircuitBreakerAsync),
             ("Steam background sync auto-resumes after Steam recovers", CheckSteamSyncAutoResumeAsync),
@@ -733,12 +734,26 @@ internal static partial class Program
         True(!LibrarySyncPlanner.ShouldSync(new SteamGameSyncInfo(0, null, 0, Ago(TimeSpan.FromHours(1))), now));
         // Unknown support, failed two days ago → retry.
         True(LibrarySyncPlanner.ShouldSync(new SteamGameSyncInfo(0, null, 0, Ago(TimeSpan.FromDays(2))), now));
-        // Confirmed counts: fresh → skip, stale → re-check.
-        True(!LibrarySyncPlanner.ShouldSync(new SteamGameSyncInfo(3, 10, Ago(TimeSpan.FromDays(1)), Ago(TimeSpan.FromDays(1))), now));
-        True(LibrarySyncPlanner.ShouldSync(new SteamGameSyncInfo(3, 10, Ago(TimeSpan.FromDays(4)), Ago(TimeSpan.FromDays(4))), now));
-        // Confirmed no achievements: revalidated occasionally, not on the 3-day cadence.
-        True(!LibrarySyncPlanner.ShouldSync(new SteamGameSyncInfo(0, 0, Ago(TimeSpan.FromDays(5)), Ago(TimeSpan.FromDays(5))), now));
-        True(LibrarySyncPlanner.ShouldSync(new SteamGameSyncInfo(0, 0, Ago(TimeSpan.FromDays(15)), Ago(TimeSpan.FromDays(15))), now));
+        // Confirmed counts, not played since the last check → skip, however old the check is.
+        var played = Ago(TimeSpan.FromDays(2));
+        var playedEarlier = Ago(TimeSpan.FromDays(30));
+        True(!LibrarySyncPlanner.ShouldSync(new SteamGameSyncInfo(3, 10,
+            Ago(TimeSpan.FromDays(40)), Ago(TimeSpan.FromDays(40)), played, played), now));
+        // Confirmed counts, played since the last check → re-check even if the check is recent.
+        True(LibrarySyncPlanner.ShouldSync(new SteamGameSyncInfo(3, 10,
+            Ago(TimeSpan.FromHours(2)), Ago(TimeSpan.FromHours(2)), played, playedEarlier), now));
+        // Confirmed counts, no checked-last-played snapshot yet → one baseline re-check.
+        True(LibrarySyncPlanner.ShouldSync(new SteamGameSyncInfo(3, 10,
+            Ago(TimeSpan.FromDays(1)), Ago(TimeSpan.FromDays(1)), played, null), now));
+        // 100%-completed games are skipped by every automatic check — even when played since.
+        True(!LibrarySyncPlanner.ShouldSync(new SteamGameSyncInfo(10, 10,
+            Ago(TimeSpan.FromDays(40)), Ago(TimeSpan.FromDays(40)), played, playedEarlier), now));
+        True(!LibrarySyncPlanner.ShouldSync(new SteamGameSyncInfo(10, 10, 0, 0, played, null), now));
+        // Confirmed no achievements: revalidated only when played since the last check.
+        True(!LibrarySyncPlanner.ShouldSync(new SteamGameSyncInfo(0, 0,
+            Ago(TimeSpan.FromDays(15)), Ago(TimeSpan.FromDays(15)), played, played), now));
+        True(LibrarySyncPlanner.ShouldSync(new SteamGameSyncInfo(0, 0,
+            Ago(TimeSpan.FromDays(15)), Ago(TimeSpan.FromDays(15)), played, playedEarlier), now));
         return Task.CompletedTask;
     }
 
@@ -746,22 +761,83 @@ internal static partial class Program
     {
         WithCache(cache =>
         {
-            cache.UpsertOwnedGames("steam", [new AchievementTracker.Core.Models.OwnedGame(42, "Fails Forever", 0, null)]);
+            cache.UpsertOwnedGames("steam", [new AchievementTracker.Core.Models.OwnedGame(42, "Fails Forever", 0, null, 5000)]);
             var fresh = cache.GetGameSyncInfo("steam")[42u];
             Equal(null, fresh.Total);
             Equal(0L, fresh.AttemptedAt);
+            Equal(5000L, fresh.LastPlayed);
+            Equal(null, fresh.CheckedLastPlayed);
 
             cache.MarkSyncAttempt("steam", 42);
             var attempted = cache.GetGameSyncInfo("steam")[42u];
             Equal(null, attempted.Total); // support still unknown — only the attempt is stamped
             True(attempted.AttemptedAt > 0);
+            Equal(null, attempted.CheckedLastPlayed); // a failure never claims a checked snapshot
 
             cache.UpdateGameCounts("steam", 42, 1, 12);
             var counted = cache.GetGameSyncInfo("steam")[42u];
             Equal((int?)12, counted.Total);
             Equal(1, counted.Unlocked);
             True(counted.SyncedAt > 0);
+            // A successful check captures the game's current last-played time,
+            // so the game is no longer due…
+            Equal((long?)5000, counted.CheckedLastPlayed);
+            True(!LibrarySyncPlanner.ShouldSync(counted, DateTimeOffset.UtcNow));
+
+            // …until it is played again.
+            cache.UpsertOwnedGames("steam", [new AchievementTracker.Core.Models.OwnedGame(42, "Fails Forever", 30, null, 6000)]);
+            var playedSince = cache.GetGameSyncInfo("steam")[42u];
+            Equal(6000L, playedSince.LastPlayed);
+            Equal((long?)5000, playedSince.CheckedLastPlayed);
+            True(LibrarySyncPlanner.ShouldSync(playedSince, DateTimeOffset.UtcNow));
         });
+        return Task.CompletedTask;
+    }
+
+    private static Task CheckCheckedLastPlayedMigrationAsync()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(dir, "cache.db");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            _ = new CacheDb(path); // Create the full schema…
+            SqliteConnection.ClearAllPools();
+            using (var conn = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path }.ToString()))
+            {
+                // …then rewind it to the pre-upgrade shape and seed three games:
+                // settled (checked after last play), played since its check, and
+                // never successfully checked.
+                conn.Open();
+                using var seed = conn.CreateCommand();
+                seed.CommandText = """
+                    ALTER TABLE steam_games_v2 DROP COLUMN ach_checked_last_played;
+                    INSERT INTO steam_games_v2(account_id, app_id, name, playtime_minutes,
+                        last_played, ach_unlocked, ach_total, ach_synced, ach_attempted) VALUES
+                        ('steam', 1, 'Settled', 60, 1000, 3, 10, 2000, 2000),
+                        ('steam', 2, 'Played since', 60, 3000, 3, 10, 2000, 2000),
+                        ('steam', 3, 'Never checked', 60, 1000, NULL, NULL, NULL, NULL);
+                    """;
+                seed.ExecuteNonQuery();
+            }
+
+            var migrated = new CacheDb(path);
+            var info = migrated.GetGameSyncInfo("steam");
+            var now = DateTimeOffset.UtcNow;
+            // Checked after last play → the snapshot is adopted and the game isn't re-walked.
+            Equal((long?)1000, info[1u].CheckedLastPlayed);
+            True(!LibrarySyncPlanner.ShouldSync(info[1u], now));
+            // Played after its last check → no snapshot; one baseline re-check.
+            Equal(null, info[2u].CheckedLastPlayed);
+            True(LibrarySyncPlanner.ShouldSync(info[2u], now));
+            // Never successfully checked → unchanged unknown-support handling.
+            Equal(null, info[3u].CheckedLastPlayed);
+            True(LibrarySyncPlanner.ShouldSync(info[3u], now));
+        }
+        finally
+        {
+            DeleteCheckDirectory(dir);
+        }
         return Task.CompletedTask;
     }
 

@@ -740,8 +740,9 @@ public partial class MainViewModel : ObservableObject
 
     /// <summary>
     /// Queues a gentle background sync of achievement counts for every game
-    /// LibrarySyncPlanner says is due: stale confirmed counts, occasional
-    /// no-achievement revalidation, and throttled retries of failed checks.
+    /// LibrarySyncPlanner says is due: games played since their last successful
+    /// check and throttled retries of failed checks. 100%-completed games are
+    /// skipped by every automatic check (manual per-game Refresh still works).
     /// </summary>
     private void StartLibrarySync()
     {
