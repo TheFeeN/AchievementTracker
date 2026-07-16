@@ -41,6 +41,7 @@ internal static partial class Program
             ("Rapid selection cancels stale operations on every platform", CheckSelectionCancellationGuardAsync),
             ("Platform startup publishes cached state before concurrent live completion", CheckConcurrentStartupAsync),
             ("Settings preferences survive serialization", CheckSettingsSerializationAsync),
+            ("Settings save atomically and recover from corruption", CheckSettingsAtomicSaveRecoveryAsync),
             ("Settings window applies the UI scale maximum before its minimum", CheckSettingsWindowScaleRangeAsync),
             ("Presence preserves simultaneous PC and console titles", CheckMultiplePresenceAsync),
             ("Xbox presence maps API device identifiers to friendly labels", CheckFriendlyXboxPresenceLabelsAsync),
@@ -488,6 +489,75 @@ internal static partial class Program
         Equal(AppSettings.MaxUiScalePercent,
             AppSettings.ClampUiScalePercent(AppSettings.MaxUiScalePercent + 1));
         Equal(135, AppSettings.ClampUiScalePercent(135));
+        return Task.CompletedTask;
+    }
+
+    // M-04: saves are atomic with a retained backup; loads recover from that
+    // backup (or fail loudly to defaults) instead of silently resetting accounts.
+    private static Task CheckSettingsAtomicSaveRecoveryAsync()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(dir, "settings.json");
+        try
+        {
+            // Missing file is a normal first run: defaults, no warning.
+            var first = SettingsStore.Load(path, out var warning);
+            Equal(AppSettings.DefaultUnlockBannerSeconds, first.UnlockBannerSeconds);
+            Equal(null, warning);
+
+            // Round trip through the atomic save; the first save leaves no backup or temp.
+            SettingsStore.Save(new AppSettings { UnlockBannerSeconds = 24, PersonaName = "One" }, path);
+            Equal("One", SettingsStore.Load(path, out warning).PersonaName);
+            Equal(null, warning);
+            True(!File.Exists(path + ".bak"));
+            True(!File.Exists(path + ".tmp"));
+
+            // A second save swaps atomically and keeps the previous good file as .bak.
+            SettingsStore.Save(new AppSettings { UnlockBannerSeconds = 30, PersonaName = "Two" }, path);
+            Equal("Two", SettingsStore.Load(path, out _).PersonaName);
+            Equal("One", SettingsStore.Load(path + ".bak", out _).PersonaName);
+
+            // Truncated main file: restored from backup with a warning and preserved
+            // evidence, and the recovery is durable — the next load is clean again.
+            File.WriteAllText(path, File.ReadAllText(path)[..20]);
+            var restored = SettingsStore.Load(path, out warning);
+            Equal("One", restored.PersonaName);
+            True(warning is not null);
+            True(File.Exists(path + ".corrupt"));
+            Equal("One", SettingsStore.Load(path, out warning).PersonaName);
+            Equal(null, warning);
+
+            // Corrupt main with no usable backup: defaults + warning + evidence.
+            var lonely = Path.Combine(dir, "lonely", "settings.json");
+            Directory.CreateDirectory(Path.GetDirectoryName(lonely)!);
+            File.WriteAllText(lonely, "not json at all");
+            var reset = SettingsStore.Load(lonely, out warning);
+            Equal(AppSettings.DefaultUiScalePercent, reset.UiScalePercent);
+            True(warning is not null);
+            True(File.Exists(lonely + ".corrupt"));
+
+            // JSON "null" counts as corrupt, never as silent defaults.
+            var nullJson = Path.Combine(dir, "nulljson", "settings.json");
+            Directory.CreateDirectory(Path.GetDirectoryName(nullJson)!);
+            File.WriteAllText(nullJson, "null");
+            SettingsStore.Load(nullJson, out warning);
+            True(warning is not null);
+
+            // Concurrent in-process saves serialize: a valid file wins, no temp remains.
+            Parallel.For(0, 20, i => SettingsStore.Save(
+                new AppSettings { UnlockBannerSeconds = AppSettings.MinUnlockBannerSeconds + (i % 5) }, path));
+            var final = SettingsStore.Load(path, out warning);
+            True(final.UnlockBannerSeconds >= AppSettings.MinUnlockBannerSeconds);
+            Equal(null, warning);
+            True(!File.Exists(path + ".tmp"));
+
+            // DPAPI garbage fails soft: a bad protected blob yields null, not a crash.
+            Equal(null, SettingsStore.TryGetApiKey(new AppSettings { ApiKeyProtected = "not-base64!" }));
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
         return Task.CompletedTask;
     }
 

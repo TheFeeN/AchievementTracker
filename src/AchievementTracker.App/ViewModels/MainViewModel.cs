@@ -199,10 +199,17 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty]
     private double completionPercent;
 
+    /// <summary>
+    /// Non-null when startup had to recover (or reset) unreadable settings;
+    /// MainWindow surfaces it once after initialization (M-04).
+    /// </summary>
+    public string? SettingsLoadWarning { get; private set; }
+
     public async Task InitializeAsync()
     {
         _foregroundLoad.CancelCurrent();
-        _settings = SettingsStore.Load();
+        _settings = SettingsStore.Load(out var settingsWarning);
+        SettingsLoadWarning = settingsWarning;
         _cache = new CacheDb(AppPaths.CacheDbPath, _settings.SteamId64);
         ShowOnlyAchievementGames = _settings.SteamShowOnlyAchievementGames;
         ApplyUnlockBannerDuration();

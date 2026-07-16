@@ -102,32 +102,104 @@ public sealed class AppSettings
 /// Persists settings to %APPDATA%\AchievementTracker\settings.json.
 /// The API key is never stored in plain text — it is protected with Windows
 /// DPAPI (current-user scope), so only this Windows account can decrypt it.
+/// Saves are atomic (temp file + swap) and keep the previous good file as
+/// settings.json.bak; loads recover from that backup instead of silently
+/// resetting every account when the main file is corrupt (M-04).
 /// </summary>
 public static class SettingsStore
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+    private static readonly object SaveGate = new();
 
-    public static AppSettings Load()
+    public static AppSettings Load() => Load(AppPaths.SettingsPath, out _);
+
+    public static AppSettings Load(out string? warning) => Load(AppPaths.SettingsPath, out warning);
+
+    /// <summary>
+    /// Loads from an explicit path (test seam). A missing file is a normal first
+    /// run; an unreadable one is restored from the .bak sibling when possible,
+    /// preserving the bad file as .corrupt and reporting what happened via
+    /// <paramref name="warning"/> — never a silent reset.
+    /// </summary>
+    public static AppSettings Load(string path, out string? warning)
     {
-        try
+        warning = null;
+        if (TryRead(path) is { } settings) return settings;
+        if (!File.Exists(path)) return new AppSettings();
+
+        // The main file exists but is unreadable/corrupt. Keep the evidence,
+        // then fall back to the last known-good copy from an atomic save.
+        var backupPath = path + ".bak";
+        TryCopy(path, path + ".corrupt");
+        if (TryRead(backupPath) is { } backup)
         {
-            if (File.Exists(AppPaths.SettingsPath))
-            {
-                var json = File.ReadAllText(AppPaths.SettingsPath);
-                return JsonSerializer.Deserialize<AppSettings>(json) ?? new AppSettings();
-            }
+            // Make recovery durable now rather than hoping a later save happens.
+            TryCopy(backupPath, path);
+            warning =
+                "The settings file was unreadable, so the previous saved settings were restored " +
+                "from backup. The unreadable file was kept as settings.json.corrupt.";
+            return backup;
         }
-        catch (Exception)
-        {
-            // Corrupt settings fall back to a clean slate; the user just reconnects.
-        }
+
+        warning =
+            "The settings file was unreadable and no usable backup existed, so the app started " +
+            "with fresh settings. The unreadable file was kept as settings.json.corrupt — " +
+            "reconnect your platforms from Settings.";
         return new AppSettings();
     }
 
-    public static void Save(AppSettings settings)
+    public static void Save(AppSettings settings) => Save(settings, AppPaths.SettingsPath);
+
+    /// <summary>
+    /// Atomic save to an explicit path (test seam): serialize to path.tmp,
+    /// flush to disk, then swap it in. The previous good file survives as
+    /// path.bak, so a crash mid-save can never lose both copies.
+    /// </summary>
+    public static void Save(AppSettings settings, string path)
     {
-        AppPaths.EnsureDataDir();
-        File.WriteAllText(AppPaths.SettingsPath, JsonSerializer.Serialize(settings, JsonOptions));
+        var json = JsonSerializer.Serialize(settings, JsonOptions);
+        lock (SaveGate)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            var tmp = path + ".tmp";
+            using (var stream = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+            using (var writer = new StreamWriter(stream))
+            {
+                writer.Write(json);
+                writer.Flush();
+                stream.Flush(flushToDisk: true);
+            }
+
+            if (File.Exists(path))
+                File.Replace(tmp, path, path + ".bak", ignoreMetadataErrors: true);
+            else
+                File.Move(tmp, path);
+        }
+    }
+
+    private static AppSettings? TryRead(string path)
+    {
+        try
+        {
+            if (!File.Exists(path)) return null;
+            var json = File.ReadAllText(path);
+            if (string.IsNullOrWhiteSpace(json)) return null; // truncated to nothing
+            return JsonSerializer.Deserialize<AppSettings>(json);
+        }
+        catch (Exception)
+        {
+            return null; // unreadable or malformed — caller decides how to recover
+        }
+    }
+
+    private static void TryCopy(string from, string to)
+    {
+        try { File.Copy(from, to, overwrite: true); }
+        catch (Exception)
+        {
+            // Best effort: preserving evidence or pre-restoring the backup must
+            // never turn a recoverable load into a crash.
+        }
     }
 
     public static void SetApiKey(AppSettings settings, string apiKey) =>

@@ -20,7 +20,15 @@ public partial class MainWindow : Window
         AppTitleText.Text = $"🏆 Achievement Tracker {versionText}";
         var viewModel = new MainViewModel();
         DataContext = viewModel;
-        Loaded += async (_, _) => await viewModel.InitializeAsync();
+        Loaded += async (_, _) =>
+        {
+            await viewModel.InitializeAsync();
+            // Rare but must be unmissable: without it, a recovered/reset settings
+            // file just looks like every platform silently disconnected (M-04).
+            if (viewModel.SettingsLoadWarning is { } warning)
+                MessageBox.Show(this, warning, "Achievement Tracker — settings recovered",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+        };
 
         // Coordinated shutdown (M-01): the first close request is deferred while
         // watchers/services drain, bounded so a stalled disposal can never keep
