@@ -50,6 +50,11 @@ public static partial class CommunityProgress
                 }
             }
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // A cancelled caller must observe its cancellation (M-03).
+            throw;
+        }
         catch (Exception)
         {
             // Page layout change, privacy, network — progress is a nice-to-have.

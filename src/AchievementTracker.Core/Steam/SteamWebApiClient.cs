@@ -24,7 +24,30 @@ public sealed class SteamWebApiClient
     /// <summary>Shared HttpClient, reused by the community-page progress scraper.</summary>
     internal HttpClient Http => _http;
 
-    public async Task<IReadOnlyList<OwnedGame>> GetOwnedGamesAsync(string steamId64, CancellationToken ct = default)
+    public Task<IReadOnlyList<OwnedGame>> GetOwnedGamesAsync(string steamId64, CancellationToken ct = default) =>
+        ParseGuardAsync<IReadOnlyList<OwnedGame>>(() => GetOwnedGamesCoreAsync(steamId64, ct));
+
+    /// <summary>
+    /// Rethrows raw success-shape traversal failures as a classified
+    /// <see cref="SteamApiException"/> (M-03). Caller cancellation and
+    /// already-classified platform exceptions pass through untouched.
+    /// </summary>
+    private static async Task<T> ParseGuardAsync<T>(Func<Task<T>> action)
+    {
+        try
+        {
+            return await action().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (
+            ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
+        {
+            throw new SteamApiException(
+                "Steam returned data in a shape the app couldn't read.",
+                ApiFailureKind.MalformedResponse, inner: ex);
+        }
+    }
+
+    private async Task<IReadOnlyList<OwnedGame>> GetOwnedGamesCoreAsync(string steamId64, CancellationToken ct)
     {
         using var doc = await GetAsync(
             "IPlayerService/GetOwnedGames/v1",
@@ -47,7 +70,10 @@ public sealed class SteamWebApiClient
         return games;
     }
 
-    public async Task<IReadOnlyList<AchievementDef>> GetSchemaForGameAsync(uint appId, CancellationToken ct = default)
+    public Task<IReadOnlyList<AchievementDef>> GetSchemaForGameAsync(uint appId, CancellationToken ct = default) =>
+        ParseGuardAsync<IReadOnlyList<AchievementDef>>(() => GetSchemaForGameCoreAsync(appId, ct));
+
+    private async Task<IReadOnlyList<AchievementDef>> GetSchemaForGameCoreAsync(uint appId, CancellationToken ct)
     {
         using var doc = await GetAsync(
             "ISteamUserStats/GetSchemaForGame/v2",
@@ -76,8 +102,12 @@ public sealed class SteamWebApiClient
     /// Returns the player's locked/unlocked state per achievement.
     /// Games without achievements return an empty list rather than an error.
     /// </summary>
-    public async Task<IReadOnlyList<PlayerAchievement>> GetPlayerAchievementsAsync(
-        string steamId64, uint appId, CancellationToken ct = default)
+    public Task<IReadOnlyList<PlayerAchievement>> GetPlayerAchievementsAsync(
+        string steamId64, uint appId, CancellationToken ct = default) =>
+        ParseGuardAsync<IReadOnlyList<PlayerAchievement>>(() => GetPlayerAchievementsCoreAsync(steamId64, appId, ct));
+
+    private async Task<IReadOnlyList<PlayerAchievement>> GetPlayerAchievementsCoreAsync(
+        string steamId64, uint appId, CancellationToken ct)
     {
         using var doc = await GetAsync(
             "ISteamUserStats/GetPlayerAchievements/v1",
@@ -95,8 +125,8 @@ public sealed class SteamWebApiClient
             throw new SteamApiException(
                 FriendlyError(error),
                 error?.Contains("not public", StringComparison.OrdinalIgnoreCase) == true
-                    ? SteamFailureKind.Privacy
-                    : SteamFailureKind.Service);
+                    ? ApiFailureKind.Privacy
+                    : ApiFailureKind.Service);
         }
 
         if (ps.TryGetProperty("achievements", out var arr))
@@ -138,14 +168,19 @@ public sealed class SteamWebApiClient
                 }
             }
         }
-        catch (SteamApiException)
+        catch (Exception ex) when (ex is SteamApiException
+            or JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
         {
-            // Global percentages are a nice-to-have; missing data must not block the schema view.
+            // Global percentages are a nice-to-have; neither a Steam failure nor an
+            // unexpected response shape may block the schema view (M-03).
         }
         return percents;
     }
 
-    public async Task<PlayerSummary> GetPlayerSummaryAsync(string steamId64, CancellationToken ct = default)
+    public Task<PlayerSummary> GetPlayerSummaryAsync(string steamId64, CancellationToken ct = default) =>
+        ParseGuardAsync(() => GetPlayerSummaryCoreAsync(steamId64, ct));
+
+    private async Task<PlayerSummary> GetPlayerSummaryCoreAsync(string steamId64, CancellationToken ct)
     {
         using var doc = await GetAsync(
             "ISteamUser/GetPlayerSummaries/v2",
@@ -172,11 +207,14 @@ public sealed class SteamWebApiClient
         }
         throw new SteamApiException(
             "Steam returned no profile for that SteamID. Double-check the ID or profile URL.",
-            SteamFailureKind.Unsupported);
+            ApiFailureKind.Unsupported);
     }
 
     /// <summary>Resolves a custom profile name (vanity URL) to a SteamID64.</summary>
-    public async Task<string?> ResolveVanityUrlAsync(string vanityName, CancellationToken ct = default)
+    public Task<string?> ResolveVanityUrlAsync(string vanityName, CancellationToken ct = default) =>
+        ParseGuardAsync(() => ResolveVanityUrlCoreAsync(vanityName, ct));
+
+    private async Task<string?> ResolveVanityUrlCoreAsync(string vanityName, CancellationToken ct)
     {
         using var doc = await GetAsync(
             "ISteamUser/ResolveVanityURL/v1",
@@ -203,13 +241,13 @@ public sealed class SteamWebApiClient
         catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
         {
             throw new SteamApiException(
-                "The Steam Web API request timed out.", SteamFailureKind.Timeout, inner: ex);
+                "The Steam Web API request timed out.", ApiFailureKind.Timeout, inner: ex);
         }
         catch (HttpRequestException ex)
         {
             throw new SteamApiException(
                 "Could not reach the Steam Web API. Check your internet connection.",
-                SteamFailureKind.TransientNetwork, inner: ex);
+                ApiFailureKind.TransientNetwork, inner: ex);
         }
 
         using (resp)
@@ -224,7 +262,7 @@ public sealed class SteamWebApiClient
                 {
                     throw new SteamApiException(
                         "Steam returned a response the app could not parse.",
-                        SteamFailureKind.MalformedResponse, inner: ex);
+                        ApiFailureKind.MalformedResponse, inner: ex);
                 }
             }
 
@@ -249,13 +287,13 @@ public sealed class SteamWebApiClient
             };
             var kind = resp.StatusCode switch
             {
-                HttpStatusCode.Unauthorized => SteamFailureKind.Authentication,
+                HttpStatusCode.Unauthorized => ApiFailureKind.Authentication,
                 HttpStatusCode.Forbidden when apiError?.Contains(
-                    "not public", StringComparison.OrdinalIgnoreCase) == true => SteamFailureKind.Privacy,
-                HttpStatusCode.Forbidden => SteamFailureKind.Authentication,
-                HttpStatusCode.TooManyRequests => SteamFailureKind.RateLimited,
-                >= HttpStatusCode.InternalServerError => SteamFailureKind.Service,
-                _ => SteamFailureKind.Unknown,
+                    "not public", StringComparison.OrdinalIgnoreCase) == true => ApiFailureKind.Privacy,
+                HttpStatusCode.Forbidden => ApiFailureKind.Authentication,
+                HttpStatusCode.TooManyRequests => ApiFailureKind.RateLimited,
+                >= HttpStatusCode.InternalServerError => ApiFailureKind.Service,
+                _ => ApiFailureKind.Unknown,
             };
             TimeSpan? retryAfter = resp.StatusCode == HttpStatusCode.TooManyRequests
                 ? resp.Headers.RetryAfter?.Delta

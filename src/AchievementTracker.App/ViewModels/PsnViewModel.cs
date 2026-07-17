@@ -44,6 +44,8 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
             await _watcher.DisposeAsync();
             _watcher = null;
         }
+        _client?.Dispose();
+        _client = null;
     }
 
     public event Action<InAppUnlockInfo>? InAppAchievementUnlocked;
@@ -237,6 +239,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
             _syncActivity.Reset();
             _syncAccountId = null;
             UpdateRefreshText();
+            _client?.Dispose();
             _client = null;
             IsConfigured = false;
             ConnectionAlert = "";
@@ -260,6 +263,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
         }
         IsAutoSyncPaused = _settings.PsnAutoSyncPaused;
         ConnectionAlert = ""; // a fresh (re)configuration clears the renewal reminder
+        _client?.Dispose(); // the client owns its authenticator's gate
         _client = new PsnClient(App.Http, new PsnAuthenticator(npsso));
         OnlineId = _settings.PsnOnlineId ?? "";
         EarnedTrophies = LoadStoredTrophyCounts();

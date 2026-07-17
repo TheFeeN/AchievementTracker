@@ -29,7 +29,7 @@ internal sealed record CacheDatabaseInitialization(
 /// </summary>
 internal static class CacheDatabaseInitializer
 {
-    internal const int CurrentSchemaVersion = 3;
+    internal const int CurrentSchemaVersion = 4;
     internal const int BusyTimeoutMilliseconds = 5_000;
 
     private static readonly string[] RequiredTables =
@@ -181,6 +181,9 @@ internal static class CacheDatabaseInitializer
                     case 3:
                         AddSteamCheckedLastPlayed(connection, transaction);
                         break;
+                    case 4:
+                        AddPlatformStateSynced(connection, transaction);
+                        break;
                     default:
                         throw new CacheDatabaseException(
                             $"No cache migration is registered for schema version {targetVersion}.");
@@ -193,6 +196,7 @@ internal static class CacheDatabaseInitializer
                     1 => "PRAGMA user_version = 1;",
                     2 => "PRAGMA user_version = 2;",
                     3 => "PRAGMA user_version = 3;",
+                    4 => "PRAGMA user_version = 4;",
                     _ => throw new CacheDatabaseException(
                         $"No cache version pragma is registered for schema version {targetVersion}."),
                 };
@@ -460,6 +464,19 @@ internal static class CacheDatabaseInitializer
             """);
     }
 
+    private static void AddPlatformStateSynced(
+        SqliteConnection connection,
+        SqliteTransaction transaction)
+    {
+        // M-02: per-game full-state fetch time, separate from the library-metadata
+        // `last_synced` the upserts stamp. Deliberately NOT backfilled: existing
+        // rows' last_synced reflects library syncs, so copying it would advertise
+        // cached achievement/trophy data as fresher than it is. NULL renders as
+        // the honest no-age cached note and heals on the next real fetch.
+        AddColumnIfMissing(connection, transaction, "xbox_games_v2", "state_synced", "INTEGER");
+        AddColumnIfMissing(connection, transaction, "psn_games", "state_synced", "INTEGER");
+    }
+
     private static bool AddColumnIfMissing(
         SqliteConnection connection,
         SqliteTransaction transaction,
@@ -540,6 +557,8 @@ internal static class CacheDatabaseInitializer
             ("player_achievements", "progress_target"),
             ("psn_games", "checkpoint_updated"),
             ("steam_games_v2", "ach_checked_last_played"),
+            ("xbox_games_v2", "state_synced"),
+            ("psn_games", "state_synced"),
         })
         {
             if (!HasColumn(connection, null, table, column))

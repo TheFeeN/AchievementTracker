@@ -707,7 +707,7 @@ internal static partial class Program
 
             var result = await provider.GetOwnedGamesAsync();
             Equal(DataProvenance.CacheFallback, result.Provenance);
-            Equal(SteamFailureKind.Authentication, result.Failure?.Kind);
+            Equal(ApiFailureKind.Authentication, result.Failure?.Kind);
             Equal("Cached Game", result.Value.Single().Name);
         });
     }
@@ -944,7 +944,7 @@ internal static partial class Program
         {
             await client.GetPlayerAchievementsAsync("76561198000000001", 1, CancellationToken.None);
         }
-        catch (SteamApiException ex) when (ex.Kind == SteamFailureKind.RateLimited)
+        catch (SteamApiException ex) when (ex.Kind == ApiFailureKind.RateLimited)
         {
             True(ex.RetryAfter is not null);
             return ex.RetryAfter!.Value;
@@ -1490,6 +1490,336 @@ internal static partial class Program
         };
         return new PsnSnapshot("NPWR1_00", defs, state, DateTimeOffset.UtcNow);
     }
+
+    // M-02: library/title-history upserts must not advance the per-game
+    // achievement/trophy fetch time the cached note displays, and the v3 ? v4
+    // migration must adopt existing rows as "age unknown" rather than invent one.
+    [SuppressMessage("Performance", "CA1849", Justification =
+        "This deterministic check intentionally exercises the repository's synchronous SQLite policy.")]
+    private static Task CheckStateSyncedSeparationAsync()
+    {
+        var dir = Path.Combine(
+            Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(dir, "cache.db");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var cache = new CacheDb(path);
+            var xboxGame = new XboxGame("title", "Game", null, DateTimeOffset.UtcNow, 1, 3, 10, 100);
+            cache.UpsertXboxGames("xuid", [xboxGame]);
+            cache.UpsertPsnGames("acct", [PsnGameAt(DateTimeOffset.UtcNow, 1)]);
+
+            // A library-metadata sync alone must not claim a per-game fetch.
+            Equal(null, cache.GetXboxLastSynced("xuid", "title"));
+            Equal(null, cache.GetPsnLastSynced("acct", "NPWR1_00"));
+
+            // A real per-game snapshot save stamps the fetch time...
+            cache.SaveXboxSnapshot("xuid", Snapshot("title", unlocked: false));
+            cache.SavePsnSnapshot("acct", PsnSnapshotWith(secondEarned: false));
+            var xboxSynced = cache.GetXboxLastSynced("xuid", "title");
+            var psnSynced = cache.GetPsnLastSynced("acct", "NPWR1_00");
+            True(xboxSynced is not null);
+            True(psnSynced is not null);
+
+            // ...and a later library/activity upsert must not advance it.
+            cache.UpsertXboxGames("xuid", [xboxGame]);
+            cache.UpsertPsnGames("acct", [PsnGameAt(DateTimeOffset.UtcNow, 1)]);
+            Equal(xboxSynced, cache.GetXboxLastSynced("xuid", "title"));
+            Equal(psnSynced, cache.GetPsnLastSynced("acct", "NPWR1_00"));
+
+            // Rewind to the v3 shape (conflated last_synced only) and reopen: the
+            // migration adds state_synced without backfilling a pretend fetch time,
+            // while the library-metadata timestamps survive untouched.
+            SqliteConnection.ClearAllPools();
+            using (var connection = OpenUnpooledCache(path))
+            using (var rewind = connection.CreateCommand())
+            {
+                rewind.CommandText = """
+                    ALTER TABLE xbox_games_v2 DROP COLUMN state_synced;
+                    ALTER TABLE psn_games DROP COLUMN state_synced;
+                    PRAGMA user_version = 3;
+                    """;
+                rewind.ExecuteNonQuery();
+            }
+
+            var upgraded = new CacheDb(path);
+            Equal(null, upgraded.GetXboxLastSynced("xuid", "title"));
+            Equal(null, upgraded.GetPsnLastSynced("acct", "NPWR1_00"));
+            SqliteConnection.ClearAllPools();
+            using (var connection = OpenUnpooledCache(path))
+            using (var inspect = connection.CreateCommand())
+            {
+                inspect.CommandText = """
+                    SELECT
+                        (SELECT user_version FROM pragma_user_version),
+                        (SELECT last_synced FROM xbox_games_v2
+                          WHERE account_id = 'xuid' AND title_id = 'title'),
+                        (SELECT last_synced FROM psn_games
+                          WHERE account_id = 'acct' AND np_comm_id = 'NPWR1_00');
+                    """;
+                using var reader = inspect.ExecuteReader();
+                True(reader.Read());
+                Equal(CacheDb.CurrentSchemaVersion, reader.GetInt32(0));
+                True(!reader.IsDBNull(1));
+                True(!reader.IsDBNull(2));
+            }
+        }
+        finally
+        {
+            DeleteCheckDirectory(dir);
+        }
+        return Task.CompletedTask;
+    }
+
+    // M-03: an HttpClient timeout (TaskCanceledException while the caller token
+    // is NOT cancelled) classifies as a transient Timeout and never kills the
+    // Xbox watcher loop; a genuinely cancelled caller still sees cancellation.
+    private static async Task CheckXboxTimeoutContinuesWatcherAsync()
+    {
+        var client = new OpenXblClient(new HttpClient(
+            new ThrowingHandler(() => new TaskCanceledException("simulated timeout"))), "key");
+        try
+        {
+            await client.GetAccountAsync();
+            True(false); // the timeout must classify, not vanish
+        }
+        catch (XboxApiException ex)
+        {
+            Equal(ApiFailureKind.Timeout, ex.Kind);
+            True(ex.IsTransient);
+            True(!ex.Unauthorized);
+        }
+
+        using (var cancelled = new CancellationTokenSource())
+        {
+            cancelled.Cancel();
+            try
+            {
+                await client.GetAccountAsync(cancelled.Token);
+                True(false);
+            }
+            catch (OperationCanceledException)
+            {
+                // Caller cancellation is preserved, never re-labelled a timeout.
+            }
+        }
+
+        await WithCacheAsync(async cache =>
+        {
+            var source = new TimeoutOnceXboxSource();
+            await using var watcher = new XboxWatcher(source, cache, "xuid", () => 60,
+                new XboxWatcherOptions(TimeSpan.FromMilliseconds(10), TimeSpan.Zero,
+                    TimeSpan.FromMilliseconds(10), TimeSpan.Zero, TimeSpan.FromMilliseconds(20))
+                { JitterSource = () => 0 });
+            var prompts = 0;
+            watcher.AuthRequired += _ => Interlocked.Increment(ref prompts);
+            watcher.Start();
+            // One un-normalized timeout tick, then healthy ticks: the loop must
+            // keep polling instead of mistaking the timeout for shutdown.
+            await WaitUntilAsync(() => Volatile.Read(ref source.PresenceCalls) >= 3);
+            True(!watcher.AuthFailed);
+            Equal(0, Volatile.Read(ref prompts));
+        });
+    }
+
+    // M-03: the PlayStation authenticator, client, and watcher get the same
+    // timeout classification and loop survival guarantees.
+    private static async Task CheckPsnTimeoutContinuesWatcherAsync()
+    {
+        using (var auth = new PsnAuthenticator("fake", new HttpClient(
+            new ThrowingHandler(() => new TaskCanceledException("simulated timeout")))))
+        {
+            try
+            {
+                await auth.GetAccessTokenAsync();
+                True(false);
+            }
+            catch (PsnApiException ex)
+            {
+                Equal(ApiFailureKind.Timeout, ex.Kind);
+                True(ex.IsTransient);
+                True(!ex.Unauthorized);
+            }
+        }
+
+        using (var client = new PsnClient(
+            new HttpClient(new ThrowingHandler(() => new TaskCanceledException("simulated timeout"))),
+            new PsnAuthenticator("fake", new HttpClient(PsnAuthResponses()))))
+        {
+            try
+            {
+                await client.GetAccountAsync();
+                True(false);
+            }
+            catch (PsnApiException ex)
+            {
+                Equal(ApiFailureKind.Timeout, ex.Kind);
+                True(!ex.Unauthorized);
+            }
+        }
+
+        await WithCacheAsync(async cache =>
+        {
+            var source = new TimeoutOncePsnSource();
+            var options = new PsnWatcherOptions(TimeSpan.FromMilliseconds(5),
+                TimeSpan.FromMilliseconds(5), TimeSpan.FromMilliseconds(20))
+            { JitterSource = () => 0 };
+            await using var watcher = new PsnWatcher(source, cache, "acct", () => 0, options);
+            var prompts = 0;
+            watcher.AuthRequired += _ => Interlocked.Increment(ref prompts);
+            watcher.Start();
+            await WaitUntilAsync(() => Volatile.Read(ref source.TitleCalls) >= 3);
+            True(!watcher.AuthFailed);
+            Equal(0, Volatile.Read(ref prompts));
+        });
+    }
+
+    // M-03: unexpected success-shape traversal failures surface as classified
+    // MalformedResponse platform exceptions, never raw JSON/shape exceptions
+    // that no platform catch handler sees.
+    private static async Task CheckMalformedResponsesClassifyAsync()
+    {
+        var steam = new SteamWebApiClient(new HttpClient(new StaticJsonHandler(
+            """{"response":{"games":[{"appid":"not-a-number","name":"Broken"}]}}""")), "key");
+        try
+        {
+            await steam.GetOwnedGamesAsync("76561198000000001");
+            True(false);
+        }
+        catch (SteamApiException ex)
+        {
+            Equal(ApiFailureKind.MalformedResponse, ex.Kind);
+        }
+
+        // Global percentages stay a nice-to-have: malformed data degrades to
+        // empty instead of blocking the schema view.
+        var percents = new SteamWebApiClient(new HttpClient(new StaticJsonHandler(
+            """{"achievementpercentages":{"achievements":[{"name":"A","percent":"abc"}]}}""")), "key");
+        Equal(0, (await percents.GetGlobalPercentagesAsync(1)).Count);
+
+        var xbox = new OpenXblClient(new HttpClient(new StatusJsonHandler(HttpStatusCode.OK,
+            """{"code":200,"content":{"state":"Online","devices":"broken"}}""")), "key");
+        try
+        {
+            await xbox.GetPresenceAsync("xuid");
+            True(false);
+        }
+        catch (XboxApiException ex)
+        {
+            Equal(ApiFailureKind.MalformedResponse, ex.Kind);
+            True(ex.Message.Contains("xbox-last-response.json", StringComparison.Ordinal));
+        }
+
+        using var psn = new PsnClient(
+            new HttpClient(new StaticJsonHandler("""{"trophyTitles":"broken"}""")),
+            new PsnAuthenticator("fake", new HttpClient(PsnAuthResponses())));
+        try
+        {
+            await psn.GetTrophyTitlesAsync();
+            True(false);
+        }
+        catch (PsnApiException ex)
+        {
+            Equal(ApiFailureKind.MalformedResponse, ex.Kind);
+            True(ex.Message.Contains("psn-last-response.json", StringComparison.Ordinal));
+        }
+    }
+
+    // Step 3b hardening after a live near-loss: pooled connections held the only
+    // copy of recent writes in the WAL sidecar across the whole app lifetime.
+    // Coordinated shutdown must close the pools so the final checkpoint lands
+    // everything in the main database file.
+    [SuppressMessage("Performance", "CA1849", Justification =
+        "This deterministic check intentionally exercises the repository's synchronous SQLite policy.")]
+    private static async Task CheckShutdownWalCheckpointAsync()
+    {
+        var dir = Path.Combine(
+            Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(dir, "cache.db");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var cache = new CacheDb(path);
+            cache.UpsertOwnedGames("steam", [new OwnedGame(7, "Checkpoint sentinel", 1, null)]);
+            True(File.Exists(path + "-wal")); // pooled writes sit in the sidecar
+
+            CacheDb.CloseAllConnections();
+            True(!File.Exists(path + "-wal")); // final checkpoint ran and cleaned up
+
+            // The main file alone (no sidecar) must now hold the write.
+            using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+                   {
+                       DataSource = path,
+                       Mode = SqliteOpenMode.ReadOnly,
+                       Pooling = false,
+                   }.ToString()))
+            {
+                connection.Open();
+                using var read = connection.CreateCommand();
+                read.CommandText = "SELECT name FROM steam_games_v2 WHERE app_id = 7;";
+                Equal("Checkpoint sentinel", (string?)read.ExecuteScalar());
+            }
+
+            // Pin the App-layer wiring: coordinated shutdown checkpoints after the
+            // last cache user is drained.
+            var root = FindRepositoryRoot();
+            var mainViewModel = await File.ReadAllTextAsync(Path.Combine(root,
+                "src", "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
+            var disposeAt = mainViewModel.IndexOf("public async ValueTask DisposeAsync", StringComparison.Ordinal);
+            var checkpointAt = mainViewModel.IndexOf("CacheDb.CloseAllConnections()", StringComparison.Ordinal);
+            True(disposeAt >= 0);
+            True(checkpointAt > disposeAt);
+        }
+        finally
+        {
+            DeleteCheckDirectory(dir);
+        }
+    }
+
+    // Deferred M-01 item closed in step 3b: the PlayStation authenticator owns a
+    // SemaphoreSlim and must be disposable through the client that owns it.
+    private static async Task CheckPsnDisposalAsync()
+    {
+        var auth = new PsnAuthenticator("fake", new HttpClient(PsnAuthResponses()));
+        var client = new PsnClient(new HttpClient(new StaticJsonHandler("{}")), auth);
+        client.Dispose();
+        client.Dispose(); // double dispose stays safe
+
+        // A disposed gate hit by an already-cancelled caller surfaces as that
+        // cancellation (reconfigure/shutdown race)...
+        using (var cancelled = new CancellationTokenSource())
+        {
+            cancelled.Cancel();
+            try
+            {
+                await auth.GetAccessTokenAsync(cancelled.Token);
+                True(false);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+        }
+
+        // ...but without cancellation a lifetime bug must stay visible.
+        try
+        {
+            await auth.GetAccessTokenAsync();
+            True(false);
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+
+        // Checks cannot reference the WPF project, so pin the App-layer
+        // ownership wiring as source text (same pattern as the M-01 guard).
+        var root = FindRepositoryRoot();
+        var viewModel = await File.ReadAllTextAsync(Path.Combine(root,
+            "src", "AchievementTracker.App", "ViewModels", "PsnViewModel.cs"));
+        True(viewModel.Contains("_client?.Dispose()", StringComparison.Ordinal));
+        var settings = await File.ReadAllTextAsync(Path.Combine(root,
+            "src", "AchievementTracker.App", "Views", "SettingsWindow.xaml.cs"));
+        True(settings.Contains("using var psnClient", StringComparison.Ordinal));
+    }
 }
 
 internal sealed class FailOncePsnSource(DateTimeOffset updated, int failuresBeforeSuccess = 1) : IPsnDataSource
@@ -1534,6 +1864,63 @@ internal sealed class FailOncePsnSource(DateTimeOffset updated, int failuresBefo
         };
         return new PsnSnapshot("NPWR1_00", defs, state, DateTimeOffset.UtcNow);
     }
+}
+
+/// <summary>Throws a fresh exception from the factory on every request (M-03 timeout simulation).</summary>
+internal sealed class ThrowingHandler(Func<Exception> factory) : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(
+        HttpRequestMessage request, CancellationToken cancellationToken) =>
+        throw factory();
+}
+
+/// <summary>First presence poll throws an un-normalized timeout; later polls succeed (M-03).</summary>
+internal sealed class TimeoutOnceXboxSource : IXboxDataSource
+{
+    public int PresenceCalls;
+
+    public Task<XboxAccount> GetAccountAsync(CancellationToken ct = default) =>
+        Task.FromResult(new XboxAccount("xuid", "Player", null, 0));
+
+    public Task<IReadOnlyList<XboxGame>> GetTitleHistoryAsync(CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<XboxGame>>([]);
+
+    public Task<XboxPresence> GetPresenceAsync(string xuid, CancellationToken ct = default)
+    {
+        if (Interlocked.Increment(ref PresenceCalls) == 1)
+            throw new TaskCanceledException("simulated un-normalized timeout");
+        return Task.FromResult(new XboxPresence(false, []));
+    }
+
+    public Task<XboxSnapshot> GetAchievementsAsync(
+        string xuid, string titleId, int expectedTotal = 0, CancellationToken ct = default) =>
+        Task.FromResult(new XboxSnapshot(titleId, [],
+            new Dictionary<string, XboxAchievementState>(), DateTimeOffset.UtcNow));
+}
+
+/// <summary>First activity poll throws an un-normalized timeout; later polls succeed (M-03).</summary>
+internal sealed class TimeoutOncePsnSource : IPsnDataSource
+{
+    public int TitleCalls;
+
+    public Task<PsnAccount> GetAccountAsync(CancellationToken ct = default) =>
+        Task.FromResult(new PsnAccount("acct", "Player"));
+
+    public Task<PsnPresence> GetPresenceAsync(string accountId, CancellationToken ct = default) =>
+        Task.FromResult(new PsnPresence(false, null, null, null, null));
+
+    public Task<IReadOnlyList<PsnGame>> GetTrophyTitlesAsync(
+        int maxTitles = int.MaxValue, CancellationToken ct = default)
+    {
+        if (Interlocked.Increment(ref TitleCalls) == 1)
+            throw new TaskCanceledException("simulated un-normalized timeout");
+        return Task.FromResult<IReadOnlyList<PsnGame>>([]);
+    }
+
+    public Task<PsnSnapshot> GetTrophiesAsync(
+        string npCommunicationId, string npServiceName, CancellationToken ct = default) =>
+        Task.FromResult(new PsnSnapshot(npCommunicationId, [],
+            new Dictionary<int, PsnTrophyState>(), DateTimeOffset.UtcNow));
 }
 
 internal sealed class StatusJsonHandler(HttpStatusCode statusCode, string json) : HttpMessageHandler

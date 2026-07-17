@@ -181,7 +181,7 @@ public partial class SettingsWindow : Window
             Core.Psn.PsnAccount? psnAccount = null;
             if (selectedTab == 3 && npsso.Length > 0)
             {
-                var psnClient = new Core.Psn.PsnClient(App.Http, new Core.Psn.PsnAuthenticator(npsso));
+                using var psnClient = new Core.Psn.PsnClient(App.Http, new Core.Psn.PsnAuthenticator(npsso));
                 psnAccount = await psnClient.GetAccountAsync();
             }
 

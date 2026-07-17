@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Collections.Concurrent;
+using AchievementTracker.Core.Models;
 
 namespace AchievementTracker.Core.Xbox;
 
@@ -36,7 +37,33 @@ public sealed class OpenXblClient : IXboxDataSource
         _requests = requests ?? new XboxRequestScheduler();
     }
 
-    public async Task<XboxAccount> GetAccountAsync(CancellationToken ct = default)
+    public Task<XboxAccount> GetAccountAsync(CancellationToken ct = default) =>
+        ParseGuardAsync(() => GetAccountCoreAsync(ct));
+
+    /// <summary>
+    /// Rethrows raw success-shape traversal failures as a classified
+    /// <see cref="XboxApiException"/> after saving the offending response for
+    /// inspection (M-03). Caller cancellation and already-classified platform
+    /// exceptions pass through untouched.
+    /// </summary>
+    private async Task<T> ParseGuardAsync<T>(Func<Task<T>> action)
+    {
+        try
+        {
+            return await action().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (
+            ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
+        {
+            DumpDiagnostic("xbox-last-response.json");
+            throw new XboxApiException(
+                "OpenXBL returned Xbox data in a shape the app couldn't read. The raw response was " +
+                @"saved to %APPDATA%\AchievementTracker\xbox-last-response.json for troubleshooting.",
+                kind: ApiFailureKind.MalformedResponse, inner: ex);
+        }
+    }
+
+    private async Task<XboxAccount> GetAccountCoreAsync(CancellationToken ct)
     {
         using var doc = await GetAsync("account", ct);
 
@@ -87,7 +114,8 @@ public sealed class OpenXblClient : IXboxDataSource
         {
             throw new XboxApiException(
                 "OpenXBL returned website content instead of Xbox account data. " +
-                "The request did not reach the account API; update the app or try again shortly.");
+                "The request did not reach the account API; update the app or try again shortly.",
+                kind: ApiFailureKind.MalformedResponse);
         }
 
         var fields = doc.RootElement.ValueKind == JsonValueKind.Object
@@ -97,7 +125,8 @@ public sealed class OpenXblClient : IXboxDataSource
         throw new XboxApiException(
             "OpenXBL accepted the key but returned an unrecognized account response " +
             $"(fields: {fields}). The raw response was saved to " +
-            @"%APPDATA%\AchievementTracker\xbox-last-response.json for troubleshooting.");
+            @"%APPDATA%\AchievementTracker\xbox-last-response.json for troubleshooting.",
+            kind: ApiFailureKind.MalformedResponse);
     }
 
     /// <summary>
@@ -120,7 +149,10 @@ public sealed class OpenXblClient : IXboxDataSource
     private static string Truncate(string text, int max) =>
         text.Length <= max ? text : text[..max] + "…";
 
-    public async Task<IReadOnlyList<XboxGame>> GetTitleHistoryAsync(CancellationToken ct = default)
+    public Task<IReadOnlyList<XboxGame>> GetTitleHistoryAsync(CancellationToken ct = default) =>
+        ParseGuardAsync(() => GetTitleHistoryCoreAsync(ct));
+
+    private async Task<IReadOnlyList<XboxGame>> GetTitleHistoryCoreAsync(CancellationToken ct)
     {
         using var doc = await GetPagedAsync("player/titleHistory", "titles", ct);
         var games = new List<XboxGame>();
@@ -165,7 +197,10 @@ public sealed class OpenXblClient : IXboxDataSource
         return games;
     }
 
-    public async Task<XboxPresence> GetPresenceAsync(string xuid, CancellationToken ct = default)
+    public Task<XboxPresence> GetPresenceAsync(string xuid, CancellationToken ct = default) =>
+        ParseGuardAsync(() => GetPresenceCoreAsync(xuid, ct));
+
+    private async Task<XboxPresence> GetPresenceCoreAsync(string xuid, CancellationToken ct)
     {
         using var doc = await GetAsync($"{xuid}/presence", ct);
         var root = doc.RootElement;
@@ -209,7 +244,10 @@ public sealed class OpenXblClient : IXboxDataSource
         return new XboxPresence(anyOnline || activeTitles.Count > 0, activeTitles);
     }
 
-    public async Task<XboxSnapshot> GetAchievementsAsync(string xuid, string titleId, int expectedTotal = 0, CancellationToken ct = default)
+    public Task<XboxSnapshot> GetAchievementsAsync(string xuid, string titleId, int expectedTotal = 0, CancellationToken ct = default) =>
+        ParseGuardAsync(() => GetAchievementsCoreAsync(xuid, titleId, expectedTotal, ct));
+
+    private async Task<XboxSnapshot> GetAchievementsCoreAsync(string xuid, string titleId, int expectedTotal, CancellationToken ct)
     {
         var legacyKey = $"{xuid}:{titleId}";
         if (_legacySnapshots.TryGetValue(legacyKey, out var knownLegacy))
@@ -468,9 +506,19 @@ public sealed class OpenXblClient : IXboxDataSource
             body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
             _lastBody = body;
         }
-        catch (HttpRequestException)
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
         {
-            throw new XboxApiException("Could not reach OpenXBL (xbl.io). Check your internet connection.");
+            // An HttpClient timeout is a TaskCanceledException; only the caller's
+            // token means shutdown/navigation. Everything else is a transient
+            // timeout the watchers must retry, never a reason to stop (M-03).
+            throw new XboxApiException(
+                "The OpenXBL request timed out.", kind: ApiFailureKind.Timeout, inner: ex);
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new XboxApiException(
+                "Could not reach OpenXBL (xbl.io). Check your internet connection.",
+                kind: ApiFailureKind.TransientNetwork, inner: ex);
         }
 
         using (response)
@@ -479,9 +527,12 @@ public sealed class OpenXblClient : IXboxDataSource
             {
                 JsonDocument doc;
                 try { doc = JsonDocument.Parse(body); }
-                catch (JsonException)
+                catch (JsonException ex)
                 {
-                    throw new XboxApiException("OpenXBL returned a response the app couldn't parse.");
+                    DumpDiagnostic("xbox-last-response.json");
+                    throw new XboxApiException(
+                        "OpenXBL returned a response the app couldn't parse.",
+                        kind: ApiFailureKind.MalformedResponse, inner: ex);
                 }
 
                 // OpenXBL wraps responses in an envelope: {"content": <payload>,
@@ -542,9 +593,15 @@ public sealed class OpenXblClient : IXboxDataSource
                         "OpenXBL rate limit reached — pausing Xbox sync briefly.",
                         retryAfter: retryAfter ?? TimeSpan.FromMinutes(5));
                 case HttpStatusCode.NotFound:
-                    throw new XboxApiException("OpenXBL has no data for this request (unsupported or legacy title).");
+                    throw new XboxApiException(
+                        "OpenXBL has no data for this request (unsupported or legacy title).",
+                        kind: ApiFailureKind.Unsupported);
                 default:
-                    throw new XboxApiException($"OpenXBL error {(int)response.StatusCode} ({response.ReasonPhrase}).");
+                    throw new XboxApiException(
+                        $"OpenXBL error {(int)response.StatusCode} ({response.ReasonPhrase}).",
+                        kind: response.StatusCode >= HttpStatusCode.InternalServerError
+                            ? ApiFailureKind.Service
+                            : ApiFailureKind.Unknown);
             }
         }
     }

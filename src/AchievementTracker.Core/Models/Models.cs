@@ -57,3 +57,22 @@ public sealed record PlayerSummary(
 
 /// <summary>Raised when the unlock watcher detects a newly unlocked achievement.</summary>
 public sealed record UnlockedAchievement(uint AppId, AchievementDef Def, DateTimeOffset UnlockTime);
+
+/// <summary>
+/// The shared failure taxonomy for every platform API exception (audit M-03).
+/// Caller cancellation is deliberately absent: a cancelled caller token always
+/// propagates as <see cref="OperationCanceledException"/>, never as a platform
+/// exception.
+/// </summary>
+public enum ApiFailureKind
+{
+    Unknown,
+    TransientNetwork,
+    Timeout,
+    RateLimited,
+    Authentication,
+    Privacy,
+    Unsupported,
+    MalformedResponse,
+    Service,
+}

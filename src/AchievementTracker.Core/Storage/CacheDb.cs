@@ -31,6 +31,15 @@ public sealed class CacheDb
         RecoveryWarning = initialization.RecoveryWarning;
     }
 
+    /// <summary>
+    /// Closes every pooled SQLite connection so the final WAL checkpoint runs and
+    /// the main database file holds the complete state on disk. Must be called at
+    /// coordinated shutdown after the last cache user is drained — a process exit
+    /// with pooled connections still open can strand recent writes in the WAL
+    /// sidecar, where an unclean end loses them from the main file (M-05/M-01).
+    /// </summary>
+    public static void CloseAllConnections() => SqliteConnection.ClearAllPools();
+
     private SqliteConnection Open()
     {
         var connection = new SqliteConnection(_connectionString);
@@ -776,8 +785,10 @@ public sealed class CacheDb
 
         using (var touch = conn.CreateCommand())
         {
+            // state_synced (not last_synced) is the per-game trophy fetch time —
+            // library/activity upserts must not advance it (M-02).
             touch.CommandText = """
-                UPDATE psn_games SET last_synced = $now
+                UPDATE psn_games SET state_synced = $now
                 WHERE account_id = $account AND np_comm_id = $id
                 """;
             touch.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
@@ -838,12 +849,16 @@ public sealed class CacheDb
         return new Psn.PsnSnapshot(npCommunicationId, defs, state, DateTimeOffset.MinValue);
     }
 
-    /// <summary>When this title's trophies were last fetched from the service (null = never).</summary>
+    /// <summary>
+    /// When this title's trophies were last fetched from the service (null = never
+    /// or unknown). Reads the per-game state_synced stamp, never the library
+    /// metadata sync time (M-02).
+    /// </summary>
     public DateTimeOffset? GetPsnLastSynced(string accountId, string npCommunicationId)
     {
         using var conn = Open();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT last_synced FROM psn_games WHERE account_id = $account AND np_comm_id = $id";
+        cmd.CommandText = "SELECT state_synced FROM psn_games WHERE account_id = $account AND np_comm_id = $id";
         cmd.Parameters.AddWithValue("$account", accountId);
         cmd.Parameters.AddWithValue("$id", npCommunicationId);
         return cmd.ExecuteScalar() is long synced and > 0
@@ -990,10 +1005,12 @@ public sealed class CacheDb
         {
             // A truncated snapshot (Xbox 360 titles can return earned-only
             // lists) must never shrink a known total from title history.
+            // state_synced (not last_synced) is the per-game achievement fetch
+            // time — library upserts must not advance it (M-02).
             touch.CommandText = """
                 UPDATE xbox_games_v2 SET ach_unlocked = $unlocked,
                     ach_total = CASE WHEN $total >= ach_total THEN $total ELSE ach_total END,
-                    last_synced = $now
+                    state_synced = $now
                 WHERE account_id = $account AND title_id = $id
                 """;
             touch.Parameters.AddWithValue("$account", accountId);
@@ -1056,12 +1073,16 @@ public sealed class CacheDb
         return new Xbox.XboxSnapshot(titleId, defs, state, DateTimeOffset.MinValue);
     }
 
-    /// <summary>When this title's achievements were last fetched from the service (null = never).</summary>
+    /// <summary>
+    /// When this title's achievements were last fetched from the service (null =
+    /// never or unknown). Reads the per-game state_synced stamp, never the
+    /// library metadata sync time (M-02).
+    /// </summary>
     public DateTimeOffset? GetXboxLastSynced(string accountId, string titleId)
     {
         using var conn = Open();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT last_synced FROM xbox_games_v2 WHERE account_id = $account AND title_id = $id";
+        cmd.CommandText = "SELECT state_synced FROM xbox_games_v2 WHERE account_id = $account AND title_id = $id";
         cmd.Parameters.AddWithValue("$account", accountId);
         cmd.Parameters.AddWithValue("$id", titleId);
         return cmd.ExecuteScalar() is long synced and > 0

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using AchievementTracker.Core.Models;
 
 namespace AchievementTracker.Core.Psn;
 
@@ -11,7 +12,7 @@ namespace AchievementTracker.Core.Psn;
 /// has expired and the user must paste a fresh one (roughly every 2 months).
 /// Tokens live in memory only — the NPSSO is the only persisted secret.
 /// </summary>
-public sealed class PsnAuthenticator
+public sealed class PsnAuthenticator : IDisposable
 {
     private const string AuthBaseUrl = "https://ca.account.sony.com/api/authz/v3/oauth";
     private const string ClientId = "09515159-7237-4370-9b40-3806e67c0891";
@@ -52,7 +53,18 @@ public sealed class PsnAuthenticator
         if (_accessToken is { } token && DateTimeOffset.UtcNow < _accessExpires)
             return token;
 
-        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await _gate.WaitAsync(ct).ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+            // Disposed mid-flight during reconfigure/shutdown. The owner cancels
+            // in-flight work before disposing, so surface it as that cancellation;
+            // anything else is a genuine lifetime bug and must stay visible.
+            ct.ThrowIfCancellationRequested();
+            throw;
+        }
         try
         {
             if (_accessToken is { } fresh && DateTimeOffset.UtcNow < _accessExpires)
@@ -96,6 +108,8 @@ public sealed class PsnAuthenticator
     /// <summary>Drops the cached access token so the next call re-authenticates.</summary>
     public void InvalidateAccessToken() => _accessExpires = DateTimeOffset.MinValue;
 
+    public void Dispose() => _gate.Dispose();
+
     private async Task<string> ExchangeNpssoForCodeAsync(CancellationToken ct)
     {
         var url = $"{AuthBaseUrl}/authorize" +
@@ -112,9 +126,16 @@ public sealed class PsnAuthenticator
         {
             response = await _http.SendAsync(request, ct).ConfigureAwait(false);
         }
-        catch (HttpRequestException)
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
         {
-            throw new PsnApiException("Could not reach PlayStation's sign-in service. Check your internet connection.");
+            throw new PsnApiException(
+                "The PlayStation sign-in request timed out.", kind: ApiFailureKind.Timeout, inner: ex);
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new PsnApiException(
+                "Could not reach PlayStation's sign-in service. Check your internet connection.",
+                kind: ApiFailureKind.TransientNetwork, inner: ex);
         }
 
         using (response)
@@ -153,9 +174,16 @@ public sealed class PsnAuthenticator
             response = await _http.SendAsync(request, ct).ConfigureAwait(false);
             body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         }
-        catch (HttpRequestException)
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
         {
-            throw new PsnApiException("Could not reach PlayStation's token service. Check your internet connection.");
+            throw new PsnApiException(
+                "The PlayStation token request timed out.", kind: ApiFailureKind.Timeout, inner: ex);
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new PsnApiException(
+                "Could not reach PlayStation's token service. Check your internet connection.",
+                kind: ApiFailureKind.TransientNetwork, inner: ex);
         }
 
         using (response)
@@ -189,7 +217,9 @@ public sealed class PsnAuthenticator
             }
             catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException)
             {
-                throw new PsnApiException("PlayStation returned a token response the app couldn't parse.");
+                throw new PsnApiException(
+                    "PlayStation returned a token response the app couldn't parse.",
+                    kind: ApiFailureKind.MalformedResponse, inner: ex);
             }
         }
     }

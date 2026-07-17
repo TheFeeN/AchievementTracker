@@ -1,3 +1,5 @@
+using AchievementTracker.Core.Models;
+
 namespace AchievementTracker.Core.Xbox;
 
 /// <summary>The connected Xbox network account (never contains credentials).</summary>
@@ -95,16 +97,28 @@ public interface IXboxDataSource
 
 public sealed class XboxApiException : Exception
 {
-    public XboxApiException(string message, bool unauthorized = false, TimeSpan? retryAfter = null)
-        : base(message)
+    public XboxApiException(string message, bool unauthorized = false, TimeSpan? retryAfter = null,
+        ApiFailureKind kind = ApiFailureKind.Unknown, Exception? inner = null)
+        : base(message, inner)
     {
-        Unauthorized = unauthorized;
         RetryAfter = retryAfter;
+        Kind = unauthorized ? ApiFailureKind.Authentication
+            : kind != ApiFailureKind.Unknown ? kind
+            : retryAfter is not null ? ApiFailureKind.RateLimited
+            : ApiFailureKind.Unknown;
     }
 
+    /// <summary>Shared failure classification (audit M-03).</summary>
+    public ApiFailureKind Kind { get; }
+
     /// <summary>The API key was rejected — stop retrying and ask the user to reconnect.</summary>
-    public bool Unauthorized { get; }
+    public bool Unauthorized => Kind == ApiFailureKind.Authentication;
 
     /// <summary>Populated from Retry-After on 429 responses; honor it exactly.</summary>
     public TimeSpan? RetryAfter { get; }
+
+    public bool IsTransient => Kind is ApiFailureKind.TransientNetwork
+        or ApiFailureKind.Timeout
+        or ApiFailureKind.RateLimited
+        or ApiFailureKind.Service;
 }

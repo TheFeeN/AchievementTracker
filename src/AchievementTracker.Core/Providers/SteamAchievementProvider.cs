@@ -94,7 +94,7 @@ public sealed class SteamAchievementProvider : IAchievementProvider
             {
                 var failure = new SteamApiException(
                     "Steam returned an incomplete achievement snapshot; the last complete cache was preserved.",
-                    SteamFailureKind.MalformedResponse);
+                    ApiFailureKind.MalformedResponse);
                 return new ProviderResult<GameAchievementSnapshot>(
                     Cache.TryLoadSnapshot(_steamId64, appId) ?? snapshot, DataProvenance.CacheFallback, failure);
             }

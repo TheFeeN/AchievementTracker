@@ -148,8 +148,11 @@ public sealed class XboxWatcher : IAsyncDisposable
                 backoff = TimeSpan.Zero;
                 await Task.Delay(_options.TickInterval, ct);
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
+                // Only the caller's token means shutdown. A timeout that escaped
+                // classification must fall through to the transient handler below
+                // instead of silently killing the loop (M-03).
                 break;
             }
             catch (XboxApiException ex) when (ex.Unauthorized)
@@ -169,7 +172,8 @@ public sealed class XboxWatcher : IAsyncDisposable
                     ? (retryAfter < TimeSpan.Zero ? TimeSpan.Zero : retryAfter)
                     : RetryTiming.ApplyJitter(
                         backoff = backoff == TimeSpan.Zero
-                            ? TimeSpan.FromSeconds(15)
+                            ? TimeSpan.FromTicks(Math.Min(
+                                TimeSpan.FromSeconds(15).Ticks, _options.MaxBackoff.Ticks))
                             : TimeSpan.FromTicks(Math.Min(backoff.Ticks * 2, _options.MaxBackoff.Ticks)),
                         _options.JitterSource());
                 StatusChanged?.Invoke($"Xbox sync: {ex.Message}");

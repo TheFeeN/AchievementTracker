@@ -269,6 +269,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         }
         await Xbox.DisposeAsync();
         await Psn.DisposeAsync();
+        // Every cache user above is drained; checkpoint the WAL into the main
+        // database file so no recent writes are stranded in the sidecar.
+        CacheDb.CloseAllConnections();
     }
 
     private Task InitializeSteamAsync()

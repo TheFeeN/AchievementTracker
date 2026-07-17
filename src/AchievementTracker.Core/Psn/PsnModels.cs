@@ -1,3 +1,5 @@
+using AchievementTracker.Core.Models;
+
 namespace AchievementTracker.Core.Psn;
 
 /// <summary>The connected PSN account (never contains credentials).</summary>
@@ -78,18 +80,30 @@ public sealed class PsnApiException : Exception
         "playstation.com, visit ca.account.sony.com/api/v1/ssocookie to obtain a fresh " +
         "64-character NPSSO token, then paste it into Settings.";
 
-    public PsnApiException(string message, bool unauthorized = false, TimeSpan? retryAfter = null)
-        : base(message)
+    public PsnApiException(string message, bool unauthorized = false, TimeSpan? retryAfter = null,
+        ApiFailureKind kind = ApiFailureKind.Unknown, Exception? inner = null)
+        : base(message, inner)
     {
-        Unauthorized = unauthorized;
         RetryAfter = retryAfter;
+        Kind = unauthorized ? ApiFailureKind.Authentication
+            : kind != ApiFailureKind.Unknown ? kind
+            : retryAfter is not null ? ApiFailureKind.RateLimited
+            : ApiFailureKind.Unknown;
     }
 
+    /// <summary>Shared failure classification (audit M-03).</summary>
+    public ApiFailureKind Kind { get; }
+
     /// <summary>The NPSSO/refresh chain is dead — stop retrying and ask the user to reconnect.</summary>
-    public bool Unauthorized { get; }
+    public bool Unauthorized => Kind == ApiFailureKind.Authentication;
 
     /// <summary>Populated from Retry-After on 429 responses; honor it exactly.</summary>
     public TimeSpan? RetryAfter { get; }
+
+    public bool IsTransient => Kind is ApiFailureKind.TransientNetwork
+        or ApiFailureKind.Timeout
+        or ApiFailureKind.RateLimited
+        or ApiFailureKind.Service;
 
     /// <summary>Persistent UI guidance shown after an unrecoverable authentication failure.</summary>
     public static string AuthRequiredMessage(string failureMessage) =>

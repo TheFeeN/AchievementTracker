@@ -165,7 +165,7 @@ public sealed class PsnWatcher : IAsyncDisposable
                         knownUpdated[id] = updated;
                         pending.Remove(id);
                     }
-                    catch (OperationCanceledException)
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
                     {
                         throw;
                     }
@@ -189,8 +189,11 @@ public sealed class PsnWatcher : IAsyncDisposable
 
                 await Task.Delay(_options.TickInterval, ct);
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
+                // Only the caller's token means shutdown. A timeout that escaped
+                // classification must fall through to the transient handler below
+                // instead of silently killing the loop (M-03).
                 break;
             }
             catch (PsnApiException ex) when (ex.Unauthorized)

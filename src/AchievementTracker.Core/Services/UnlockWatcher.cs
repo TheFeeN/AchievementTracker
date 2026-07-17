@@ -293,15 +293,19 @@ public sealed class UnlockWatcher : IAsyncDisposable
                 backoff = TimeSpan.Zero;
                 await Task.Delay(_options.TickInterval, ct);
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
+                // Only the caller's token means shutdown. A timeout that escaped
+                // classification must fall through to the transient handler below
+                // instead of silently killing the loop (M-03).
                 break;
             }
             catch (Exception ex)
             {
                 StatusChanged?.Invoke($"Unlock watcher: {ex.Message} (retrying)");
                 backoff = backoff == TimeSpan.Zero
-                    ? TimeSpan.FromSeconds(10)
+                    ? TimeSpan.FromTicks(Math.Min(
+                        TimeSpan.FromSeconds(10).Ticks, _options.MaxBackoff.Ticks))
                     : TimeSpan.FromTicks(Math.Min(backoff.Ticks * 2, _options.MaxBackoff.Ticks));
                 try { await Task.Delay(backoff, ct); }
                 catch (OperationCanceledException) { break; }

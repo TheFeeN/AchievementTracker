@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Text.Json;
+using AchievementTracker.Core.Models;
 
 namespace AchievementTracker.Core.Psn;
 
@@ -10,7 +11,7 @@ namespace AchievementTracker.Core.Psn;
 /// All parsing is tolerant — numbers may arrive as strings, fields may be
 /// missing, and unexpected shapes dump to a local diagnostic file.
 /// </summary>
-public sealed class PsnClient : IPsnDataSource
+public sealed class PsnClient : IPsnDataSource, IDisposable
 {
     private const string TrophyBaseUrl = "https://m.np.playstation.com/api/trophy";
     private const string UserBaseUrl = "https://m.np.playstation.com/api/userProfile";
@@ -20,19 +21,50 @@ public sealed class PsnClient : IPsnDataSource
     private readonly PsnAuthenticator _auth;
     private string? _lastBody;
 
+    /// <summary>Takes ownership of <paramref name="auth"/>; it is disposed with this client.</summary>
     public PsnClient(HttpClient http, PsnAuthenticator auth)
     {
         _http = http;
         _auth = auth;
     }
 
-    public async Task<PsnAccount> GetAccountAsync(CancellationToken ct = default)
+    public void Dispose() => _auth.Dispose();
+
+    public Task<PsnAccount> GetAccountAsync(CancellationToken ct = default) =>
+        ParseGuardAsync(() => GetAccountCoreAsync(ct));
+
+    /// <summary>
+    /// Rethrows raw success-shape traversal failures as a classified
+    /// <see cref="PsnApiException"/> after saving the offending response for
+    /// inspection (M-03). Caller cancellation and already-classified platform
+    /// exceptions pass through untouched.
+    /// </summary>
+    private async Task<T> ParseGuardAsync<T>(Func<Task<T>> action)
+    {
+        try
+        {
+            return await action().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (
+            ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
+        {
+            DumpDiagnostic();
+            throw new PsnApiException(
+                "PlayStation returned trophy data in a shape the app couldn't read. The raw response " +
+                @"was saved to %APPDATA%\AchievementTracker\psn-last-response.json for troubleshooting.",
+                kind: ApiFailureKind.MalformedResponse, inner: ex);
+        }
+    }
+
+    private async Task<PsnAccount> GetAccountCoreAsync(CancellationToken ct)
     {
         // The trophy summary is the cheapest authenticated call that returns
         // the numeric account id.
         using var doc = await GetAsync($"{TrophyBaseUrl}/v1/users/me/trophySummary", ct);
         var accountId = FlexString(doc.RootElement, "accountId")
-            ?? throw new PsnApiException("PlayStation's trophy summary did not include an account id.");
+            ?? throw new PsnApiException(
+                "PlayStation's trophy summary did not include an account id.",
+                kind: ApiFailureKind.MalformedResponse);
         var earnedTrophies = ParseCounts(doc.RootElement, "earnedTrophies");
 
         // The online id (display name) lives on a different service; treat it
@@ -51,7 +83,10 @@ public sealed class PsnClient : IPsnDataSource
         return new PsnAccount(accountId, onlineId, earnedTrophies);
     }
 
-    public async Task<PsnPresence> GetPresenceAsync(string accountId, CancellationToken ct = default)
+    public Task<PsnPresence> GetPresenceAsync(string accountId, CancellationToken ct = default) =>
+        ParseGuardAsync(() => GetPresenceCoreAsync(accountId, ct));
+
+    private async Task<PsnPresence> GetPresenceCoreAsync(string accountId, CancellationToken ct)
     {
         using var doc = await GetAsync(
             $"{UserBaseUrl}/v1/internal/users/{Uri.EscapeDataString(accountId)}/basicPresences?type=primary",
@@ -87,7 +122,10 @@ public sealed class PsnClient : IPsnDataSource
         return new PsnPresence(isOnline, platform, titleId, gameName, iconUrl);
     }
 
-    public async Task<IReadOnlyList<PsnGame>> GetTrophyTitlesAsync(int maxTitles = int.MaxValue, CancellationToken ct = default)
+    public Task<IReadOnlyList<PsnGame>> GetTrophyTitlesAsync(int maxTitles = int.MaxValue, CancellationToken ct = default) =>
+        ParseGuardAsync<IReadOnlyList<PsnGame>>(() => GetTrophyTitlesCoreAsync(maxTitles, ct));
+
+    private async Task<IReadOnlyList<PsnGame>> GetTrophyTitlesCoreAsync(int maxTitles, CancellationToken ct)
     {
         var games = new List<PsnGame>();
         var offset = 0;
@@ -136,7 +174,10 @@ public sealed class PsnClient : IPsnDataSource
         return games;
     }
 
-    public async Task<PsnSnapshot> GetTrophiesAsync(string npCommunicationId, string npServiceName, CancellationToken ct = default)
+    public Task<PsnSnapshot> GetTrophiesAsync(string npCommunicationId, string npServiceName, CancellationToken ct = default) =>
+        ParseGuardAsync(() => GetTrophiesCoreAsync(npCommunicationId, npServiceName, ct));
+
+    private async Task<PsnSnapshot> GetTrophiesCoreAsync(string npCommunicationId, string npServiceName, CancellationToken ct)
     {
         var defs = await FetchTrophyPagesAsync(
             $"{TrophyBaseUrl}/v1/npCommunicationIds/{npCommunicationId}/trophyGroups/all/trophies",
@@ -245,9 +286,19 @@ public sealed class PsnClient : IPsnDataSource
             body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
             _lastBody = body;
         }
-        catch (HttpRequestException)
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
         {
-            throw new PsnApiException("Could not reach the PlayStation Network API. Check your internet connection.");
+            // An HttpClient timeout is a TaskCanceledException; only the caller's
+            // token means shutdown/navigation. Everything else is a transient
+            // timeout the watchers must retry, never a reason to stop (M-03).
+            throw new PsnApiException(
+                "The PlayStation Network request timed out.", kind: ApiFailureKind.Timeout, inner: ex);
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new PsnApiException(
+                "Could not reach the PlayStation Network API. Check your internet connection.",
+                kind: ApiFailureKind.TransientNetwork, inner: ex);
         }
 
         using (response)
@@ -255,10 +306,12 @@ public sealed class PsnClient : IPsnDataSource
             if (response.IsSuccessStatusCode)
             {
                 try { return JsonDocument.Parse(body); }
-                catch (JsonException)
+                catch (JsonException ex)
                 {
                     DumpDiagnostic();
-                    throw new PsnApiException("PlayStation returned a response the app couldn't parse.");
+                    throw new PsnApiException(
+                        "PlayStation returned a response the app couldn't parse.",
+                        kind: ApiFailureKind.MalformedResponse, inner: ex);
                 }
             }
 
@@ -270,7 +323,9 @@ public sealed class PsnClient : IPsnDataSource
                     return await GetAsync(url, ct, retryOn401: false,
                         forbiddenMessage: forbiddenMessage).ConfigureAwait(false);
                 case HttpStatusCode.Forbidden when forbiddenMessage is not null:
-                    throw new PsnApiException(forbiddenMessage);
+                    // Privacy is classified but NOT an authentication stop: presence
+                    // privacy must never halt automatic trophy polling.
+                    throw new PsnApiException(forbiddenMessage, kind: ApiFailureKind.Privacy);
                 case HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden:
                     throw new PsnApiException(PsnApiException.ExpiredNpssoMessage, unauthorized: true);
                 case HttpStatusCode.TooManyRequests:
@@ -283,10 +338,16 @@ public sealed class PsnClient : IPsnDataSource
                         "PlayStation is rate-limiting requests — pausing PSN sync briefly.",
                         retryAfter: retryAfter ?? TimeSpan.FromMinutes(5));
                 case HttpStatusCode.NotFound:
-                    throw new PsnApiException("PlayStation has no trophy data for this request.");
+                    throw new PsnApiException(
+                        "PlayStation has no trophy data for this request.",
+                        kind: ApiFailureKind.Unsupported);
                 default:
                     DumpDiagnostic();
-                    throw new PsnApiException($"PlayStation API error {(int)response.StatusCode} ({response.ReasonPhrase}).");
+                    throw new PsnApiException(
+                        $"PlayStation API error {(int)response.StatusCode} ({response.ReasonPhrase}).",
+                        kind: response.StatusCode >= HttpStatusCode.InternalServerError
+                            ? ApiFailureKind.Service
+                            : ApiFailureKind.Unknown);
             }
         }
     }
