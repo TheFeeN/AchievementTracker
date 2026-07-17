@@ -55,12 +55,12 @@ decrypt them, and each credential is sent only to its corresponding service.
 - `src/AchievementTracker.App` — WPF desktop UI (.NET 10).
 - `src/AchievementTracker.Checks` — offline fixture checks for all platforms.
 
-Current source build is v0.33.9; automatic Steam tracked-progress refresh, the expired PlayStation
-connection reminder, and selected-game achievement/trophy search are In Testing. Audit Phase 2 has
+Current source build and owner-confirmed milestone is v0.34.0; the PlayStation real-trophy unlock
+path, friendly Xbox presence labels, and selected-game achievement/trophy search are confirmed.
+Automatic Steam tracked-progress refresh and the expired PlayStation connection reminder remain In
+Testing. Audit Phase 2 has
 completed coordinated shutdown (M-01), cross-platform freshness/error normalization (M-02/M-03),
 atomic settings recovery (M-04), numbered/recoverable SQLite migrations (M-05), and OpenXBL/
 retry-timing hardening (M-10); only controlled image loading and bounded diagnostics (M-06/M-12)
-remain. Selective launch-time refresh, friendly Xbox presence labels, Steam background-sync recovery,
-and the final PlayStation real-trophy path still await owner confirmation. The published desktop
-shortcut remains v0.25 until the final
-PlayStation trophy path is confirmed and publishing is requested.
+remain. Selective launch-time refresh and Steam background-sync recovery still await owner
+confirmation. The published desktop shortcut remains v0.25 until publishing is explicitly requested.
