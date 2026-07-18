@@ -43,6 +43,7 @@ public sealed class LibrarySyncService : IAsyncDisposable
     private readonly string _steamId64;
     private readonly LibrarySyncOptions _options;
     private readonly SteamProvisionalUnlocks _provisionalUnlocks;
+    private readonly DiagnosticLog _diagnostics;
     private CancellationTokenSource? _cts;
     private Task? _run;
 
@@ -51,13 +52,15 @@ public sealed class LibrarySyncService : IAsyncDisposable
         CacheDb cache,
         string steamId64,
         LibrarySyncOptions? options = null,
-        SteamProvisionalUnlocks? provisionalUnlocks = null)
+        SteamProvisionalUnlocks? provisionalUnlocks = null,
+        DiagnosticLog? diagnostics = null)
     {
         _client = client;
         _cache = cache;
         _steamId64 = steamId64;
         _options = options ?? LibrarySyncOptions.Default;
         _provisionalUnlocks = provisionalUnlocks ?? new SteamProvisionalUnlocks();
+        _diagnostics = diagnostics ?? DiagnosticLog.Current;
     }
 
     /// <summary>appId, unlocked, total (total 0 = game has no achievements).</summary>
@@ -212,6 +215,9 @@ public sealed class LibrarySyncService : IAsyncDisposable
             }
             catch (SteamApiException ex)
             {
+                _diagnostics.WriteException(
+                    "Steam", "LibrarySync.Game", ex,
+                    severity: ex.IsTransient ? "Warning" : "Error");
                 _cache.MarkSyncAttempt(_steamId64, appId);
                 if (!ex.IsTransient)
                 {

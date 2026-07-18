@@ -1,6 +1,9 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Net.Http;
 using System.Windows;
+using System.Windows.Threading;
 using AchievementTracker.Core.Services;
+using AchievementTracker.Core.Storage;
 
 namespace AchievementTracker.App;
 
@@ -10,6 +13,7 @@ public partial class App : Application
     public static readonly HttpClient Http = CreateHttpClient();
 
     private SingleInstanceCoordinator? _singleInstance;
+    private bool _handlingFatalDispatcherException;
 
     private static HttpClient CreateHttpClient()
     {
@@ -20,6 +24,10 @@ public partial class App : Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        var version = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
+        var versionText = $"{version?.Major}.{version?.Minor}.{version?.Build}";
+        DiagnosticLog.ConfigureForProcess(new DiagnosticLog(AppPaths.DiagnosticsDir, versionText));
+
         _singleInstance = SingleInstanceCoordinator.ForCurrentWindowsUser("AchievementTracker");
         if (!_singleInstance.IsPrimary)
         {
@@ -38,13 +46,7 @@ public partial class App : Application
         }
 
         base.OnStartup(e);
-        DispatcherUnhandledException += (_, args) =>
-        {
-            MessageBox.Show(
-                $"Something went wrong:\n\n{args.Exception.Message}",
-                "Achievement Tracker", MessageBoxButton.OK, MessageBoxImage.Warning);
-            args.Handled = true;
-        };
+        DispatcherUnhandledException += OnDispatcherUnhandledException;
 
         var settings = Core.Storage.SettingsStore.Load();
         ThemeManager.TryApplyAccent(settings.AccentColor);
@@ -56,6 +58,59 @@ public partial class App : Application
         _singleInstance.ActivationRequested += () => Dispatcher.BeginInvoke(ActivateMainWindow);
         _singleInstance.StartListening();
         window.Show();
+    }
+
+    [SuppressMessage("Design", "CA1031", Justification =
+        "The fatal dispatcher path must survive any secondary dialog, shell, or close failure.")]
+    private void OnDispatcherUnhandledException(
+        object sender,
+        DispatcherUnhandledExceptionEventArgs args)
+    {
+        // A dispatcher exception may have broken view-model/UI invariants. Persist
+        // the evidence, then use the existing bounded graceful close rather than
+        // swallowing the exception and letting normal operation continue (M-12).
+        args.Handled = true;
+        var correlationId = DiagnosticLog.Current.WriteException(
+            "Application", "Dispatcher", args.Exception, severity: "Fatal");
+
+        if (_handlingFatalDispatcherException)
+        {
+            Shutdown(-1);
+            return;
+        }
+        _handlingFatalDispatcherException = true;
+
+        try
+        {
+            var open = MessageBox.Show(
+                "A serious interface error occurred. Achievement Tracker must close to protect " +
+                $"its local state.\n\nDiagnostic reference: {correlationId}\n\n" +
+                "Open the diagnostics folder before closing?",
+                "Achievement Tracker — closing after an error",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Error);
+            if (open == MessageBoxResult.Yes) DiagnosticFolder.Open();
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLog.Current.WriteException(
+                "Application", "Dispatcher.OpenDiagnostics", ex);
+        }
+
+        try
+        {
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (MainWindow is { } window) window.Close();
+                else Shutdown(-1);
+            }, DispatcherPriority.Send);
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLog.Current.WriteException(
+                "Application", "Dispatcher.GracefulClose", ex, severity: "Fatal");
+            Shutdown(-1);
+        }
     }
 
     private void ActivateMainWindow()
@@ -72,6 +127,7 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        DispatcherUnhandledException -= OnDispatcherUnhandledException;
         _singleInstance?.Dispose();
         _singleInstance = null;
         base.OnExit(e);

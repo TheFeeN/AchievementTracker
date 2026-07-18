@@ -1,4 +1,5 @@
 using AchievementTracker.Core.Storage;
+using AchievementTracker.Core.Services;
 
 namespace AchievementTracker.Core.Psn;
 
@@ -31,6 +32,7 @@ public sealed class PsnWatcher : IAsyncDisposable
     private readonly string _accountId;
     private readonly Func<int> _pollIntervalSeconds;
     private readonly PsnWatcherOptions _options;
+    private readonly DiagnosticLog _diagnostics;
     private CancellationTokenSource? _cts;
     private Task? _loop;
     private int _isPaused;
@@ -42,13 +44,15 @@ public sealed class PsnWatcher : IAsyncDisposable
         TimeSpan Backoff);
 
     public PsnWatcher(IPsnDataSource source, CacheDb cache, string accountId,
-        Func<int> pollIntervalSeconds, PsnWatcherOptions? options = null)
+        Func<int> pollIntervalSeconds, PsnWatcherOptions? options = null,
+        DiagnosticLog? diagnostics = null)
     {
         _source = source;
         _cache = cache;
         _accountId = accountId;
         _pollIntervalSeconds = pollIntervalSeconds;
         _options = options ?? PsnWatcherOptions.Default;
+        _diagnostics = diagnostics ?? DiagnosticLog.Current;
     }
 
     /// <summary>npCommunicationId, trophy def, earned state (time + rarity).</summary>
@@ -175,6 +179,8 @@ public sealed class PsnWatcher : IAsyncDisposable
                     }
                     catch (Exception ex)
                     {
+                        _diagnostics.WriteException(
+                            "PlayStation", "Watcher.TrophyRefresh", ex, severity: "Warning");
                         var retry = ex is PsnApiException { RetryAfter: { } retryAfter }
                             ? NormalizeRetryAfter(retryAfter)
                             : NextBackoff(item.Backoff);
@@ -198,6 +204,7 @@ public sealed class PsnWatcher : IAsyncDisposable
             }
             catch (PsnApiException ex) when (ex.Unauthorized)
             {
+                _diagnostics.WriteException("PlayStation", "Watcher.Authentication", ex);
                 AuthFailed = true;
                 var guidance = PsnApiException.AuthRequiredMessage(ex.Message);
                 StatusChanged?.Invoke(guidance);
@@ -205,6 +212,8 @@ public sealed class PsnWatcher : IAsyncDisposable
             }
             catch (Exception ex)
             {
+                _diagnostics.WriteException(
+                    "PlayStation", "Watcher.Poll", ex, severity: "Warning");
                 var wait = ex is PsnApiException { RetryAfter: { } retryAfter }
                     ? NormalizeRetryAfter(retryAfter)
                     : backoff = NextBackoff(backoff);
@@ -228,6 +237,8 @@ public sealed class PsnWatcher : IAsyncDisposable
         catch (Exception ex)
         {
             // Presence/privacy failure must not stop trophy activity polling.
+            _diagnostics.WriteException(
+                "PlayStation", "Watcher.Presence", ex, severity: "Warning");
             StatusChanged?.Invoke($"PSN presence: {ex.Message}");
         }
     }

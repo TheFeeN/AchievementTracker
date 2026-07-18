@@ -17,6 +17,13 @@ internal static partial class Program
     {
         if (args.Length > 0) return RunCacheMigrationRehearsal(args);
 
+        // M-12: every failure-path diagnostic emitted by fixtures is isolated
+        // from the owner's real %APPDATA% folder, including pre-existing checks.
+        var diagnosticsDir = Path.Combine(
+            Path.GetTempPath(), "AchievementTrackerChecks", "diagnostics-" + Guid.NewGuid().ToString("N"));
+        DiagnosticLog.ConfigureForProcess(new DiagnosticLog(diagnosticsDir, "checks"));
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => TryDeleteDirectory(diagnosticsDir);
+
         var checks = new (string Name, Func<Task> Run)[]
         {
             ("OpenXBL direct account response", CheckDirectAccountResponseAsync),
@@ -29,6 +36,9 @@ internal static partial class Program
             ("Xbox timeout classifies and does not stop the watcher", CheckXboxTimeoutContinuesWatcherAsync),
             ("PlayStation timeout classifies and does not stop the watcher", CheckPsnTimeoutContinuesWatcherAsync),
             ("Malformed platform responses classify as MalformedResponse", CheckMalformedResponsesClassifyAsync),
+            ("Structured diagnostics redact secrets and rotate within bounds", CheckDiagnosticRedactionRotationAsync),
+            ("Malformed response diagnostics retain shape without values", CheckResponseShapeDiagnosticsAsync),
+            ("Application diagnostics open locally and dispatcher faults close", CheckDiagnosticAppWiringAsync),
             ("PSN client and authenticator dispose idempotently", CheckPsnDisposalAsync),
             ("Cache v4 separates per-game state freshness from library sync", CheckStateSyncedSeparationAsync),
             ("Cache shutdown checkpoint leaves no WAL sidecar", CheckShutdownWalCheckpointAsync),
@@ -127,6 +137,22 @@ internal static partial class Program
 
         Console.WriteLine($"{_passed}/{checks.Length} checks passed; {reproduced}/{knownIssues.Length} audited defects reproduced.");
         return _passed == checks.Length && reproduced == knownIssues.Length ? 0 : 1;
+    }
+
+    private static void TryDeleteDirectory(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
+        }
+        catch (IOException)
+        {
+            // Temporary diagnostic cleanup must not hide the check result.
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // Temporary diagnostic cleanup must not hide the check result.
+        }
     }
 
     private static int RunCacheMigrationRehearsal(string[] args)

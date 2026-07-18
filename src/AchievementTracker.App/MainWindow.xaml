@@ -54,6 +54,9 @@
                         <TextBlock Text="{Binding Psn.OnlineId}" Foreground="{StaticResource TextMuted}"
                                    VerticalAlignment="Center" Margin="5,0,0,0" />
                     </StackPanel>
+                    <Button Content="Open diagnostics" Style="{StaticResource ActionButton}"
+                            Margin="0,0,8,0" Command="{Binding OpenDiagnosticsCommand}"
+                            ToolTip="Open the local redacted diagnostic logs and response-shape reports" />
                     <Button Content="Settings" Style="{StaticResource ActionButton}"
                             Command="{Binding OpenSettingsCommand}" />
                 </StackPanel>

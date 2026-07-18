@@ -44,6 +44,7 @@ public sealed class UnlockWatcher : IAsyncDisposable
     private readonly Func<uint?> _runningAppId;
     private readonly UnlockWatcherOptions _options;
     private readonly Func<string, LocalSteamPaths?> _locateLocalFiles;
+    private readonly DiagnosticLog _diagnostics;
     private CancellationTokenSource? _cts;
     private Task? _loop;
 
@@ -54,7 +55,8 @@ public sealed class UnlockWatcher : IAsyncDisposable
         SteamProvisionalUnlocks? provisionalUnlocks = null,
         Func<uint?>? runningAppId = null,
         UnlockWatcherOptions? options = null,
-        Func<string, LocalSteamPaths?>? locateLocalFiles = null)
+        Func<string, LocalSteamPaths?>? locateLocalFiles = null,
+        DiagnosticLog? diagnostics = null)
     {
         _provider = provider;
         _pollIntervalSeconds = pollIntervalSeconds;
@@ -65,6 +67,7 @@ public sealed class UnlockWatcher : IAsyncDisposable
         _runningAppId = runningAppId ?? SteamRunningGame.GetRunningAppId;
         _options = options ?? UnlockWatcherOptions.Default;
         _locateLocalFiles = locateLocalFiles ?? LocalSteamFiles.TryLocate;
+        _diagnostics = diagnostics ?? DiagnosticLog.Current;
     }
 
     /// <summary>Fires with the new App ID when a game starts, or null when it stops.</summary>
@@ -160,6 +163,10 @@ public sealed class UnlockWatcher : IAsyncDisposable
                         snapshot = result.Value;
                         if (!result.IsLive)
                         {
+                            if (result.Failure is { } failure)
+                                _diagnostics.WriteException(
+                                    "Steam", "UnlockWatcher.InitialSnapshot", failure,
+                                    severity: failure.IsTransient ? "Warning" : "Error");
                             StatusChanged?.Invoke($"Steam watcher is using cached data: {result.Failure?.Message}");
                             if (result.Failure is { IsTransient: false })
                             {
@@ -302,6 +309,8 @@ public sealed class UnlockWatcher : IAsyncDisposable
             }
             catch (Exception ex)
             {
+                _diagnostics.WriteException(
+                    "Steam", "UnlockWatcher.Poll", ex, severity: "Warning");
                 StatusChanged?.Invoke($"Unlock watcher: {ex.Message} (retrying)");
                 backoff = backoff == TimeSpan.Zero
                     ? TimeSpan.FromTicks(Math.Min(

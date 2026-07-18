@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using AchievementTracker.Core.Models;
+using AchievementTracker.Core.Services;
 
 namespace AchievementTracker.Core.Psn;
 
@@ -19,28 +20,33 @@ public sealed class PsnClient : IPsnDataSource, IDisposable
 
     private readonly HttpClient _http;
     private readonly PsnAuthenticator _auth;
-    private string? _lastBody;
+    private readonly DiagnosticLog _diagnostics;
+    // Per-async-flow retention prevents concurrent requests from mixing shapes;
+    // ParseGuardAsync clears the body as soon as the public operation finishes.
+    private readonly AsyncLocal<ResponseCapture?> _responseCapture = new();
 
     /// <summary>Takes ownership of <paramref name="auth"/>; it is disposed with this client.</summary>
-    public PsnClient(HttpClient http, PsnAuthenticator auth)
+    public PsnClient(HttpClient http, PsnAuthenticator auth, DiagnosticLog? diagnostics = null)
     {
         _http = http;
         _auth = auth;
+        _diagnostics = diagnostics ?? DiagnosticLog.Current;
     }
 
     public void Dispose() => _auth.Dispose();
 
     public Task<PsnAccount> GetAccountAsync(CancellationToken ct = default) =>
-        ParseGuardAsync(() => GetAccountCoreAsync(ct));
+        ParseGuardAsync("Account", () => GetAccountCoreAsync(ct));
 
     /// <summary>
     /// Rethrows raw success-shape traversal failures as a classified
-    /// <see cref="PsnApiException"/> after saving the offending response for
-    /// inspection (M-03). Caller cancellation and already-classified platform
+    /// <see cref="PsnApiException"/> after saving a value-free shape of the
+    /// offending response (M-03). Caller cancellation and already-classified platform
     /// exceptions pass through untouched.
     /// </summary>
-    private async Task<T> ParseGuardAsync<T>(Func<Task<T>> action)
+    private async Task<T> ParseGuardAsync<T>(string operation, Func<Task<T>> action)
     {
+        _responseCapture.Value = new ResponseCapture();
         try
         {
             return await action().ConfigureAwait(false);
@@ -48,11 +54,15 @@ public sealed class PsnClient : IPsnDataSource, IDisposable
         catch (Exception ex) when (
             ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
         {
-            DumpDiagnostic();
+            var correlationId = DumpDiagnostic(operation, ex);
             throw new PsnApiException(
-                "PlayStation returned trophy data in a shape the app couldn't read. The raw response " +
-                @"was saved to %APPDATA%\AchievementTracker\psn-last-response.json for troubleshooting.",
+                "PlayStation returned trophy data in a shape the app couldn't read. A redacted " +
+                $"response-shape report was saved in the diagnostics folder (reference {correlationId}).",
                 kind: ApiFailureKind.MalformedResponse, inner: ex);
+        }
+        finally
+        {
+            _responseCapture.Value = null;
         }
     }
 
@@ -84,7 +94,7 @@ public sealed class PsnClient : IPsnDataSource, IDisposable
     }
 
     public Task<PsnPresence> GetPresenceAsync(string accountId, CancellationToken ct = default) =>
-        ParseGuardAsync(() => GetPresenceCoreAsync(accountId, ct));
+        ParseGuardAsync("Presence", () => GetPresenceCoreAsync(accountId, ct));
 
     private async Task<PsnPresence> GetPresenceCoreAsync(string accountId, CancellationToken ct)
     {
@@ -123,7 +133,7 @@ public sealed class PsnClient : IPsnDataSource, IDisposable
     }
 
     public Task<IReadOnlyList<PsnGame>> GetTrophyTitlesAsync(int maxTitles = int.MaxValue, CancellationToken ct = default) =>
-        ParseGuardAsync<IReadOnlyList<PsnGame>>(() => GetTrophyTitlesCoreAsync(maxTitles, ct));
+        ParseGuardAsync<IReadOnlyList<PsnGame>>("TrophyTitles", () => GetTrophyTitlesCoreAsync(maxTitles, ct));
 
     private async Task<IReadOnlyList<PsnGame>> GetTrophyTitlesCoreAsync(int maxTitles, CancellationToken ct)
     {
@@ -175,7 +185,7 @@ public sealed class PsnClient : IPsnDataSource, IDisposable
     }
 
     public Task<PsnSnapshot> GetTrophiesAsync(string npCommunicationId, string npServiceName, CancellationToken ct = default) =>
-        ParseGuardAsync(() => GetTrophiesCoreAsync(npCommunicationId, npServiceName, ct));
+        ParseGuardAsync("Trophies", () => GetTrophiesCoreAsync(npCommunicationId, npServiceName, ct));
 
     private async Task<PsnSnapshot> GetTrophiesCoreAsync(string npCommunicationId, string npServiceName, CancellationToken ct)
     {
@@ -284,7 +294,7 @@ public sealed class PsnClient : IPsnDataSource, IDisposable
         {
             response = await _http.SendAsync(request, ct).ConfigureAwait(false);
             body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-            _lastBody = body;
+            if (_responseCapture.Value is { } capture) capture.Body = body;
         }
         catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
         {
@@ -308,9 +318,10 @@ public sealed class PsnClient : IPsnDataSource, IDisposable
                 try { return JsonDocument.Parse(body); }
                 catch (JsonException ex)
                 {
-                    DumpDiagnostic();
+                    var correlationId = DumpDiagnostic("Http.Parse", ex);
                     throw new PsnApiException(
-                        "PlayStation returned a response the app couldn't parse.",
+                        "PlayStation returned a response the app couldn't parse. A redacted " +
+                        $"response-shape report was saved in the diagnostics folder (reference {correlationId}).",
                         kind: ApiFailureKind.MalformedResponse, inner: ex);
                 }
             }
@@ -342,7 +353,7 @@ public sealed class PsnClient : IPsnDataSource, IDisposable
                         "PlayStation has no trophy data for this request.",
                         kind: ApiFailureKind.Unsupported);
                 default:
-                    DumpDiagnostic();
+                    DumpDiagnostic("Http.ErrorResponse");
                     throw new PsnApiException(
                         $"PlayStation API error {(int)response.StatusCode} ({response.ReasonPhrase}).",
                         kind: response.StatusCode >= HttpStatusCode.InternalServerError
@@ -352,18 +363,13 @@ public sealed class PsnClient : IPsnDataSource, IDisposable
         }
     }
 
-    /// <summary>Saves the most recent raw response for local inspection (never contains tokens).</summary>
-    private void DumpDiagnostic()
-    {
-        try
-        {
-            Storage.AppPaths.EnsureDataDir();
-            File.WriteAllText(Path.Combine(Storage.AppPaths.DataDir, "psn-last-response.json"), _lastBody ?? "");
-        }
-        catch (Exception)
-        {
-        }
-    }
+    /// <summary>
+    /// Saves only the response structure; values are removed before disk. The
+    /// returned ID correlates the report to the structured event log.
+    /// </summary>
+    private string DumpDiagnostic(string operation, Exception? exception = null) =>
+        _diagnostics.WriteResponseShape(
+            "PlayStation", operation, _responseCapture.Value?.Body, exception);
 
     private static string? FlexString(JsonElement element, string property)
     {
@@ -397,5 +403,10 @@ public sealed class PsnClient : IPsnDataSource, IDisposable
                 CultureInfo.InvariantCulture, out var parsed) ? parsed : null,
             _ => null,
         };
+    }
+
+    private sealed class ResponseCapture
+    {
+        internal string? Body { get; set; }
     }
 }

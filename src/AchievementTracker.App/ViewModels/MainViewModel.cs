@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Windows;
 using System.Windows.Data;
 using AchievementTracker.Core.Models;
@@ -359,6 +360,30 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         {
             UseShellExecute = true,
         });
+    }
+
+    [RelayCommand]
+    [SuppressMessage("Design", "CA1031", Justification =
+        "Opening diagnostics is a fail-soft support action; every shell failure is correlated and shown.")]
+    [SuppressMessage("Performance", "CA1822", Justification =
+        "CommunityToolkit generates this instance relay command from the annotated method.")]
+    private void OpenDiagnostics()
+    {
+        try
+        {
+            AchievementTracker.App.DiagnosticFolder.Open();
+        }
+        catch (Exception ex)
+        {
+            var correlationId = DiagnosticLog.Current.WriteException(
+                "Application", "OpenDiagnostics", ex);
+            MessageBox.Show(
+                "The diagnostics folder could not be opened. " +
+                $"Diagnostic reference: {correlationId}",
+                "Achievement Tracker",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+        }
     }
 
     [RelayCommand]

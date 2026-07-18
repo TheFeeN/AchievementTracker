@@ -15,6 +15,7 @@ public sealed class XboxWatcher : IAsyncDisposable
     private readonly string _xuid;
     private readonly Func<int> _pollIntervalSeconds;
     private readonly XboxWatcherOptions _options;
+    private readonly DiagnosticLog _diagnostics;
     private CancellationTokenSource? _cts;
     private Task? _loop;
     private int _isPaused;
@@ -27,13 +28,15 @@ public sealed class XboxWatcher : IAsyncDisposable
     }
 
     public XboxWatcher(IXboxDataSource source, CacheDb cache, string xuid,
-        Func<int> pollIntervalSeconds, XboxWatcherOptions? options = null)
+        Func<int> pollIntervalSeconds, XboxWatcherOptions? options = null,
+        DiagnosticLog? diagnostics = null)
     {
         _source = source;
         _cache = cache;
         _xuid = xuid;
         _pollIntervalSeconds = pollIntervalSeconds;
         _options = options ?? XboxWatcherOptions.Default;
+        _diagnostics = diagnostics ?? DiagnosticLog.Current;
     }
 
     public event Action<XboxPresence>? PresenceChanged;
@@ -157,6 +160,7 @@ public sealed class XboxWatcher : IAsyncDisposable
             }
             catch (XboxApiException ex) when (ex.Unauthorized)
             {
+                _diagnostics.WriteException("Xbox", "Watcher.Authentication", ex);
                 AuthFailed = true;
                 var guidance =
                     $"{ex.Message} Automatic Xbox sync is stopped until the connection is fixed; " +
@@ -166,6 +170,7 @@ public sealed class XboxWatcher : IAsyncDisposable
             }
             catch (Exception ex)
             {
+                _diagnostics.WriteException("Xbox", "Watcher.Poll", ex, severity: "Warning");
                 // Server Retry-After is honored exactly (already clamped non-negative by
                 // the client); computed backoff gets positive-only jitter (M-10).
                 var wait = ex is XboxApiException { RetryAfter: { } retryAfter }

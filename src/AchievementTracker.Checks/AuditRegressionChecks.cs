@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
+using System.Text.Json;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
@@ -1858,7 +1859,8 @@ internal static partial class Program
         catch (XboxApiException ex)
         {
             Equal(ApiFailureKind.MalformedResponse, ex.Kind);
-            True(ex.Message.Contains("xbox-last-response.json", StringComparison.Ordinal));
+            True(ex.Message.Contains("redacted response-shape", StringComparison.OrdinalIgnoreCase));
+            True(ex.Message.Contains("reference", StringComparison.OrdinalIgnoreCase));
         }
 
         using var psn = new PsnClient(
@@ -1872,7 +1874,232 @@ internal static partial class Program
         catch (PsnApiException ex)
         {
             Equal(ApiFailureKind.MalformedResponse, ex.Kind);
-            True(ex.Message.Contains("psn-last-response.json", StringComparison.Ordinal));
+            True(ex.Message.Contains("redacted response-shape", StringComparison.OrdinalIgnoreCase));
+            True(ex.Message.Contains("reference", StringComparison.OrdinalIgnoreCase));
+        }
+    }
+
+    // M-12: structured events are bounded NDJSON and free-text goes through the
+    // same strict secret/header/URL redaction before reaching disk.
+    [SuppressMessage("Performance", "CA1849", Justification =
+        "The deterministic check intentionally inspects the synchronous local file sink API.")]
+    private static Task CheckDiagnosticRedactionRotationAsync()
+    {
+        var dir = Path.Combine(
+            Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var diagnostics = new DiagnosticLog(
+                dir, "0.35.4-check", maxEventLogBytes: 1024,
+                maxEventArchives: 2, maxResponseReports: 2);
+            for (var i = 0; i < 30; i++)
+            {
+                Exception failure;
+                try
+                {
+                    throw new InvalidOperationException(
+                        "Authorization: Bearer bearer-secret\n" +
+                        "Cookie: session=cookie-secret\n" +
+                        "api_key=api-secret npsso=npsso-secret " +
+                        "access_token=access-secret " +
+                        "https://service.example/private?token=url-secret " +
+                        new string('x', 160) + i);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    failure = ex;
+                }
+                diagnostics.WriteException("Xbox", "Watcher.Poll", failure, severity: "Warning");
+            }
+
+            var files = Directory.GetFiles(dir, "events*.ndjson");
+            True(files.Length is >= 2 and <= 3);
+            True(File.Exists(Path.Combine(dir, "events.2.ndjson")));
+            var all = string.Join(Environment.NewLine, files.Select(File.ReadAllText));
+            foreach (var secret in new[]
+                     {
+                         "bearer-secret", "cookie-secret", "api-secret", "npsso-secret",
+                         "access-secret", "url-secret", "https://service.example",
+                     })
+            {
+                True(!all.Contains(secret, StringComparison.Ordinal));
+            }
+            True(all.Contains("[redacted", StringComparison.Ordinal));
+
+            foreach (var line in files.SelectMany(File.ReadAllLines)
+                         .Where(line => !string.IsNullOrWhiteSpace(line)))
+            {
+                using var entry = JsonDocument.Parse(line);
+                var root = entry.RootElement;
+                True(root.GetProperty("timestampUtc").GetString()?.Length > 0);
+                Equal("0.35.4-check", root.GetProperty("version").GetString());
+                Equal("Warning", root.GetProperty("severity").GetString());
+                Equal("Xbox", root.GetProperty("platform").GetString());
+                Equal("Watcher.Poll", root.GetProperty("operation").GetString());
+                Equal(32, root.GetProperty("correlationId").GetString()?.Length ?? 0);
+                True(root.GetProperty("exceptionType").GetString()?.Contains(
+                    nameof(InvalidOperationException), StringComparison.Ordinal) == true);
+                True(root.GetProperty("stackTrace").GetString()?.Length > 0);
+            }
+        }
+        finally
+        {
+            TryDeleteDirectory(dir);
+        }
+        return Task.CompletedTask;
+    }
+
+    // M-12: the real platform failure paths take an injected sink and persist
+    // structure only. Owner/account/library values and credential-shaped fields
+    // are absent, while a bounded number of correlated reports remains useful.
+    [SuppressMessage("Reliability", "CA2000", Justification =
+        "Short-lived fixture handlers and clients are owned for the duration of this isolated check process.")]
+    [SuppressMessage("Reliability", "CA2007", Justification =
+        "The console check runner has no synchronization context to preserve.")]
+    [SuppressMessage("Performance", "CA1849", Justification =
+        "The deterministic check intentionally inspects the synchronous local file sink API.")]
+    private static async Task CheckResponseShapeDiagnosticsAsync()
+    {
+        var dir = Path.Combine(
+            Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var diagnostics = new DiagnosticLog(
+                dir, "0.35.4-check", maxEventLogBytes: 16 * 1024,
+                maxEventArchives: 1, maxResponseReports: 2);
+            var xboxBody =
+                "{\"code\":200,\"content\":{\"state\":\"Online\",\"devices\":\"PrivateXboxValue\"," +
+                "\"xuid\":76561199999999999,\"authorization\":\"Bearer xbox-secret\"," +
+                "\"76561199999999999\":\"dynamic-key-value\"}}";
+            var xbox = new OpenXblClient(
+                new HttpClient(new StatusJsonHandler(HttpStatusCode.OK, xboxBody)),
+                "fixture-key", diagnostics: diagnostics);
+            for (var i = 0; i < 4; i++)
+            {
+                try
+                {
+                    await xbox.GetPresenceAsync("fixture-xuid");
+                    True(false);
+                }
+                catch (XboxApiException ex)
+                {
+                    Equal(ApiFailureKind.MalformedResponse, ex.Kind);
+                    True(ex.Message.Contains("reference", StringComparison.OrdinalIgnoreCase));
+                }
+            }
+
+            using var psn = new PsnClient(
+                new HttpClient(new StaticJsonHandler(
+                    "{\"trophyTitles\":\"PrivatePlayStationValue\",\"npsso\":\"psn-secret\"}")),
+                new PsnAuthenticator("fake", new HttpClient(PsnAuthResponses())), diagnostics);
+            for (var i = 0; i < 4; i++)
+            {
+                try
+                {
+                    await psn.GetTrophyTitlesAsync();
+                    True(false);
+                }
+                catch (PsnApiException ex)
+                {
+                    Equal(ApiFailureKind.MalformedResponse, ex.Kind);
+                    True(ex.Message.Contains("reference", StringComparison.OrdinalIgnoreCase));
+                }
+            }
+
+            var xboxReports = Directory.GetFiles(dir, "xbox-response*.json");
+            var psnReports = Directory.GetFiles(dir, "playstation-response*.json");
+            Equal(2, xboxReports.Length);
+            Equal(2, psnReports.Length);
+            var reports = string.Join(Environment.NewLine,
+                xboxReports.Concat(psnReports).Select(File.ReadAllText));
+            foreach (var value in new[]
+                     {
+                         "PrivateXboxValue", "76561199999999999", "xbox-secret",
+                         "dynamic-key-value", "PrivatePlayStationValue", "psn-secret",
+                     })
+            {
+                True(!reports.Contains(value, StringComparison.Ordinal));
+            }
+            True(reports.Contains("devices", StringComparison.Ordinal));
+            True(reports.Contains("trophyTitles", StringComparison.Ordinal));
+            True(reports.Contains("[sensitive-property]", StringComparison.Ordinal));
+            True(reports.Contains("[data-key]", StringComparison.Ordinal));
+
+            var correlations = xboxReports.Concat(psnReports)
+                .Select(File.ReadAllText)
+                .Select(text => JsonDocument.Parse(text))
+                .ToList();
+            try
+            {
+                var events = File.ReadAllText(Path.Combine(dir, "events.ndjson"));
+                foreach (var report in correlations)
+                {
+                    var correlation = report.RootElement.GetProperty("correlationId").GetString();
+                    True(correlation is not null && events.Contains(correlation, StringComparison.Ordinal));
+                }
+            }
+            finally
+            {
+                foreach (var report in correlations) report.Dispose();
+            }
+        }
+        finally
+        {
+            TryDeleteDirectory(dir);
+        }
+    }
+
+    // M-12 App-layer guard: a fatal dispatcher fault is correlated and enters
+    // bounded graceful close; diagnostics are directly openable; no client can
+    // regress to writing legacy raw-response files.
+    [SuppressMessage("Reliability", "CA2007", Justification =
+        "The console check runner has no synchronization context to preserve.")]
+    private static async Task CheckDiagnosticAppWiringAsync()
+    {
+        var root = FindRepositoryRoot();
+        var app = await File.ReadAllTextAsync(Path.Combine(
+            root, "src", "AchievementTracker.App", "App.xaml.cs"));
+        var mainWindow = await File.ReadAllTextAsync(Path.Combine(
+            root, "src", "AchievementTracker.App", "MainWindow.xaml"));
+        var mainViewModel = await File.ReadAllTextAsync(Path.Combine(
+            root, "src", "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
+        var folder = await File.ReadAllTextAsync(Path.Combine(
+            root, "src", "AchievementTracker.App", "DiagnosticFolder.cs"));
+        var xboxClient = await File.ReadAllTextAsync(Path.Combine(
+            root, "src", "AchievementTracker.Core", "Xbox", "OpenXblClient.cs"));
+        var psnClient = await File.ReadAllTextAsync(Path.Combine(
+            root, "src", "AchievementTracker.Core", "Psn", "PsnClient.cs"));
+
+        True(app.Contains("DiagnosticLog.ConfigureForProcess", StringComparison.Ordinal));
+        True(app.Contains("DiagnosticLog.Current.WriteException", StringComparison.Ordinal));
+        True(app.Contains("args.Handled = true", StringComparison.Ordinal));
+        True(app.Contains("_handlingFatalDispatcherException", StringComparison.Ordinal));
+        True(app.Contains("window.Close()", StringComparison.Ordinal));
+        True(app.Contains("Shutdown(-1)", StringComparison.Ordinal));
+        True(app.Contains("must close to protect", StringComparison.Ordinal));
+        True(mainWindow.Contains("Content=\"Open diagnostics\"", StringComparison.Ordinal));
+        True(mainWindow.Contains("Command=\"{Binding OpenDiagnosticsCommand}\"", StringComparison.Ordinal));
+        True(mainViewModel.Contains("private void OpenDiagnostics()", StringComparison.Ordinal));
+        True(folder.Contains("DiagnosticLog.Current", StringComparison.Ordinal));
+        True(folder.Contains("UseShellExecute = true", StringComparison.Ordinal));
+
+        foreach (var source in new[] { xboxClient, psnClient })
+        {
+            True(!source.Contains("File.WriteAllText", StringComparison.Ordinal));
+            True(!source.Contains("last-response.json", StringComparison.Ordinal));
+        }
+
+        foreach (var relative in new[]
+                 {
+                     Path.Combine("Xbox", "XboxWatcher.cs"),
+                     Path.Combine("Psn", "PsnWatcher.cs"),
+                     Path.Combine("Services", "UnlockWatcher.cs"),
+                     Path.Combine("Services", "LibrarySyncService.cs"),
+                 })
+        {
+            var source = await File.ReadAllTextAsync(Path.Combine(
+                root, "src", "AchievementTracker.Core", relative));
+            True(source.Contains("_diagnostics.WriteException", StringComparison.Ordinal));
         }
     }
 

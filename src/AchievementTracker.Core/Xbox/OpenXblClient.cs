@@ -4,6 +4,7 @@ using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Collections.Concurrent;
 using AchievementTracker.Core.Models;
+using AchievementTracker.Core.Services;
 
 namespace AchievementTracker.Core.Xbox;
 
@@ -24,30 +25,37 @@ public sealed class OpenXblClient : IXboxDataSource
     private readonly HttpClient _http;
     private readonly string _apiKey;
     private readonly XboxRequestScheduler _requests;
+    private readonly DiagnosticLog _diagnostics;
     private readonly ConcurrentDictionary<string, XboxSnapshot> _legacySnapshots =
         new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Raw body of the most recent response; used only for local diagnostics.</summary>
-    private string? _lastBody;
+    /// <summary>
+    /// Per-async-flow body retained only until the public operation finishes;
+    /// concurrent requests cannot overwrite one another's diagnostic shape.
+    /// </summary>
+    private readonly AsyncLocal<ResponseCapture?> _responseCapture = new();
 
-    public OpenXblClient(HttpClient http, string apiKey, XboxRequestScheduler? requests = null)
+    public OpenXblClient(HttpClient http, string apiKey, XboxRequestScheduler? requests = null,
+        DiagnosticLog? diagnostics = null)
     {
         _http = http;
         _apiKey = apiKey.Trim();
         _requests = requests ?? new XboxRequestScheduler();
+        _diagnostics = diagnostics ?? DiagnosticLog.Current;
     }
 
     public Task<XboxAccount> GetAccountAsync(CancellationToken ct = default) =>
-        ParseGuardAsync(() => GetAccountCoreAsync(ct));
+        ParseGuardAsync("Account", () => GetAccountCoreAsync(ct));
 
     /// <summary>
     /// Rethrows raw success-shape traversal failures as a classified
-    /// <see cref="XboxApiException"/> after saving the offending response for
-    /// inspection (M-03). Caller cancellation and already-classified platform
+    /// <see cref="XboxApiException"/> after saving a value-free shape of the
+    /// offending response (M-03). Caller cancellation and already-classified platform
     /// exceptions pass through untouched.
     /// </summary>
-    private async Task<T> ParseGuardAsync<T>(Func<Task<T>> action)
+    private async Task<T> ParseGuardAsync<T>(string operation, Func<Task<T>> action)
     {
+        _responseCapture.Value = new ResponseCapture();
         try
         {
             return await action().ConfigureAwait(false);
@@ -55,11 +63,15 @@ public sealed class OpenXblClient : IXboxDataSource
         catch (Exception ex) when (
             ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
         {
-            DumpDiagnostic("xbox-last-response.json");
+            var correlationId = DumpDiagnostic(operation, ex);
             throw new XboxApiException(
-                "OpenXBL returned Xbox data in a shape the app couldn't read. The raw response was " +
-                @"saved to %APPDATA%\AchievementTracker\xbox-last-response.json for troubleshooting.",
+                "OpenXBL returned Xbox data in a shape the app couldn't read. A redacted response-shape " +
+                $"report was saved in the diagnostics folder (reference {correlationId}).",
                 kind: ApiFailureKind.MalformedResponse, inner: ex);
+        }
+        finally
+        {
+            _responseCapture.Value = null;
         }
     }
 
@@ -118,39 +130,23 @@ public sealed class OpenXblClient : IXboxDataSource
                 kind: ApiFailureKind.MalformedResponse);
         }
 
-        var fields = doc.RootElement.ValueKind == JsonValueKind.Object
-            ? string.Join(", ", doc.RootElement.EnumerateObject().Select(p => p.Name).Take(8))
-            : doc.RootElement.ValueKind.ToString();
-        DumpDiagnostic("xbox-last-response.json");
+        var correlationId = DumpDiagnostic("Account.UnrecognizedShape");
         throw new XboxApiException(
-            "OpenXBL accepted the key but returned an unrecognized account response " +
-            $"(fields: {fields}). The raw response was saved to " +
-            @"%APPDATA%\AchievementTracker\xbox-last-response.json for troubleshooting.",
+            "OpenXBL accepted the key but returned an unrecognized account response. " +
+            "A redacted response-shape report was saved in the diagnostics " +
+            $"folder (reference {correlationId}).",
             kind: ApiFailureKind.MalformedResponse);
     }
 
     /// <summary>
-    /// Saves the most recent raw response body locally so unexpected shapes can
-    /// be inspected. Response bodies never contain the API key.
+    /// Saves only the structure of the most recent response. Values are removed
+    /// before the report reaches disk; the returned ID correlates it to events.ndjson.
     /// </summary>
-    private void DumpDiagnostic(string fileName)
-    {
-        try
-        {
-            Storage.AppPaths.EnsureDataDir();
-            File.WriteAllText(Path.Combine(Storage.AppPaths.DataDir, fileName), _lastBody ?? "");
-        }
-        catch (Exception)
-        {
-            // Diagnostics must never break the actual error path.
-        }
-    }
-
-    private static string Truncate(string text, int max) =>
-        text.Length <= max ? text : text[..max] + "…";
+    private string DumpDiagnostic(string operation, Exception? exception = null) =>
+        _diagnostics.WriteResponseShape("Xbox", operation, _responseCapture.Value?.Body, exception);
 
     public Task<IReadOnlyList<XboxGame>> GetTitleHistoryAsync(CancellationToken ct = default) =>
-        ParseGuardAsync(() => GetTitleHistoryCoreAsync(ct));
+        ParseGuardAsync("TitleHistory", () => GetTitleHistoryCoreAsync(ct));
 
     private async Task<IReadOnlyList<XboxGame>> GetTitleHistoryCoreAsync(CancellationToken ct)
     {
@@ -198,7 +194,7 @@ public sealed class OpenXblClient : IXboxDataSource
     }
 
     public Task<XboxPresence> GetPresenceAsync(string xuid, CancellationToken ct = default) =>
-        ParseGuardAsync(() => GetPresenceCoreAsync(xuid, ct));
+        ParseGuardAsync("Presence", () => GetPresenceCoreAsync(xuid, ct));
 
     private async Task<XboxPresence> GetPresenceCoreAsync(string xuid, CancellationToken ct)
     {
@@ -245,7 +241,7 @@ public sealed class OpenXblClient : IXboxDataSource
     }
 
     public Task<XboxSnapshot> GetAchievementsAsync(string xuid, string titleId, int expectedTotal = 0, CancellationToken ct = default) =>
-        ParseGuardAsync(() => GetAchievementsCoreAsync(xuid, titleId, expectedTotal, ct));
+        ParseGuardAsync("Achievements", () => GetAchievementsCoreAsync(xuid, titleId, expectedTotal, ct));
 
     private async Task<XboxSnapshot> GetAchievementsCoreAsync(string xuid, string titleId, int expectedTotal, CancellationToken ct)
     {
@@ -307,7 +303,7 @@ public sealed class OpenXblClient : IXboxDataSource
 
         if (fullDefs.Defs.Count == 0)
         {
-            DumpDiagnostic("xbox-x360-response.json");
+            DumpDiagnostic("Achievements.Xbox360.EmptyDefinitions");
             return earned is { Defs.Count: > 0 } ? earned : modern;
         }
 
@@ -504,7 +500,7 @@ public sealed class OpenXblClient : IXboxDataSource
         {
             response = await _http.SendAsync(request, ct).ConfigureAwait(false);
             body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-            _lastBody = body;
+            if (_responseCapture.Value is { } capture) capture.Body = body;
         }
         catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
         {
@@ -529,9 +525,10 @@ public sealed class OpenXblClient : IXboxDataSource
                 try { doc = JsonDocument.Parse(body); }
                 catch (JsonException ex)
                 {
-                    DumpDiagnostic("xbox-last-response.json");
+                    var correlationId = DumpDiagnostic("Http.Parse", ex);
                     throw new XboxApiException(
-                        "OpenXBL returned a response the app couldn't parse.",
+                        "OpenXBL returned a response the app couldn't parse. A redacted response-shape " +
+                        $"report was saved in the diagnostics folder (reference {correlationId}).",
                         kind: ApiFailureKind.MalformedResponse, inner: ex);
                 }
 
@@ -554,10 +551,11 @@ public sealed class OpenXblClient : IXboxDataSource
                     }
 
                     var message = contentEl.ValueKind == JsonValueKind.String
-                        ? contentEl.GetString() ?? "unspecified error"
-                        : Truncate(contentEl.GetRawText(), 260);
+                        ? DiagnosticLog.RedactText(
+                            contentEl.GetString() ?? "unspecified error", 260)
+                        : "structured error response";
                     doc.Dispose();
-                    DumpDiagnostic("xbox-last-response.json");
+                    DumpDiagnostic("Http.EnvelopeError");
 
                     // Known envelope codes that mean the key/plan is dead and only the
                     // user can fix it (M-10): 28 = "Your API pass has expired." (live-
@@ -715,5 +713,10 @@ public sealed class OpenXblClient : IXboxDataSource
                 CultureInfo.InvariantCulture, out var parsed) ? parsed : 0,
             _ => 0,
         };
+    }
+
+    private sealed class ResponseCapture
+    {
+        internal string? Body { get; set; }
     }
 }
