@@ -39,6 +39,7 @@ internal static partial class Program
             ("Structured diagnostics redact secrets and rotate within bounds", CheckDiagnosticRedactionRotationAsync),
             ("Malformed response diagnostics retain shape without values", CheckResponseShapeDiagnosticsAsync),
             ("Application diagnostics open locally and dispatcher faults close", CheckDiagnosticAppWiringAsync),
+            ("Settings bug reports are bounded, redacted, and source-linked", CheckBugReportGeneratorAsync),
             ("PSN client and authenticator dispose idempotently", CheckPsnDisposalAsync),
             ("Cache v4 separates per-game state freshness from library sync", CheckStateSyncedSeparationAsync),
             ("Cache shutdown checkpoint leaves no WAL sidecar", CheckShutdownWalCheckpointAsync),

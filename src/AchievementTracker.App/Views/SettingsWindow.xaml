@@ -87,6 +87,25 @@
                         </StackPanel>
                         <TextBlock Text="100% is the standard size; larger values enlarge text and controls. Applies when settings are saved."
                                    Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,12" />
+
+                        <TextBlock Text="Diagnostics &amp; bug reports" FontSize="18" FontWeight="Bold"
+                                   Foreground="{StaticResource TextPrimary}" Margin="0,12,0,12" />
+                        <TextBlock Text="Create a bounded report you can attach when something goes wrong. It includes app/runtime versions, safe configuration and storage health, recent redacted errors with correlation references and source lines, and value-free response shapes."
+                                   Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,8" />
+                        <TextBlock Text="Credentials, account names/IDs, game or title values, raw service responses, and Windows user/machine identity are excluded. Creating a report makes no network requests."
+                                   Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,10" />
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                            <Button x:Name="CreateBugReportButton" Content="Create bug report"
+                                    Style="{StaticResource ActionButton}" Padding="14,7"
+                                    Click="CreateBugReportButton_Click"
+                                    ToolTip="Create a safe local text report from the currently retained diagnostics" />
+                            <Button Content="Open diagnostics" Style="{StaticResource ActionButton}"
+                                    Padding="14,7" Margin="10,0,0,0"
+                                    Click="OpenDiagnosticsButton_Click"
+                                    ToolTip="Open the local folder containing reports and redacted diagnostic files" />
+                        </StackPanel>
+                        <TextBlock x:Name="BugReportStatusText" Foreground="{DynamicResource UnlockGreen}"
+                                   TextWrapping="Wrap" Margin="0,3,0,12" />
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>

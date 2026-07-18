@@ -1,6 +1,9 @@
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
+using System.IO;
 using System.Windows;
 using System.Windows.Navigation;
+using AchievementTracker.Core.Services;
 using AchievementTracker.Core.Steam;
 using AchievementTracker.Core.Storage;
 
@@ -55,6 +58,82 @@ public partial class SettingsWindow : Window
 
     private void BackgroundSwatch_Click(object sender, RoutedEventArgs e) =>
         BackgroundBox.Text = ((System.Windows.Controls.Button)sender).Tag?.ToString() ?? ThemeManager.DefaultBackground;
+
+    [SuppressMessage("Design", "CA1031", Justification =
+        "This user-facing support boundary must correlate and explain any local report failure.")]
+    private void CreateBugReportButton_Click(object sender, RoutedEventArgs e)
+    {
+        CreateBugReportButton.IsEnabled = false;
+        try
+        {
+            var result = BugReportGenerator.Create(
+                DiagnosticLog.Current, _settings, AppPaths.DataDir);
+            var fileName = Path.GetFileName(result.FilePath);
+            BugReportStatusText.Foreground =
+                (System.Windows.Media.Brush)FindResource("UnlockGreen");
+            BugReportStatusText.Text = $"Created {fileName} (reference {result.Reference}).";
+
+            var open = MessageBox.Show(
+                this,
+                $"Bug report created: {fileName}\n\n" +
+                $"Reference: {result.Reference}\n" +
+                $"Recent error events included: {result.IncludedEventCount}\n" +
+                $"Response-shape summaries included: {result.IncludedResponseShapeCount}\n\n" +
+                "Attach this text file when reporting the problem and describe what you were doing " +
+                "and approximately when it happened. The report excludes credentials, raw service " +
+                "responses, account/game values, and Windows user or machine identity.\n\n" +
+                "Open the diagnostics folder now?",
+                "Achievement Tracker — bug report ready",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Information);
+            if (open == MessageBoxResult.Yes) TryOpenDiagnosticsFolder();
+        }
+        catch (Exception ex)
+        {
+            var correlationId = DiagnosticLog.Current.WriteException(
+                "Application", "Settings.CreateBugReport", ex);
+            BugReportStatusText.Foreground = new System.Windows.Media.SolidColorBrush(
+                System.Windows.Media.Color.FromRgb(0xFF, 0x8A, 0x8A));
+            BugReportStatusText.Text =
+                $"The bug report could not be created (reference {correlationId}).";
+            MessageBox.Show(
+                this,
+                "The bug report could not be created. " +
+                $"Diagnostic reference: {correlationId}",
+                "Achievement Tracker",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+        }
+        finally
+        {
+            CreateBugReportButton.IsEnabled = true;
+        }
+    }
+
+    private void OpenDiagnosticsButton_Click(object sender, RoutedEventArgs e) =>
+        TryOpenDiagnosticsFolder();
+
+    [SuppressMessage("Design", "CA1031", Justification =
+        "Opening diagnostics is a fail-soft support action; every shell failure is correlated and shown.")]
+    private void TryOpenDiagnosticsFolder()
+    {
+        try
+        {
+            AchievementTracker.App.DiagnosticFolder.Open();
+        }
+        catch (Exception ex)
+        {
+            var correlationId = DiagnosticLog.Current.WriteException(
+                "Application", "Settings.OpenDiagnostics", ex);
+            MessageBox.Show(
+                this,
+                "The diagnostics folder could not be opened. " +
+                $"Diagnostic reference: {correlationId}",
+                "Achievement Tracker",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+        }
+    }
 
     private void SaveOnlyButton_Click(object sender, RoutedEventArgs e)
     {
@@ -196,18 +275,24 @@ public partial class SettingsWindow : Window
         }
         catch (SteamApiException ex)
         {
+            DiagnosticLog.Current.WriteException("Steam", "Settings.TestConnection", ex);
             ErrorText.Text = ex.Message;
         }
         catch (Core.Xbox.XboxApiException ex)
         {
+            DiagnosticLog.Current.WriteException("Xbox", "Settings.TestConnection", ex);
             ErrorText.Text = $"Xbox: {ex.Message}";
         }
         catch (Core.Psn.PsnApiException ex)
         {
+            DiagnosticLog.Current.WriteException(
+                "PlayStation", "Settings.TestConnection", ex);
             ErrorText.Text = $"PlayStation: {ex.Message}";
         }
         catch (Exception ex)
         {
+            DiagnosticLog.Current.WriteException(
+                "Application", "Settings.TestConnection", ex);
             ErrorText.Text = $"Unexpected error: {ex.Message}";
         }
         finally

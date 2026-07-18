@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Diagnostics.CodeAnalysis;
 using System.Windows;
 using System.Windows.Data;
 using AchievementTracker.Core.Models;
@@ -336,6 +337,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
         }
         catch (PsnApiException ex)
         {
+            DiagnosticLog.Current.WriteException("PlayStation", "Library.Sync", ex);
             if (operation.IsCurrent)
             {
                 ShowAuthenticationReminder(ex);
@@ -416,6 +418,9 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
                 }
                 catch (PsnApiException ex)
                 {
+                    DiagnosticLog.Current.WriteException(
+                        "PlayStation", "Trophies.Load.CacheFallback", ex,
+                        severity: "Warning");
                     ShowAuthenticationReminder(ex);
                     snapshot = _cache.TryLoadPsnSnapshot(_settings.PsnAccountId!, game.NpCommunicationId);
                     if (snapshot is null) throw;
@@ -451,6 +456,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
         }
         catch (PsnApiException ex)
         {
+            DiagnosticLog.Current.WriteException("PlayStation", "Trophies.Load", ex);
             if (operation.IsCurrent)
             {
                 ShowAuthenticationReminder(ex);
@@ -585,6 +591,8 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
     private static string NormalizeGameName(string? value) => string.Concat(
         (value ?? "").Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant));
 
+    [SuppressMessage("Design", "CA1031", Justification =
+        "A WPF toast must be fail-soft so it cannot break the watcher event chain; failures are logged.")]
     private void OnTrophyEarned(string npCommunicationId, PsnTrophyDef def, PsnTrophyState state)
     {
         StatusMessage = $"Trophy earned: {def.Name}!";
@@ -607,8 +615,11 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
                 0, new AchievementDef(def.TrophyId.ToString(), def.Name, description, def.Hidden, def.IconUrl, def.IconUrl),
                 earnedAt));
         }
-        catch (Exception)
+        catch (Exception ex)
         {
+            DiagnosticLog.Current.WriteException(
+                "Application", "Notification.PlayStation", ex,
+                severity: "Warning");
             // Toast failure must never break the watcher chain.
         }
     }

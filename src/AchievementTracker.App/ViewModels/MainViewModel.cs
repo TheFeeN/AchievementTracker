@@ -464,6 +464,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
             }
             else
             {
+                if (result.Failure is { } failure)
+                    DiagnosticLog.Current.WriteException(
+                        "Steam", "Library.Load.CacheFallback", failure, severity: "Warning");
                 StatusMessage = $"Steam is unavailable ({result.Failure?.Message}) Showing {Games.Count} cached games; background sync is paused.";
             }
             // The watcher may have announced the running game before the library
@@ -476,6 +479,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         }
         catch (SteamApiException ex)
         {
+            DiagnosticLog.Current.WriteException("Steam", "Library.Load", ex);
             if (operation.IsCurrent) StatusMessage = ex.Message;
         }
         finally
@@ -505,6 +509,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
             var result = await _provider.GetGameAchievementsAsync(game.AppId, operation.Token);
             if (!operation.IsCurrent) return;
             var snapshot = result.Value;
+            if (!result.IsLive && result.Failure is { } failure)
+                DiagnosticLog.Current.WriteException(
+                    "Steam", "Achievements.Load.CacheFallback", failure, severity: "Warning");
             if (result.IsLive) MarkSteamAchievementsRefreshed();
             if (SelectedGame?.AppId != game.AppId) return; // user moved on while we were loading
 
@@ -531,6 +538,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         }
         catch (SteamApiException ex)
         {
+            DiagnosticLog.Current.WriteException("Steam", "Achievements.Load", ex);
             if (operation.IsCurrent) StatusMessage = ex.Message;
         }
         finally
@@ -635,16 +643,20 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
+    [SuppressMessage("Design", "CA1031", Justification =
+        "A WPF toast must be fail-soft so it cannot break the watcher event chain; failures are logged.")]
     private static void ShowToast(UnlockedAchievement unlock, bool provisional)
     {
         try
         {
             Views.NotificationWindow.ShowUnlock(unlock, provisional);
         }
-        catch (Exception)
+        catch (Exception ex)
         {
             // A failed toast must never take down the watcher's event chain;
             // the list itself is kept current by OnStateRefreshed.
+            DiagnosticLog.Current.WriteException(
+                "Application", "Notification.Steam", ex, severity: "Warning");
         }
     }
 

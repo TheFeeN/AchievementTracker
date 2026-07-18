@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Diagnostics.CodeAnalysis;
 using System.Windows;
 using System.Windows.Data;
 using AchievementTracker.Core.Models;
@@ -325,6 +326,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
         }
         catch (XboxApiException ex)
         {
+            DiagnosticLog.Current.WriteException("Xbox", "Library.Sync", ex);
             if (operation.IsCurrent) StatusMessage = Games.Count > 0
                 ? $"{ex.Message} Showing cached Xbox library."
                 : ex.Message;
@@ -347,9 +349,11 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
             _settings.XboxGamerscore = account.Gamerscore;
             SettingsStore.Save(_settings);
         }
-        catch (XboxApiException)
+        catch (XboxApiException ex)
         {
             // Keep the successful title-history sync if this optional call is rate-limited.
+            DiagnosticLog.Current.WriteException(
+                "Xbox", "AccountSummary.Refresh", ex, severity: "Warning");
         }
     }
 
@@ -418,8 +422,10 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
                         _cache.SaveXboxSnapshot(_settings.XboxXuid!, snapshot);
                     MarkAchievementsRefreshed();
                 }
-                catch (XboxApiException)
+                catch (XboxApiException ex)
                 {
+                    DiagnosticLog.Current.WriteException(
+                        "Xbox", "Achievements.Load.CacheFallback", ex, severity: "Warning");
                     snapshot = _cache.TryLoadXboxSnapshot(_settings.XboxXuid!, game.TitleId)
                         ?? throw new XboxApiException(
                             "Could not load achievements from OpenXBL and nothing is cached for this game yet.");
@@ -457,6 +463,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
         }
         catch (XboxApiException ex)
         {
+            DiagnosticLog.Current.WriteException("Xbox", "Achievements.Load", ex);
             if (operation.IsCurrent) StatusMessage = ex.Message;
         }
         finally
@@ -546,6 +553,8 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
+    [SuppressMessage("Design", "CA1031", Justification =
+        "A WPF toast must be fail-soft so it cannot break the watcher event chain; failures are logged.")]
     private void OnAchievementUnlocked(string titleId, XboxAchievementDef def, DateTimeOffset unlockedAt)
     {
         StatusMessage = $"Xbox achievement unlocked: {def.Name}!";
@@ -566,9 +575,11 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
                 0, new AchievementDef(def.Id, def.Name, description, def.Secret, def.IconUrl, def.IconUrl),
                 unlockedAt));
         }
-        catch (Exception)
+        catch (Exception ex)
         {
             // Toast failure must never break the watcher chain.
+            DiagnosticLog.Current.WriteException(
+                "Application", "Notification.Xbox", ex, severity: "Warning");
         }
     }
 
