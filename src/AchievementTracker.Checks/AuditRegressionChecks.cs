@@ -491,6 +491,77 @@ internal static partial class Program
         return Task.CompletedTask;
     }
 
+    private static Task CheckIconUrlPolicyAsync()
+    {
+        // Every live-observed host family passes (18 July 2026 cache inventory).
+        foreach (var allowed in new[]
+        {
+            "https://steamcdn-a.akamaihd.net/steamcommunity/public/images/apps/1/a.jpg",
+            "https://media.steampowered.com/steamcommunity/public/images/apps/2/b.jpg",
+            "https://shared.fastly.steamstatic.com/community/images/apps/3/c.jpg",
+            "https://images-eds-ssl.xboxlive.com/image?url=x",
+            "https://image.api.playstation.com/vulcan/ap/rnd/202010/a.png",
+            "https://psnobj.prod.dl.playstation.net/psnobj/NPWR00001_00/icon.png",
+        })
+        {
+            var uri = IconUrlPolicy.TryCreateDisplayUri(allowed);
+            True(uri is not null && uri.Scheme == Uri.UriSchemeHttps);
+        }
+
+        // Allowed hosts arriving as http are upgraded to https (800+ cached
+        // Xbox rows), keeping path and query intact.
+        var upgraded = IconUrlPolicy.TryCreateDisplayUri(
+            "http://store-images.s-microsoft.com/image/apps.1234.abc?w=100");
+        Equal("https://store-images.s-microsoft.com/image/apps.1234.abc?w=100",
+            upgraded!.AbsoluteUri);
+        True(IconUrlPolicy.TryCreateDisplayUri("http://images-eds.xboxlive.com/image?url=y")!
+            .Scheme == Uri.UriSchemeHttps);
+
+        // The documented legacy Xbox 360 tile host is the only http survivor.
+        var legacy = IconUrlPolicy.TryCreateDisplayUri(
+            "http://image.xboxlive.com/global/t.47a0dd3/ach/0/2c");
+        Equal("http://image.xboxlive.com/global/t.47a0dd3/ach/0/2c", legacy!.AbsoluteUri);
+
+        // Everything else is rejected: other schemes, unknown or look-alike
+        // hosts, relative and malformed values.
+        foreach (var rejected in new[]
+        {
+            "file:///C:/Windows/System32/config/sam.png",
+            @"\\attacker\share\icon.png",
+            "data:image/png;base64,AAAA",
+            "pack://application:,,,/Assets/app.ico",
+            "javascript:alert(1)",
+            "https://evil.example.com/icon.png",
+            "https://xboxlive.com.evil.example/icon.png",
+            "https://notsteamstatic.com/icon.png",
+            "https://akamaihd.net/icon.png",
+            "steamcdn-a.akamaihd.net/relative.jpg",
+            "",
+            "   ",
+            "not a url",
+        })
+        {
+            True(IconUrlPolicy.TryCreateDisplayUri(rejected) is null);
+        }
+        True(IconUrlPolicy.TryCreateDisplayUri(null) is null);
+
+        // Wiring guard: both App.xaml images route through SafeIcon with a
+        // decode bound, and the toast routes through the policy (the runner
+        // references Core only, so App XAML/code is asserted as source text).
+        var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var appXaml = File.ReadAllText(Path.Combine(appRoot, "App.xaml"));
+        var toast = File.ReadAllText(Path.Combine(appRoot, "Views", "NotificationWindow.xaml.cs"));
+        True(appXaml.Contains(
+            "{Binding IconUrl, Converter={StaticResource SafeIcon}, ConverterParameter=32}",
+            StringComparison.Ordinal));
+        True(appXaml.Contains(
+            "{Binding DisplayIcon, Converter={StaticResource SafeIcon}, ConverterParameter=48}",
+            StringComparison.Ordinal));
+        True(toast.Contains("IconUrlPolicy.TryCreateDisplayUri", StringComparison.Ordinal));
+        True(toast.Contains("DecodePixelWidth = 64", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
     private static Task CheckWindowIconWiringAsync()
     {
         var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");

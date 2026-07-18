@@ -8,6 +8,7 @@
             <conv:InverseBoolToVisibilityConverter x:Key="InvBoolToVis" />
             <conv:NullToVisibilityConverter x:Key="NullToVis" />
             <conv:NotNullToVisibilityConverter x:Key="NotNullToVis" />
+            <conv:SafeIconConverter x:Key="SafeIcon" />
 
             <!-- Replaced by ThemeManager.ApplyUiScale; windows bind their root
                  LayoutTransform to it so the whole interface scales together. -->
@@ -216,7 +217,7 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <Border Width="32" Height="32" CornerRadius="4" Background="{DynamicResource BgItem}">
-                        <Image Source="{Binding IconUrl}" Width="32" Height="32" Stretch="UniformToFill" />
+                        <Image Source="{Binding IconUrl, Converter={StaticResource SafeIcon}, ConverterParameter=32}" Width="32" Height="32" Stretch="UniformToFill" />
                     </Border>
                     <StackPanel Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center">
                         <TextBlock Text="{Binding Name}" Foreground="{StaticResource TextPrimary}"
@@ -253,7 +254,7 @@
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <Border Width="48" Height="48" CornerRadius="4" Background="{DynamicResource BgDark}">
-                            <Image Source="{Binding DisplayIcon}" Width="48" Height="48" />
+                            <Image Source="{Binding DisplayIcon, Converter={StaticResource SafeIcon}, ConverterParameter=48}" Width="48" Height="48" />
                         </Border>
                         <StackPanel Grid.Column="1" Margin="10,0,10,0" VerticalAlignment="Center">
                             <StackPanel Orientation="Horizontal">

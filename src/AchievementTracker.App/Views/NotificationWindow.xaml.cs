@@ -4,6 +4,7 @@ using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using AchievementTracker.Core.Models;
+using AchievementTracker.Core.Services;
 
 namespace AchievementTracker.App.Views;
 
@@ -27,8 +28,15 @@ public partial class NotificationWindow : Window
         DescText.Text = unlock.Def.Description;
         if (provisional)
             SyncText.Visibility = Visibility.Visible;
-        if (Uri.TryCreate(unlock.Def.IconUrl, UriKind.Absolute, out var iconUri))
-            IconImage.Source = new BitmapImage(iconUri);
+        if (IconUrlPolicy.TryCreateDisplayUri(unlock.Def.IconUrl) is { } iconUri)
+        {
+            var icon = new BitmapImage();
+            icon.BeginInit();
+            icon.UriSource = iconUri;
+            icon.DecodePixelWidth = 64;
+            icon.EndInit();
+            IconImage.Source = icon;
+        }
 
         Loaded += (_, _) =>
         {
