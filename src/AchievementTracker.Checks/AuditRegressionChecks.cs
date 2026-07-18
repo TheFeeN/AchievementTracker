@@ -429,6 +429,68 @@ internal static partial class Program
         return Task.CompletedTask;
     }
 
+    [SuppressMessage("Performance", "CA1849", Justification =
+        "This deterministic check intentionally exercises synchronous startup and file recovery paths.")]
+    private static Task CheckCacheRecoveryInterferenceAsync()
+    {
+        var dir = Path.Combine(
+            Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(dir, "cache.db");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var cache = new CacheDb(path);
+            cache.UpsertOwnedGames("steam", [new OwnedGame(11, "Interference sentinel", 1, null)]);
+            _ = new CacheDb(path); // Refresh the verified backup with the sentinel row.
+            SqliteConnection.ClearAllPools();
+            File.WriteAllBytes(path, "not a sqlite database"u8.ToArray());
+
+            // Simulate external software (live-observed: antivirus "automatic
+            // restore") re-creating the main file between evidence preservation
+            // and the backup restore.
+            CacheDatabaseInitializer.AfterEvidenceMoveForTesting = dbPath =>
+                File.WriteAllBytes(dbPath, "externally restored"u8.ToArray());
+            try
+            {
+                CacheDatabaseException? failure = null;
+                try
+                {
+                    _ = new CacheDb(path);
+                }
+                catch (CacheDatabaseException ex)
+                {
+                    failure = ex;
+                }
+
+                True(failure is not null);
+                True(failure!.Message.Contains("re-created", StringComparison.Ordinal));
+                True(failure.Message.Contains("Security software", StringComparison.Ordinal));
+                True(failure.Message.Contains("automatic restore", StringComparison.Ordinal));
+                True(failure.Message.Contains("cache was not reset", StringComparison.Ordinal));
+            }
+            finally
+            {
+                CacheDatabaseInitializer.AfterEvidenceMoveForTesting = null;
+            }
+
+            True(Directory.GetFiles(dir, "cache.db.corrupt-*").Length >= 1);
+            True(File.Exists(path + ".bak")); // The verified backup was not consumed or damaged.
+
+            // With the interference gone, the same startup recovers normally
+            // from the retained backup.
+            var recovered = new CacheDb(path);
+            True(recovered.RecoveryWarning?.Contains(
+                "last known-good backup was restored", StringComparison.Ordinal) == true);
+            Equal("Interference sentinel", recovered.GetOwnedGames("steam").Single().Name);
+        }
+        finally
+        {
+            DeleteCheckDirectory(dir);
+        }
+
+        return Task.CompletedTask;
+    }
+
     private static SqliteConnection OpenUnpooledCache(string path)
     {
         var connection = new SqliteConnection(new SqliteConnectionStringBuilder

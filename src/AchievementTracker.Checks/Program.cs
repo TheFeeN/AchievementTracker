@@ -58,6 +58,7 @@ internal static partial class Program
             ("SQLite migrations roll back their schema version on failure", CheckCacheMigrationRollbackAsync),
             ("SQLite busy policy waits through a brief writer overlap", CheckCacheBusyTimeoutAsync),
             ("SQLite cache restores backups and preserves corrupt evidence", CheckCacheRecoveryAsync),
+            ("Cache recovery names external interference when the main file re-appears", CheckCacheRecoveryInterferenceAsync),
             ("Settings window applies the UI scale maximum before its minimum", CheckSettingsWindowScaleRangeAsync),
             ("Presence preserves simultaneous PC and console titles", CheckMultiplePresenceAsync),
             ("Xbox presence maps API device identifiers to friendly labels", CheckFriendlyXboxPresenceLabelsAsync),

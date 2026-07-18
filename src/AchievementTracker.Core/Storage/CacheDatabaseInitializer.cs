@@ -655,6 +655,14 @@ internal static class CacheDatabaseInitializer
         }
     }
 
+    /// <summary>
+    /// Test seam: invoked after the damaged main file has been moved to its
+    /// evidence path and before the backup restore, so the deterministic checks
+    /// can simulate external software re-creating the main file mid-recovery
+    /// (live-observed with antivirus "automatic restore" on 18 July 2026).
+    /// </summary>
+    internal static Action<string>? AfterEvidenceMoveForTesting;
+
     private static RecoveryResult RecoverCorruptDatabase(string dbPath, string backupPath)
     {
         var backupIsHealthy = File.Exists(backupPath) && IsHealthy(backupPath, readOnly: true);
@@ -665,10 +673,25 @@ internal static class CacheDatabaseInitializer
         MoveIfPresent(dbPath + "-wal", evidencePath + "-wal");
         MoveIfPresent(dbPath + "-shm", evidencePath + "-shm");
         File.Move(dbPath, evidencePath);
+        AfterEvidenceMoveForTesting?.Invoke(dbPath);
 
         if (backupIsHealthy)
         {
-            File.Copy(backupPath, dbPath, overwrite: false);
+            try
+            {
+                File.Copy(backupPath, dbPath, overwrite: false);
+            }
+            catch (IOException ex) when (File.Exists(dbPath))
+            {
+                throw new CacheDatabaseException(
+                    "While recovering the damaged cache, another program re-created " +
+                    $"'{Path.GetFileName(dbPath)}' before the verified backup could be restored. " +
+                    "Security software that automatically restores files (for example an " +
+                    "antivirus ransomware-protection feature such as Bitdefender's automatic " +
+                    "restore) may be interfering with the cache folder. Temporarily disable " +
+                    "that feature, then start Achievement Tracker again. The damaged file was " +
+                    $"kept as {Path.GetFileName(evidencePath)} and the cache was not reset.", ex);
+            }
             return new RecoveryResult(
                 RecoveryKind.RestoredBackup,
                 "The local cache database was damaged, so its last known-good backup was " +
