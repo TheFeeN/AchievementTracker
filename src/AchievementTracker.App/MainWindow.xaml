@@ -6,7 +6,7 @@
         xmlns:vm="clr-namespace:AchievementTracker.App.ViewModels"
         mc:Ignorable="d"
         d:DataContext="{d:DesignInstance Type=vm:MainViewModel}"
-        Title="Achievement Tracker" Height="800" Width="1260"
+        Title="Achievement Tracker" Icon="/Assets/app.ico" Height="800" Width="1260"
         WindowStartupLocation="CenterScreen"
         Background="{DynamicResource BgDark}">
     <Grid LayoutTransform="{DynamicResource UiScaleTransform}">

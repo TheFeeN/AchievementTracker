@@ -15,10 +15,17 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+    <!-- The icon is also embedded as a WPF resource so windows can set it
+         explicitly; the taskbar then never depends on the shell extracting
+         the icon from the frequently-rewritten Debug exe (stale icon cache). -->
     <!-- During testing, bump the patch number for each change (0.30.1, 0.30.2, ...).
          Only owner confirmation advances the minor milestone (0.31.0); the next
          unconfirmed change then becomes 0.31.1. -->
-    <Version>0.35.1</Version>
+    <Version>0.35.2</Version>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\app.ico" />
+  </ItemGroup>
 
 </Project>

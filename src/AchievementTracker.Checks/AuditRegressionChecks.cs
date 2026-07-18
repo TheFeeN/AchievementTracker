@@ -491,6 +491,24 @@ internal static partial class Program
         return Task.CompletedTask;
     }
 
+    private static Task CheckWindowIconWiringAsync()
+    {
+        var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var csproj = File.ReadAllText(Path.Combine(appRoot, "AchievementTracker.App.csproj"));
+        var mainWindow = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml"));
+        var settingsWindow = File.ReadAllText(
+            Path.Combine(appRoot, "Views", "SettingsWindow.xaml"));
+
+        // The icon must be embedded as a WPF resource and set explicitly on both
+        // user-facing windows so the taskbar never depends on the shell
+        // extracting it from the frequently-rewritten Debug exe (stale icon
+        // cache showed a generic taskbar icon on some Debug launches).
+        True(csproj.Contains(@"<Resource Include=""Assets\app.ico"" />", StringComparison.Ordinal));
+        True(mainWindow.Contains(@"Icon=""/Assets/app.ico""", StringComparison.Ordinal));
+        True(settingsWindow.Contains(@"Icon=""/Assets/app.ico""", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
     private static SqliteConnection OpenUnpooledCache(string path)
     {
         var connection = new SqliteConnection(new SqliteConnectionStringBuilder

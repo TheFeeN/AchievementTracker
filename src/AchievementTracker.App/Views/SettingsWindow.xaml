@@ -1,7 +1,7 @@
 <Window x:Class="AchievementTracker.App.Views.SettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Settings" Width="650" Height="640"
+        Title="Settings" Icon="/Assets/app.ico" Width="650" Height="640"
         WindowStartupLocation="CenterOwner" ResizeMode="NoResize" ShowInTaskbar="False"
         Background="{DynamicResource BgPanel}">
     <Grid Margin="14" LayoutTransform="{DynamicResource UiScaleTransform}">
