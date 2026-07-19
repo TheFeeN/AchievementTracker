@@ -71,7 +71,7 @@ internal static partial class Program
             ("SQLite busy policy waits through a brief writer overlap", CheckCacheBusyTimeoutAsync),
             ("SQLite cache restores backups and preserves corrupt evidence", CheckCacheRecoveryAsync),
             ("Cache recovery names external interference when the main file re-appears", CheckCacheRecoveryInterferenceAsync),
-            ("App windows set the embedded app icon explicitly", CheckWindowIconWiringAsync),
+            ("App windows and taskbar expose the intended icon identity", CheckWindowIconWiringAsync),
             ("External image locations are validated and decode-bounded", CheckIconUrlPolicyAsync),
             ("External image redirects are revalidated and byte-bounded", CheckSafeImageRedirectsAsync),
             ("Settings window applies the UI scale maximum before its minimum", CheckSettingsWindowScaleRangeAsync),

@@ -31,9 +31,9 @@ public partial class App : Application
         var versionText = $"{version?.Major}.{version?.Minor}.{version?.Build}";
         DiagnosticLog.ConfigureForProcess(new DiagnosticLog(AppPaths.DiagnosticsDir, versionText));
 
-        // Claim the taskbar identity before any window exists — Windows caches a
-        // window's identity when it is first shown, and without this the process
-        // inherits its launcher's (dotnet.exe under the Debug launcher).
+        // Claim the taskbar identity before any window exists — Windows caches a window's identity
+        // when it is first shown. This prevents Shell fallback heuristics from repeating the
+        // observed Debug grouping under dotnet.exe.
         TaskbarIdentity.Apply();
 
         _singleInstance = SingleInstanceCoordinator.ForCurrentWindowsUser("AchievementTracker");

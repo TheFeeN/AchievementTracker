@@ -5,11 +5,13 @@ using System.Globalization;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Automation;
 using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Xml.Linq;
+using AchievementTracker.App;
 using AchievementTracker.App.ViewModels;
 using AchievementTracker.Core.Models;
 using AchievementTracker.Core.Providers;
@@ -1043,8 +1045,8 @@ internal static partial class Program
         var settingsWindow = File.ReadAllText(
             Path.Combine(appRoot, "Views", "SettingsWindow.xaml"));
 
-        // The icon must be embedded as a WPF resource and set explicitly on both
-        // user-facing windows. This drives the caption and Alt-Tab image.
+        // The icon must be embedded as a WPF resource and set explicitly on both user-facing
+        // windows. WPF documents Window.Icon for title-bar, taskbar-button, and Alt-Tab imagery.
         True(csproj.Contains(@"<Resource Include=""Assets\app.ico"" />", StringComparison.Ordinal));
         True(mainWindow.Contains(@"Icon=""/Assets/app.ico""", StringComparison.Ordinal));
         True(settingsWindow.Contains(@"Icon=""/Assets/app.ico""", StringComparison.Ordinal));
@@ -1053,12 +1055,10 @@ internal static partial class Program
         // read the file rather than the window.
         True(csproj.Contains(@"<ApplicationIcon>Assets\app.ico</ApplicationIcon>", StringComparison.Ordinal));
 
-        // ...but neither of those fixes the taskbar. Without an explicit
-        // AppUserModelID the process inherits its launcher's identity, so the
-        // Debug launcher's `dotnet run` parent made the taskbar draw dotnet's
-        // icon while the caption icon stayed correct. The identity must be
-        // claimed before any window is created, because Windows caches it when
-        // a window is first shown.
+        // The explicit AppUserModelID separately makes Shell grouping deterministic. Without one,
+        // Windows uses Shell heuristics; under the observed `dotnet run` Debug launch the window
+        // grouped with dotnet.exe despite the correct Window.Icon. Claim it before any window is
+        // created because Windows caches a window's identity when first shown.
         var appStartup = File.ReadAllText(Path.Combine(appRoot, "App.xaml.cs"));
         var identity = File.ReadAllText(Path.Combine(appRoot, "TaskbarIdentity.cs"));
         True(appStartup.Contains("TaskbarIdentity.Apply();", StringComparison.Ordinal));
@@ -1076,8 +1076,30 @@ internal static partial class Program
         var applyIndex = appStartup.IndexOf("TaskbarIdentity.Apply();", StringComparison.Ordinal);
         var windowIndex = appStartup.IndexOf("new MainWindow()", StringComparison.Ordinal);
         True(applyIndex >= 0 && windowIndex > applyIndex);
+
+        // D3-L02: any failure in this cosmetic pre-dispatcher hint must be swallowed and logged.
+        TaskbarIdentity.Apply(static _ =>
+            throw new InvalidOperationException("Simulated taskbar identity failure."));
+
+        // CR-L02: exercise the production native setter and read back the check process's exact
+        // identity. This is process-local and disappears when the offline runner exits.
+        TaskbarIdentity.Apply();
+        var result = GetCurrentProcessExplicitAppUserModelID(out var appIdPointer);
+        Equal(0, result);
+        try
+        {
+            Equal(TaskbarIdentity.AppUserModelId, Marshal.PtrToStringUni(appIdPointer));
+        }
+        finally
+        {
+            Marshal.FreeCoTaskMem(appIdPointer);
+        }
         return Task.CompletedTask;
     }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static extern int GetCurrentProcessExplicitAppUserModelID(out IntPtr appId);
 
     private static SqliteConnection OpenUnpooledCache(string path)
     {
@@ -2846,8 +2868,8 @@ internal static partial class Program
         {
         }
 
-        // Checks cannot reference the WPF project, so pin the App-layer
-        // ownership wiring as source text (same pattern as the M-01 guard).
+        // Keep the App-layer ownership wiring pinned as source text (same pattern as the M-01
+        // guard); the behavioral App reference is used only where it materially strengthens a test.
         var root = FindRepositoryRoot();
         var viewModel = await File.ReadAllTextAsync(Path.Combine(root,
             "src", "AchievementTracker.App", "ViewModels", "PsnViewModel.cs"));

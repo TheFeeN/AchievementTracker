@@ -56,7 +56,7 @@ decrypt them, and each credential is sent only to its corresponding service.
 - `src/AchievementTracker.App` — WPF desktop UI (.NET 10).
 - `src/AchievementTracker.Checks` — offline fixture checks for all platforms.
 
-Current source is v0.38.5; the latest owner-confirmed milestone is v0.38.0 (Xbox 360 artwork restored
+Current source is v0.38.6; the latest owner-confirmed milestone is v0.38.0 (Xbox 360 artwork restored
 and the 0 G Gamerscore badge). Milestone v0.37.0 confirmed the application icon, now-playing tab
 dots, and Debug taskbar identity fix; v0.36.0 confirmed automatic Steam tracked-progress refresh,
 the Settings bug-report action, and removal of the top-bar diagnostics button. The expired
@@ -66,13 +66,14 @@ Testing. CR-M01's smaller-positive shrink defect is fixed in `0.38.2`; CR-M02's 
 redirect-policy gap is fixed in `0.38.3` with per-hop validation and byte-bounded WPF decoding.
 CR-L01's stale paused-presence defect is fixed in `0.38.4` with synchronous Xbox/PlayStation state
 resets. D3-L03's composed-tab automation names are fixed in `0.38.5` with an STA WPF peer check.
-Current deterministic validation is 87/87; owner acceptance remains separate.
+Taskbar D3-L02/CR-L02 are fixed in `0.38.6` with a fail-soft seam and production native identity
+readback. Current deterministic validation is 87/87; owner acceptance remains separate.
 
 Audit Phase 2 completed coordinated shutdown (M-01), cross-platform freshness/error normalization
 (M-02/M-03), atomic settings recovery (M-04), numbered/recoverable SQLite migrations (M-05),
 OpenXBL/retry-timing hardening (M-10), controlled image loading (M-06), and bounded structured
 diagnostics (M-12). The latest audit and its **Codex independent review** are in
 [`docs/DELTA-AUDIT-0.38.0.md`](docs/DELTA-AUDIT-0.38.0.md); that section is the current entry point
-for fixed CR-M01/CR-M02/CR-L01/D3-L03 and the open taskbar Lows. Phase 3 has not started. There is
+for the now-fixed CR-M01/CR-M02/CR-L01/D3-L02/D3-L03/CR-L02 findings. Phase 3 has not started. There is
 no published build: root `publish/` is
 empty, and `publish-test/` contains only the owner-test milestone artifact at 0.38.0.0.
