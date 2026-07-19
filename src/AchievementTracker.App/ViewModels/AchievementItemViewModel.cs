@@ -20,7 +20,7 @@ public partial class AchievementItemViewModel : ObservableObject
             state?.UnlockTime,
             state?.ProgressCurrent,
             state?.ProgressTarget,
-            gamerscore: 0,
+            gamerscore: null,   // Steam has no Gamerscore concept
             isPinnable: true)
     {
     }
@@ -31,7 +31,7 @@ public partial class AchievementItemViewModel : ObservableObject
         string iconUrl, string iconGrayUrl, double? globalPercent,
         bool unlocked, DateTimeOffset? unlockTime,
         double? progressCurrent, double? progressTarget,
-        int gamerscore, bool isPinnable)
+        int? gamerscore, bool isPinnable)
     {
         ApiName = apiName;
         DisplayName = displayName;
@@ -64,10 +64,20 @@ public partial class AchievementItemViewModel : ObservableObject
     [ObservableProperty]
     private double? progressTarget;
 
-    /// <summary>Xbox Gamerscore reward; 0 for Steam.</summary>
-    public int Gamerscore { get; }
+    /// <summary>
+    /// Xbox Gamerscore reward, or null on platforms that have no such concept
+    /// (Steam achievements, PlayStation trophies).
+    /// </summary>
+    /// <remarks>
+    /// Nullable rather than using 0 as the "not applicable" sentinel: a real Xbox
+    /// achievement may award 0 G, and the old sentinel made that indistinguishable
+    /// from a Steam row, so genuine 0 G achievements silently showed nothing.
+    /// </remarks>
+    public int? Gamerscore { get; }
 
-    public string GamerscoreText => Gamerscore > 0 ? $"🅶 {Gamerscore}" : "";
+    // Xbox rows always show the badge, including 0 G, so the column stays
+    // consistent down the list. Non-Xbox rows show nothing at all.
+    public string GamerscoreText => Gamerscore is { } score ? $"🅶 {score}" : "";
 
     /// <summary>PSN trophy tier ("bronze"…"platinum"); empty for other platforms.</summary>
     public string TrophyTier { get; init; } = "";

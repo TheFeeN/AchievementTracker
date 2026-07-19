@@ -488,7 +488,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
                 def.IconUrl, def.IconUrl, state?.RarityPercent,
                 earned, state?.EarnedAt,
                 state?.ProgressCurrent, def.ProgressTarget,
-                gamerscore: 0, isPinnable: true)
+                gamerscore: null, isPinnable: true)   // PlayStation trophies have no Gamerscore
             {
                 GameName = gameName,
                 StateKey = $"psn:{def.TrophyId}",

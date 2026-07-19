@@ -667,6 +667,37 @@ internal static partial class Program
         return Task.CompletedTask;
     }
 
+    // Owner-reported (19 July 2026): an Xbox achievement worth 0 G showed no badge at all, so the
+    // Gamerscore column went blank part-way down the list. The cause was 0 doubling as the
+    // "platform has no Gamerscore" sentinel — Steam and PlayStation rows passed 0 too, so the
+    // `> 0` guard could not tell a genuine 0 G Xbox achievement from a Steam row. Gamerscore is
+    // now nullable: null means the platform has no such concept, 0 means a real 0 G award.
+    // Reverting any part of this silently blanks 0 G rows again, or stamps "0" on every Steam
+    // achievement and PlayStation trophy.
+    private static Task CheckGamerscoreZeroIsShownAsync()
+    {
+        var vmRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels");
+        var item = File.ReadAllText(Path.Combine(vmRoot, "AchievementItemViewModel.cs"));
+        var psn = File.ReadAllText(Path.Combine(vmRoot, "PsnViewModel.cs"));
+
+        // Nullable, so "not applicable" and "worth zero" are different states.
+        True(item.Contains("public int? Gamerscore { get; }", StringComparison.Ordinal));
+        True(item.Contains("int? gamerscore, bool isPinnable)", StringComparison.Ordinal));
+
+        // The badge renders for any non-null value, including 0...
+        True(item.Contains(
+            "GamerscoreText => Gamerscore is { } score ?", StringComparison.Ordinal));
+        // ...and the old sentinel test, which blanked genuine 0 G rows, must be gone.
+        True(!item.Contains("Gamerscore > 0", StringComparison.Ordinal));
+
+        // Platforms without a Gamerscore concept pass null, never 0.
+        True(item.Contains("gamerscore: null", StringComparison.Ordinal));
+        True(psn.Contains("gamerscore: null", StringComparison.Ordinal));
+        True(!item.Contains("gamerscore: 0", StringComparison.Ordinal));
+        True(!psn.Contains("gamerscore: 0", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
     private static Task CheckWindowIconWiringAsync()
     {
         var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
