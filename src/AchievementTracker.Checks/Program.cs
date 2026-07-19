@@ -93,6 +93,7 @@ internal static partial class Program
             ("Steam watcher labels a live snapshot as live", CheckSteamWatcherLiveSnapshotIsLiveAsync),
             ("Steam local activity refreshes every tracked counter and persists it", CheckSteamLocalProgressRefreshAsync),
             ("Steam unlock survives a local file that is not readable on first try", CheckSteamLocalUnlockSurvivesUnreadableFirstReadAsync),
+            ("Steam local read attempts are floored so detection cannot be disabled", CheckSteamLocalReadAttemptsFlooredAsync),
             ("Platform tabs show a now-playing dot only while a game is tracked", CheckNowPlayingTabDotWiringAsync),
             ("Steam tracked counters refresh periodically without local signals", CheckSteamProgressFallbackRefreshAsync),
             ("Steam live-progress wiring updates rows and retains manual Refresh", CheckSteamProgressUiWiringAsync),

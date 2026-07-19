@@ -1542,6 +1542,65 @@ internal static partial class Program
         }
     }
 
+    // Audit D3-L01: the re-read window made RaiseProvisionalUnlocks conditional on
+    // pendingLocalReads > 0, so a zero LocalReadAttempts silently disabled Steam local
+    // unlock detection entirely — a failure mode that did not exist before 0.36.2. The
+    // value is now floored at one, which is the pre-0.36.2 behaviour: a single read on
+    // the trigger tick. This drives the option at zero and requires an unlock anyway.
+    private static async Task CheckSteamLocalReadAttemptsFlooredAsync()
+    {
+        const string account = "76561198000000001";
+        const uint appId = 42;
+        var localDir = Path.Combine(Path.GetTempPath(), $"AchievementTracker-floor-{Guid.NewGuid():N}");
+        var libraryCache = Path.Combine(localDir, "librarycache");
+        var statsLog = Path.Combine(localDir, "stats_log.txt");
+        var appCache = Path.Combine(libraryCache, $"{appId}.json");
+        Directory.CreateDirectory(libraryCache);
+        File.WriteAllText(appCache, """{"a":[{"strID":"one","bAchieved":false}]}""");
+        File.WriteAllText(Path.Combine(libraryCache, "achievement_progress.json"), "{}");
+        File.WriteAllText(statsLog, "");
+
+        try
+        {
+            await WithCacheAsync(async cache =>
+            {
+                cache.UpsertOwnedGames(account, [new OwnedGame(appId, "Game", 0, null)]);
+                var handler = new SteamFixtureHandler(playerUnlocked: false);
+                var provider = new SteamAchievementProvider(
+                    new SteamWebApiClient(new HttpClient(handler), "key"), cache, account);
+                // Zero attempts must still yield one read, not none.
+                var options = new UnlockWatcherOptions(
+                    TimeSpan.FromMilliseconds(5), TimeSpan.Zero, TimeSpan.FromHours(1),
+                    TimeSpan.FromHours(1), TimeSpan.FromSeconds(1), LocalReadAttempts: 0);
+                var paths = new LocalSteamPaths(localDir, libraryCache, statsLog);
+                await using var watcher = new UnlockWatcher(
+                    provider, () => 3600, account, runningAppId: () => appId,
+                    options: options, locateLocalFiles: _ => paths);
+
+                var unlocked = new TaskCompletionSource<UnlockedAchievement>(
+                    TaskCreationOptions.RunContinuationsAsynchronously);
+                watcher.AchievementProvisionallyUnlocked += u => unlocked.TrySetResult(u);
+                watcher.Start();
+
+                await WaitUntilAsync(() => Volatile.Read(ref handler.PlayerRequestCount) >= 1);
+                await Task.Delay(150);
+
+                // The unlock is already readable when the write time advances, so the
+                // single floored read is enough to see it.
+                File.WriteAllText(appCache,
+                    """{"a":[{"strID":"one","bAchieved":true,"rtUnlocked":1700000000,"strName":"One"}]}""");
+                File.SetLastWriteTimeUtc(appCache, DateTime.UtcNow.AddSeconds(5));
+
+                var raised = await unlocked.Task.WaitAsync(TimeSpan.FromSeconds(3));
+                Equal("one", raised.Def.ApiName);
+            });
+        }
+        finally
+        {
+            Directory.Delete(localDir, recursive: true);
+        }
+    }
+
     private static async Task CheckSteamLocalProgressRefreshAsync()
     {
         const string account = "76561198000000001";

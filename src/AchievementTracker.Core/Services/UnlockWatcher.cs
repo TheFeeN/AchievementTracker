@@ -11,7 +11,8 @@ public sealed record UnlockWatcherOptions(
     TimeSpan ProgressFallbackInterval,
     TimeSpan MaxBackoff,
     // Ticks to keep re-reading the local files after activity is seen. Defaulted so
-    // existing callers are unaffected; see Default for the rationale.
+    // existing callers are unaffected; see Default for the rationale. Values below
+    // one are floored at one when used, so this can never disable local detection.
     int LocalReadAttempts = 10)
 {
     public static UnlockWatcherOptions Default { get; } = new(
@@ -228,7 +229,10 @@ public sealed class UnlockWatcher : IAsyncDisposable
                                 forcePoll = true;
                                 forceProgressRefresh = true;
                                 // Open a re-read window rather than relying on this single read.
-                                pendingLocalReads = _options.LocalReadAttempts;
+                                // Floored at one so a zero/negative option cannot silently disable
+                                // local unlock detection outright (audit D3-L01) — one read is the
+                                // pre-0.36.2 behaviour, which is the correct worst case.
+                                pendingLocalReads = Math.Max(1, _options.LocalReadAttempts);
                             }
 
                             // Steam bumps the file's write time when the achievement pops, but the
