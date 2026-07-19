@@ -79,8 +79,10 @@ internal static class CacheDatabaseInitializer
             using var connection = new SqliteConnection(connectionString);
             connection.Open();
             ConfigureConnection(connection);
-            RequireWal(connection);
 
+            // Reject a newer-schema cache before any mutation — including the WAL
+            // journal-mode switch — so "not changed" below stays literally true
+            // (audit P2-L01).
             var startingVersion = ReadUserVersion(connection);
             if (startingVersion > CurrentSchemaVersion)
             {
@@ -89,6 +91,8 @@ internal static class CacheDatabaseInitializer
                     $"only version {CurrentSchemaVersion}. Install a newer Achievement Tracker build; " +
                     "the cache was not changed or reset.");
             }
+
+            RequireWal(connection);
 
             var hasPendingMigrations = startingVersion < CurrentSchemaVersion;
             if (hasPendingMigrations && existedAtStartup && recovery.Kind == RecoveryKind.None)

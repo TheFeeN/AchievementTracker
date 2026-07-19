@@ -246,6 +246,41 @@ internal static partial class Program
                 Equal(CacheDb.CurrentSchemaVersion + 1,
                     Convert.ToInt32(version.ExecuteScalar(), CultureInfo.InvariantCulture));
             }
+
+            // P2-L01: a rejected newer-schema cache must be left literally
+            // unchanged — including its journal mode. The database above is
+            // already WAL, so prove it on a fresh delete-journal file too.
+            var untouchedPath = Path.Combine(dir, "future-untouched.db");
+            using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+                   {
+                       DataSource = untouchedPath,
+                       Mode = SqliteOpenMode.ReadWriteCreate,
+                       Pooling = false,
+                   }.ToString()))
+            {
+                connection.Open();
+                using var seed = connection.CreateCommand();
+                seed.CommandText = $"PRAGMA user_version = {CacheDb.CurrentSchemaVersion + 1};";
+                seed.ExecuteNonQuery();
+            }
+            try
+            {
+                _ = new CacheDb(untouchedPath);
+                throw new InvalidOperationException(
+                    "A future cache schema was accepted by an older build.");
+            }
+            catch (CacheDatabaseException)
+            {
+            }
+            SqliteConnection.ClearAllPools();
+            using (var connection = OpenUnpooledCache(untouchedPath))
+            using (var journal = connection.CreateCommand())
+            {
+                journal.CommandText = "PRAGMA journal_mode;";
+                True(string.Equals("delete",
+                    Convert.ToString(journal.ExecuteScalar(), CultureInfo.InvariantCulture),
+                    StringComparison.OrdinalIgnoreCase));
+            }
         }
         finally
         {
