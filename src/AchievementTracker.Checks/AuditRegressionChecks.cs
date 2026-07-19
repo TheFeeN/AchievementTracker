@@ -2149,9 +2149,14 @@ internal static partial class Program
         True(app.Contains("window.Close()", StringComparison.Ordinal));
         True(app.Contains("Shutdown(-1)", StringComparison.Ordinal));
         True(app.Contains("must close to protect", StringComparison.Ordinal));
-        True(mainWindow.Contains("Content=\"Open diagnostics\"", StringComparison.Ordinal));
-        True(mainWindow.Contains("Command=\"{Binding OpenDiagnosticsCommand}\"", StringComparison.Ordinal));
-        True(mainViewModel.Contains("private void OpenDiagnostics()", StringComparison.Ordinal));
+        // The direct Open diagnostics action lives only in Settings > App Settings
+        // (owner request, 0.35.10) — the main top bar must not re-grow the button.
+        True(!mainWindow.Contains("Open diagnostics", StringComparison.Ordinal));
+        True(!mainViewModel.Contains("OpenDiagnostics()", StringComparison.Ordinal));
+        var settingsXaml = await File.ReadAllTextAsync(Path.Combine(
+            root, "src", "AchievementTracker.App", "Views", "SettingsWindow.xaml"));
+        True(settingsXaml.Contains("Content=\"Open diagnostics\"", StringComparison.Ordinal));
+        True(settingsXaml.Contains("OpenDiagnosticsButton_Click", StringComparison.Ordinal));
         True(folder.Contains("DiagnosticLog.Current", StringComparison.Ordinal));
         True(folder.Contains("UseShellExecute = true", StringComparison.Ordinal));
 
