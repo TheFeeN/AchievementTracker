@@ -1316,6 +1316,78 @@ internal static partial class Program
         });
     }
 
+    // Owner-reported (19 July 2026): an unlock sometimes produced no notification, and the
+    // missed one appeared to surface only when the *next* achievement unlocked. Root cause was
+    // the local trigger being consumed on a single read: the loop stamped the file's write time
+    // before parsing it, so a parse that came back empty — file mid-write, briefly locked, or
+    // timestamp bumped ahead of the flushed content — burned the event permanently. The next
+    // local read only happened on the next write, i.e. the next unlock, and the Web API fallback
+    // commonly lags Steam. This drives that exact shape: the write time advances once while the
+    // file still has no unlock, then the unlock lands *without* a further write-time bump.
+    private static async Task CheckSteamLocalUnlockSurvivesUnreadableFirstReadAsync()
+    {
+        const string account = "76561198000000001";
+        const uint appId = 42;
+        var localDir = Path.Combine(Path.GetTempPath(), $"AchievementTracker-latewrite-{Guid.NewGuid():N}");
+        var libraryCache = Path.Combine(localDir, "librarycache");
+        var statsLog = Path.Combine(localDir, "stats_log.txt");
+        var appCache = Path.Combine(libraryCache, $"{appId}.json");
+        Directory.CreateDirectory(libraryCache);
+        File.WriteAllText(appCache, """{"a":[{"strID":"one","bAchieved":false}]}""");
+        File.WriteAllText(Path.Combine(libraryCache, "achievement_progress.json"), "{}");
+        File.WriteAllText(statsLog, "");
+
+        try
+        {
+            await WithCacheAsync(async cache =>
+            {
+                cache.UpsertOwnedGames(account, [new OwnedGame(appId, "Game", 0, null)]);
+                // The API never reports the unlock, so only the local path can raise it.
+                var handler = new SteamFixtureHandler(playerUnlocked: false);
+                var provider = new SteamAchievementProvider(
+                    new SteamWebApiClient(new HttpClient(handler), "key"), cache, account);
+                // A generous re-read window: this proves the mechanism, not a specific duration.
+                var options = new UnlockWatcherOptions(
+                    TimeSpan.FromMilliseconds(5), TimeSpan.Zero, TimeSpan.FromHours(1),
+                    TimeSpan.FromHours(1), TimeSpan.FromSeconds(1), LocalReadAttempts: 200);
+                var paths = new LocalSteamPaths(localDir, libraryCache, statsLog);
+                await using var watcher = new UnlockWatcher(
+                    provider, () => 3600, account, runningAppId: () => appId,
+                    options: options, locateLocalFiles: _ => paths);
+
+                // Local detection raises the provisional ("detected locally — syncing") event;
+                // AchievementUnlocked comes from the API path, which never sees it here.
+                var unlocked = new TaskCompletionSource<UnlockedAchievement>(
+                    TaskCreationOptions.RunContinuationsAsynchronously);
+                watcher.AchievementProvisionallyUnlocked += u => unlocked.TrySetResult(u);
+                watcher.Start();
+
+                // Let the first snapshot seed the baseline and the local file stamps.
+                await WaitUntilAsync(() => Volatile.Read(ref handler.PlayerRequestCount) >= 1);
+                await Task.Delay(150);
+
+                // Steam bumps the write time, but the achievement row is not readable yet.
+                var bumped = File.GetLastWriteTimeUtc(appCache).AddSeconds(5);
+                File.SetLastWriteTimeUtc(appCache, bumped);
+
+                // The unlock lands a moment later. Pin the write time back to the value the
+                // watcher already consumed, so nothing but the re-read window can find it.
+                await Task.Delay(30);
+                File.WriteAllText(appCache,
+                    """{"a":[{"strID":"one","bAchieved":true,"rtUnlocked":1700000000,"strName":"One"}]}""");
+                File.SetLastWriteTimeUtc(appCache, bumped);
+
+                var raised = await unlocked.Task.WaitAsync(TimeSpan.FromSeconds(3));
+                Equal("one", raised.Def.ApiName);
+                Equal(appId, raised.AppId);
+            });
+        }
+        finally
+        {
+            Directory.Delete(localDir, recursive: true);
+        }
+    }
+
     private static async Task CheckSteamLocalProgressRefreshAsync()
     {
         const string account = "76561198000000001";

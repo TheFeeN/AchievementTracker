@@ -90,6 +90,7 @@ internal static partial class Program
             ("Steam watcher labels a cached fallback snapshot as not live", CheckSteamWatcherCachedFallbackNotLiveAsync),
             ("Steam watcher labels a live snapshot as live", CheckSteamWatcherLiveSnapshotIsLiveAsync),
             ("Steam local activity refreshes every tracked counter and persists it", CheckSteamLocalProgressRefreshAsync),
+            ("Steam unlock survives a local file that is not readable on first try", CheckSteamLocalUnlockSurvivesUnreadableFirstReadAsync),
             ("Steam tracked counters refresh periodically without local signals", CheckSteamProgressFallbackRefreshAsync),
             ("Steam live-progress wiring updates rows and retains manual Refresh", CheckSteamProgressUiWiringAsync),
             ("Bounded shutdown completes, times out, and survives dispose failure", CheckBoundedShutdownAsync),

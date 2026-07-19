@@ -9,14 +9,21 @@ public sealed record UnlockWatcherOptions(
     TimeSpan MinTriggerPollSpacing,
     TimeSpan MinProgressRefreshSpacing,
     TimeSpan ProgressFallbackInterval,
-    TimeSpan MaxBackoff)
+    TimeSpan MaxBackoff,
+    // Ticks to keep re-reading the local files after activity is seen. Defaulted so
+    // existing callers are unaffected; see Default for the rationale.
+    int LocalReadAttempts = 10)
 {
     public static UnlockWatcherOptions Default { get; } = new(
         TimeSpan.FromSeconds(1),
         TimeSpan.FromSeconds(2),
         TimeSpan.FromSeconds(10),
         TimeSpan.FromMinutes(1),
-        TimeSpan.FromMinutes(2));
+        TimeSpan.FromMinutes(2),
+        // Ticks to keep re-reading the local files after activity. At the default
+        // one-second tick this watches for ~10 s, which covers a mid-write or
+        // briefly-locked file without waiting for the next unlock to expose it.
+        10);
 }
 
 /// <summary>
@@ -133,6 +140,7 @@ public sealed class UnlockWatcher : IAsyncDisposable
         var lastCacheWrite = DateTime.MinValue;
         var lastProgressWrite = DateTime.MinValue;
         long lastLogLength = -1;
+        var pendingLocalReads = 0;
 
         while (!ct.IsCancellationRequested)
         {
@@ -152,6 +160,7 @@ public sealed class UnlockWatcher : IAsyncDisposable
                     lastCacheWrite = DateTime.MinValue;
                     lastProgressWrite = DateTime.MinValue;
                     lastLogLength = -1;
+                    pendingLocalReads = 0;
                     RunningGameChanged?.Invoke(appId);
                 }
 
@@ -218,6 +227,22 @@ public sealed class UnlockWatcher : IAsyncDisposable
                                 lastProgressWrite = progressWrite;
                                 forcePoll = true;
                                 forceProgressRefresh = true;
+                                // Open a re-read window rather than relying on this single read.
+                                pendingLocalReads = _options.LocalReadAttempts;
+                            }
+
+                            // Steam bumps the file's write time when the achievement pops, but the
+                            // row is not necessarily readable on the very next tick: the file can
+                            // still be mid-write or briefly locked, and the timestamp can land
+                            // before the content is flushed. Re-reading across a short window
+                            // costs one small local JSON parse per tick and is idempotent
+                            // (unlockedBaseline/provisional/durable history all de-duplicate).
+                            // Without it the write event is consumed on the first read, so a
+                            // missed unlock only surfaces on the *next* local write — i.e. the
+                            // next achievement — or via a Web API poll that commonly lags Steam.
+                            if (pendingLocalReads > 0)
+                            {
+                                pendingLocalReads--;
                                 RaiseProvisionalUnlocks(id, snapshot, unlockedBaseline, provisional, paths);
                             }
 
