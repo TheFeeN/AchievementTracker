@@ -95,7 +95,21 @@
 
         <!-- Platform tabs -->
         <TabControl x:Name="PlatformTabs" Grid.Row="1">
-            <TabItem Header="Steam">
+            <!-- Tab headers carry a green dot while a game is being tracked on that platform.
+                 The header inherits the window's MainViewModel DataContext, so Steam binds
+                 directly and the other two go through their child view models. Presentation
+                 only: every binding reuses presence state the platform already maintains for
+                 its Now playing banner, so no extra API traffic is introduced. -->
+            <TabItem>
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="Steam" VerticalAlignment="Center" />
+                        <Ellipse Width="8" Height="8" Margin="7,1,0,0" VerticalAlignment="Center"
+                                 Fill="{StaticResource PlayingGreen}"
+                                 ToolTip="{Binding CurrentlyPlayingText}"
+                                 Visibility="{Binding IsGameRunning, Converter={StaticResource BoolToVis}}" />
+                    </StackPanel>
+                </TabItem.Header>
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="320" />
@@ -228,7 +242,16 @@
                 </Grid>
             </TabItem>
 
-            <TabItem Header="Xbox">
+            <TabItem>
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="Xbox" VerticalAlignment="Center" />
+                        <Ellipse Width="8" Height="8" Margin="7,1,0,0" VerticalAlignment="Center"
+                                 Fill="{StaticResource PlayingGreen}"
+                                 ToolTip="{Binding Xbox.CurrentlyPlayingText}"
+                                 Visibility="{Binding Xbox.IsGameRunning, Converter={StaticResource BoolToVis}}" />
+                    </StackPanel>
+                </TabItem.Header>
                 <Grid DataContext="{Binding Xbox}">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
@@ -404,7 +427,16 @@
                 </Grid>
             </TabItem>
 
-            <TabItem Header="PlayStation">
+            <TabItem>
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="PlayStation" VerticalAlignment="Center" />
+                        <Ellipse Width="8" Height="8" Margin="7,1,0,0" VerticalAlignment="Center"
+                                 Fill="{StaticResource PlayingGreen}"
+                                 ToolTip="{Binding Psn.CurrentlyPlayingText}"
+                                 Visibility="{Binding Psn.IsGameRunning, Converter={StaticResource BoolToVis}}" />
+                    </StackPanel>
+                </TabItem.Header>
                 <Grid DataContext="{Binding Psn}">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="320" />

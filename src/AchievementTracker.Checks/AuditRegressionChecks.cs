@@ -611,6 +611,51 @@ internal static partial class Program
         return Task.CompletedTask;
     }
 
+    // Owner request (19 July 2026): a green dot beside a platform tab name while a game is being
+    // tracked there. Presentation only — it must reuse the presence state each platform already
+    // maintains for its Now playing banner, never introduce a new poll (Xbox's free-tier request
+    // budget is tight), and must be absent rather than grey when nothing is playing.
+    private static Task CheckNowPlayingTabDotWiringAsync()
+    {
+        var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var mainWindow = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml"));
+        var appXaml = File.ReadAllText(Path.Combine(appRoot, "App.xaml"));
+
+        // A dedicated presence colour, distinct from the unlock/reward green.
+        True(appXaml.Contains(@"x:Key=""PlayingGreen""", StringComparison.Ordinal));
+
+        // One dot per platform, each bound to that platform's existing running-game state and
+        // collapsed (not greyed) when nothing is playing.
+        foreach (var binding in new[]
+        {
+            @"Visibility=""{Binding IsGameRunning, Converter={StaticResource BoolToVis}}""",
+            @"Visibility=""{Binding Xbox.IsGameRunning, Converter={StaticResource BoolToVis}}""",
+            @"Visibility=""{Binding Psn.IsGameRunning, Converter={StaticResource BoolToVis}}""",
+        })
+        {
+            True(mainWindow.Contains(binding, StringComparison.Ordinal));
+        }
+
+        // Hover text reuses the existing Now playing string rather than a second source of truth.
+        foreach (var tip in new[]
+        {
+            @"ToolTip=""{Binding CurrentlyPlayingText}""",
+            @"ToolTip=""{Binding Xbox.CurrentlyPlayingText}""",
+            @"ToolTip=""{Binding Psn.CurrentlyPlayingText}""",
+        })
+        {
+            True(mainWindow.Contains(tip, StringComparison.Ordinal));
+        }
+
+        // All three tab names survive the move from a string Header to a composed header.
+        foreach (var name in new[] { "Steam", "Xbox", "PlayStation" })
+        {
+            True(mainWindow.Contains($@"<TextBlock Text=""{name}"" VerticalAlignment=""Center"" />",
+                StringComparison.Ordinal));
+        }
+        return Task.CompletedTask;
+    }
+
     private static Task CheckWindowIconWiringAsync()
     {
         var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
