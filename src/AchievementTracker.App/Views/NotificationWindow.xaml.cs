@@ -15,8 +15,13 @@ public partial class NotificationWindow : Window
     private static readonly List<NotificationWindow> OpenToasts = [];
     private static readonly TimeSpan DisplayTime = TimeSpan.FromSeconds(7);
 
-    public static void ShowUnlock(UnlockedAchievement unlock, bool provisional = false) =>
+    public static void ShowUnlock(UnlockedAchievement unlock, bool provisional = false)
+    {
+        // Every platform's unlock notification funnels through here, so the ping is hooked once
+        // and inherits the existing exactly-once notification guarantee.
+        UnlockSound.Play();
         new NotificationWindow(unlock, provisional).Show();
+    }
 
     private NotificationWindow(UnlockedAchievement unlock, bool provisional)
     {

@@ -110,9 +110,12 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         Psn.InAppAchievementUnlocked += info => RunOnUi(() => RecordInAppUnlock(info));
     }
 
-    private void ApplyUnlockBannerDuration() =>
+    private void ApplyNotificationPreferences()
+    {
         _unlockBannerTimer.Interval =
             TimeSpan.FromSeconds(AppSettings.ClampUnlockBannerSeconds(_settings.UnlockBannerSeconds));
+        UnlockSound.SetEnabled(_settings.UnlockSoundEnabled);
+    }
 
     public ObservableCollection<GameItemViewModel> Games { get; } = [];
     public ObservableCollection<AchievementItemViewModel> Achievements { get; } = [];
@@ -233,7 +236,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         _cache = new CacheDb(AppPaths.CacheDbPath, _settings.SteamId64);
         CacheLoadWarning = _cache.RecoveryWarning;
         ShowOnlyAchievementGames = _settings.SteamShowOnlyAchievementGames;
-        ApplyUnlockBannerDuration();
+        ApplyNotificationPreferences();
 
         // PlayStation starts first so its configured identity and cached
         // library are visible before any live platform initialization finishes.
@@ -375,7 +378,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         // can immediately adopt an unmigrated legacy cache without an app restart.
         _cache = new CacheDb(AppPaths.CacheDbPath, _settings.SteamId64);
         ShowOnlyAchievementGames = _settings.SteamShowOnlyAchievementGames;
-        ApplyUnlockBannerDuration();
+        ApplyNotificationPreferences();
         await Xbox.ReconfigureAsync(_settings);
         await Psn.ReconfigureAsync(_settings);
 

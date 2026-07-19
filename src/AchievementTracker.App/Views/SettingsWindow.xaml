@@ -74,6 +74,14 @@
                                        VerticalAlignment="Center" />
                         </StackPanel>
 
+                        <CheckBox x:Name="UnlockSoundBox" Margin="0,0,0,12"
+                                  Foreground="{StaticResource TextPrimary}">
+                            <TextBlock TextWrapping="Wrap">
+                                <Run Text="Play a sound on unlock" FontWeight="SemiBold" />
+                                <Run Text=" — a short ping when an achievement or trophy notification appears, so it is noticeable without watching the app." />
+                            </TextBlock>
+                        </CheckBox>
+
                         <TextBlock Text="Interface" FontSize="18" FontWeight="Bold"
                                    Foreground="{StaticResource TextPrimary}" Margin="0,12,0,16" />
 

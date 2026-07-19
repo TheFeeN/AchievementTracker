@@ -28,6 +28,9 @@ public sealed class AppSettings
     /// <summary>How long the in-app unlock banner stays visible, in seconds (3–60).</summary>
     public int UnlockBannerSeconds { get; set; } = DefaultUnlockBannerSeconds;
 
+    /// <summary>Play a short ping when an achievement/trophy unlock notification appears.</summary>
+    public bool UnlockSoundEnabled { get; set; } = true;
+
     /// <summary>UI scale as a percentage; 100 is the standard size (100–175).</summary>
     public int UiScalePercent { get; set; } = DefaultUiScalePercent;
 

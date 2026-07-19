@@ -27,6 +27,7 @@ public partial class SettingsWindow : Window
         SteamIdBox.Text = settings.SteamAccountInput ?? settings.SteamId64 ?? "";
         PollBox.Text = settings.PollIntervalSeconds.ToString();
         BannerSecondsBox.Text = settings.UnlockBannerSeconds.ToString();
+        UnlockSoundBox.IsChecked = settings.UnlockSoundEnabled;
         UiScaleSlider.Value = AppSettings.ClampUiScalePercent(settings.UiScalePercent);
         AccentBox.Text = settings.AccentColor ?? ThemeManager.DefaultAccent;
         BackgroundBox.Text = settings.BackgroundColor ?? ThemeManager.DefaultBackground;
@@ -431,6 +432,7 @@ public partial class SettingsWindow : Window
             _settings.PollIntervalSeconds = Math.Max(15, poll);
         if (int.TryParse(BannerSecondsBox.Text.Trim(), out var bannerSeconds))
             _settings.UnlockBannerSeconds = AppSettings.ClampUnlockBannerSeconds(bannerSeconds);
+        _settings.UnlockSoundEnabled = UnlockSoundBox.IsChecked == true;
         _settings.SteamShowOnlyAchievementGames = SteamOnlyAchievementsBox.IsChecked == true;
         if (int.TryParse(XboxPollBox.Text.Trim(), out var xboxPoll))
             _settings.XboxPollIntervalSeconds = Math.Max(60, xboxPoll);
