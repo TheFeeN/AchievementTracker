@@ -56,14 +56,14 @@ decrypt them, and each credential is sent only to its corresponding service.
 - `src/AchievementTracker.App` — WPF desktop UI (.NET 10).
 - `src/AchievementTracker.Checks` — offline fixture checks for all platforms.
 
-Current source is v0.38.1; the latest owner-confirmed milestone is v0.38.0 (Xbox 360 artwork restored
+Current source is v0.38.2; the latest owner-confirmed milestone is v0.38.0 (Xbox 360 artwork restored
 and the 0 G Gamerscore badge). Milestone v0.37.0 confirmed the application icon, now-playing tab
 dots, and Debug taskbar identity fix; v0.36.0 confirmed automatic Steam tracked-progress refresh,
 the Settings bug-report action, and removal of the top-bar diagnostics button. The expired
 PlayStation connection reminder, Steam background-sync auto-resume, cache-interference startup
-message, and Steam unlock-detection fix remain In Testing. The Xbox Gamerscore no-shrink candidate
-is Reworking after independent audit finding CR-M01 showed that smaller positive values can still
-replace richer cached scores.
+message, Steam unlock-detection fix, and revised Xbox Gamerscore no-shrink candidate remain In
+Testing. CR-M01's smaller-positive shrink defect is fixed in `0.38.2` with monotonic row merges and
+84/84 deterministic checks; owner acceptance remains separate.
 
 Audit Phase 2 completed coordinated shutdown (M-01), cross-platform freshness/error normalization
 (M-02/M-03), atomic settings recovery (M-04), numbered/recoverable SQLite migrations (M-05),

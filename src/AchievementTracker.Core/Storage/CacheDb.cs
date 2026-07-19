@@ -492,16 +492,17 @@ public sealed class CacheDb
             ON CONFLICT(account_id, title_id) DO UPDATE SET
                 name = excluded.name,
                 icon_url = excluded.icon_url,
-                last_played = excluded.last_played,
-                ach_unlocked = excluded.ach_unlocked,
-                ach_total = CASE WHEN excluded.ach_total > 0 THEN excluded.ach_total ELSE xbox_games_v2.ach_total END,
-                -- Gamerscore is guarded exactly like ach_total. A title-history response
-                -- that reports zero Gamerscore (live-observed on Xbox 360 titles) must not
-                -- wipe a known-good value: per-game Refresh does not rewrite these columns,
-                -- so a zero would stick until another full library sync happened to return
-                -- good data.
-                score_earned = CASE WHEN excluded.score_earned > 0 THEN excluded.score_earned ELSE xbox_games_v2.score_earned END,
-                score_total = CASE WHEN excluded.score_total > 0 THEN excluded.score_total ELSE xbox_games_v2.score_total END,
+                last_played = CASE
+                    WHEN excluded.last_played IS NULL THEN xbox_games_v2.last_played
+                    WHEN xbox_games_v2.last_played IS NULL THEN excluded.last_played
+                    ELSE MAX(xbox_games_v2.last_played, excluded.last_played)
+                END,
+                -- Title history can be partial for legacy titles. Every accumulated count/score
+                -- is monotonic: zero and smaller positive snapshots must preserve richer state.
+                ach_unlocked = MAX(xbox_games_v2.ach_unlocked, excluded.ach_unlocked),
+                ach_total = MAX(xbox_games_v2.ach_total, excluded.ach_total),
+                score_earned = MAX(xbox_games_v2.score_earned, excluded.score_earned),
+                score_total = MAX(xbox_games_v2.score_total, excluded.score_total),
                 last_synced = excluded.last_synced;
             """;
         var pId = cmd.Parameters.Add("$id", SqliteType.Text);

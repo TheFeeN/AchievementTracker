@@ -741,6 +741,72 @@ internal static partial class Program
         });
     }
 
+    // CR-M01 (Codex independent review, 19 July 2026): the 0.37.2 guard rejected zero but still
+    // accepted a smaller positive partial snapshot. The repair decision also ran only for exact
+    // zero, so a positive legacy shrink could not be healed by opening the game.
+    private static async Task CheckXboxLibraryRowsStayMonotonicAsync()
+    {
+        await WithCacheAsync(cache =>
+        {
+            const string account = "xuid";
+            const string title = "legacy";
+            var establishedPlayed = DateTimeOffset.FromUnixTimeSeconds(2_000);
+
+            cache.UpsertXboxGames(account,
+            [
+                new XboxGame(title, "Game", null, establishedPlayed, 10, 50, 140, 1000),
+            ]);
+
+            // A partial response with non-zero values must preserve every richer accumulated field.
+            cache.UpsertXboxGames(account,
+            [
+                new XboxGame(title, "Game", null,
+                    DateTimeOffset.FromUnixTimeSeconds(1_000), 2, 20, 10, 200),
+            ]);
+            var stored = cache.GetXboxGames(account).Single();
+            Equal(establishedPlayed, stored.LastPlayed);
+            Equal(10, stored.AchUnlocked);
+            Equal(50, stored.AchTotal);
+            Equal(140, stored.ScoreEarned);
+            Equal(1000, stored.ScoreTotal);
+
+            // Genuine increases still apply independently.
+            var laterPlayed = DateTimeOffset.FromUnixTimeSeconds(3_000);
+            cache.UpsertXboxGames(account,
+            [
+                new XboxGame(title, "Game", null, laterPlayed, 12, 60, 160, 1200),
+            ]);
+            stored = cache.GetXboxGames(account).Single();
+            Equal(laterPlayed, stored.LastPlayed);
+            Equal(12, stored.AchUnlocked);
+            Equal(60, stored.AchTotal);
+            Equal(160, stored.ScoreEarned);
+            Equal(1200, stored.ScoreTotal);
+            return Task.CompletedTask;
+        });
+
+        var defs = new[]
+        {
+            new XboxAchievementDef("1", "scid", "One", "", "", false, "", 100, null),
+            new XboxAchievementDef("2", "scid", "Two", "", "", false, "", 50, null),
+        };
+        var state = new Dictionary<string, XboxAchievementState>
+        {
+            ["scid:1"] = new("1", "scid", "achieved", null, null, null),
+        };
+        var snapshot = new XboxSnapshot("legacy", defs, state, DateTimeOffset.UtcNow);
+
+        // The exact planner used by XboxViewModel repairs a smaller positive row...
+        var repair = XboxGamerscoreRepairPlanner.PlanRaise(10, 20, snapshot);
+        True(repair is { Earned: 100, Total: 150 });
+        // ...but refuses to lower a richer row when this is an earned-only/truncated list.
+        True(XboxGamerscoreRepairPlanner.PlanRaise(140, 1000, snapshot) is null);
+
+        var vm = File.ReadAllText(Path.Combine(
+            FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels", "XboxViewModel.cs"));
+        True(vm.Contains("XboxGamerscoreRepairPlanner.PlanRaise", StringComparison.Ordinal));
+    }
+
     private static Task CheckGamerscoreZeroIsShownAsync()
     {
         var vmRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels");
