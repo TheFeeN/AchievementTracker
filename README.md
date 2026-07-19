@@ -56,28 +56,25 @@ decrypt them, and each credential is sent only to its corresponding service.
 - `src/AchievementTracker.App` — WPF desktop UI (.NET 10).
 - `src/AchievementTracker.Checks` — offline fixture checks for all platforms.
 
-Current source is v0.38.7; the latest owner-confirmed milestone is v0.38.0 (Xbox 360 artwork restored
-and the 0 G Gamerscore badge). Milestone v0.37.0 confirmed the application icon, now-playing tab
-dots, and Debug taskbar identity fix; v0.36.0 confirmed automatic Steam tracked-progress refresh,
-the Settings bug-report action, and removal of the top-bar diagnostics button. The expired
-PlayStation connection reminder, Steam background-sync auto-resume, cache-interference startup
-message, Steam unlock-detection fix, and revised Xbox Gamerscore no-shrink candidate remain In
-Testing. CR-M01's smaller-positive shrink defect is fixed in `0.38.2`; CR-M02's inherited image
-redirect-policy gap is fixed in `0.38.3` with per-hop validation and byte-bounded WPF decoding.
-CR-L01's stale paused-presence defect is fixed in `0.38.4` with synchronous Xbox/PlayStation state
-resets. D3-L03's composed-tab automation names are fixed in `0.38.5` with an STA WPF peer check.
-Taskbar D3-L02/CR-L02 are fixed in `0.38.6` with a fail-soft seam and production native identity
-readback. Final `0.38.7` image/analyzer hardening enables certificate-revocation checking on the
-controlled downloader. Remediation validation is 87/87; clean Debug and Release warnings-as-errors;
-forced `latest-all` exit 0 with no findings in the audit-touched image/taskbar files; and a temporary
-single-file `win-x64` `0.38.7.0` publish with settled exact-title/normal-close smoke. Owner acceptance
-remains separate.
+Current source is v0.41.0, which is also the latest owner-confirmed milestone (the unlock ping
+sound, `0.40.1`). Milestone v0.40.0 confirmed the Xbox PlayStation-session filter (`0.39.1` — a
+Microsoft-account game played on PlayStation no longer shows as Xbox now-playing, toggleable in
+Settings). Milestone v0.39.0 confirmed the entire Codex-review remediation: bold platform tab
+names (`0.38.8`), presence clearing on pause/disconnect/switch (`0.38.4`), taskbar identity
+hardening (`0.38.6`), redirect-safe external images (`0.38.3`/`0.38.7`), monotonic Xbox 360
+Gamerscore rows (`0.37.2`/`0.38.2`), and the tab automation names (`0.38.5`, folded in post-tag).
+Milestone v0.38.0 covered Xbox 360 artwork and the 0 G Gamerscore badge; v0.37.0 the application
+icon, now-playing tab dots, and Debug taskbar identity fix; v0.36.0 automatic Steam
+tracked-progress refresh, the Settings bug-report action, and the top-bar diagnostics-button
+removal. Still In Testing: the expired PlayStation connection reminder, Steam background-sync
+auto-resume, the cache-interference startup message, and the Steam unlock-detection fix. The
+deterministic suite is 89/89 with clean Debug and Release warnings-as-errors builds.
 
 Audit Phase 2 completed coordinated shutdown (M-01), cross-platform freshness/error normalization
 (M-02/M-03), atomic settings recovery (M-04), numbered/recoverable SQLite migrations (M-05),
 OpenXBL/retry-timing hardening (M-10), controlled image loading (M-06), and bounded structured
 diagnostics (M-12). The latest audit and its **Codex independent review** are in
-[`docs/DELTA-AUDIT-0.38.0.md`](docs/DELTA-AUDIT-0.38.0.md); that section is the current entry point
-for the now-fixed CR-M01/CR-M02/CR-L01/D3-L02/D3-L03/CR-L02 findings. Phase 3 has not started. There is
+[`docs/DELTA-AUDIT-0.38.0.md`](docs/DELTA-AUDIT-0.38.0.md); every finding in it
+(CR-M01/CR-M02/CR-L01/D3-L02/D3-L03/CR-L02) is fixed and owner-confirmed. Phase 3 has not started. There is
 no published build: root `publish/` is
-empty, and `publish-test/` contains only the owner-test milestone artifact at 0.38.0.0.
+empty, and `publish-test/` contains only the owner-test milestone artifact at 0.41.0.0.
