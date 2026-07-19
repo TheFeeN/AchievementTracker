@@ -3,8 +3,10 @@ using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using System.Globalization;
 using System.Net;
+using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
+using AchievementTracker.App.ViewModels;
 using AchievementTracker.Core.Models;
 using AchievementTracker.Core.Providers;
 using AchievementTracker.Core.Psn;
@@ -711,6 +713,65 @@ internal static partial class Program
             True(await downloader.DownloadAsync("https://media.steampowered.com/start.png") is null);
             Equal(1, noRedirectHandler.Requests.Count);
         }
+    }
+
+    // CR-L01: reconfiguration is also the pause/account-switch boundary. Presence must clear
+    // synchronously and locally, before watcher disposal or any configured-platform branch can
+    // await or issue traffic. These settings intentionally omit credentials, making the behavioral
+    // transition offline while still driving changed account IDs with pause enabled.
+    private static async Task CheckPresenceClearsOnReconfigureAsync()
+    {
+        await using (var xbox = new XboxViewModel())
+        {
+            await xbox.ReconfigureAsync(new AppSettings { XboxXuid = "account-a" });
+            xbox.OnPresenceChanged(new XboxPresence(
+                true, [new XboxActiveTitle("title-a", "Xbox Game", "Scarlett")]));
+            True(xbox.IsGameRunning);
+            True(xbox.CurrentlyPlayingText.Contains("Xbox Game", StringComparison.Ordinal));
+
+            await xbox.ReconfigureAsync(new AppSettings
+            {
+                XboxXuid = "account-b",
+                XboxAutoSyncPaused = true,
+            });
+            True(!xbox.IsGameRunning);
+            Equal("", xbox.CurrentlyPlayingText);
+        }
+
+        await using (var psn = new PsnViewModel())
+        {
+            await psn.ReconfigureAsync(new AppSettings { PsnAccountId = "account-a" });
+            psn.OnPresenceChanged(new PsnPresence(
+                true, "PS5", "NPWR00001_00", "PlayStation Game", null));
+            True(psn.IsGameRunning);
+            True(psn.CurrentlyPlayingText.Contains("PlayStation Game", StringComparison.Ordinal));
+
+            await psn.ReconfigureAsync(new AppSettings
+            {
+                PsnAccountId = "account-b",
+                PsnAutoSyncPaused = true,
+            });
+            True(!psn.IsGameRunning);
+            Equal("", psn.CurrentlyPlayingText);
+        }
+
+        var viewModelRoot = Path.Combine(
+            FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels");
+        foreach (var file in new[] { "XboxViewModel.cs", "PsnViewModel.cs" })
+        {
+            var source = File.ReadAllText(Path.Combine(viewModelRoot, file));
+            var reconfigure = source.IndexOf("public async Task ReconfigureAsync", StringComparison.Ordinal);
+            var reset = source.IndexOf("ClearPresenceForReconfigure();", reconfigure, StringComparison.Ordinal);
+            var firstAwait = source.IndexOf("await ", reconfigure, StringComparison.Ordinal);
+            True(reconfigure >= 0 && reset > reconfigure && firstAwait > reset);
+        }
+
+        var xboxSource = File.ReadAllText(Path.Combine(viewModelRoot, "XboxViewModel.cs"));
+        True(xboxSource.Contains("_activeTitleId = null;", StringComparison.Ordinal));
+        var psnSource = File.ReadAllText(Path.Combine(viewModelRoot, "PsnViewModel.cs"));
+        True(psnSource.Contains("_activePresenceTitleId = null;", StringComparison.Ordinal));
+        True(psnSource.Contains("_activePresenceGameName = null;", StringComparison.Ordinal));
+        True(psnSource.Contains("_activePresencePlatform = null;", StringComparison.Ordinal));
     }
 
     // Owner request (19 July 2026): a green dot beside a platform tab name while a game is being

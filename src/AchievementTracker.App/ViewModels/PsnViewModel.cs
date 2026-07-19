@@ -220,12 +220,16 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
     public async Task ReconfigureAsync(AppSettings settings)
     {
         _foregroundLoad.CancelCurrent();
+        ClearPresenceForReconfigure();
         _settings = settings;
         ShowOnlyTrophyGames = settings.PsnShowOnlyTrophyGames;
         if (_watcher is not null)
         {
             await _watcher.DisposeAsync();
             _watcher = null;
+            // Dispose waits for the old loop, but it may have published one final callback after
+            // the synchronous reset above. Clear again before a paused/new watcher is installed.
+            ClearPresenceForReconfigure();
         }
 
         var npsso = SettingsStore.TryGetPsnNpsso(settings);
@@ -520,7 +524,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
         CompletionPercent = TotalCount > 0 ? UnlockedCount * 100.0 / TotalCount : 0;
     }
 
-    private void OnPresenceChanged(PsnPresence presence)
+    internal void OnPresenceChanged(PsnPresence presence)
     {
         MarkAccountRefreshed();
         IsGameRunning = presence.IsOnline && !string.IsNullOrWhiteSpace(presence.GameName);
@@ -543,6 +547,15 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
             _activePresencePlatform = null;
             CurrentlyPlayingText = "";
         }
+    }
+
+    internal void ClearPresenceForReconfigure()
+    {
+        _activePresenceTitleId = null;
+        _activePresenceGameName = null;
+        _activePresencePlatform = null;
+        IsGameRunning = false;
+        CurrentlyPlayingText = "";
     }
 
     private PsnGameItemViewModel? FindActivePresenceGame()
