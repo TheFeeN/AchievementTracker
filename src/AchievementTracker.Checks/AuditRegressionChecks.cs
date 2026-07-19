@@ -281,6 +281,19 @@ internal static partial class Program
                     Convert.ToString(journal.ExecuteScalar(), CultureInfo.InvariantCulture),
                     StringComparison.OrdinalIgnoreCase));
             }
+
+            // P2-L02: a failed refresh of the last-known-good backup must not
+            // block startup on a verified-healthy main database. A directory
+            // occupying the backup name makes the refresh fail deterministically;
+            // the cache must still construct, warn, and work.
+            var blockedDir = Path.Combine(dir, "blocked-backup");
+            var blockedPath = Path.Combine(blockedDir, "cache.db");
+            Directory.CreateDirectory(blockedPath + ".bak");
+            var blocked = new CacheDb(blockedPath);
+            True(blocked.RecoveryWarning is not null && blocked.RecoveryWarning.Contains(
+                "could not be refreshed", StringComparison.Ordinal));
+            blocked.UpsertOwnedGames("steam", [new OwnedGame(7, "Backup-blocked sentinel", 1, null)]);
+            Equal("Backup-blocked sentinel", blocked.GetOwnedGames("steam").Single().Name);
         }
         finally
         {

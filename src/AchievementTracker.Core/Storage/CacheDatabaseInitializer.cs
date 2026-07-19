@@ -104,11 +104,35 @@ internal static class CacheDatabaseInitializer
             RequireHealthy(connection);
 
             // Preserve the pre-migration backup through the first upgraded run.
-            // Fresh/recovered/current databases can safely refresh it now.
+            // Fresh/recovered/current databases can safely refresh it now. Unlike
+            // the pre-migration backup above (the rollback copy migrations depend
+            // on), a failed *refresh* of the last-known-good backup must not block
+            // startup on a verified-healthy main database (audit P2-L02) — warn
+            // and continue instead.
+            var warning = recovery.Warning;
             if (!hasPendingMigrations || !existedAtStartup || recovery.Kind != RecoveryKind.None)
-                CreateVerifiedBackup(connection, backupPath);
+            {
+                try
+                {
+                    CreateVerifiedBackup(connection, backupPath);
+                }
+                catch (Exception ex) when (
+                    ex is SqliteException or IOException or UnauthorizedAccessException
+                        or CacheDatabaseException)
+                {
+                    Services.DiagnosticLog.Current.WriteException(
+                        "Application", "Cache.BackupRefresh", ex, severity: "Warning");
+                    var backupWarning =
+                        "The local cache loaded normally, but its backup file could not be " +
+                        $"refreshed ({Path.GetFileName(backupPath)}). If this keeps happening, " +
+                        "security software that restores or locks files (for example an " +
+                        "antivirus ransomware-protection feature) may be interfering with the " +
+                        $"cache folder. Detail: {ex.Message}";
+                    warning = warning is null ? backupWarning : warning + "\n\n" + backupWarning;
+                }
+            }
 
-            return new CacheDatabaseInitialization(connectionString, recovery.Warning);
+            return new CacheDatabaseInitialization(connectionString, warning);
         }
         catch (CacheDatabaseException)
         {
