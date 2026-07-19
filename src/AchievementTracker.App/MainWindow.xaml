@@ -102,8 +102,12 @@
                  its Now playing banner, so no extra API traffic is introduced. -->
             <TabItem AutomationProperties.Name="Steam">
                 <TabItem.Header>
+                    <!-- Composed header content inherits fonts from the TabItem's logical tree,
+                         not the template ContentPresenter's TextElement values, so the emphasis
+                         must be explicit here or the text falls to the 12px/Normal default
+                         (owner request, 19 July 2026). Applies to all three platform tabs. -->
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="Steam" VerticalAlignment="Center" />
+                        <TextBlock Text="Steam" FontSize="14" FontWeight="Bold" VerticalAlignment="Center" />
                         <Ellipse Width="8" Height="8" Margin="7,1,0,0" VerticalAlignment="Center"
                                  Fill="{StaticResource PlayingGreen}"
                                  ToolTip="{Binding CurrentlyPlayingText}"
@@ -245,7 +249,7 @@
             <TabItem AutomationProperties.Name="Xbox">
                 <TabItem.Header>
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="Xbox" VerticalAlignment="Center" />
+                        <TextBlock Text="Xbox" FontSize="14" FontWeight="Bold" VerticalAlignment="Center" />
                         <Ellipse Width="8" Height="8" Margin="7,1,0,0" VerticalAlignment="Center"
                                  Fill="{StaticResource PlayingGreen}"
                                  ToolTip="{Binding Xbox.CurrentlyPlayingText}"
@@ -430,7 +434,7 @@
             <TabItem AutomationProperties.Name="PlayStation">
                 <TabItem.Header>
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="PlayStation" VerticalAlignment="Center" />
+                        <TextBlock Text="PlayStation" FontSize="14" FontWeight="Bold" VerticalAlignment="Center" />
                         <Ellipse Width="8" Height="8" Margin="7,1,0,0" VerticalAlignment="Center"
                                  Fill="{StaticResource PlayingGreen}"
                                  ToolTip="{Binding Psn.CurrentlyPlayingText}"

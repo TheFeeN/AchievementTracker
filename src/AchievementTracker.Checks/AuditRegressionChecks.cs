@@ -827,10 +827,15 @@ internal static partial class Program
             True(mainWindow.Contains(tip, StringComparison.Ordinal));
         }
 
-        // All three tab names survive the move from a string Header to a composed header.
+        // All three tab names survive the move from a string Header to a composed header, and
+        // carry the explicit emphasis the owner asked for (19 July 2026). Composed header content
+        // takes its fonts from the TabItem's logical tree, not the template ContentPresenter's
+        // TextElement values, so without these attributes the tab text silently dropped from the
+        // string-header 14px/SemiBold to the inherited default 12px/Normal.
         foreach (var name in new[] { "Steam", "Xbox", "PlayStation" })
         {
-            True(mainWindow.Contains($@"<TextBlock Text=""{name}"" VerticalAlignment=""Center"" />",
+            True(mainWindow.Contains(
+                $@"<TextBlock Text=""{name}"" FontSize=""14"" FontWeight=""Bold"" VerticalAlignment=""Center"" />",
                 StringComparison.Ordinal));
         }
         return Task.CompletedTask;
