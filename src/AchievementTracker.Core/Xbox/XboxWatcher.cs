@@ -97,7 +97,7 @@ public sealed class XboxWatcher : IAsyncDisposable
                 if (now - lastPresence >= _options.PresenceInterval)
                 {
                     lastPresence = now;
-                    var presence = await _source.GetPresenceAsync(_xuid, ct);
+                    var presence = FilterHiddenDevices(await _source.GetPresenceAsync(_xuid, ct));
                     var reportedIds = presence.ActiveTitles
                         .Select(t => t.TitleId)
                         .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -217,6 +217,26 @@ public sealed class XboxWatcher : IAsyncDisposable
             AchievementUnlocked?.Invoke(titleId, def, unlockedAt);
         }
         return true;
+    }
+
+    // Sessions on a hidden device type are dropped before they can become watched titles: they
+    // must not surface as Xbox presence and must not spend the shared request budget on
+    // achievement polls. Concretely (owner decision, 19 July 2026): the PS5 version of Minecraft
+    // reports on device type "PlayStation" but earns PlayStation trophies, not Xbox
+    // achievements, and the PlayStation tab tracks that session natively. The account's online
+    // flag is deliberately preserved. A title with no reported device type is never filtered.
+    private XboxPresence FilterHiddenDevices(XboxPresence presence)
+    {
+        if (_options.HiddenPresenceDeviceTypes.Count == 0 || presence.ActiveTitles.Count == 0)
+            return presence;
+
+        var kept = presence.ActiveTitles
+            .Where(t => t.DeviceType is null || !_options.HiddenPresenceDeviceTypes.Contains(
+                t.DeviceType.Trim(), StringComparer.OrdinalIgnoreCase))
+            .ToList();
+        return kept.Count == presence.ActiveTitles.Count
+            ? presence
+            : new XboxPresence(presence.Online, kept);
     }
 
     private bool SeedKnownUnlocked(string titleId, HashSet<string> knownUnlocked)

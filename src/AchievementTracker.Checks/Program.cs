@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http;
 using System.Text;
@@ -78,6 +79,7 @@ internal static partial class Program
             ("Presence preserves simultaneous PC and console titles", CheckMultiplePresenceAsync),
             ("Xbox and PlayStation reconfigure clear stale presence", CheckPresenceClearsOnReconfigureAsync),
             ("Xbox presence maps API device identifiers to friendly labels", CheckFriendlyXboxPresenceLabelsAsync),
+            ("Xbox presence hides PlayStation-device sessions by default", CheckXboxPlayStationPresenceFilterAsync),
             ("Xbox account summary shows a compact Gamerscore with no prefix", CheckCompactXboxGamerscoreSummaryAsync),
             ("Xbox achievements worth 0 G still show a Gamerscore badge", CheckGamerscoreZeroIsShownAsync),
             ("Xbox Gamerscore survives a zero report and repairs from achievements", CheckXboxGamerscoreSurvivesZeroReportAsync),
@@ -527,6 +529,77 @@ internal static partial class Program
         Equal("Console", XboxPresenceDeviceLabel.Format("scarlet"));
         Equal("XboxSeries", XboxPresenceDeviceLabel.Format(unknown.DeviceType));
         Equal(null, XboxPresenceDeviceLabel.Format("  "));
+    }
+
+    // Owner report (19 July 2026): the PS5 version of Minecraft signs into a Microsoft account,
+    // so Xbox Live reports an active title on device type "PlayStation" — with a dead View button
+    // because the title is not in the Xbox library, and with the session earning PlayStation
+    // trophies rather than Xbox achievements. The (default-on) hide setting must remove such
+    // sessions from the watcher entirely: no presence content and no achievement polling spent
+    // from the OpenXBL request budget. Xbox 360/One/Series and PC sessions must be unaffected.
+    private static async Task CheckXboxPlayStationPresenceFilterAsync()
+    {
+        static XboxPresence MixedPresence() => new(true,
+        [
+            new XboxActiveTitle("ps-session", "Minecraft for PlayStation®", "PlayStation"),
+            new XboxActiveTitle("xbox-session", "Xbox Game", "Scarlett"),
+        ]);
+
+        static XboxWatcherOptions FastOptions() => new(
+            TimeSpan.FromMilliseconds(5), TimeSpan.FromMilliseconds(10),
+            TimeSpan.FromMilliseconds(10), TimeSpan.FromMilliseconds(10), TimeSpan.FromSeconds(1));
+
+        // Hidden device type: the PlayStation session contributes nothing — and the comparison
+        // is case-insensitive so a service casing change cannot silently defeat the filter.
+        await WithCacheAsync(async cache =>
+        {
+            var source = new FakeXboxSource { CurrentPresence = MixedPresence() };
+            var options = FastOptions() with { HiddenPresenceDeviceTypes = ["playstation"] };
+            await using var watcher = new XboxWatcher(source, cache, "account", () => 0, options);
+            XboxPresence? seen = null;
+            watcher.PresenceChanged += p => Volatile.Write(ref seen, p);
+            watcher.Start();
+
+            await WaitUntilAsync(() => source.AchievementCalls >= 2);
+            var presence = Volatile.Read(ref seen);
+            True(presence is not null);
+            Equal(1, presence!.ActiveTitles.Count);
+            Equal("xbox-session", presence.ActiveTitles[0].TitleId);
+            True(presence.Online); // the account's online state is not the session filter's business
+            True(source.AchievementTitles.All(t =>
+                t.Equals("xbox-session", StringComparison.Ordinal)));
+        });
+
+        // Control: an empty hidden set preserves the previous behavior for every device.
+        await WithCacheAsync(async cache =>
+        {
+            var source = new FakeXboxSource { CurrentPresence = MixedPresence() };
+            await using var watcher = new XboxWatcher(source, cache, "account", () => 0, FastOptions());
+            XboxPresence? seen = null;
+            watcher.PresenceChanged += p => Volatile.Write(ref seen, p);
+            watcher.Start();
+
+            await WaitUntilAsync(() => Volatile.Read(ref seen) is not null);
+            Equal(2, Volatile.Read(ref seen)!.ActiveTitles.Count);
+        });
+
+        // Wiring: the setting defaults to hiding, the view model passes it to the watcher, and
+        // Settings > Xbox exposes, loads, and persists the checkbox.
+        True(new AppSettings().XboxHidePlayStationPresence);
+        var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var viewModel = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "XboxViewModel.cs"));
+        True(viewModel.Contains("XboxHidePlayStationPresence", StringComparison.Ordinal));
+        True(viewModel.Contains(
+            @"HiddenPresenceDeviceTypes = [""PlayStation""]", StringComparison.Ordinal));
+        var settingsXaml = File.ReadAllText(Path.Combine(appRoot, "Views", "SettingsWindow.xaml"));
+        True(settingsXaml.Contains(@"x:Name=""XboxHidePlayStationBox""", StringComparison.Ordinal));
+        var settingsCode = File.ReadAllText(Path.Combine(appRoot, "Views", "SettingsWindow.xaml.cs"));
+        True(settingsCode.Contains(
+            "XboxHidePlayStationBox.IsChecked = settings.XboxHidePlayStationPresence",
+            StringComparison.Ordinal));
+        True(settingsCode.Contains(
+            "_settings.XboxHidePlayStationPresence = XboxHidePlayStationBox.IsChecked == true",
+            StringComparison.Ordinal));
     }
 
     private static Task CheckCompactXboxGamerscoreSummaryAsync()
@@ -1238,8 +1311,13 @@ internal sealed class FakePsnSource : AchievementTracker.Core.Psn.IPsnDataSource
 internal sealed class FakeXboxSource : IXboxDataSource
 {
     public XboxSnapshot CurrentSnapshot { get; set; } = ProgramSnapshot();
+    public XboxPresence CurrentPresence { get; set; } =
+        new(true, [new XboxActiveTitle("title", "Game", "PC")]);
     public int AchievementCalls;
     public int PresenceCalls;
+
+    /// <summary>Title ids the watcher actually spent achievement requests on, in order.</summary>
+    public ConcurrentQueue<string> AchievementTitles { get; } = new();
 
     public Task<XboxAccount> GetAccountAsync(CancellationToken ct = default) =>
         Task.FromResult(new XboxAccount("account", "Player", null, 0));
@@ -1250,12 +1328,13 @@ internal sealed class FakeXboxSource : IXboxDataSource
     public Task<XboxPresence> GetPresenceAsync(string xuid, CancellationToken ct = default)
     {
         Interlocked.Increment(ref PresenceCalls);
-        return Task.FromResult(new XboxPresence(true, [new XboxActiveTitle("title", "Game", "PC")]));
+        return Task.FromResult(CurrentPresence);
     }
 
     public Task<XboxSnapshot> GetAchievementsAsync(string xuid, string titleId, int expectedTotal = 0, CancellationToken ct = default)
     {
         Interlocked.Increment(ref AchievementCalls);
+        AchievementTitles.Enqueue(titleId);
         return Task.FromResult(CurrentSnapshot);
     }
 

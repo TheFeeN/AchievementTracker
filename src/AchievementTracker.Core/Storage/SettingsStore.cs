@@ -59,6 +59,15 @@ public sealed class AppSettings
     /// <summary>Hide Xbox titles with no achievements and no Gamerscore (apps, demos, betas).</summary>
     public bool XboxShowOnlyAchievementGames { get; set; }
 
+    /// <summary>
+    /// Hide sessions Xbox Live reports from a PlayStation device — cross-platform
+    /// Microsoft-account games such as the PS5 version of Minecraft. Those sessions earn
+    /// PlayStation trophies rather than Xbox achievements, and the PlayStation tab tracks them
+    /// natively, so by default they neither show as Xbox now-playing nor spend the OpenXBL
+    /// request budget on achievement polling (owner decision, 19 July 2026).
+    /// </summary>
+    public bool XboxHidePlayStationPresence { get; set; } = true;
+
     /// <summary>Sony NPSSO token, DPAPI-encrypted (current user), base64. Null = PlayStation not connected.</summary>
     public string? PsnNpssoProtected { get; set; }
 

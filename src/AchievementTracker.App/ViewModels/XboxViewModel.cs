@@ -264,8 +264,15 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
         Gamerscore = _settings.XboxGamerscore;
         IsConfigured = true;
 
+        // The PS5 version of Minecraft (and similar cross-platform Microsoft-account games)
+        // reports Xbox Live presence on device type "PlayStation" while earning PlayStation
+        // trophies, not Xbox achievements; the PlayStation tab tracks those sessions natively,
+        // so by default they are hidden from Xbox presence and achievement polling.
+        var watcherOptions = _settings.XboxHidePlayStationPresence
+            ? XboxWatcherOptions.Default with { HiddenPresenceDeviceTypes = ["PlayStation"] }
+            : XboxWatcherOptions.Default;
         _watcher = new XboxWatcher(_client, _cache!, _settings.XboxXuid!,
-            () => _settings.XboxPollIntervalSeconds);
+            () => _settings.XboxPollIntervalSeconds, watcherOptions);
         _watcher.PresenceChanged += p => RunOnUi(() => OnPresenceChanged(p));
         _watcher.AchievementUnlocked += (titleId, def, at) => RunOnUi(() => OnAchievementUnlocked(titleId, def, at));
         _watcher.StateRefreshed += s => RunOnUi(() => OnStateRefreshed(s));

@@ -37,6 +37,7 @@ public partial class SettingsWindow : Window
         XboxPollBox.Text = settings.XboxPollIntervalSeconds.ToString();
         XboxAutoSyncPausedBox.IsChecked = settings.XboxAutoSyncPaused;
         XboxOnlyAchievementsBox.IsChecked = settings.XboxShowOnlyAchievementGames;
+        XboxHidePlayStationBox.IsChecked = settings.XboxHidePlayStationPresence;
         if (SettingsStore.TryGetXboxApiKey(settings) is { } existingXboxKey)
             XboxKeyBox.Password = existingXboxKey;
         XboxStatusText.Text = settings.IsXboxConfigured
@@ -435,6 +436,7 @@ public partial class SettingsWindow : Window
             _settings.XboxPollIntervalSeconds = Math.Max(60, xboxPoll);
         _settings.XboxAutoSyncPaused = XboxAutoSyncPausedBox.IsChecked == true;
         _settings.XboxShowOnlyAchievementGames = XboxOnlyAchievementsBox.IsChecked == true;
+        _settings.XboxHidePlayStationPresence = XboxHidePlayStationBox.IsChecked == true;
         if (int.TryParse(PsnPollBox.Text.Trim(), out var psnPoll))
             _settings.PsnPollIntervalSeconds = Math.Max(60, psnPoll);
         _settings.PsnAutoSyncPaused = PsnAutoSyncPausedBox.IsChecked == true;

@@ -68,6 +68,15 @@ public sealed record XboxWatcherOptions(
     /// <summary>[0,1) sample source for backoff jitter — injectable so checks stay deterministic (M-10).</summary>
     public Func<double> JitterSource { get; init; } = Random.Shared.NextDouble;
 
+    /// <summary>
+    /// Presence device types whose sessions are ignored entirely — they contribute no presence
+    /// state and receive no achievement polling. Case-insensitive; empty tracks every reported
+    /// device. Used to hide cross-platform Microsoft-account sessions: the PS5 version of
+    /// Minecraft reports Xbox Live presence on device type "PlayStation" but earns PlayStation
+    /// trophies rather than Xbox achievements, and the PlayStation tab tracks it natively.
+    /// </summary>
+    public IReadOnlyCollection<string> HiddenPresenceDeviceTypes { get; init; } = [];
+
     public static XboxWatcherOptions Default { get; } = new(
         TimeSpan.FromSeconds(5),
         TimeSpan.FromSeconds(60),

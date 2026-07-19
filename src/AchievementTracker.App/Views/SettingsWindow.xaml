@@ -213,6 +213,14 @@
                                 <Run Text=" — hides titles reporting no achievements and no Gamerscore, typically apps, demos/betas, or games played on another platform." />
                             </TextBlock>
                         </CheckBox>
+
+                        <CheckBox x:Name="XboxHidePlayStationBox" Margin="0,0,0,14"
+                                  Foreground="{StaticResource TextPrimary}">
+                            <TextBlock TextWrapping="Wrap">
+                                <Run Text="Hide PlayStation sessions" FontWeight="SemiBold" />
+                                <Run Text=" — cross-platform games signed into a Microsoft account on PlayStation (for example the PS5 version of Minecraft) appear in Xbox Live presence but earn trophies there, not Xbox achievements. Hiding them keeps Xbox now-playing tracking and achievement checks for real Xbox sessions." />
+                            </TextBlock>
+                        </CheckBox>
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>
