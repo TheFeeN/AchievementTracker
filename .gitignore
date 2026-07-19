@@ -2,6 +2,7 @@
 **/bin/
 **/obj/
 publish/
+publish-test/
 
 # IDE and user-local state
 .vs/
