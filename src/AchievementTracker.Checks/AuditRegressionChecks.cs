@@ -605,6 +605,7 @@ internal static partial class Program
             "https://xboxlive.com.evil.example/icon.png",
             "https://notsteamstatic.com/icon.png",
             "https://akamaihd.net/icon.png",
+            "https://user@media.steampowered.com/icon.png",
             "steamcdn-a.akamaihd.net/relative.jpg",
             "",
             "   ",
@@ -614,22 +615,102 @@ internal static partial class Program
             True(IconUrlPolicy.TryCreateDisplayUri(rejected) is null);
         }
         True(IconUrlPolicy.TryCreateDisplayUri(null) is null);
+        Equal("https://media.steampowered.com/icon.png",
+            IconUrlPolicy.TryCreateDisplayUri("https://media.steampowered.com:8443/icon.png")!.AbsoluteUri);
 
-        // Wiring guard: both App.xaml images route through SafeIcon with a
-        // decode bound, and the toast routes through the policy (the runner
-        // references Core only, so App XAML/code is asserted as source text).
+        // Wiring guard: no App path hands an external Uri directly to WPF. The reusable control
+        // uses the Core downloader; list rows and the toast retain 32/48/64 decode bounds.
         var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
         var appXaml = File.ReadAllText(Path.Combine(appRoot, "App.xaml"));
+        var converters = File.ReadAllText(Path.Combine(appRoot, "Converters.cs"));
+        var safeImage = File.ReadAllText(Path.Combine(appRoot, "SafeRemoteImage.cs"));
+        var downloader = File.ReadAllText(Path.Combine(
+            FindRepositoryRoot(), "src", "AchievementTracker.Core", "Services", "SafeImageDownloader.cs"));
+        var toastXaml = File.ReadAllText(Path.Combine(appRoot, "Views", "NotificationWindow.xaml"));
         var toast = File.ReadAllText(Path.Combine(appRoot, "Views", "NotificationWindow.xaml.cs"));
-        True(appXaml.Contains(
-            "{Binding IconUrl, Converter={StaticResource SafeIcon}, ConverterParameter=32}",
-            StringComparison.Ordinal));
-        True(appXaml.Contains(
-            "{Binding DisplayIcon, Converter={StaticResource SafeIcon}, ConverterParameter=48}",
-            StringComparison.Ordinal));
-        True(toast.Contains("IconUrlPolicy.TryCreateDisplayUri", StringComparison.Ordinal));
-        True(toast.Contains("DecodePixelWidth = 64", StringComparison.Ordinal));
+        True(appXaml.Contains("Url=\"{Binding IconUrl}\" DecodePixelWidth=\"32\"", StringComparison.Ordinal));
+        True(appXaml.Contains("Url=\"{Binding DisplayIcon}\" DecodePixelWidth=\"48\"", StringComparison.Ordinal));
+        True(toastXaml.Contains("<app:SafeRemoteImage", StringComparison.Ordinal));
+        True(toastXaml.Contains("DecodePixelWidth=\"64\"", StringComparison.Ordinal));
+        True(toast.Contains("IconImage.Url = unlock.Def.IconUrl", StringComparison.Ordinal));
+        True(safeImage.Contains("App.Images.DownloadAsync", StringComparison.Ordinal));
+        True(downloader.Contains("AllowAutoRedirect = false", StringComparison.Ordinal));
+        True(!converters.Contains("SafeIconConverter", StringComparison.Ordinal));
+        True(!converters.Contains("UriSource", StringComparison.Ordinal));
+        True(!toast.Contains("UriSource", StringComparison.Ordinal));
         return Task.CompletedTask;
+    }
+
+    // CR-M02: initial-host validation is insufficient when a framework downloader follows 30x
+    // responses automatically. The controlled downloader must validate each destination before a
+    // second request, accept safe relative redirects, and bound both hops and response bytes.
+    private static async Task CheckSafeImageRedirectsAsync()
+    {
+        var allowedHandler = new ScriptedImageHandler((request, call) =>
+        {
+            if (call == 1)
+            {
+                var redirect = new HttpResponseMessage(HttpStatusCode.Found);
+                redirect.Headers.Location = new Uri("/final.png", UriKind.Relative);
+                return redirect;
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent([1, 2, 3]),
+            };
+        });
+        using (var http = new HttpClient(allowedHandler))
+        using (var downloader = new SafeImageDownloader(
+            http, new SafeImageDownloadOptions(MaxRedirects: 2, MaxResponseBytes: 16)))
+        {
+            var bytes = await downloader.DownloadAsync("https://media.steampowered.com/start.png");
+            True(bytes is [1, 2, 3]);
+            Equal(2, allowedHandler.Requests.Count);
+            Equal("https://media.steampowered.com/final.png",
+                allowedHandler.Requests[1].AbsoluteUri);
+        }
+
+        var offListHandler = new ScriptedImageHandler((request, call) =>
+        {
+            if (call != 1) throw new InvalidOperationException("Off-list redirect was fetched.");
+            var redirect = new HttpResponseMessage(HttpStatusCode.Found);
+            redirect.Headers.Location = new Uri("https://evil.example/final.png");
+            return redirect;
+        });
+        using (var http = new HttpClient(offListHandler))
+        using (var downloader = new SafeImageDownloader(http))
+        {
+            True(await downloader.DownloadAsync("https://media.steampowered.com/start.png") is null);
+            Equal(1, offListHandler.Requests.Count);
+        }
+
+        var oversizedHandler = new ScriptedImageHandler((request, call) =>
+            new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent([1, 2, 3, 4, 5]),
+            });
+        using (var http = new HttpClient(oversizedHandler))
+        using (var downloader = new SafeImageDownloader(
+            http, new SafeImageDownloadOptions(MaxRedirects: 1, MaxResponseBytes: 4)))
+        {
+            True(await downloader.DownloadAsync("https://media.steampowered.com/large.png") is null);
+            Equal(1, oversizedHandler.Requests.Count);
+        }
+
+        var noRedirectHandler = new ScriptedImageHandler((request, call) =>
+        {
+            var redirect = new HttpResponseMessage(HttpStatusCode.Found);
+            redirect.Headers.Location = new Uri("/again.png", UriKind.Relative);
+            return redirect;
+        });
+        using (var http = new HttpClient(noRedirectHandler))
+        using (var downloader = new SafeImageDownloader(
+            http, new SafeImageDownloadOptions(MaxRedirects: 0, MaxResponseBytes: 16)))
+        {
+            True(await downloader.DownloadAsync("https://media.steampowered.com/start.png") is null);
+            Equal(1, noRedirectHandler.Requests.Count);
+        }
     }
 
     // Owner request (19 July 2026): a green dot beside a platform tab name while a game is being
@@ -2704,6 +2785,19 @@ internal sealed class ThrowingHandler(Func<Exception> factory) : HttpMessageHand
     protected override Task<HttpResponseMessage> SendAsync(
         HttpRequestMessage request, CancellationToken cancellationToken) =>
         throw factory();
+}
+
+internal sealed class ScriptedImageHandler(
+    Func<HttpRequestMessage, int, HttpResponseMessage> responder) : HttpMessageHandler
+{
+    public List<Uri> Requests { get; } = [];
+
+    protected override Task<HttpResponseMessage> SendAsync(
+        HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        Requests.Add(request.RequestUri!);
+        return Task.FromResult(responder(request, Requests.Count));
+    }
 }
 
 /// <summary>First presence poll throws an un-normalized timeout; later polls succeed (M-03).</summary>

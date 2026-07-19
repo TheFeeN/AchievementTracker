@@ -5,8 +5,9 @@ namespace AchievementTracker.Core.Services;
 /// <summary>
 /// Allow-list policy for externally supplied image locations (M-06). Icon URLs
 /// arrive from platform APIs and the local cache as unrestricted strings; only
-/// known service/CDN hosts may reach an image decoder, and every request is made
-/// over https. Anything else — other schemes (file/UNC/data/pack), unknown hosts,
+/// known service/CDN hosts may reach the controlled downloader and image decoder, every redirect
+/// hop is revalidated, and every request is made over https. Anything else — other schemes
+/// (file/UNC/data/pack), unknown hosts,
 /// relative or malformed values — yields null and the UI shows a blank image
 /// instead of fetching.
 /// </summary>
@@ -69,10 +70,12 @@ public static class IconUrlPolicy
         if (string.IsNullOrWhiteSpace(url)) return null;
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return null;
         if (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) return null;
+        if (!string.IsNullOrEmpty(uri.UserInfo)) return null;
         if (!IsAllowedHost(uri.Host)) return null;
 
         var host = MapTlsSibling(uri.Host);
         if (uri.Scheme == Uri.UriSchemeHttps
+            && uri.IsDefaultPort
             && string.Equals(host, uri.Host, StringComparison.OrdinalIgnoreCase))
         {
             return uri;

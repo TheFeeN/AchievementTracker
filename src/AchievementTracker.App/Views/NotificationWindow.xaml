@@ -1,6 +1,7 @@
 <Window x:Class="AchievementTracker.App.Views.NotificationWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:app="clr-namespace:AchievementTracker.App"
         Width="390" Height="112"
         WindowStyle="None" AllowsTransparency="True" Background="Transparent"
         Topmost="True" ShowInTaskbar="False" ShowActivated="False" ResizeMode="NoResize">
@@ -13,7 +14,8 @@
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
             <Border Width="64" Height="64" CornerRadius="6" Background="{DynamicResource BgItem}">
-                <Image x:Name="IconImage" Width="64" Height="64" />
+                <app:SafeRemoteImage x:Name="IconImage" DecodePixelWidth="64"
+                                     Width="64" Height="64" />
             </Border>
             <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
                 <TextBlock Text="ACHIEVEMENT UNLOCKED" Foreground="#FFD700"

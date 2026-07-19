@@ -12,6 +12,9 @@ public partial class App : Application
     /// <summary>Single shared HttpClient for all platform calls.</summary>
     public static readonly HttpClient Http = CreateHttpClient();
 
+    /// <summary>Separate no-auto-redirect pipeline for untrusted external image locations.</summary>
+    public static readonly SafeImageDownloader Images = SafeImageDownloader.CreateDefault();
+
     private SingleInstanceCoordinator? _singleInstance;
     private bool _handlingFatalDispatcherException;
 
@@ -135,6 +138,7 @@ public partial class App : Application
         DispatcherUnhandledException -= OnDispatcherUnhandledException;
         _singleInstance?.Dispose();
         _singleInstance = null;
+        Images.Dispose();
         base.OnExit(e);
     }
 }

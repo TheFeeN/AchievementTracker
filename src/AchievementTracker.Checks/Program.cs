@@ -72,6 +72,7 @@ internal static partial class Program
             ("Cache recovery names external interference when the main file re-appears", CheckCacheRecoveryInterferenceAsync),
             ("App windows set the embedded app icon explicitly", CheckWindowIconWiringAsync),
             ("External image locations are validated and decode-bounded", CheckIconUrlPolicyAsync),
+            ("External image redirects are revalidated and byte-bounded", CheckSafeImageRedirectsAsync),
             ("Settings window applies the UI scale maximum before its minimum", CheckSettingsWindowScaleRangeAsync),
             ("Presence preserves simultaneous PC and console titles", CheckMultiplePresenceAsync),
             ("Xbox presence maps API device identifiers to friendly labels", CheckFriendlyXboxPresenceLabelsAsync),
