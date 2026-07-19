@@ -295,11 +295,16 @@ public sealed class SteamWebApiClient
                 >= HttpStatusCode.InternalServerError => ApiFailureKind.Service,
                 _ => ApiFailureKind.Unknown,
             };
+            // A past HTTP date or skewed clock must not yield a zero/negative or
+            // multi-hour wait (M-10 parity, audit P2-M01): clamp, then fall back
+            // to five minutes — the same policy as the Xbox/PlayStation clients.
             TimeSpan? retryAfter = resp.StatusCode == HttpStatusCode.TooManyRequests
-                ? resp.Headers.RetryAfter?.Delta
-                  ?? (resp.Headers.RetryAfter?.Date is { } date
-                      ? TimeSpan.FromTicks(Math.Max(0, (date - DateTimeOffset.UtcNow).Ticks))
-                      : TimeSpan.FromMinutes(5))
+                ? Services.RetryTiming.ClampRetryAfter(
+                      resp.Headers.RetryAfter?.Delta
+                      ?? (resp.Headers.RetryAfter?.Date is { } date
+                          ? date - DateTimeOffset.UtcNow
+                          : null))
+                  ?? TimeSpan.FromMinutes(5)
                 : null;
             throw new SteamApiException(message, kind, retryAfter);
         }

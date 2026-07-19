@@ -1077,6 +1077,9 @@ internal static partial class Program
 
     // D-H01 support: the rate-limit Retry-After the resume now depends on must be
     // parsed from both the delta (seconds) and HTTP-date header forms.
+    // P2-M01: values are clamped like Xbox/PlayStation — a skewed far-future date
+    // caps at RetryTiming.MaxRetryAfter and a past date falls back to five minutes,
+    // so the background walk can never silently stall for hours or fault Task.Delay.
     private static async Task CheckSteamRetryAfterParsingAsync()
     {
         var deltaClient = new SteamWebApiClient(
@@ -1088,6 +1091,16 @@ internal static partial class Program
             new HttpClient(new RetryAfterHandler(new RetryConditionHeaderValue(future))), "key");
         var dated = await RateLimitRetryAfterAsync(dateClient);
         True(dated > TimeSpan.FromSeconds(60) && dated <= TimeSpan.FromSeconds(121));
+
+        var skewedClient = new SteamWebApiClient(
+            new HttpClient(new RetryAfterHandler(
+                new RetryConditionHeaderValue(DateTimeOffset.UtcNow.AddHours(2)))), "key");
+        Equal(RetryTiming.MaxRetryAfter, await RateLimitRetryAfterAsync(skewedClient));
+
+        var pastClient = new SteamWebApiClient(
+            new HttpClient(new RetryAfterHandler(
+                new RetryConditionHeaderValue(DateTimeOffset.UtcNow.AddMinutes(-10)))), "key");
+        Equal(TimeSpan.FromMinutes(5), await RateLimitRetryAfterAsync(pastClient));
     }
 
     private static async Task<TimeSpan> RateLimitRetryAfterAsync(SteamWebApiClient client)
