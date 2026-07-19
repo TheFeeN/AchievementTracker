@@ -563,13 +563,34 @@ internal static partial class Program
             "http://store-images.s-microsoft.com/image/apps.1234.abc?w=100");
         Equal("https://store-images.s-microsoft.com/image/apps.1234.abc?w=100",
             upgraded!.AbsoluteUri);
-        True(IconUrlPolicy.TryCreateDisplayUri("http://images-eds.xboxlive.com/image?url=y")!
-            .Scheme == Uri.UriSchemeHttps);
 
-        // The documented legacy Xbox 360 tile host is the only http survivor.
-        var legacy = IconUrlPolicy.TryCreateDisplayUri(
-            "http://image.xboxlive.com/global/t.47a0dd3/ach/0/2c");
-        Equal("http://image.xboxlive.com/global/t.47a0dd3/ach/0/2c", legacy!.AbsoluteUri);
+        // Two legacy Xbox hosts serve a certificate for a different name, so upgrading
+        // them in place produces a request that always fails and renders blank — this
+        // blanked 145 of the owner's Xbox 360 tiles. They must be remapped to the TLS
+        // sibling Microsoft publishes, preserving path and query.
+        Equal("https://images-eds-ssl.xboxlive.com/image?url=y",
+            IconUrlPolicy.TryCreateDisplayUri("http://images-eds.xboxlive.com/image?url=y")!.AbsoluteUri);
+        Equal("https://image-ssl.xboxlive.com/global/t.47a0dd3/ach/0/2c",
+            IconUrlPolicy.TryCreateDisplayUri("http://image.xboxlive.com/global/t.47a0dd3/ach/0/2c")!.AbsoluteUri);
+        // ...including when the caller already asked for https on the broken host.
+        Equal("https://image-ssl.xboxlive.com/global/t.1/ach/0/2",
+            IconUrlPolicy.TryCreateDisplayUri("https://image.xboxlive.com/global/t.1/ach/0/2")!.AbsoluteUri);
+
+        // The TLS siblings themselves pass through untouched.
+        Equal("https://images-eds-ssl.xboxlive.com/image?url=z",
+            IconUrlPolicy.TryCreateDisplayUri("https://images-eds-ssl.xboxlive.com/image?url=z")!.AbsoluteUri);
+
+        // No allowed location may now be requested over plaintext http.
+        foreach (var any in new[]
+        {
+            "http://store-images.s-microsoft.com/a.png",
+            "http://images-eds.xboxlive.com/b.png",
+            "http://image.xboxlive.com/c.png",
+            "http://media.steampowered.com/d.png",
+        })
+        {
+            Equal(Uri.UriSchemeHttps, IconUrlPolicy.TryCreateDisplayUri(any)!.Scheme);
+        }
 
         // Everything else is rejected: other schemes, unknown or look-alike
         // hosts, relative and malformed values.
