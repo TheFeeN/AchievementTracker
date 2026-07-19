@@ -1397,6 +1397,17 @@ internal static partial class Program
         True(mainWindow.Contains("Command=\"{Binding RefreshGameCommand}\"", StringComparison.Ordinal));
         True(watcher.Contains("ProgressFallbackInterval", StringComparison.Ordinal));
         True(watcher.Contains("forceProgressRefresh = true", StringComparison.Ordinal));
+
+        // P2-L03: a counters-only refresh must not advance the "last achievement
+        // sync" age — only live unlock-state fetches mark freshness (D-M02 gate).
+        var handlerStart = mainViewModel.IndexOf(
+            "private void OnProgressRefreshed", StringComparison.Ordinal);
+        True(handlerStart >= 0);
+        var handlerEnd = mainViewModel.IndexOf(
+            "private ", handlerStart + 1, StringComparison.Ordinal);
+        True(handlerEnd > handlerStart);
+        var handlerBody = mainViewModel[handlerStart..handlerEnd];
+        True(!handlerBody.Contains("MarkSteamAchievementsRefreshed", StringComparison.Ordinal));
     }
 
     private static async Task CheckSingleInstanceCoordinatorAsync()

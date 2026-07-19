@@ -813,7 +813,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         }
         if (!changed) return;
 
-        MarkSteamAchievementsRefreshed();
+        // Deliberately no achievement-freshness mark here: counters come from the
+        // Community page, not an unlock-state fetch, so the "last achievement
+        // sync" age advances only on live state syncs (D-M02 gate; audit P2-L03).
         AchievementsView.Refresh();
     }
 
