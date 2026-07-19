@@ -56,13 +56,20 @@ decrypt them, and each credential is sent only to its corresponding service.
 - `src/AchievementTracker.App` — WPF desktop UI (.NET 10).
 - `src/AchievementTracker.Checks` — offline fixture checks for all platforms.
 
-Current source is v0.35.5; the latest owner-confirmed milestone is v0.35.0 (selective launch-time
-refresh). The PlayStation real-trophy unlock path, friendly Xbox presence labels, and selected-game
-achievement/trophy search are also confirmed. Automatic Steam tracked-progress refresh, the expired
-PlayStation connection reminder, Steam background-sync auto-resume, the cache-interference startup
-message, the Debug taskbar icon fix, and the Settings bug-report action remain In Testing. Audit Phase 2 has
-completed coordinated shutdown (M-01), cross-platform freshness/error normalization (M-02/M-03),
-atomic settings recovery (M-04), numbered/recoverable SQLite migrations (M-05), and OpenXBL/
-retry-timing hardening (M-10), controlled image loading (M-06), and bounded structured diagnostics
-(M-12). Phase 2 is complete; Phase 3 has not started. The published desktop shortcut remains v0.25
-until publishing is explicitly requested.
+Current source is v0.38.1; the latest owner-confirmed milestone is v0.38.0 (Xbox 360 artwork restored
+and the 0 G Gamerscore badge). Milestone v0.37.0 confirmed the application icon, now-playing tab
+dots, and Debug taskbar identity fix; v0.36.0 confirmed automatic Steam tracked-progress refresh,
+the Settings bug-report action, and removal of the top-bar diagnostics button. The expired
+PlayStation connection reminder, Steam background-sync auto-resume, cache-interference startup
+message, and Steam unlock-detection fix remain In Testing. The Xbox Gamerscore no-shrink candidate
+is Reworking after independent audit finding CR-M01 showed that smaller positive values can still
+replace richer cached scores.
+
+Audit Phase 2 completed coordinated shutdown (M-01), cross-platform freshness/error normalization
+(M-02/M-03), atomic settings recovery (M-04), numbered/recoverable SQLite migrations (M-05),
+OpenXBL/retry-timing hardening (M-10), controlled image loading (M-06), and bounded structured
+diagnostics (M-12). The latest audit and its **Codex independent review** are in
+[`docs/DELTA-AUDIT-0.38.0.md`](docs/DELTA-AUDIT-0.38.0.md); that section is the current entry point
+for CR-M01, the inherited redirect-policy gap CR-M02, stale paused presence CR-L01, and the open
+taskbar/accessibility Lows. Phase 3 has not started. There is no published build: root `publish/` is
+empty, and `publish-test/` contains only the owner-test milestone artifact at 0.38.0.0.
