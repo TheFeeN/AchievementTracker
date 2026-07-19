@@ -24,9 +24,12 @@
             <SolidColorBrush x:Key="Accent" Color="#F28C28" />
             <SolidColorBrush x:Key="UnlockGreen" Color="#A4D007" />
             <SolidColorBrush x:Key="RareGold" Color="#FFD700" />
-            <!-- Live "now playing" indicator. Deliberately separate from UnlockGreen: that is a
-                 reward colour, this is a presence/online one, and the conventional saturated
-                 green reads as "active" at an 8px dot size. -->
+            <!-- The ONE colour for every "now playing" indicator: the three tab-header dots and
+                 the three presence-banner dots. They must never drift apart (owner-reported
+                 19 July 2026, when the tab dots did not match the banner dots), so all six bind
+                 to this single brush - change it here and every dot follows. Deliberately
+                 separate from UnlockGreen: that is a reward colour for completed/unlocked, this
+                 is a presence/online one. -->
             <SolidColorBrush x:Key="PlayingGreen" Color="#3FB950" />
 
             <Style x:Key="ActionButton" TargetType="Button">

@@ -624,6 +624,17 @@ internal static partial class Program
         // A dedicated presence colour, distinct from the unlock/reward green.
         True(appXaml.Contains(@"x:Key=""PlayingGreen""", StringComparison.Ordinal));
 
+        // Every now-playing indicator must share one brush so they cannot drift apart: three
+        // tab-header dots plus three presence-banner dots. The owner reported (19 July 2026)
+        // that the tab dots did not match the banner dots, which had reused the reward green.
+        var playingFills = mainWindow.Split(
+            @"Fill=""{StaticResource PlayingGreen}""", StringSplitOptions.None).Length - 1;
+        Equal(6, playingFills);
+        // No presence dot may fall back to the reward colour again.
+        True(!mainWindow.Contains(
+            @"<Ellipse Width=""9"" Height=""9"" Fill=""{StaticResource UnlockGreen}""",
+            StringComparison.Ordinal));
+
         // One dot per platform, each bound to that platform's existing running-game state and
         // collapsed (not greyed) when nothing is playing.
         foreach (var binding in new[]
