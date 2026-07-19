@@ -620,12 +620,38 @@ internal static partial class Program
             Path.Combine(appRoot, "Views", "SettingsWindow.xaml"));
 
         // The icon must be embedded as a WPF resource and set explicitly on both
-        // user-facing windows so the taskbar never depends on the shell
-        // extracting it from the frequently-rewritten Debug exe (stale icon
-        // cache showed a generic taskbar icon on some Debug launches).
+        // user-facing windows. This drives the caption and Alt-Tab image.
         True(csproj.Contains(@"<Resource Include=""Assets\app.ico"" />", StringComparison.Ordinal));
         True(mainWindow.Contains(@"Icon=""/Assets/app.ico""", StringComparison.Ordinal));
         True(settingsWindow.Contains(@"Icon=""/Assets/app.ico""", StringComparison.Ordinal));
+
+        // The exe must also carry a Win32 icon resource for shell surfaces that
+        // read the file rather than the window.
+        True(csproj.Contains(@"<ApplicationIcon>Assets\app.ico</ApplicationIcon>", StringComparison.Ordinal));
+
+        // ...but neither of those fixes the taskbar. Without an explicit
+        // AppUserModelID the process inherits its launcher's identity, so the
+        // Debug launcher's `dotnet run` parent made the taskbar draw dotnet's
+        // icon while the caption icon stayed correct. The identity must be
+        // claimed before any window is created, because Windows caches it when
+        // a window is first shown.
+        var appStartup = File.ReadAllText(Path.Combine(appRoot, "App.xaml.cs"));
+        var identity = File.ReadAllText(Path.Combine(appRoot, "TaskbarIdentity.cs"));
+        True(appStartup.Contains("TaskbarIdentity.Apply();", StringComparison.Ordinal));
+        True(identity.Contains("SetCurrentProcessExplicitAppUserModelID", StringComparison.Ordinal));
+
+        // Native lookup stays pinned to System32 (CA5392, D-L01 precedent).
+        True(identity.Contains(
+            "[DefaultDllImportSearchPaths(DllImportSearchPath.System32)]", StringComparison.Ordinal));
+
+        // The identity string is a taskbar pinning/grouping key — changing it
+        // between releases silently breaks the user's pinned entry.
+        True(identity.Contains(@"""TheFeeN_.AchievementTracker""", StringComparison.Ordinal));
+
+        // The identity must be claimed before the window is constructed.
+        var applyIndex = appStartup.IndexOf("TaskbarIdentity.Apply();", StringComparison.Ordinal);
+        var windowIndex = appStartup.IndexOf("new MainWindow()", StringComparison.Ordinal);
+        True(applyIndex >= 0 && windowIndex > applyIndex);
         return Task.CompletedTask;
     }
 
