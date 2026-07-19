@@ -99,6 +99,7 @@ internal static partial class Program
             ("Steam unlock survives a local file that is not readable on first try", CheckSteamLocalUnlockSurvivesUnreadableFirstReadAsync),
             ("Steam local read attempts are floored so detection cannot be disabled", CheckSteamLocalReadAttemptsFlooredAsync),
             ("Platform tabs show a now-playing dot only while a game is tracked", CheckNowPlayingTabDotWiringAsync),
+            ("Composed platform tabs expose useful automation names", CheckTabHeaderAutomationNamesAsync),
             ("Steam tracked counters refresh periodically without local signals", CheckSteamProgressFallbackRefreshAsync),
             ("Steam live-progress wiring updates rows and retains manual Refresh", CheckSteamProgressUiWiringAsync),
             ("Bounded shutdown completes, times out, and survives dispose failure", CheckBoundedShutdownAsync),

@@ -100,7 +100,7 @@
                  directly and the other two go through their child view models. Presentation
                  only: every binding reuses presence state the platform already maintains for
                  its Now playing banner, so no extra API traffic is introduced. -->
-            <TabItem>
+            <TabItem AutomationProperties.Name="Steam">
                 <TabItem.Header>
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Text="Steam" VerticalAlignment="Center" />
@@ -242,7 +242,7 @@
                 </Grid>
             </TabItem>
 
-            <TabItem>
+            <TabItem AutomationProperties.Name="Xbox">
                 <TabItem.Header>
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Text="Xbox" VerticalAlignment="Center" />
@@ -427,7 +427,7 @@
                 </Grid>
             </TabItem>
 
-            <TabItem>
+            <TabItem AutomationProperties.Name="PlayStation">
                 <TabItem.Header>
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Text="PlayStation" VerticalAlignment="Center" />

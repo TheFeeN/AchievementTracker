@@ -6,6 +6,10 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Controls;
+using System.Xml.Linq;
 using AchievementTracker.App.ViewModels;
 using AchievementTracker.Core.Models;
 using AchievementTracker.Core.Providers;
@@ -828,6 +832,64 @@ internal static partial class Program
                 StringComparison.Ordinal));
         }
         return Task.CompletedTask;
+    }
+
+    // D3-L03: composed headers do not inherit the visible TextBlock text as a useful UI Automation
+    // name. Read the production values from XAML, then verify those exact values through WPF's
+    // TabItemAutomationPeer on an STA thread.
+    private static async Task CheckTabHeaderAutomationNamesAsync()
+    {
+        var mainWindowPath = Path.Combine(
+            FindRepositoryRoot(), "src", "AchievementTracker.App", "MainWindow.xaml");
+        var document = XDocument.Load(mainWindowPath);
+        XNamespace presentation = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
+        var names = document.Descendants(presentation + "TabItem")
+            .Select(tab => tab.Attribute("AutomationProperties.Name")?.Value)
+            .ToArray();
+        Equal(3, names.Length);
+        True(names.SequenceEqual(new[] { "Steam", "Xbox", "PlayStation" }));
+
+        await RunOnStaAsync(() =>
+        {
+            foreach (var name in names)
+            {
+                var header = new StackPanel { Orientation = Orientation.Horizontal };
+                header.Children.Add(new TextBlock { Text = name });
+                header.Children.Add(new System.Windows.Shapes.Ellipse { Width = 8, Height = 8 });
+                var tab = new TabItem { Header = header };
+                var tabControl = new TabControl();
+                tabControl.Items.Add(tab);
+                var tabControlPeer = new TabControlAutomationPeer(tabControl);
+
+                var degradedPeer = new TabItemAutomationPeer(tab, tabControlPeer);
+                True(!string.Equals(name, degradedPeer.GetName(), StringComparison.Ordinal));
+
+                AutomationProperties.SetName(tab, name!);
+                var namedPeer = new TabItemAutomationPeer(tab, tabControlPeer);
+                Equal(name, namedPeer.GetName());
+            }
+        });
+    }
+
+    private static Task RunOnStaAsync(Action action)
+    {
+        var completion = new TaskCompletionSource<bool>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                action();
+                completion.SetResult(true);
+            }
+            catch (Exception ex)
+            {
+                completion.SetException(ex);
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        return completion.Task;
     }
 
     // Owner-reported (19 July 2026): an Xbox achievement worth 0 G showed no badge at all, so the
