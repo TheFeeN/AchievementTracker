@@ -56,7 +56,7 @@ decrypt them, and each credential is sent only to its corresponding service.
 - `src/AchievementTracker.App` — WPF desktop UI (.NET 10).
 - `src/AchievementTracker.Checks` — offline fixture checks for all platforms.
 
-Current source is v0.38.6; the latest owner-confirmed milestone is v0.38.0 (Xbox 360 artwork restored
+Current source is v0.38.7; the latest owner-confirmed milestone is v0.38.0 (Xbox 360 artwork restored
 and the 0 G Gamerscore badge). Milestone v0.37.0 confirmed the application icon, now-playing tab
 dots, and Debug taskbar identity fix; v0.36.0 confirmed automatic Steam tracked-progress refresh,
 the Settings bug-report action, and removal of the top-bar diagnostics button. The expired
@@ -67,7 +67,11 @@ redirect-policy gap is fixed in `0.38.3` with per-hop validation and byte-bounde
 CR-L01's stale paused-presence defect is fixed in `0.38.4` with synchronous Xbox/PlayStation state
 resets. D3-L03's composed-tab automation names are fixed in `0.38.5` with an STA WPF peer check.
 Taskbar D3-L02/CR-L02 are fixed in `0.38.6` with a fail-soft seam and production native identity
-readback. Current deterministic validation is 87/87; owner acceptance remains separate.
+readback. Final `0.38.7` image/analyzer hardening enables certificate-revocation checking on the
+controlled downloader. Remediation validation is 87/87; clean Debug and Release warnings-as-errors;
+forced `latest-all` exit 0 with no findings in the audit-touched image/taskbar files; and a temporary
+single-file `win-x64` `0.38.7.0` publish with settled exact-title/normal-close smoke. Owner acceptance
+remains separate.
 
 Audit Phase 2 completed coordinated shutdown (M-01), cross-platform freshness/error normalization
 (M-02/M-03), atomic settings recovery (M-04), numbered/recoverable SQLite migrations (M-05),
