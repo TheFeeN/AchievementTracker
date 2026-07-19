@@ -11,6 +11,8 @@ namespace AchievementTracker.App;
 /// WPF image whose remote bytes are fetched through the redirect-validating, size-bounded service
 /// image downloader before WPF sees them. Invalid or failed images render blank.
 /// </summary>
+[SuppressMessage("Maintainability", "CA1515", Justification =
+    "WPF must construct this control by its public XAML type name.")]
 public sealed class SafeRemoteImage : Image
 {
     public static readonly DependencyProperty UrlProperty = DependencyProperty.Register(
@@ -29,6 +31,8 @@ public sealed class SafeRemoteImage : Image
         Unloaded += (_, _) => CancelLoad();
     }
 
+    [SuppressMessage("Design", "CA1056", Justification =
+        "The dependency property receives untrusted service URL strings from view-model bindings; SafeImageDownloader is the validation boundary.")]
     public string? Url
     {
         get => (string?)GetValue(UrlProperty);
@@ -46,6 +50,8 @@ public sealed class SafeRemoteImage : Image
         if (target is SafeRemoteImage image && image.IsLoaded) image.StartLoad();
     }
 
+    [SuppressMessage("Performance", "CA1859", Justification =
+        "DependencyProperty.CoerceValueCallback requires an object return value.")]
     private static object CoerceDecodePixelWidth(DependencyObject target, object value) =>
         Math.Clamp((int)value, 1, 256);
 
@@ -68,6 +74,8 @@ public sealed class SafeRemoteImage : Image
 
     [SuppressMessage("Design", "CA1031", Justification =
         "External image decode is cosmetic and must never break the WPF binding or notification path.")]
+    [SuppressMessage("Reliability", "CA2007", Justification =
+        "The continuation must return to the WPF dispatcher before assigning Image.Source.")]
     private async Task LoadAsync(CancellationTokenSource cancellation)
     {
         try

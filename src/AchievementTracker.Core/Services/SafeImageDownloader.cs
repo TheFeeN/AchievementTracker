@@ -1,4 +1,5 @@
 using System.Net;
+using System.Diagnostics.CodeAnalysis;
 
 namespace AchievementTracker.Core.Services;
 
@@ -37,11 +38,14 @@ public sealed class SafeImageDownloader : IDisposable
     }
 
     /// <summary>Creates the production client. Redirects must remain disabled at the handler.</summary>
+    [SuppressMessage("Reliability", "CA2000", Justification =
+        "HttpClient takes ownership of the handler and this downloader disposes that client.")]
     public static SafeImageDownloader CreateDefault()
     {
         var handler = new HttpClientHandler
         {
             AllowAutoRedirect = false,
+            CheckCertificateRevocationList = true,
             UseCookies = false,
         };
         var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(20) };
@@ -50,6 +54,8 @@ public sealed class SafeImageDownloader : IDisposable
     }
 
     /// <summary>Returns bounded image bytes, or null for any rejected/failed response.</summary>
+    [SuppressMessage("Design", "CA1054", Justification =
+        "This string overload is the validation boundary for untrusted service-supplied image locations; converting to Uri first would bypass IconUrlPolicy.")]
     public async Task<byte[]?> DownloadAsync(string? url, CancellationToken cancellationToken = default)
     {
         var current = IconUrlPolicy.TryCreateDisplayUri(url);
@@ -93,7 +99,7 @@ public sealed class SafeImageDownloader : IDisposable
                     return null;
                 }
 
-                await using var source = await response.Content.ReadAsStreamAsync(cancellationToken)
+                using var source = await response.Content.ReadAsStreamAsync(cancellationToken)
                     .ConfigureAwait(false);
                 using var destination = new MemoryStream();
                 var buffer = new byte[81920];
