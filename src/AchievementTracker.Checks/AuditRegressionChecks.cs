@@ -674,6 +674,52 @@ internal static partial class Program
     // now nullable: null means the platform has no such concept, 0 means a real 0 G award.
     // Reverting any part of this silently blanks 0 G rows again, or stamps "0" on every Steam
     // achievement and PlayStation trophy.
+    // Owner-reported (19 July 2026): Xbox 360 titles showed "0 / 1000" Gamerscore and per-game
+    // Refresh could not fix it. Root cause: title history occasionally reports zero Gamerscore,
+    // and score_earned/score_total were written unguarded — unlike ach_total right beside them,
+    // which already had a no-shrink guard. The zero then stuck, because the row's Gamerscore was
+    // only ever written by a full library sync. Cache evidence at the time: the definitions were
+    // intact (50 defs summing to 1000) while the library row read 0.
+    private static async Task CheckXboxGamerscoreSurvivesZeroReportAsync()
+    {
+        await WithCacheAsync(cache =>
+        {
+            const string account = "xuid";
+            const string title = "title";
+
+            // A good library sync establishes the score.
+            cache.UpsertXboxGames(account, [new XboxGame(title, "Game", null, null, 10, 50, 140, 1000)]);
+            var stored = cache.GetXboxGames(account).Single();
+            Equal(140, stored.ScoreEarned);
+            Equal(1000, stored.ScoreTotal);
+
+            // A later response reporting zero Gamerscore must not wipe it...
+            cache.UpsertXboxGames(account, [new XboxGame(title, "Game", null, null, 10, 50, 0, 0)]);
+            stored = cache.GetXboxGames(account).Single();
+            Equal(140, stored.ScoreEarned);
+            Equal(1000, stored.ScoreTotal);
+
+            // ...while a genuine increase still applies.
+            cache.UpsertXboxGames(account, [new XboxGame(title, "Game", null, null, 11, 50, 160, 1000)]);
+            Equal(160, cache.GetXboxGames(account).Single().ScoreEarned);
+
+            // Repair path: a row left at zero is restored from per-achievement data...
+            cache.UpsertXboxGames(account, [new XboxGame("t2", "Legacy", null, null, 2, 50, 0, 0)]);
+            True(cache.RepairXboxGameScore(account, "t2", 10, 1000));
+            var repaired = cache.GetXboxGames(account).Single(g => g.TitleId == "t2");
+            Equal(10, repaired.ScoreEarned);
+            Equal(1000, repaired.ScoreTotal);
+
+            // ...but repair only ever raises: a truncated Xbox 360 list computing a lower
+            // total must not overwrite the correct one, and reports no change.
+            True(!cache.RepairXboxGameScore(account, "t2", 5, 200));
+            repaired = cache.GetXboxGames(account).Single(g => g.TitleId == "t2");
+            Equal(10, repaired.ScoreEarned);
+            Equal(1000, repaired.ScoreTotal);
+            return Task.CompletedTask;
+        });
+    }
+
     private static Task CheckGamerscoreZeroIsShownAsync()
     {
         var vmRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels");

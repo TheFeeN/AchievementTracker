@@ -495,8 +495,13 @@ public sealed class CacheDb
                 last_played = excluded.last_played,
                 ach_unlocked = excluded.ach_unlocked,
                 ach_total = CASE WHEN excluded.ach_total > 0 THEN excluded.ach_total ELSE xbox_games_v2.ach_total END,
-                score_earned = excluded.score_earned,
-                score_total = excluded.score_total,
+                -- Gamerscore is guarded exactly like ach_total. A title-history response
+                -- that reports zero Gamerscore (live-observed on Xbox 360 titles) must not
+                -- wipe a known-good value: per-game Refresh does not rewrite these columns,
+                -- so a zero would stick until another full library sync happened to return
+                -- good data.
+                score_earned = CASE WHEN excluded.score_earned > 0 THEN excluded.score_earned ELSE xbox_games_v2.score_earned END,
+                score_total = CASE WHEN excluded.score_total > 0 THEN excluded.score_total ELSE xbox_games_v2.score_total END,
                 last_synced = excluded.last_synced;
             """;
         var pId = cmd.Parameters.Add("$id", SqliteType.Text);
@@ -523,6 +528,30 @@ public sealed class CacheDb
             cmd.ExecuteNonQuery();
         }
         tx.Commit();
+    }
+
+    /// <summary>
+    /// Repairs a library row's Gamerscore from per-achievement data when the stored value
+    /// is missing. Only ever raises a value: a truncated Xbox 360 achievement list would
+    /// otherwise compute a total that is too low and overwrite a correct one.
+    /// </summary>
+    /// <returns>True when a stored value was actually raised.</returns>
+    public bool RepairXboxGameScore(string accountId, string titleId, int earned, int total)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            UPDATE xbox_games_v2
+               SET score_earned = MAX(score_earned, $earned),
+                   score_total  = MAX(score_total,  $total)
+             WHERE account_id = $account AND title_id = $title
+               AND (score_earned < $earned OR score_total < $total);
+            """;
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$title", titleId);
+        cmd.Parameters.AddWithValue("$earned", earned);
+        cmd.Parameters.AddWithValue("$total", total);
+        return cmd.ExecuteNonQuery() > 0;
     }
 
     public IReadOnlyList<Xbox.XboxGame> GetXboxGames(string accountId)

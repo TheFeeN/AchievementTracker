@@ -441,6 +441,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
             // A truncated (earned-only) Xbox 360 list must not shrink the
             // known total from title history.
             game.SetCounts(UnlockedCount, Math.Max(TotalCount, game.AchievementTotal));
+            TryRepairGamerscore(game, snapshot);
 
             var cacheNote = "";
             if (fromCache)
@@ -479,6 +480,43 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
         { TotalDays: < 1 } => $"{(int)age.TotalHours} h ago",
         _ => $"{(int)age.TotalDays} d ago",
     };
+
+    /// <summary>
+    /// Restores a library row's Gamerscore from the achievements just loaded, when the
+    /// stored figure is missing.
+    /// </summary>
+    /// <remarks>
+    /// The row's Gamerscore normally comes only from title history, and per-game Refresh
+    /// never rewrote it — so a title-history response reporting zero Gamerscore (live-observed
+    /// on Xbox 360 titles) used to stick until another full library sync happened to return
+    /// good data, with Refresh visibly unable to help.
+    ///
+    /// Deliberately repair-only rather than recomputing on every load: the service figure is
+    /// authoritative when present and may legitimately count achievements outside this
+    /// snapshot. Values are only ever raised, so a truncated Xbox 360 list cannot lower a
+    /// correct total.
+    /// </remarks>
+    private void TryRepairGamerscore(XboxGameItemViewModel row, XboxSnapshot snapshot)
+    {
+        if (_cache is null || snapshot.Defs.Count == 0) return;
+
+        var earned = 0;
+        var total = 0;
+        foreach (var def in snapshot.Defs)
+        {
+            total += def.Gamerscore;
+            snapshot.PlayerState.TryGetValue($"{def.Scid}:{def.Id}", out var state);
+            if (state?.Unlocked == true) earned += def.Gamerscore;
+        }
+
+        // Only act on an obviously-missing value, never on a merely different one.
+        var earnedMissing = row.ScoreEarned == 0 && earned > 0;
+        var totalMissing = row.ScoreTotal == 0 && total > 0;
+        if (!earnedMissing && !totalMissing) return;
+
+        if (row.RepairScore(earned, total))
+            _cache.RepairXboxGameScore(_settings.XboxXuid!, row.TitleId, earned, total);
+    }
 
     private IEnumerable<AchievementItemViewModel> BuildItems(XboxSnapshot snapshot, string gameName)
     {

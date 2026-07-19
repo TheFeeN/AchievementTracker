@@ -72,6 +72,20 @@ public partial class XboxGameItemViewModel : ObservableObject
         AchievementTotal = total;
     }
 
+    /// <summary>
+    /// Repairs the Gamerscore from per-achievement data. Only ever raises a value: a
+    /// truncated (earned-only) Xbox 360 achievement list would otherwise compute totals
+    /// that are too low and overwrite correct ones.
+    /// </summary>
+    /// <returns>True when a value was actually raised.</returns>
+    public bool RepairScore(int earned, int total)
+    {
+        var changed = false;
+        if (earned > ScoreEarned) { ScoreEarned = earned; changed = true; }
+        if (total > ScoreTotal) { ScoreTotal = total; changed = true; }
+        return changed;
+    }
+
     public void AddUnreadUnlock() => UnreadUnlockCount++;
 
     public void ClearUnreadUnlocks() => UnreadUnlockCount = 0;
