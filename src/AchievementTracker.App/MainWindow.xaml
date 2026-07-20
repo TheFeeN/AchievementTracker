@@ -225,12 +225,18 @@
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="Search achievements:" Foreground="{StaticResource TextMuted}"
                                                Margin="0,0,8,0" VerticalAlignment="Center" />
-                                    <TextBox Grid.Column="1" Padding="6,4"
+                                    <TextBox Grid.Column="1" Padding="6,4,24,4"
                                              Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
                                              BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}"
                                              AutomationProperties.Name="Search Steam achievements"
                                              ToolTip="Filter this game's achievements by name or description"
-                                             Text="{Binding AchievementSearchText, UpdateSourceTrigger=PropertyChanged}" />
+                                             Text="{Binding AchievementSearchText, UpdateSourceTrigger=PropertyChanged}">
+                                        <TextBox.InputBindings>
+                                            <KeyBinding Key="Escape" Command="{Binding ClearAchievementSearchCommand}" />
+                                        </TextBox.InputBindings>
+                                    </TextBox>
+                                    <Button Style="{StaticResource SearchClearButtonStyle}"
+                                            Command="{Binding ClearAchievementSearchCommand}" />
                                 </Grid>
 
                                 <ListBox Grid.Row="3" Background="Transparent" BorderThickness="0"
@@ -392,12 +398,18 @@
                                         </Grid.ColumnDefinitions>
                                         <TextBlock Text="Search achievements:" Foreground="{StaticResource TextMuted}"
                                                    Margin="0,0,8,0" VerticalAlignment="Center" />
-                                        <TextBox Grid.Column="1" Padding="6,4"
+                                        <TextBox Grid.Column="1" Padding="6,4,24,4"
                                                  Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
                                                  BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}"
                                                  AutomationProperties.Name="Search Xbox achievements"
                                                  ToolTip="Filter this game's achievements by name or description"
-                                                 Text="{Binding AchievementSearchText, UpdateSourceTrigger=PropertyChanged}" />
+                                                 Text="{Binding AchievementSearchText, UpdateSourceTrigger=PropertyChanged}">
+                                            <TextBox.InputBindings>
+                                                <KeyBinding Key="Escape" Command="{Binding ClearAchievementSearchCommand}" />
+                                            </TextBox.InputBindings>
+                                        </TextBox>
+                                        <Button Style="{StaticResource SearchClearButtonStyle}"
+                                                Command="{Binding ClearAchievementSearchCommand}" />
                                     </Grid>
 
                                     <ListBox Grid.Row="3" Background="Transparent" BorderThickness="0"
@@ -574,12 +586,18 @@
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="Search trophies:" Foreground="{StaticResource TextMuted}"
                                                Margin="0,0,8,0" VerticalAlignment="Center" />
-                                    <TextBox Grid.Column="1" Padding="6,4"
+                                    <TextBox Grid.Column="1" Padding="6,4,24,4"
                                              Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
                                              BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}"
                                              AutomationProperties.Name="Search PlayStation trophies"
                                              ToolTip="Filter this game's trophies by name or description"
-                                             Text="{Binding AchievementSearchText, UpdateSourceTrigger=PropertyChanged}" />
+                                             Text="{Binding AchievementSearchText, UpdateSourceTrigger=PropertyChanged}">
+                                        <TextBox.InputBindings>
+                                            <KeyBinding Key="Escape" Command="{Binding ClearAchievementSearchCommand}" />
+                                        </TextBox.InputBindings>
+                                    </TextBox>
+                                    <Button Style="{StaticResource SearchClearButtonStyle}"
+                                            Command="{Binding ClearAchievementSearchCommand}" />
                                 </Grid>
 
                                 <ListBox Grid.Row="3" Background="Transparent" BorderThickness="0"

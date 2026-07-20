@@ -651,6 +651,31 @@ internal static partial class Program
         True(xaml.Contains("AutomationProperties.Name=\"Search PlayStation trophies\"", StringComparison.Ordinal));
         const string binding = "Text=\"{Binding AchievementSearchText, UpdateSourceTrigger=PropertyChanged}\"";
         Equal(3, (xaml.Length - xaml.Replace(binding, "", StringComparison.Ordinal).Length) / binding.Length);
+
+        // Owner QoL request (20 July 2026): every search box carries a clear ("✕") button that
+        // is visible only while text is present, plus Esc-to-clear while the box has focus.
+        foreach (var file in new[] { "MainViewModel.cs", "XboxViewModel.cs", "PsnViewModel.cs" })
+        {
+            var source = await File.ReadAllTextAsync(Path.Combine(
+                root, "src", "AchievementTracker.App", "ViewModels", file));
+            True(source.Contains("private void ClearAchievementSearch()", StringComparison.Ordinal));
+        }
+        var appXaml = await File.ReadAllTextAsync(Path.Combine(
+            root, "src", "AchievementTracker.App", "App.xaml"));
+        True(appXaml.Contains("x:Key=\"SearchClearButtonStyle\"", StringComparison.Ordinal));
+        // The accessible name and tooltip stay generic ("Clear search") on purpose: the shared
+        // style also serves the PlayStation trophy box, so it must not say "achievement".
+        True(appXaml.Contains(
+            "Property=\"AutomationProperties.Name\" Value=\"Clear search\"", StringComparison.Ordinal));
+        True(appXaml.Contains(
+            "Binding=\"{Binding AchievementSearchText}\" Value=\"\"", StringComparison.Ordinal));
+        const string clearCommand = "Command=\"{Binding ClearAchievementSearchCommand}\"";
+        Equal(6, (xaml.Length - xaml.Replace(clearCommand, "", StringComparison.Ordinal).Length)
+            / clearCommand.Length);
+        const string escBinding =
+            "<KeyBinding Key=\"Escape\" Command=\"{Binding ClearAchievementSearchCommand}\" />";
+        Equal(3, (xaml.Length - xaml.Replace(escBinding, "", StringComparison.Ordinal).Length)
+            / escBinding.Length);
     }
 
     // Owner request (19 July 2026): a short ping when an achievement/trophy notification appears.

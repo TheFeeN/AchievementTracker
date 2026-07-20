@@ -296,6 +296,9 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
     private void SetFilter(string mode) => FilterMode = mode;
 
     [RelayCommand]
+    private void ClearAchievementSearch() => AchievementSearchText = "";
+
+    [RelayCommand]
     private void ViewRunningGame()
     {
         var game = FindActivePresenceGame();

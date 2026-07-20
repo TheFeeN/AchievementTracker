@@ -338,6 +338,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     [RelayCommand]
     private void SetFilter(string mode) => FilterMode = mode;
 
+    [RelayCommand]
+    private void ClearAchievementSearch() => AchievementSearchText = "";
+
     [RelayCommand(CanExecute = nameof(CanViewRunningGame))]
     private void ViewRunningGame()
     {
