@@ -115,6 +115,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         _unlockBannerTimer.Interval =
             TimeSpan.FromSeconds(AppSettings.ClampUnlockBannerSeconds(_settings.UnlockBannerSeconds));
         UnlockSound.SetEnabled(_settings.UnlockSoundEnabled);
+        Views.NotificationWindow.SetPosition(_settings.UnlockToastPosition);
     }
 
     public ObservableCollection<GameItemViewModel> Games { get; } = [];

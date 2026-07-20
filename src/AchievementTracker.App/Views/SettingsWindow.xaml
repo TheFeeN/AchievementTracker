@@ -82,6 +82,43 @@
                             </TextBlock>
                         </CheckBox>
 
+                        <TextBlock Foreground="{StaticResource TextPrimary}" Margin="0,0,0,6"
+                                   Text="Unlock popup position — on whichever monitor the app window is on:" />
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                            <Grid VerticalAlignment="Center">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition />
+                                    <RowDefinition />
+                                    <RowDefinition />
+                                </Grid.RowDefinitions>
+                                <RadioButton x:Name="ToastPosTopLeft" GroupName="ToastPos" Grid.Row="0" Grid.Column="0"
+                                             Style="{StaticResource FilterRadio}" Content="Top left" Margin="0,0,14,6" />
+                                <RadioButton x:Name="ToastPosTopMiddle" GroupName="ToastPos" Grid.Row="0" Grid.Column="1"
+                                             Style="{StaticResource FilterRadio}" Content="Top middle" Margin="0,0,14,6" />
+                                <RadioButton x:Name="ToastPosTopRight" GroupName="ToastPos" Grid.Row="0" Grid.Column="2"
+                                             Style="{StaticResource FilterRadio}" Content="Top right" Margin="0,0,14,6" />
+                                <RadioButton x:Name="ToastPosMiddleLeft" GroupName="ToastPos" Grid.Row="1" Grid.Column="0"
+                                             Style="{StaticResource FilterRadio}" Content="Middle left" Margin="0,0,14,6" />
+                                <RadioButton x:Name="ToastPosMiddleRight" GroupName="ToastPos" Grid.Row="1" Grid.Column="2"
+                                             Style="{StaticResource FilterRadio}" Content="Middle right" Margin="0,0,14,6" />
+                                <RadioButton x:Name="ToastPosBottomLeft" GroupName="ToastPos" Grid.Row="2" Grid.Column="0"
+                                             Style="{StaticResource FilterRadio}" Content="Bottom left" Margin="0,0,14,0" />
+                                <RadioButton x:Name="ToastPosBottomMiddle" GroupName="ToastPos" Grid.Row="2" Grid.Column="1"
+                                             Style="{StaticResource FilterRadio}" Content="Bottom middle" Margin="0,0,14,0" />
+                                <RadioButton x:Name="ToastPosBottomRight" GroupName="ToastPos" Grid.Row="2" Grid.Column="2"
+                                             Style="{StaticResource FilterRadio}" Content="Bottom right" Margin="0,0,14,0" />
+                            </Grid>
+                            <Button x:Name="ToastTestButton" Content="Test notification"
+                                    Style="{StaticResource ActionButton}" Margin="10,0,0,0"
+                                    VerticalAlignment="Center" Click="ToastTest_Click"
+                                    ToolTip="Show a sample unlock popup at the selected position (uses the position picked above, even before saving)" />
+                        </StackPanel>
+
                         <TextBlock Text="Interface" FontSize="18" FontWeight="Bold"
                                    Foreground="{StaticResource TextPrimary}" Margin="0,12,0,16" />
 

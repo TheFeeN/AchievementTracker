@@ -74,6 +74,7 @@ internal static partial class Program
             ("Cache recovery names external interference when the main file re-appears", CheckCacheRecoveryInterferenceAsync),
             ("App windows and taskbar expose the intended icon identity", CheckWindowIconWiringAsync),
             ("Unlock ping is a valid asset and plays once per burst", CheckUnlockSoundAsync),
+            ("Unlock toast placement honors all eight positions and wiring", CheckUnlockToastPlacementAsync),
             ("Action buttons keep themed chrome while disabled", CheckActionButtonDisabledStyleAsync),
             ("Outbound clients send the version-derived User-Agent", CheckUserAgentPolicyAsync),
             ("Platform HTTP handlers enable certificate revocation checking", CheckCertificateRevocationWiringAsync),
@@ -1188,6 +1189,71 @@ internal static partial class Program
         True(style.Contains("<Trigger Property=\"IsEnabled\" Value=\"False\">", StringComparison.Ordinal));
         True(style.Contains(
             "Property=\"Foreground\" Value=\"{StaticResource TextMuted}\"", StringComparison.Ordinal));
+    }
+
+    // Owner request (20 July 2026): the unlock toast follows the app's monitor and offers
+    // eight positions; a Settings Test button previews the selection before saving.
+    private static async Task CheckUnlockToastPlacementAsync()
+    {
+        const double W = 390, H = 112;
+        // A work area deliberately not at origin: a secondary monitor to the right.
+        const double left = 2560, top = 200, width = 1920, height = 1040;
+
+        static (double Left, double Top) At(string key, int index = 1) =>
+            UnlockToastPlacement.Compute(key, left, top, width, height, W, H, index);
+
+        // The default anchor reproduces the legacy bottom-right maths exactly.
+        Equal(left + width - W - 16, At("BottomRight").Left);
+        Equal(top + height - (H + 10) - 6, At("BottomRight").Top);
+
+        // Every position stays inside the work area.
+        foreach (var key in AppSettings.UnlockToastPositions)
+        {
+            var (x, y) = At(key);
+            True(x >= left && x + W <= left + width);
+            True(y >= top && y + H <= top + height);
+        }
+
+        // Anchors and stacking: bottom rows stack upward, top/middle rows stack downward.
+        Equal(left + 16, At("TopLeft").Left);
+        Equal(left + (width - W) / 2, At("BottomMiddle").Left);
+        Equal(top + 6, At("TopMiddle").Top);
+        Equal(top + (height - H) / 2, At("MiddleRight").Top);
+        True(At("BottomRight", 2).Top < At("BottomRight").Top);
+        True(At("TopRight", 2).Top > At("TopRight").Top);
+        True(At("MiddleLeft", 2).Top > At("MiddleLeft").Top);
+
+        // Unknown values fall back to the default; normalization is case-insensitive.
+        Equal(At("BottomRight"), At("garbage"));
+        Equal("BottomRight", AppSettings.NormalizeUnlockToastPosition(null));
+        Equal("TopLeft", AppSettings.NormalizeUnlockToastPosition("topleft"));
+
+        // Wiring: the toast computes via the shared placement, follows the app's monitor with
+        // the primary-work-area fallback, and the settings seam applies the saved position.
+        var root = FindRepositoryRoot();
+        var toast = await File.ReadAllTextAsync(Path.Combine(
+            root, "src", "AchievementTracker.App", "Views", "NotificationWindow.xaml.cs"));
+        True(toast.Contains("UnlockToastPlacement.Compute(", StringComparison.Ordinal));
+        True(toast.Contains("MonitorWorkArea.ForWindow(", StringComparison.Ordinal));
+        True(toast.Contains("?? SystemParameters.WorkArea", StringComparison.Ordinal));
+        var mainVm = await File.ReadAllTextAsync(Path.Combine(
+            root, "src", "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
+        True(mainVm.Contains(
+            "NotificationWindow.SetPosition(_settings.UnlockToastPosition)", StringComparison.Ordinal));
+        var settingsCode = await File.ReadAllTextAsync(Path.Combine(
+            root, "src", "AchievementTracker.App", "Views", "SettingsWindow.xaml.cs"));
+        True(settingsCode.Contains(
+            "_settings.UnlockToastPosition = SelectedToastPosition()", StringComparison.Ordinal));
+        True(settingsCode.Contains("NotificationWindow.ShowTest(", StringComparison.Ordinal));
+        var settingsXaml = await File.ReadAllTextAsync(Path.Combine(
+            root, "src", "AchievementTracker.App", "Views", "SettingsWindow.xaml"));
+        foreach (var name in new[]
+                 {
+                     "ToastPosTopLeft", "ToastPosTopMiddle", "ToastPosTopRight",
+                     "ToastPosMiddleLeft", "ToastPosMiddleRight", "ToastPosBottomLeft",
+                     "ToastPosBottomMiddle", "ToastPosBottomRight", "ToastTestButton",
+                 })
+            True(settingsXaml.Contains($"x:Name=\"{name}\"", StringComparison.Ordinal));
     }
 
     private static Task CheckLibrarySyncPlannerAsync()

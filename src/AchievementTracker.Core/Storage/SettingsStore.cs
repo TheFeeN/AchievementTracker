@@ -12,6 +12,15 @@ public sealed class AppSettings
     public const int MinUiScalePercent = 100;
     public const int MaxUiScalePercent = 175;
     public const int DefaultUiScalePercent = 100;
+    public const string DefaultUnlockToastPosition = "BottomRight";
+
+    /// <summary>The eight canonical unlock-toast positions (corners + edge midpoints).</summary>
+    public static readonly IReadOnlyList<string> UnlockToastPositions =
+    [
+        "TopLeft", "TopMiddle", "TopRight",
+        "MiddleLeft", "MiddleRight",
+        "BottomLeft", "BottomMiddle", "BottomRight",
+    ];
 
     public string? SteamId64 { get; set; }
     public string? PersonaName { get; set; }
@@ -30,6 +39,10 @@ public sealed class AppSettings
 
     /// <summary>Play a short ping when an achievement/trophy unlock notification appears.</summary>
     public bool UnlockSoundEnabled { get; set; } = true;
+
+    /// <summary>Where the unlock toast appears on the monitor the app window is on
+    /// (one of <see cref="UnlockToastPositions"/>).</summary>
+    public string UnlockToastPosition { get; set; } = DefaultUnlockToastPosition;
 
     /// <summary>UI scale as a percentage; 100 is the standard size (100–175).</summary>
     public int UiScalePercent { get; set; } = DefaultUiScalePercent;
@@ -108,6 +121,18 @@ public sealed class AppSettings
 
     public static int ClampUiScalePercent(int percent) =>
         Math.Clamp(percent, MinUiScalePercent, MaxUiScalePercent);
+
+    /// <summary>Returns the canonical toast-position key, or the default for any unknown value
+    /// (the D-L02 rule: settings bounds and fallbacks live here, not in WPF consumers).</summary>
+    public static string NormalizeUnlockToastPosition(string? value)
+    {
+        foreach (var position in UnlockToastPositions)
+        {
+            if (string.Equals(position, value, StringComparison.OrdinalIgnoreCase))
+                return position;
+        }
+        return DefaultUnlockToastPosition;
+    }
 }
 
 /// <summary>

@@ -14,6 +14,7 @@ public partial class SettingsWindow : Window
     private readonly AppSettings _settings;
     private readonly Func<IReadOnlyList<SteamUnresolvedGame>>? _listUnresolvedSteamGames;
     private readonly Action<uint, bool>? _setSteamAchievementSkip;
+    private readonly (System.Windows.Controls.RadioButton Radio, string Key)[] _toastPositionOptions;
     public bool HasSaved { get; private set; }
 
     public SettingsWindow(
@@ -35,6 +36,16 @@ public partial class SettingsWindow : Window
         PollBox.Text = settings.PollIntervalSeconds.ToString();
         BannerSecondsBox.Text = settings.UnlockBannerSeconds.ToString();
         UnlockSoundBox.IsChecked = settings.UnlockSoundEnabled;
+        _toastPositionOptions =
+        [
+            (ToastPosTopLeft, "TopLeft"), (ToastPosTopMiddle, "TopMiddle"),
+            (ToastPosTopRight, "TopRight"), (ToastPosMiddleLeft, "MiddleLeft"),
+            (ToastPosMiddleRight, "MiddleRight"), (ToastPosBottomLeft, "BottomLeft"),
+            (ToastPosBottomMiddle, "BottomMiddle"), (ToastPosBottomRight, "BottomRight"),
+        ];
+        var toastPosition = AppSettings.NormalizeUnlockToastPosition(settings.UnlockToastPosition);
+        foreach (var (radio, key) in _toastPositionOptions)
+            radio.IsChecked = key == toastPosition;
         UiScaleSlider.Value = AppSettings.ClampUiScalePercent(settings.UiScalePercent);
         AccentBox.Text = settings.AccentColor ?? ThemeManager.DefaultAccent;
         BackgroundBox.Text = settings.BackgroundColor ?? ThemeManager.DefaultBackground;
@@ -101,6 +112,19 @@ public partial class SettingsWindow : Window
             ? "Games with achievement check problems"
             : $"Games with achievement check problems ({rows.Count})";
     }
+
+    private string SelectedToastPosition()
+    {
+        foreach (var (radio, key) in _toastPositionOptions)
+        {
+            if (radio.IsChecked == true) return key;
+        }
+        return AppSettings.DefaultUnlockToastPosition;
+    }
+
+    /// <summary>Previews a sample toast at the currently selected (possibly unsaved) position.</summary>
+    private void ToastTest_Click(object sender, RoutedEventArgs e) =>
+        NotificationWindow.ShowTest(SelectedToastPosition());
 
     private void SteamProblemToggle_Click(object sender, RoutedEventArgs e)
     {
@@ -488,6 +512,7 @@ public partial class SettingsWindow : Window
         if (int.TryParse(BannerSecondsBox.Text.Trim(), out var bannerSeconds))
             _settings.UnlockBannerSeconds = AppSettings.ClampUnlockBannerSeconds(bannerSeconds);
         _settings.UnlockSoundEnabled = UnlockSoundBox.IsChecked == true;
+        _settings.UnlockToastPosition = SelectedToastPosition();
         _settings.SteamShowOnlyAchievementGames = SteamOnlyAchievementsBox.IsChecked == true;
         if (int.TryParse(XboxPollBox.Text.Trim(), out var xboxPoll))
             _settings.XboxPollIntervalSeconds = Math.Max(60, xboxPoll);

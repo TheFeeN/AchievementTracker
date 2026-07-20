@@ -3,29 +3,60 @@ using System.Windows.Input;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using AchievementTracker.Core.Models;
+using AchievementTracker.Core.Services;
+using AchievementTracker.Core.Storage;
 
 namespace AchievementTracker.App.Views;
 
 /// <summary>
-/// Steam-style toast in the bottom-right corner of the work area. Multiple
-/// toasts stack upward; each auto-dismisses after a few seconds or on click.
+/// Steam-style unlock toast. It appears on the monitor the app's main window is on, at the
+/// configured position (Settings > App Settings > Notifications, eight choices); multiple
+/// toasts stack away from the anchored edge and each auto-dismisses or closes on click.
 /// </summary>
 public partial class NotificationWindow : Window
 {
     private static readonly List<NotificationWindow> OpenToasts = [];
     private static readonly TimeSpan DisplayTime = TimeSpan.FromSeconds(7);
+    private static string _position = AppSettings.DefaultUnlockToastPosition;
+
+    private readonly string _toastPosition;
+
+    /// <summary>Applied from saved settings through the notification-preferences seam.</summary>
+    public static void SetPosition(string? position) =>
+        _position = AppSettings.NormalizeUnlockToastPosition(position);
 
     public static void ShowUnlock(UnlockedAchievement unlock, bool provisional = false)
     {
         // Every platform's unlock notification funnels through here, so the ping is hooked once
         // and inherits the existing exactly-once notification guarantee.
         UnlockSound.Play();
-        new NotificationWindow(unlock, provisional).Show();
+        new NotificationWindow(unlock, provisional, _position).Show();
     }
 
-    private NotificationWindow(UnlockedAchievement unlock, bool provisional)
+    /// <summary>
+    /// Settings preview: shows a sample toast at the given (possibly not-yet-saved) position
+    /// so the owner can see where it lands and what it looks like. Pings via the normal path,
+    /// which respects the applied sound setting.
+    /// </summary>
+    public static void ShowTest(string? position)
+    {
+        UnlockSound.Play();
+        new NotificationWindow(
+            new UnlockedAchievement(
+                0,
+                new AchievementDef(
+                    "test", "Test notification",
+                    "Unlock popups will appear here.", Hidden: false,
+                    IconUrl: "", IconGrayUrl: ""),
+                DateTimeOffset.Now),
+            provisional: false,
+            AppSettings.NormalizeUnlockToastPosition(position)).Show();
+    }
+
+    private NotificationWindow(UnlockedAchievement unlock, bool provisional, string position)
     {
         InitializeComponent();
+        _toastPosition = position;
 
         NameText.Text = unlock.Def.DisplayName;
         DescText.Text = unlock.Def.Description;
@@ -36,9 +67,13 @@ public partial class NotificationWindow : Window
         Loaded += (_, _) =>
         {
             OpenToasts.Add(this);
-            var workArea = SystemParameters.WorkArea;
-            Left = workArea.Right - Width - 16;
-            Top = workArea.Bottom - (Height + 10) * OpenToasts.Count - 6;
+            // Follow the app across monitors; fall back to the primary work area (the
+            // pre-0.42.1 behavior) if the main window's monitor cannot be resolved.
+            var workArea = MonitorWorkArea.ForWindow(Application.Current?.MainWindow)
+                ?? SystemParameters.WorkArea;
+            (Left, Top) = UnlockToastPlacement.Compute(
+                _toastPosition, workArea.Left, workArea.Top, workArea.Width, workArea.Height,
+                Width, Height, OpenToasts.Count);
 
             BeginAnimation(OpacityProperty,
                 new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200)));
