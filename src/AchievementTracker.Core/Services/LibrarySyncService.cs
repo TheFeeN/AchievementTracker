@@ -161,14 +161,19 @@ public sealed class LibrarySyncService : IAsyncDisposable
             var cooldown = _options.ResumeCooldown;
             if (pass.RetryAfter is { } retryAfter && retryAfter > cooldown)
                 cooldown = retryAfter;
+            // The attempt counter is the only part guaranteed to differ when a retry fails
+            // again and re-posts this banner — without it, a failed retry is visually
+            // indistinguishable from no retry (owner-observed 20 July 2026).
             if (pass.Outcome == PassOutcome.CircuitOpen)
                 Paused?.Invoke(
                     $"Steam is having temporary problems ({pass.LastTransientError}). Pausing the " +
                     $"background achievement check for {Describe(cooldown)}, then " +
-                    $"automatically retrying {failed} game(s).");
+                    $"automatically retrying {failed} game(s) " +
+                    $"(retry {resumeAttempts} of {_options.MaxResumeAttempts}).");
             else
                 Paused?.Invoke(
-                    $"{failed} game(s) couldn't be reached ({pass.LastTransientError}); retrying in " +
+                    $"{failed} game(s) couldn't be reached ({pass.LastTransientError}); " +
+                    $"retry {resumeAttempts} of {_options.MaxResumeAttempts} in " +
                     $"{Describe(cooldown)} ({succeeded} of {total} checked so far).");
             try { await Task.Delay(cooldown, ct); }
             catch (OperationCanceledException) { return; }

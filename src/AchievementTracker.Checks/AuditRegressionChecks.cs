@@ -1704,9 +1704,11 @@ internal static partial class Program
                     ResumeCooldown = TimeSpan.Zero,
                 });
             var synced = new HashSet<uint>();
+            var paused = new List<string>();
             var finished = new TaskCompletionSource<(int Succeeded, int Failed, int Total)>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
             sync.GameSynced += (id, _, _) => { lock (synced) synced.Add(id); };
+            sync.Paused += message => { lock (paused) paused.Add(message); };
             sync.Finished += (s, f, t) => finished.TrySetResult((s, f, t));
             sync.Start(ids);
 
@@ -1715,6 +1717,15 @@ internal static partial class Program
             Equal((5, 0, 5), result); // every game checked, none left behind
             lock (synced) Equal(5, synced.Count);
             Equal(8, Volatile.Read(ref handler.PlayerRequestCount)); // 5 first pass + 3 retried
+
+            // Owner request (20 July 2026): the retry banner names the attempt, so a failed
+            // retry that re-posts an otherwise identical message is visibly a new attempt.
+            lock (paused)
+            {
+                True(paused.Count >= 1);
+                True(paused[0].Contains("retry 1 of 3", StringComparison.Ordinal));
+                True(paused[0].Contains("couldn't be reached", StringComparison.Ordinal));
+            }
         });
     }
 
