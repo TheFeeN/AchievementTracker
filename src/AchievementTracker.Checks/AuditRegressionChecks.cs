@@ -1106,6 +1106,29 @@ internal static partial class Program
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static extern int GetCurrentProcessExplicitAppUserModelID(out IntPtr appId);
 
+    private static Task CheckUserAgentPolicyAsync()
+    {
+        // L-02: the product token is stable and the version is derived from the running
+        // assembly — a hard-coded literal drifts from the real version (it shipped as
+        // "0.1" for eleven minor versions).
+        True(AppUserAgent.Value.StartsWith("AchievementTracker/", StringComparison.Ordinal));
+        True(!AppUserAgent.Value.Equals("AchievementTracker/0.1", StringComparison.Ordinal));
+        True(Version.TryParse(
+            AppUserAgent.Value["AchievementTracker/".Length..], out _));
+
+        // Both outbound clients must use the shared value; no hard-coded token remains.
+        var root = FindRepositoryRoot();
+        var appStartup = File.ReadAllText(Path.Combine(
+            root, "src", "AchievementTracker.App", "App.xaml.cs"));
+        var downloader = File.ReadAllText(Path.Combine(
+            root, "src", "AchievementTracker.Core", "Services", "SafeImageDownloader.cs"));
+        True(appStartup.Contains("AppUserAgent.Value", StringComparison.Ordinal));
+        True(downloader.Contains("AppUserAgent.Value", StringComparison.Ordinal));
+        True(!appStartup.Contains("AchievementTracker/0.1", StringComparison.Ordinal));
+        True(!downloader.Contains("AchievementTracker/0.1", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
     private static SqliteConnection OpenUnpooledCache(string path)
     {
         var connection = new SqliteConnection(new SqliteConnectionStringBuilder

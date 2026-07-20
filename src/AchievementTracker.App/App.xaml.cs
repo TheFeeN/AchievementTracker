@@ -21,7 +21,7 @@ public partial class App : Application
     private static HttpClient CreateHttpClient()
     {
         var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
-        http.DefaultRequestHeaders.UserAgent.ParseAdd("AchievementTracker/0.1");
+        http.DefaultRequestHeaders.UserAgent.ParseAdd(AppUserAgent.Value);
         return http;
     }
 

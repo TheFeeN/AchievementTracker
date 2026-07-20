@@ -49,7 +49,7 @@ public sealed class SafeImageDownloader : IDisposable
             UseCookies = false,
         };
         var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(20) };
-        http.DefaultRequestHeaders.UserAgent.ParseAdd("AchievementTracker/0.1");
+        http.DefaultRequestHeaders.UserAgent.ParseAdd(AppUserAgent.Value);
         return new SafeImageDownloader(http, SafeImageDownloadOptions.Default, ownsHttp: true);
     }
 
