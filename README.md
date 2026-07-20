@@ -29,6 +29,13 @@ Or build a standalone exe:
 dotnet publish src/AchievementTracker.App -c Release
 ```
 
+Building needs the .NET 10 SDK (pinned by `global.json`). The published single-file
+exe is **framework-dependent**: the machine running it needs the **.NET 10 Desktop
+Runtime** installed. Published output carries no loose `.pdb` files — symbols are
+embedded in the binaries so bug-report stack frames keep their source references.
+The exe is deliberately **unsigned**: this is a personal, locally distributed app;
+Authenticode signing should be revisited before any wider distribution.
+
 ## First-time setup
 
 1. **API key** — get a free personal key at
