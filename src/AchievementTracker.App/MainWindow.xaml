@@ -153,11 +153,19 @@
                                         Command="{Binding RefreshLibraryCommand}"
                                         ToolTip="Refresh the Steam game library" />
                             </DockPanel>
-                            <TextBox Grid.Row="1" Margin="0,0,0,8" Padding="6,4"
-                                     Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
-                                     BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}"
-                                     ToolTip="Type to filter your games"
-                                     Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}" />
+                            <Grid Grid.Row="1" Margin="0,0,0,8">
+                                <TextBox Padding="6,4,24,4"
+                                         Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
+                                         BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}"
+                                         ToolTip="Type to filter your games"
+                                         Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}">
+                                    <TextBox.InputBindings>
+                                        <KeyBinding Key="Escape" Command="{Binding ClearLibrarySearchCommand}" />
+                                    </TextBox.InputBindings>
+                                </TextBox>
+                                <Button Style="{StaticResource LibrarySearchClearButtonStyle}"
+                                        Command="{Binding ClearLibrarySearchCommand}" />
+                            </Grid>
                             <ListBox Grid.Row="2" Background="Transparent" BorderThickness="0"
                                      ItemsSource="{Binding GamesView}"
                                      SelectedItem="{Binding SelectedGame}"
@@ -326,11 +334,19 @@
                                             Padding="8,2" Command="{Binding RefreshLibraryCommand}"
                                             ToolTip="Refresh the Xbox title history" />
                                 </DockPanel>
-                                <TextBox Grid.Row="1" Margin="0,0,0,8" Padding="6,4"
-                                         Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
-                                         BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}"
-                                         ToolTip="Type to filter your games"
-                                         Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}" />
+                                <Grid Grid.Row="1" Margin="0,0,0,8">
+                                    <TextBox Padding="6,4,24,4"
+                                             Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
+                                             BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}"
+                                             ToolTip="Type to filter your games"
+                                             Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}">
+                                        <TextBox.InputBindings>
+                                            <KeyBinding Key="Escape" Command="{Binding ClearLibrarySearchCommand}" />
+                                        </TextBox.InputBindings>
+                                    </TextBox>
+                                    <Button Style="{StaticResource LibrarySearchClearButtonStyle}"
+                                            Command="{Binding ClearLibrarySearchCommand}" />
+                                </Grid>
                                 <ListBox Grid.Row="2" Background="Transparent" BorderThickness="0"
                                          ItemsSource="{Binding GamesView}"
                                          SelectedItem="{Binding SelectedGame}"
@@ -514,11 +530,19 @@
                                         Padding="8,2" Command="{Binding RefreshLibraryCommand}"
                                         ToolTip="Refresh the PlayStation trophy title list" />
                             </DockPanel>
-                            <TextBox Grid.Row="1" Margin="0,0,0,8" Padding="6,4"
-                                     Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
-                                     BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}"
-                                     ToolTip="Type to filter your games"
-                                     Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}" />
+                            <Grid Grid.Row="1" Margin="0,0,0,8">
+                                <TextBox Padding="6,4,24,4"
+                                         Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
+                                         BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}"
+                                         ToolTip="Type to filter your games"
+                                         Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}">
+                                    <TextBox.InputBindings>
+                                        <KeyBinding Key="Escape" Command="{Binding ClearLibrarySearchCommand}" />
+                                    </TextBox.InputBindings>
+                                </TextBox>
+                                <Button Style="{StaticResource LibrarySearchClearButtonStyle}"
+                                        Command="{Binding ClearLibrarySearchCommand}" />
+                            </Grid>
                             <ListBox Grid.Row="2" Background="Transparent" BorderThickness="0"
                                      ItemsSource="{Binding GamesView}"
                                      SelectedItem="{Binding SelectedGame}"

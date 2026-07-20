@@ -299,6 +299,9 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
     private void ClearAchievementSearch() => AchievementSearchText = "";
 
     [RelayCommand]
+    private void ClearLibrarySearch() => SearchText = "";
+
+    [RelayCommand]
     private void ViewRunningGame()
     {
         var game = FindActivePresenceGame();

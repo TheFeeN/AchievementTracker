@@ -341,6 +341,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     [RelayCommand]
     private void ClearAchievementSearch() => AchievementSearchText = "";
 
+    [RelayCommand]
+    private void ClearLibrarySearch() => SearchText = "";
+
     [RelayCommand(CanExecute = nameof(CanViewRunningGame))]
     private void ViewRunningGame()
     {

@@ -182,11 +182,12 @@
                 </Setter>
             </Style>
 
-            <!-- Clear ("✕") button overlaid on the right edge of the achievement/trophy search
-                 boxes; hidden while the box is empty. The name/tooltip stay generic ("Clear
-                 search") because this style also serves the PlayStation trophy search box. -->
-            <Style x:Key="SearchClearButtonStyle" TargetType="Button">
-                <Setter Property="Grid.Column" Value="1" />
+            <!-- Clear ("✕") button overlaid on the right edge of the search boxes; hidden while
+                 the box is empty. The name/tooltip stay generic ("Clear search") because these
+                 styles also serve the PlayStation trophy search box. The two derived styles
+                 differ only in which view-model property drives visibility: the selected-game
+                 boxes bind AchievementSearchText, the game-library boxes bind SearchText. -->
+            <Style x:Key="SearchClearButtonBaseStyle" TargetType="Button">
                 <Setter Property="HorizontalAlignment" Value="Right" />
                 <Setter Property="VerticalAlignment" Value="Center" />
                 <Setter Property="Margin" Value="0,0,6,0" />
@@ -210,7 +211,21 @@
                     <Trigger Property="IsMouseOver" Value="True">
                         <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
                     </Trigger>
+                </Style.Triggers>
+            </Style>
+            <Style x:Key="SearchClearButtonStyle" TargetType="Button"
+                   BasedOn="{StaticResource SearchClearButtonBaseStyle}">
+                <Setter Property="Grid.Column" Value="1" />
+                <Style.Triggers>
                     <DataTrigger Binding="{Binding AchievementSearchText}" Value="">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+            <Style x:Key="LibrarySearchClearButtonStyle" TargetType="Button"
+                   BasedOn="{StaticResource SearchClearButtonBaseStyle}">
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding SearchText}" Value="">
                         <Setter Property="Visibility" Value="Collapsed" />
                     </DataTrigger>
                 </Style.Triggers>

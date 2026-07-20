@@ -295,6 +295,9 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
     private void ClearAchievementSearch() => AchievementSearchText = "";
 
     [RelayCommand]
+    private void ClearLibrarySearch() => SearchText = "";
+
+    [RelayCommand]
     private void ViewRunningGame()
     {
         var game = Games.FirstOrDefault(g =>

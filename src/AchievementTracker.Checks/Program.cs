@@ -676,6 +676,25 @@ internal static partial class Program
             "<KeyBinding Key=\"Escape\" Command=\"{Binding ClearAchievementSearchCommand}\" />";
         Equal(3, (xaml.Length - xaml.Replace(escBinding, "", StringComparison.Ordinal).Length)
             / escBinding.Length);
+
+        // Owner extension (20 July 2026): the platform game-library search boxes clear the same
+        // way. Their style binds SearchText, the library filter property, not AchievementSearchText.
+        foreach (var file in new[] { "MainViewModel.cs", "XboxViewModel.cs", "PsnViewModel.cs" })
+        {
+            var source = await File.ReadAllTextAsync(Path.Combine(
+                root, "src", "AchievementTracker.App", "ViewModels", file));
+            True(source.Contains("private void ClearLibrarySearch()", StringComparison.Ordinal));
+        }
+        True(appXaml.Contains("x:Key=\"LibrarySearchClearButtonStyle\"", StringComparison.Ordinal));
+        True(appXaml.Contains(
+            "Binding=\"{Binding SearchText}\" Value=\"\"", StringComparison.Ordinal));
+        const string libraryClearCommand = "Command=\"{Binding ClearLibrarySearchCommand}\"";
+        Equal(6, (xaml.Length - xaml.Replace(libraryClearCommand, "", StringComparison.Ordinal).Length)
+            / libraryClearCommand.Length);
+        const string libraryEscBinding =
+            "<KeyBinding Key=\"Escape\" Command=\"{Binding ClearLibrarySearchCommand}\" />";
+        Equal(3, (xaml.Length - xaml.Replace(libraryEscBinding, "", StringComparison.Ordinal).Length)
+            / libraryEscBinding.Length);
     }
 
     // Owner request (19 July 2026): a short ping when an achievement/trophy notification appears.
