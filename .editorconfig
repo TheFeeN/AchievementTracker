@@ -1,0 +1,28 @@
+# Repo-wide editor conventions (audit M-14). Deliberately minimal — indentation and
+# whitespace only — so existing files do not churn and the -warnaserror gates stay green.
+# Analyzer severity remains governed by the build (Release -warnaserror, forced latest-all
+# for audit-sensitive work), not by this file.
+root = true
+
+[*]
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[*.md]
+trim_trailing_whitespace = false
+
+[*.cs]
+indent_style = space
+indent_size = 4
+
+[*.{xaml,csproj,props,targets,slnx}]
+indent_style = space
+indent_size = 2
+
+[*.{json,yml}]
+indent_style = space
+indent_size = 2
+
+[*.ps1]
+indent_style = space
+indent_size = 4
