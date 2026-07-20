@@ -1129,6 +1129,25 @@ internal static partial class Program
         return Task.CompletedTask;
     }
 
+    private static Task CheckCertificateRevocationWiringAsync()
+    {
+        // L-06, completing the 0.38.7 image-client work: the PSN no-redirect authenticator and
+        // the shared platform client also enable revocation checking. A revocation lookup
+        // failure surfaces as a transient network failure through the normal ApiFailureKind
+        // taxonomy and cached data stays browsable, so this cannot brick the app offline.
+        var root = FindRepositoryRoot();
+        var authenticator = File.ReadAllText(Path.Combine(
+            root, "src", "AchievementTracker.Core", "Psn", "PsnAuthenticator.cs"));
+        var appStartup = File.ReadAllText(Path.Combine(
+            root, "src", "AchievementTracker.App", "App.xaml.cs"));
+        var downloader = File.ReadAllText(Path.Combine(
+            root, "src", "AchievementTracker.Core", "Services", "SafeImageDownloader.cs"));
+        True(authenticator.Contains("CheckCertificateRevocationList = true", StringComparison.Ordinal));
+        True(appStartup.Contains("CheckCertificateRevocationList = true", StringComparison.Ordinal));
+        True(downloader.Contains("CheckCertificateRevocationList = true", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
     private static SqliteConnection OpenUnpooledCache(string path)
     {
         var connection = new SqliteConnection(new SqliteConnectionStringBuilder

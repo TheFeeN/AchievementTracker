@@ -26,6 +26,9 @@ public sealed class PsnAuthenticator : IDisposable
     {
         AllowAutoRedirect = false,
         UseCookies = false,
+        // L-06: revocation checking, matching the image client. A lookup failure surfaces
+        // as a transient auth failure; cached trophies remain browsable.
+        CheckCertificateRevocationList = true,
     })
     {
         Timeout = TimeSpan.FromSeconds(30),

@@ -75,6 +75,7 @@ internal static partial class Program
             ("App windows and taskbar expose the intended icon identity", CheckWindowIconWiringAsync),
             ("Unlock ping is a valid asset and plays once per burst", CheckUnlockSoundAsync),
             ("Outbound clients send the version-derived User-Agent", CheckUserAgentPolicyAsync),
+            ("Platform HTTP handlers enable certificate revocation checking", CheckCertificateRevocationWiringAsync),
             ("External image locations are validated and decode-bounded", CheckIconUrlPolicyAsync),
             ("External image redirects are revalidated and byte-bounded", CheckSafeImageRedirectsAsync),
             ("Settings window applies the UI scale maximum before its minimum", CheckSettingsWindowScaleRangeAsync),

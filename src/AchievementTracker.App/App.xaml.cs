@@ -20,7 +20,12 @@ public partial class App : Application
 
     private static HttpClient CreateHttpClient()
     {
-        var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        // L-06: revocation checking on the shared platform client, matching the image client.
+        // The client owns the handler and lives for the whole process.
+        var http = new HttpClient(new HttpClientHandler { CheckCertificateRevocationList = true })
+        {
+            Timeout = TimeSpan.FromSeconds(30),
+        };
         http.DefaultRequestHeaders.UserAgent.ParseAdd(AppUserAgent.Value);
         return http;
     }
