@@ -18,6 +18,8 @@ public partial class App : Application
     private SingleInstanceCoordinator? _singleInstance;
     private bool _handlingFatalDispatcherException;
 
+    [SuppressMessage("Reliability", "CA2000", Justification =
+        "HttpClient takes ownership of the handler, and this client lives for the whole process.")]
     private static HttpClient CreateHttpClient()
     {
         // L-06: revocation checking on the shared platform client, matching the image client.
