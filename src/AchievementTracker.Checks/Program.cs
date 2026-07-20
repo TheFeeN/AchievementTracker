@@ -74,6 +74,7 @@ internal static partial class Program
             ("Cache recovery names external interference when the main file re-appears", CheckCacheRecoveryInterferenceAsync),
             ("App windows and taskbar expose the intended icon identity", CheckWindowIconWiringAsync),
             ("Unlock ping is a valid asset and plays once per burst", CheckUnlockSoundAsync),
+            ("Action buttons keep themed chrome while disabled", CheckActionButtonDisabledStyleAsync),
             ("Outbound clients send the version-derived User-Agent", CheckUserAgentPolicyAsync),
             ("Platform HTTP handlers enable certificate revocation checking", CheckCertificateRevocationWiringAsync),
             ("External image locations are validated and decode-bounded", CheckIconUrlPolicyAsync),
@@ -1168,6 +1169,25 @@ internal static partial class Program
             {
                 [second.Key] = second,
             }, DateTimeOffset.UtcNow);
+    }
+
+    // Owner report (20 July 2026): while OpenSettings applies saved settings, every button on
+    // the async command disables, and WPF's default template painted them near-white on the
+    // dark theme. The shared ActionButton style must own its template so the disabled state
+    // keeps the dark chrome and mutes the text instead.
+    private static async Task CheckActionButtonDisabledStyleAsync()
+    {
+        var appXaml = await File.ReadAllTextAsync(Path.Combine(
+            FindRepositoryRoot(), "src", "AchievementTracker.App", "App.xaml"));
+        var styleStart = appXaml.IndexOf("x:Key=\"ActionButton\"", StringComparison.Ordinal);
+        True(styleStart >= 0);
+        var style = appXaml[styleStart..appXaml.IndexOf("</Style>", styleStart, StringComparison.Ordinal)];
+        // The style must own a template (the default template's disabled chrome is the bug)…
+        True(style.Contains("<ControlTemplate TargetType=\"Button\">", StringComparison.Ordinal));
+        // …whose disabled trigger keeps themed colours: muted text, no default chrome swap.
+        True(style.Contains("<Trigger Property=\"IsEnabled\" Value=\"False\">", StringComparison.Ordinal));
+        True(style.Contains(
+            "Property=\"Foreground\" Value=\"{StaticResource TextMuted}\"", StringComparison.Ordinal));
     }
 
     private static Task CheckLibrarySyncPlannerAsync()

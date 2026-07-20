@@ -170,6 +170,9 @@
                             </TextBlock>
                         </CheckBox>
 
+                        <!-- OWNER LAYOUT RULE (20 July 2026): this problem-games section stays
+                             the LAST item in the Steam tab. Insert any future Steam setting
+                             ABOVE it, unless TheFeeN_ explicitly asks for something below it. -->
                         <Expander x:Name="SteamProblemSection" Margin="0,0,0,14" IsExpanded="False"
                                   Foreground="{StaticResource TextPrimary}">
                             <Expander.Header>

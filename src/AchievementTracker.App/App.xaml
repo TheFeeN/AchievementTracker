@@ -31,12 +31,40 @@
                  is a presence/online one. -->
             <SolidColorBrush x:Key="PlayingGreen" Color="#3FB950" />
 
+            <!-- The style owns its template because WPF's default one paints disabled buttons
+                 near-white — on the dark theme that read as the Settings button "going white"
+                 while OpenSettings applied saved settings (owner report, fixed 0.41.11).
+                 Disabled keeps the dark chrome and mutes the text instead. -->
             <Style x:Key="ActionButton" TargetType="Button">
                 <Setter Property="Padding" Value="12,5" />
                 <Setter Property="Background" Value="{DynamicResource BgControl}" />
                 <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
                 <Setter Property="BorderBrush" Value="{DynamicResource BorderMuted}" />
                 <Setter Property="Cursor" Value="Hand" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Border x:Name="Chrome" Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1"
+                                    CornerRadius="2" Padding="{TemplateBinding Padding}">
+                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Chrome" Property="Background"
+                                            Value="{DynamicResource BorderMuted}" />
+                                </Trigger>
+                                <Trigger Property="IsPressed" Value="True">
+                                    <Setter TargetName="Chrome" Property="Opacity" Value="0.75" />
+                                </Trigger>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter Property="Foreground" Value="{StaticResource TextMuted}" />
+                                    <Setter TargetName="Chrome" Property="Opacity" Value="0.6" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
             </Style>
 
             <Style x:Key="FilterRadio" TargetType="RadioButton">
