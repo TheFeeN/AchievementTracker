@@ -63,25 +63,25 @@ decrypt them, and each credential is sent only to its corresponding service.
 - `src/AchievementTracker.App` — WPF desktop UI (.NET 10).
 - `src/AchievementTracker.Checks` — offline fixture checks for all platforms.
 
-Current source is v0.41.0, which is also the latest owner-confirmed milestone (the unlock ping
-sound, `0.40.1`). Milestone v0.40.0 confirmed the Xbox PlayStation-session filter (`0.39.1` — a
-Microsoft-account game played on PlayStation no longer shows as Xbox now-playing, toggleable in
-Settings). Milestone v0.39.0 confirmed the entire Codex-review remediation: bold platform tab
-names (`0.38.8`), presence clearing on pause/disconnect/switch (`0.38.4`), taskbar identity
-hardening (`0.38.6`), redirect-safe external images (`0.38.3`/`0.38.7`), monotonic Xbox 360
-Gamerscore rows (`0.37.2`/`0.38.2`), and the tab automation names (`0.38.5`, folded in post-tag).
-Milestone v0.38.0 covered Xbox 360 artwork and the 0 G Gamerscore badge; v0.37.0 the application
-icon, now-playing tab dots, and Debug taskbar identity fix; v0.36.0 automatic Steam
-tracked-progress refresh, the Settings bug-report action, and the top-bar diagnostics-button
-removal. Still In Testing: the expired PlayStation connection reminder, Steam background-sync
-auto-resume, the cache-interference startup message, and the Steam unlock-detection fix. The
-deterministic suite is 89/89 with clean Debug and Release warnings-as-errors builds.
+Current source is v0.43.0, which is also the latest owner-confirmed milestone (the multi-monitor
+unlock-toast position picker with its Test button, the Steam unlock-detection re-read window,
+and the Steam background-sync auto-resume — the last closing post-Phase-1 delta-audit
+acceptance). Earlier the same day, milestone v0.42.0 confirmed the search-box clear buttons, the
+failing-Steam-games skip list (cache schema v5), and themed disabled buttons; v0.41.0 confirmed
+the unlock ping sound; v0.40.0 the Xbox PlayStation-session filter; and v0.39.0 the entire
+Codex-review remediation. Still In Testing (all event-dependent): the Steam retry-banner attempt
+counter, the expired PlayStation connection reminder, and the cache-interference startup
+message. The deterministic suite is 94/94 with clean Debug and Release warnings-as-errors
+builds, run as one command via `tools/validate.ps1`.
 
 Audit Phase 2 completed coordinated shutdown (M-01), cross-platform freshness/error normalization
 (M-02/M-03), atomic settings recovery (M-04), numbered/recoverable SQLite migrations (M-05),
 OpenXBL/retry-timing hardening (M-10), controlled image loading (M-06), and bounded structured
 diagnostics (M-12). The latest audit and its **Codex independent review** are in
-[`docs/DELTA-AUDIT-0.38.0.md`](docs/DELTA-AUDIT-0.38.0.md); every finding in it
-(CR-M01/CR-M02/CR-L01/D3-L02/D3-L03/CR-L02) is fixed and owner-confirmed. Phase 3 has not started. There is
-no published build: root `publish/` is
-empty, and `publish-test/` contains only the owner-test milestone artifact at 0.41.0.0.
+[`docs/DELTA-AUDIT-0.38.0.md`](docs/DELTA-AUDIT-0.38.0.md); every finding in it is fixed and
+owner-confirmed. Phase 3 was re-baselined on 20 July 2026
+([`docs/PHASE3-REASSESSMENT.md`](docs/PHASE3-REASSESSMENT.md)) and its hygiene Package A is
+done (SDK pin, version-derived User-Agent, revocation checking everywhere, SQLite bundle
+advance, embedded symbols, unsigned-by-policy); the remaining packages start only on owner
+direction. There is no published build: root `publish/` is empty, and `publish-test/` contains
+only the owner-test milestone artifact at 0.43.0.0.
