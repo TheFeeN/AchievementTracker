@@ -71,9 +71,13 @@ public partial class NotificationWindow : Window
             // pre-0.42.1 behavior) if the main window's monitor cannot be resolved.
             var workArea = MonitorWorkArea.ForWindow(Application.Current?.MainWindow)
                 ?? SystemParameters.WorkArea;
+            // Stack only against open toasts anchored to the same position: a preview at a
+            // freshly selected position must start at that anchor even while older previews
+            // are still open elsewhere (owner-observed with the Test button).
+            var stackIndex = OpenToasts.Count(toast => toast._toastPosition == _toastPosition);
             (Left, Top) = UnlockToastPlacement.Compute(
                 _toastPosition, workArea.Left, workArea.Top, workArea.Width, workArea.Height,
-                Width, Height, OpenToasts.Count);
+                Width, Height, stackIndex);
 
             BeginAnimation(OpacityProperty,
                 new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200)));

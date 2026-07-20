@@ -1236,6 +1236,12 @@ internal static partial class Program
         True(toast.Contains("UnlockToastPlacement.Compute(", StringComparison.Ordinal));
         True(toast.Contains("MonitorWorkArea.ForWindow(", StringComparison.Ordinal));
         True(toast.Contains("?? SystemParameters.WorkArea", StringComparison.Ordinal));
+        // Toasts stack only against open toasts anchored to the SAME position — a global count
+        // offsets a new position's first toast by unrelated open previews (owner-observed by
+        // spamming Test while switching positions, fixed 0.42.2).
+        True(toast.Contains(
+            "OpenToasts.Count(toast => toast._toastPosition == _toastPosition)",
+            StringComparison.Ordinal));
         var mainVm = await File.ReadAllTextAsync(Path.Combine(
             root, "src", "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
         True(mainVm.Contains(
