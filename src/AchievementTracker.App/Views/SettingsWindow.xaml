@@ -170,9 +170,14 @@
                             </TextBlock>
                         </CheckBox>
 
-                        <StackPanel x:Name="SteamProblemSection" Margin="0,0,0,14">
-                            <TextBlock Text="Games with achievement check problems" FontWeight="SemiBold"
-                                       Foreground="{StaticResource TextPrimary}" Margin="0,0,0,4" />
+                        <Expander x:Name="SteamProblemSection" Margin="0,0,0,14" IsExpanded="False"
+                                  Foreground="{StaticResource TextPrimary}">
+                            <Expander.Header>
+                                <TextBlock x:Name="SteamProblemHeaderText"
+                                           Text="Games with achievement check problems"
+                                           FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" />
+                            </Expander.Header>
+                            <StackPanel Margin="18,6,0,0">
                             <TextBlock TextWrapping="Wrap" Foreground="{StaticResource TextMuted}" Margin="0,0,0,6"
                                        Text="Games Steam keeps returning errors for. Skipped games are left out of every automatic check; opening or refreshing the game still checks it live, and a successful check un-skips it automatically." />
                             <TextBlock x:Name="SteamProblemEmptyText" Foreground="{StaticResource TextMuted}"
@@ -195,7 +200,8 @@
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
-                        </StackPanel>
+                            </StackPanel>
+                        </Expander>
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>

@@ -95,6 +95,11 @@ public partial class SettingsWindow : Window
         SteamProblemList.ItemsSource = rows;
         SteamProblemEmptyText.Visibility =
             rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        // The section stays collapsed by default; the count in the header says whether
+        // expanding is worth it without the list consuming Settings scroll space.
+        SteamProblemHeaderText.Text = rows.Count == 0
+            ? "Games with achievement check problems"
+            : $"Games with achievement check problems ({rows.Count})";
     }
 
     private void SteamProblemToggle_Click(object sender, RoutedEventArgs e)
