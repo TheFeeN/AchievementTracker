@@ -29,7 +29,7 @@ internal sealed record CacheDatabaseInitialization(
 /// </summary>
 internal static class CacheDatabaseInitializer
 {
-    internal const int CurrentSchemaVersion = 4;
+    internal const int CurrentSchemaVersion = 5;
     internal const int BusyTimeoutMilliseconds = 5_000;
 
     private static readonly string[] RequiredTables =
@@ -212,6 +212,9 @@ internal static class CacheDatabaseInitializer
                     case 4:
                         AddPlatformStateSynced(connection, transaction);
                         break;
+                    case 5:
+                        AddSteamAchievementSkip(connection, transaction);
+                        break;
                     default:
                         throw new CacheDatabaseException(
                             $"No cache migration is registered for schema version {targetVersion}.");
@@ -225,6 +228,7 @@ internal static class CacheDatabaseInitializer
                     2 => "PRAGMA user_version = 2;",
                     3 => "PRAGMA user_version = 3;",
                     4 => "PRAGMA user_version = 4;",
+                    5 => "PRAGMA user_version = 5;",
                     _ => throw new CacheDatabaseException(
                         $"No cache version pragma is registered for schema version {targetVersion}."),
                 };
@@ -492,6 +496,22 @@ internal static class CacheDatabaseInitializer
             """);
     }
 
+    private static void AddSteamAchievementSkip(
+        SqliteConnection connection,
+        SqliteTransaction transaction)
+    {
+        // Owner request (20 July 2026): Steam serves a permanent 500 for some broken/delisted
+        // apps, so those games re-queued daily forever. ach_fail_count tracks consecutive
+        // transient check failures (any successful check resets it); ach_skip_reason is NULL,
+        // 'auto' (threshold reached), or 'manual' (Settings). Deliberately not backfilled:
+        // existing failing games start at zero and either cross the threshold again or are
+        // skipped manually from Settings > Steam.
+        AddColumnIfMissing(
+            connection, transaction, "steam_games_v2", "ach_fail_count", "INTEGER NOT NULL DEFAULT 0");
+        AddColumnIfMissing(
+            connection, transaction, "steam_games_v2", "ach_skip_reason", "TEXT");
+    }
+
     private static void AddPlatformStateSynced(
         SqliteConnection connection,
         SqliteTransaction transaction)
@@ -585,6 +605,8 @@ internal static class CacheDatabaseInitializer
             ("player_achievements", "progress_target"),
             ("psn_games", "checkpoint_updated"),
             ("steam_games_v2", "ach_checked_last_played"),
+            ("steam_games_v2", "ach_fail_count"),
+            ("steam_games_v2", "ach_skip_reason"),
             ("xbox_games_v2", "state_synced"),
             ("psn_games", "state_synced"),
         })

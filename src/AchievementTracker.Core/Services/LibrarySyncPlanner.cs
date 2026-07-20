@@ -6,11 +6,13 @@ namespace AchievementTracker.Core.Services;
 /// count. AttemptedAt records the last check attempt, successful or not.
 /// LastPlayed is the game's current Steam last-played time; CheckedLastPlayed
 /// is the last-played value captured by the most recent successful check
-/// (null = no snapshot recorded yet).
+/// (null = no snapshot recorded yet). Skipped = the game is excluded from every
+/// automatic check (auto after repeated failures, or manually from Settings);
+/// manual per-game view/Refresh still live-checks and a success un-skips it.
 /// </summary>
 public readonly record struct SteamGameSyncInfo(
     int Unlocked, int? Total, long SyncedAt, long AttemptedAt,
-    long LastPlayed = 0, long? CheckedLastPlayed = null);
+    long LastPlayed = 0, long? CheckedLastPlayed = null, bool Skipped = false);
 
 /// <summary>
 /// Decides which games the background library sync should re-check. Games with
@@ -25,9 +27,21 @@ public static class LibrarySyncPlanner
     /// <summary>Unknown/failed checks retry on this cadence (was: every launch).</summary>
     public static readonly TimeSpan UnknownRetry = TimeSpan.FromDays(1);
 
+    /// <summary>
+    /// Consecutive transient check failures before a game is skipped automatically. Steam
+    /// serves a permanent 500 for some broken/delisted apps; a genuine outage cannot reach
+    /// this count because any successful check resets it and outages end. Failed retries
+    /// within one session each count, so a broken game crosses this in a few sessions.
+    /// </summary>
+    public const int AutoSkipFailureThreshold = 10;
+
     public static bool ShouldSync(SteamGameSyncInfo? info, DateTimeOffset now)
     {
         if (info is not { } i) return true; // never seen this game before
+
+        // Skipped games (auto after repeated failures, or manual) never enter the
+        // automatic walk; manual per-game view/Refresh bypasses the planner entirely.
+        if (i.Skipped) return false;
 
         if (i.Total is not { } total)
             return now.ToUnixTimeSeconds() - i.AttemptedAt >= (long)UnknownRetry.TotalSeconds;

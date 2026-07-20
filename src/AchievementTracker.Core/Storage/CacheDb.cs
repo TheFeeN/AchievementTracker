@@ -4,6 +4,15 @@ using Microsoft.Data.Sqlite;
 namespace AchievementTracker.Core.Storage;
 
 /// <summary>
+/// A Steam game whose achievement checks are unresolved: SkipReason is
+/// 'auto' (failure threshold reached), 'manual' (Settings), or null while the
+/// game is still failing but not yet skipped. FailCount is the consecutive
+/// transient-failure count since the last successful check.
+/// </summary>
+public readonly record struct SteamUnresolvedGame(
+    uint AppId, string Name, int FailCount, string? SkipReason);
+
+/// <summary>
 /// Local SQLite cache so the library and previously synced achievements stay
 /// browsable offline, and so the unlock watcher has a baseline to diff against.
 /// </summary>
@@ -287,6 +296,7 @@ public sealed class CacheDb
                 ach_unlocked = MAX(COALESCE(ach_unlocked, 0), $unlocked),
                 ach_total = CASE WHEN $complete = 1 THEN $total ELSE MAX(COALESCE(ach_total, 0), $total) END,
                 ach_synced = $now, ach_attempted = $now,
+                ach_fail_count = 0, ach_skip_reason = NULL,
                 ach_checked_last_played = CASE WHEN $complete = 1
                     THEN last_played ELSE ach_checked_last_played END
             WHERE account_id = $account AND app_id = $id
@@ -319,6 +329,76 @@ public sealed class CacheDb
         cmd.ExecuteNonQuery();
     }
 
+    /// <summary>
+    /// Records a transient per-game check failure: stamps the attempt and grows the consecutive
+    /// failure count; at <see cref="Services.LibrarySyncPlanner.AutoSkipFailureThreshold"/> the
+    /// game is skipped from automatic checks (Steam serves a permanent 500 for some
+    /// broken/delisted apps). Any successful check resets the count and clears the skip.
+    /// </summary>
+    public void MarkSyncFailure(string accountId, uint appId)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            UPDATE steam_games_v2 SET
+                ach_attempted = $now,
+                ach_fail_count = COALESCE(ach_fail_count, 0) + 1,
+                ach_skip_reason = CASE
+                    WHEN ach_skip_reason IS NULL AND COALESCE(ach_fail_count, 0) + 1 >= $threshold
+                    THEN 'auto' ELSE ach_skip_reason END
+            WHERE account_id = $account AND app_id = $id
+            """;
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        cmd.Parameters.AddWithValue("$threshold", Services.LibrarySyncPlanner.AutoSkipFailureThreshold);
+        cmd.Parameters.AddWithValue("$id", (long)appId);
+        cmd.ExecuteNonQuery();
+    }
+
+    /// <summary>
+    /// Manually excludes a game from automatic achievement checks, or re-includes it.
+    /// Re-including resets the failure count so the game gets a fresh run at the
+    /// auto-skip threshold. Manual per-game view/Refresh always live-checks regardless.
+    /// </summary>
+    public void SetSteamAchievementSkip(string accountId, uint appId, bool skip)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = skip
+            ? "UPDATE steam_games_v2 SET ach_skip_reason = 'manual' WHERE account_id = $account AND app_id = $id"
+            : "UPDATE steam_games_v2 SET ach_skip_reason = NULL, ach_fail_count = 0 WHERE account_id = $account AND app_id = $id";
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$id", (long)appId);
+        cmd.ExecuteNonQuery();
+    }
+
+    /// <summary>
+    /// Games whose achievement checks are unresolved: skipped (auto or manual), or never
+    /// successfully checked despite attempts. Feeds the Settings > Steam problem-games list.
+    /// </summary>
+    public IReadOnlyList<SteamUnresolvedGame> ListUnresolvedSteamGames(string accountId)
+    {
+        var games = new List<SteamUnresolvedGame>();
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT app_id, name, COALESCE(ach_fail_count, 0), ach_skip_reason
+            FROM steam_games_v2
+            WHERE account_id = $account AND (ach_skip_reason IS NOT NULL
+                OR (ach_synced IS NULL AND ach_attempted IS NOT NULL))
+            ORDER BY name COLLATE NOCASE
+            """;
+        cmd.Parameters.AddWithValue("$account", accountId);
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            games.Add(new SteamUnresolvedGame(
+                (uint)reader.GetInt64(0), reader.GetString(1), reader.GetInt32(2),
+                reader.IsDBNull(3) ? null : reader.GetString(3)));
+        }
+        return games;
+    }
+
     /// <summary>Per-game achievement-check metadata for every cached game (Total null = support unknown).</summary>
     public IReadOnlyDictionary<uint, Services.SteamGameSyncInfo> GetGameSyncInfo(string accountId)
     {
@@ -327,7 +407,7 @@ public sealed class CacheDb
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
             SELECT app_id, ach_unlocked, ach_total, ach_synced, ach_attempted,
-                   last_played, ach_checked_last_played
+                   last_played, ach_checked_last_played, ach_skip_reason
             FROM steam_games_v2 WHERE account_id = $account
             """;
         cmd.Parameters.AddWithValue("$account", accountId);
@@ -340,7 +420,8 @@ public sealed class CacheDb
                 reader.IsDBNull(3) ? 0 : reader.GetInt64(3),
                 reader.IsDBNull(4) ? 0 : reader.GetInt64(4),
                 reader.IsDBNull(5) ? 0 : reader.GetInt64(5),
-                reader.IsDBNull(6) ? null : reader.GetInt64(6));
+                reader.IsDBNull(6) ? null : reader.GetInt64(6),
+                !reader.IsDBNull(7));
         }
         return info;
     }

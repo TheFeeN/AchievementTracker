@@ -371,10 +371,27 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         });
     }
 
+    /// <summary>Feeds the Settings > Steam problem-games list; empty when Steam is unconfigured.</summary>
+    public IReadOnlyList<SteamUnresolvedGame> ListUnresolvedSteamGames() =>
+        _cache is not null && _settings.SteamId64 is { } accountId
+            ? _cache.ListUnresolvedSteamGames(accountId)
+            : [];
+
+    /// <summary>Manually excludes a game from automatic achievement checks, or re-includes it.</summary>
+    public void SetSteamAchievementSkip(uint appId, bool skip)
+    {
+        if (_cache is not null && _settings.SteamId64 is { } accountId)
+            _cache.SetSteamAchievementSkip(accountId, appId, skip);
+    }
+
     [RelayCommand]
     private async Task OpenSettings()
     {
-        var window = new Views.SettingsWindow(_settings) { Owner = Application.Current.MainWindow };
+        var window = new Views.SettingsWindow(
+            _settings, ListUnresolvedSteamGames, SetSteamAchievementSkip)
+        {
+            Owner = Application.Current.MainWindow,
+        };
         var result = window.ShowDialog();
         if (result != true && !window.HasSaved) return;
 

@@ -12,10 +12,17 @@ namespace AchievementTracker.App.Views;
 public partial class SettingsWindow : Window
 {
     private readonly AppSettings _settings;
+    private readonly Func<IReadOnlyList<SteamUnresolvedGame>>? _listUnresolvedSteamGames;
+    private readonly Action<uint, bool>? _setSteamAchievementSkip;
     public bool HasSaved { get; private set; }
 
-    public SettingsWindow(AppSettings settings)
+    public SettingsWindow(
+        AppSettings settings,
+        Func<IReadOnlyList<SteamUnresolvedGame>>? listUnresolvedSteamGames = null,
+        Action<uint, bool>? setSteamAchievementSkip = null)
     {
+        _listUnresolvedSteamGames = listUnresolvedSteamGames;
+        _setSteamAchievementSkip = setSteamAchievementSkip;
         InitializeComponent();
         // WPF's Slider starts with Maximum=10. Set the shared maximum before
         // raising Minimum to 100, otherwise RangeBase rejects the range while
@@ -53,6 +60,49 @@ public partial class SettingsWindow : Window
         PsnStatusText.Text = settings.IsPsnConfigured
             ? $"connected as {settings.PsnOnlineId}"
             : "";
+
+        LoadUnresolvedSteamGames();
+    }
+
+    /// <summary>A Settings row for a game whose achievement checks are unresolved.
+    /// Skip is the value to apply when its button is clicked.</summary>
+    private sealed record SteamProblemRow(
+        uint AppId, string Name, string Detail, string ActionText, bool Skip);
+
+    private void LoadUnresolvedSteamGames()
+    {
+        if (_listUnresolvedSteamGames is null)
+        {
+            SteamProblemSection.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var rows = _listUnresolvedSteamGames().Select(game =>
+        {
+            var skipped = game.SkipReason is not null;
+            var detail = game.SkipReason switch
+            {
+                "manual" => "— skipped by you",
+                "auto" => $"— skipped automatically after {game.FailCount} failed checks in a row",
+                _ => game.FailCount > 0
+                    ? $"— {game.FailCount} failed check(s) in a row"
+                    : "— never successfully checked",
+            };
+            return new SteamProblemRow(
+                game.AppId, game.Name, detail,
+                skipped ? "Resume checks" : "Stop checking", !skipped);
+        }).ToList();
+        SteamProblemList.ItemsSource = rows;
+        SteamProblemEmptyText.Visibility =
+            rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void SteamProblemToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (_setSteamAchievementSkip is null) return;
+        if ((sender as FrameworkElement)?.DataContext is not SteamProblemRow row) return;
+        _setSteamAchievementSkip(row.AppId, row.Skip);
+        LoadUnresolvedSteamGames();
     }
 
     private void Swatch_Click(object sender, RoutedEventArgs e) =>

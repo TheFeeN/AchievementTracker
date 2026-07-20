@@ -223,12 +223,21 @@ public sealed class LibrarySyncService : IAsyncDisposable
                 _diagnostics.WriteException(
                     "Steam", "LibrarySync.Game", ex,
                     severity: ex.IsTransient ? "Warning" : "Error");
-                _cache.MarkSyncAttempt(_steamId64, appId);
                 if (!ex.IsTransient)
                 {
+                    // Hard failures (auth/privacy/malformed) are account-wide, not evidence
+                    // against this specific game — stamp the attempt without counting it
+                    // toward the per-game auto-skip threshold.
+                    _cache.MarkSyncAttempt(_steamId64, appId);
                     Paused?.Invoke($"Steam background sync stopped: {ex.Message}");
                     return new PassResult(PassOutcome.HardStop, retry, lastTransientError, maxRetryAfter);
                 }
+
+                // Transient failure: grows the consecutive per-game failure count and
+                // auto-skips the game from future automatic checks at the threshold
+                // (Steam 500s permanently for some broken/delisted apps). A successful
+                // check resets both, so outages cannot permanently skip a healthy game.
+                _cache.MarkSyncFailure(_steamId64, appId);
 
                 lastTransientError = ex.Message;
                 consecutiveTransientFailures++;

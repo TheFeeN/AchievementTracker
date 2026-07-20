@@ -169,6 +169,33 @@
                                 <Run Text=" — hides library games with no achievements, or whose achievement support hasn't been confirmed by the background check yet." />
                             </TextBlock>
                         </CheckBox>
+
+                        <StackPanel x:Name="SteamProblemSection" Margin="0,0,0,14">
+                            <TextBlock Text="Games with achievement check problems" FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextPrimary}" Margin="0,0,0,4" />
+                            <TextBlock TextWrapping="Wrap" Foreground="{StaticResource TextMuted}" Margin="0,0,0,6"
+                                       Text="Games Steam keeps returning errors for. Skipped games are left out of every automatic check; opening or refreshing the game still checks it live, and a successful check un-skips it automatically." />
+                            <TextBlock x:Name="SteamProblemEmptyText" Foreground="{StaticResource TextMuted}"
+                                       Text="None — every checked game has synced." />
+                            <ItemsControl x:Name="SteamProblemList">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <DockPanel Margin="0,2,0,2">
+                                            <Button DockPanel.Dock="Right" Content="{Binding ActionText, Mode=OneWay}"
+                                                    Style="{StaticResource ActionButton}" Padding="8,2"
+                                                    VerticalAlignment="Center" Margin="8,0,0,0"
+                                                    Click="SteamProblemToggle_Click" />
+                                            <TextBlock VerticalAlignment="Center" TextWrapping="Wrap">
+                                                <Run Text="{Binding Name, Mode=OneWay}" FontWeight="SemiBold"
+                                                     Foreground="{StaticResource TextPrimary}" />
+                                                <Run Text="{Binding Detail, Mode=OneWay}"
+                                                     Foreground="{StaticResource TextMuted}" />
+                                            </TextBlock>
+                                        </DockPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>

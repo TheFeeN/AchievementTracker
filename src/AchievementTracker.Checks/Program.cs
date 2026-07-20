@@ -90,6 +90,7 @@ internal static partial class Program
             ("Selected-game search matches displayed achievement and trophy text", CheckSelectedGameTextSearchAsync),
             ("Steam sync planner re-checks played games and skips completed", CheckLibrarySyncPlannerAsync),
             ("Failed Steam checks persist a retry timestamp", CheckSyncAttemptPersistenceAsync),
+            ("Steam repeated check failures auto-skip until a success revives", CheckSteamAutoSkipAsync),
             ("Steam checked-last-played migration backfills settled games", CheckCheckedLastPlayedMigrationAsync),
             ("Steam cache fallback retains failure provenance", CheckSteamFallbackProvenanceAsync),
             ("Steam background sync opens its transient-failure circuit", CheckSteamSyncCircuitBreakerAsync),
@@ -1202,6 +1203,57 @@ internal static partial class Program
             Ago(TimeSpan.FromDays(15)), Ago(TimeSpan.FromDays(15)), played, played), now));
         True(LibrarySyncPlanner.ShouldSync(new SteamGameSyncInfo(0, 0,
             Ago(TimeSpan.FromDays(15)), Ago(TimeSpan.FromDays(15)), played, playedEarlier), now));
+        // A skipped game (auto or manual) never enters the automatic walk — even when its
+        // unknown-retry window has long expired or it was played since the last check.
+        True(!LibrarySyncPlanner.ShouldSync(new SteamGameSyncInfo(
+            0, null, 0, Ago(TimeSpan.FromDays(2)), Skipped: true), now));
+        True(!LibrarySyncPlanner.ShouldSync(new SteamGameSyncInfo(
+            3, 10, Ago(TimeSpan.FromHours(2)), Ago(TimeSpan.FromHours(2)),
+            played, playedEarlier, Skipped: true), now));
+        return Task.CompletedTask;
+    }
+
+    private static Task CheckSteamAutoSkipAsync()
+    {
+        WithCache(cache =>
+        {
+            const string account = "steam-skip";
+            cache.UpsertOwnedGames(account, [new AchievementTracker.Core.Models.OwnedGame(7, "Broken Forever", 0, null)]);
+
+            // Below the threshold the game stays in the normal throttled-retry path.
+            for (var i = 0; i < LibrarySyncPlanner.AutoSkipFailureThreshold - 1; i++)
+                cache.MarkSyncFailure(account, 7);
+            var info = cache.GetGameSyncInfo(account)[7u];
+            True(!info.Skipped);
+            True(LibrarySyncPlanner.ShouldSync(info with { AttemptedAt = 0 }, DateTimeOffset.UtcNow));
+
+            // The threshold failure auto-skips it; the planner then always excludes it.
+            cache.MarkSyncFailure(account, 7);
+            info = cache.GetGameSyncInfo(account)[7u];
+            True(info.Skipped);
+            True(!LibrarySyncPlanner.ShouldSync(info with { AttemptedAt = 0 }, DateTimeOffset.UtcNow));
+            var listed = cache.ListUnresolvedSteamGames(account);
+            Equal(1, listed.Count);
+            Equal("auto", listed[0].SkipReason);
+            Equal(LibrarySyncPlanner.AutoSkipFailureThreshold, listed[0].FailCount);
+
+            // A successful check (manual view/Refresh path) revives the game completely.
+            cache.UpdateGameCounts(account, 7, 1, 10);
+            info = cache.GetGameSyncInfo(account)[7u];
+            True(!info.Skipped);
+            Equal(0, cache.ListUnresolvedSteamGames(account).Count);
+
+            // Manual skip and resume round-trip; resuming resets the failure count so the
+            // game gets a fresh run at the threshold.
+            cache.SetSteamAchievementSkip(account, 7, true);
+            True(cache.GetGameSyncInfo(account)[7u].Skipped);
+            var manual = cache.ListUnresolvedSteamGames(account);
+            Equal(1, manual.Count);
+            Equal("manual", manual[0].SkipReason);
+            cache.SetSteamAchievementSkip(account, 7, false);
+            True(!cache.GetGameSyncInfo(account)[7u].Skipped);
+            Equal(0, cache.ListUnresolvedSteamGames(account).Count);
+        });
         return Task.CompletedTask;
     }
 
