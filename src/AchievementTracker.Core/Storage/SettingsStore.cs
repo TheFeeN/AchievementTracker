@@ -50,6 +50,9 @@ public sealed class AppSettings
     /// <summary>Hide Steam games not confirmed to have achievements from the library list.</summary>
     public bool SteamShowOnlyAchievementGames { get; set; }
 
+    /// <summary>Hide games a complete owned-games response no longer returns (M-11).</summary>
+    public bool SteamHideInactiveGames { get; set; }
+
     /// <summary>Accent colour hex (e.g. "#F28C28"). Null = app default.</summary>
     public string? AccentColor { get; set; }
 
@@ -74,6 +77,9 @@ public sealed class AppSettings
 
     /// <summary>Hide Xbox titles with no achievements and no Gamerscore (apps, demos, betas).</summary>
     public bool XboxShowOnlyAchievementGames { get; set; }
+
+    /// <summary>Hide titles a complete title-history response no longer returns (M-11).</summary>
+    public bool XboxHideInactiveTitles { get; set; }
 
     /// <summary>
     /// Hide sessions Xbox Live reports from a PlayStation device — cross-platform
@@ -106,6 +112,9 @@ public sealed class AppSettings
 
     /// <summary>Hide PlayStation titles reporting no trophies at all.</summary>
     public bool PsnShowOnlyTrophyGames { get; set; }
+
+    /// <summary>Hide games a complete trophy-library response no longer returns (M-11).</summary>
+    public bool PsnHideInactiveGames { get; set; }
 
     public bool IsPsnConfigured =>
         !string.IsNullOrEmpty(PsnAccountId) && !string.IsNullOrEmpty(PsnNpssoProtected);

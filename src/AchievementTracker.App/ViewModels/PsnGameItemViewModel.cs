@@ -69,9 +69,21 @@ public partial class PsnGameItemViewModel : ObservableObject
 
     public bool HasNoAchievements => DefinedTotal == 0 && EarnedTotal == 0;
 
-    public string ToolTipText => LastPlayedUnix > 0
-        ? $"Last trophy activity {DateTimeOffset.FromUnixTimeSeconds(LastPlayedUnix).LocalDateTime:d MMM yyyy}"
-        : Name;
+    public string ToolTipText
+    {
+        get
+        {
+            var text = LastPlayedUnix > 0
+                ? $"Last trophy activity {DateTimeOffset.FromUnixTimeSeconds(LastPlayedUnix).LocalDateTime:d MMM yyyy}"
+                : Name;
+            return IsInactive ? $"{text}\nNo longer in your PlayStation trophy list" : text;
+        }
+    }
+
+    // M-11: set when a complete trophy-library response omitted this title. Display
+    // metadata only — cached trophies stay browsable and nothing is deleted.
+    [ObservableProperty]
+    private bool isInactive;
 
     public void SetCounts(int earned, int total)
     {
@@ -96,6 +108,8 @@ public partial class PsnGameItemViewModel : ObservableObject
     partial void OnHasPlatinumChanged(bool value) => RaiseDerived();
 
     partial void OnLastPlayedUnixChanged(long value) => OnPropertyChanged(nameof(ToolTipText));
+
+    partial void OnIsInactiveChanged(bool value) => OnPropertyChanged(nameof(ToolTipText));
 
     partial void OnUnreadUnlockCountChanged(int value)
     {

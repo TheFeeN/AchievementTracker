@@ -39,6 +39,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         {
             var game = (GameItemViewModel)o;
             if (ShowOnlyAchievementGames && !game.HasAchievements) return false;
+            if (HideInactiveGames && game.IsInactive) return false;
             return string.IsNullOrWhiteSpace(SearchText) ||
                    game.Name.Contains(SearchText, StringComparison.OrdinalIgnoreCase);
         };
@@ -53,6 +54,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
             // With the achievements-only filter on, games appear/disappear live
             // as the background sync confirms or rules out achievement support.
             liveGames.LiveFilteringProperties.Add(nameof(GameItemViewModel.HasAchievements));
+            liveGames.LiveFilteringProperties.Add(nameof(GameItemViewModel.IsInactive));
             liveGames.IsLiveFiltering = true;
         }
 
@@ -192,6 +194,10 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty]
     private bool showOnlyAchievementGames;
 
+    /// <summary>Hides games no longer in the Steam library (M-11). Persisted via Settings > Steam.</summary>
+    [ObservableProperty]
+    private bool hideInactiveGames;
+
     [ObservableProperty]
     private GameItemViewModel? selectedGame;
 
@@ -237,6 +243,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         _cache = new CacheDb(AppPaths.CacheDbPath, _settings.SteamId64);
         CacheLoadWarning = _cache.RecoveryWarning;
         ShowOnlyAchievementGames = _settings.SteamShowOnlyAchievementGames;
+        HideInactiveGames = _settings.SteamHideInactiveGames;
         ApplyNotificationPreferences();
 
         // PlayStation starts first so its configured identity and cached
@@ -402,6 +409,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         // can immediately adopt an unmigrated legacy cache without an app restart.
         _cache = new CacheDb(AppPaths.CacheDbPath, _settings.SteamId64);
         ShowOnlyAchievementGames = _settings.SteamShowOnlyAchievementGames;
+        HideInactiveGames = _settings.SteamHideInactiveGames;
         ApplyNotificationPreferences();
         await Xbox.ReconfigureAsync(_settings);
         await Psn.ReconfigureAsync(_settings);
@@ -453,11 +461,15 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
             if (!operation.IsCurrent) return;
             var games = result.Value;
             var unread = Games.ToDictionary(g => g.AppId, g => g.UnreadUnlockCount);
+            var inactive = _settings.SteamId64 is { } steamAccount && _cache is not null
+                ? _cache.GetInactiveSteamAppIds(steamAccount)
+                : new HashSet<uint>();
             Games.Clear();
             foreach (var game in games)
             {
                 var item = new GameItemViewModel(game);
                 if (unread.TryGetValue(game.AppId, out var count)) item.UnreadUnlockCount = count;
+                item.IsInactive = inactive.Contains(game.AppId);
                 Games.Add(item); // view sorts by last played
             }
             if (result.IsLive)
@@ -928,6 +940,8 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     partial void OnSearchTextChanged(string value) => GamesView.Refresh();
 
     partial void OnShowOnlyAchievementGamesChanged(bool value) => GamesView.Refresh();
+
+    partial void OnHideInactiveGamesChanged(bool value) => GamesView.Refresh();
 
     partial void OnFilterModeChanged(string value) => AchievementsView.Refresh();
 

@@ -64,6 +64,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
         {
             var game = (XboxGameItemViewModel)o;
             if (ShowOnlyAchievementGames && game.HasNoAchievements) return false;
+            if (HideInactiveTitles && game.IsInactive) return false;
             return string.IsNullOrWhiteSpace(SearchText) ||
                    game.Name.Contains(SearchText, StringComparison.OrdinalIgnoreCase);
         };
@@ -76,6 +77,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
             // With the filter on, a title vanishes/appears live if a sync
             // changes whether it reports any achievements or Gamerscore.
             liveGames.LiveFilteringProperties.Add(nameof(XboxGameItemViewModel.HasNoAchievements));
+            liveGames.LiveFilteringProperties.Add(nameof(XboxGameItemViewModel.IsInactive));
             liveGames.IsLiveFiltering = true;
         }
 
@@ -137,6 +139,10 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty]
     private bool showOnlyAchievementGames;
 
+    /// <summary>Hides titles no longer in the Xbox title history (M-11). Persisted via Settings > Xbox.</summary>
+    [ObservableProperty]
+    private bool hideInactiveTitles;
+
     [ObservableProperty]
     private XboxGameItemViewModel? selectedGame;
 
@@ -196,6 +202,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
         _settings = settings;
         _cache = cache;
         ShowOnlyAchievementGames = settings.XboxShowOnlyAchievementGames;
+        HideInactiveTitles = settings.XboxHideInactiveTitles;
         var apiKey = SettingsStore.TryGetXboxApiKey(settings);
         if (settings.IsXboxConfigured && apiKey is not null)
         {
@@ -216,6 +223,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
         ClearPresenceForReconfigure();
         _settings = settings;
         ShowOnlyAchievementGames = settings.XboxShowOnlyAchievementGames;
+        HideInactiveTitles = settings.XboxHideInactiveTitles;
         if (_watcher is not null)
         {
             await _watcher.DisposeAsync();
@@ -381,11 +389,15 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
     {
         var unread = Games.ToDictionary(g => g.TitleId, g => g.UnreadUnlockCount,
             StringComparer.OrdinalIgnoreCase);
+        var inactive = _cache is not null && _settings.XboxXuid is { } xuid
+            ? _cache.GetInactiveXboxTitleIds(xuid)
+            : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         Games.Clear();
         foreach (var game in games)
         {
             var item = new XboxGameItemViewModel(game);
             if (unread.TryGetValue(game.TitleId, out var count)) item.UnreadUnlockCount = count;
+            item.IsInactive = inactive.Contains(game.TitleId);
             Games.Add(item);
         }
     }
@@ -689,6 +701,8 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
     partial void OnSearchTextChanged(string value) => GamesView.Refresh();
 
     partial void OnShowOnlyAchievementGamesChanged(bool value) => GamesView.Refresh();
+
+    partial void OnHideInactiveTitlesChanged(bool value) => GamesView.Refresh();
 
     partial void OnFilterModeChanged(string value) => AchievementsView.Refresh();
 

@@ -207,6 +207,14 @@
                             </TextBlock>
                         </CheckBox>
 
+                        <CheckBox x:Name="SteamHideInactiveBox" Margin="0,0,0,14"
+                                  Foreground="{StaticResource TextPrimary}">
+                            <TextBlock TextWrapping="Wrap">
+                                <Run Text="Hide games no longer in your Steam library" FontWeight="SemiBold" />
+                                <Run Text=" — hides games a full library check no longer returns (removed, refunded, or delisted). They are otherwise shown greyed out; cached achievements stay browsable either way." />
+                            </TextBlock>
+                        </CheckBox>
+
                         <!-- OWNER LAYOUT RULE (20 July 2026): this problem-games section stays
                              the LAST item in the Steam tab. Insert any future Steam setting
                              ABOVE it, unless TheFeeN_ explicitly asks for something below it. -->
@@ -295,6 +303,14 @@
                             </TextBlock>
                         </CheckBox>
 
+                        <CheckBox x:Name="XboxHideInactiveBox" Margin="0,0,0,14"
+                                  Foreground="{StaticResource TextPrimary}">
+                            <TextBlock TextWrapping="Wrap">
+                                <Run Text="Hide titles no longer in your Xbox history" FontWeight="SemiBold" />
+                                <Run Text=" — hides titles a full title-history sync no longer returns. They are otherwise shown greyed out; cached achievements stay browsable either way." />
+                            </TextBlock>
+                        </CheckBox>
+
                         <CheckBox x:Name="XboxHidePlayStationBox" Margin="0,0,0,14"
                                   Foreground="{StaticResource TextPrimary}">
                             <TextBlock TextWrapping="Wrap">
@@ -365,6 +381,14 @@
                             <TextBlock TextWrapping="Wrap">
                                 <Run Text="Only show games with trophies" FontWeight="SemiBold" />
                                 <Run Text=" — hides titles reporting no trophies at all." />
+                            </TextBlock>
+                        </CheckBox>
+
+                        <CheckBox x:Name="PsnHideInactiveBox" Margin="0,0,0,14"
+                                  Foreground="{StaticResource TextPrimary}">
+                            <TextBlock TextWrapping="Wrap">
+                                <Run Text="Hide games no longer in your trophy list" FontWeight="SemiBold" />
+                                <Run Text=" — hides games a full trophy-library sync no longer returns. They are otherwise shown greyed out; cached trophies stay browsable either way." />
                             </TextBlock>
                         </CheckBox>
                     </StackPanel>

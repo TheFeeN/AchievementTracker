@@ -62,9 +62,21 @@ public partial class XboxGameItemViewModel : ObservableObject
     /// <summary>Titles reporting no achievements and no Gamerscore (apps, demos).</summary>
     public bool HasNoAchievements => AchievementTotal == 0 && ScoreTotal == 0 && AchievementUnlocked == 0;
 
-    public string ToolTipText => LastPlayedUnix > 0
-        ? $"Last played {DateTimeOffset.FromUnixTimeSeconds(LastPlayedUnix).LocalDateTime:d MMM yyyy}"
-        : Name;
+    public string ToolTipText
+    {
+        get
+        {
+            var text = LastPlayedUnix > 0
+                ? $"Last played {DateTimeOffset.FromUnixTimeSeconds(LastPlayedUnix).LocalDateTime:d MMM yyyy}"
+                : Name;
+            return IsInactive ? $"{text}\nNo longer in your Xbox title history" : text;
+        }
+    }
+
+    // M-11: set when a complete title-history response omitted this title. Display
+    // metadata only — cached achievements stay browsable and nothing is deleted.
+    [ObservableProperty]
+    private bool isInactive;
 
     public void SetCounts(int unlocked, int total)
     {
@@ -89,6 +101,8 @@ public partial class XboxGameItemViewModel : ObservableObject
     public void AddUnreadUnlock() => UnreadUnlockCount++;
 
     public void ClearUnreadUnlocks() => UnreadUnlockCount = 0;
+
+    partial void OnIsInactiveChanged(bool value) => OnPropertyChanged(nameof(ToolTipText));
 
     partial void OnAchievementUnlockedChanged(int value) => RaiseDerived();
 

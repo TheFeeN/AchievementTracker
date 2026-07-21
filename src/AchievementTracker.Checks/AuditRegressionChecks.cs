@@ -1006,6 +1006,91 @@ internal static partial class Program
         titleId, $"Title {titleId}", null,
         DateTimeOffset.FromUnixTimeSeconds(1_000_000), 1, total, 10, 1000);
 
+    // M-11 Part 2 (0.43.4): inactive titles grey out via the shared row template, carry a
+    // platform-worded tooltip note, and each platform's Settings filter can hide them; live
+    // filtering must re-evaluate in place, or a hidden title would linger until a manual
+    // refresh. Owner decision (21 July 2026): both grey-out and hide filter, default off.
+    private static async Task CheckInactiveTitleUiAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            static PsnGame Title(string id) => new(
+                id, "trophy2", $"Game {id}", null, "PS5",
+                DateTimeOffset.FromUnixTimeSeconds(1_000_000), 10,
+                new PsnTrophyCounts(1, 0, 0, 0), new PsnTrophyCounts(5, 0, 0, 0));
+
+            await using var psn = new PsnViewModel();
+            await psn.InitializeAsync(new AppSettings
+            {
+                PsnAccountId = "account-a",
+                PsnHideInactiveGames = true,
+            }, cache);
+            psn.OnTitlesRefreshed([Title("NPWR00001_00"), Title("NPWR00002_00")]);
+            Equal(2, psn.GamesView.Cast<PsnGameItemViewModel>().Count());
+
+            // Live filtering must drop the row when it turns inactive. WPF processes live
+            // shaping through the dispatcher, so drain it before asserting.
+            var rowB = psn.Games.First(g => g.NpCommunicationId == "NPWR00002_00");
+            rowB.IsInactive = true;
+            DrainDispatcherQueue();
+            Equal(1, psn.GamesView.Cast<PsnGameItemViewModel>().Count());
+            True(rowB.ToolTipText.Contains(
+                "No longer in your PlayStation trophy list", StringComparison.Ordinal));
+
+            // With the filter off, the inactive row stays visible (greyed, not hidden).
+            psn.HideInactiveGames = false;
+            Equal(2, psn.GamesView.Cast<PsnGameItemViewModel>().Count());
+        });
+
+        static void DrainDispatcherQueue()
+        {
+            var frame = new System.Windows.Threading.DispatcherFrame();
+            System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(
+                System.Windows.Threading.DispatcherPriority.ContextIdle,
+                new Action(() => frame.Continue = false));
+            System.Windows.Threading.Dispatcher.PushFrame(frame);
+        }
+
+        // The other two platforms' row notes use their own platform wording.
+        var steamRow = new GameItemViewModel(new OwnedGame(1, "One", 10, null)) { IsInactive = true };
+        True(steamRow.ToolTipText.Contains("No longer in your Steam library", StringComparison.Ordinal));
+        var xboxRow = new XboxGameItemViewModel(XboxGameWith("t1", 10)) { IsInactive = true };
+        True(xboxRow.ToolTipText.Contains("No longer in your Xbox title history", StringComparison.Ordinal));
+
+        // Wiring pins: the shared grey trigger, one live-filter registration per platform,
+        // one filter line per platform, and the three Settings checkboxes with persistence.
+        var root = FindRepositoryRoot();
+        var appRoot = Path.Combine(root, "src", "AchievementTracker.App");
+        var appXaml = File.ReadAllText(Path.Combine(appRoot, "App.xaml"));
+        True(appXaml.Contains(
+            "<DataTrigger Binding=\"{Binding IsInactive}\" Value=\"True\">", StringComparison.Ordinal));
+        foreach (var (file, rowType, filterLine) in new (string, string, string)[]
+        {
+            ("MainViewModel.cs", "GameItemViewModel", "if (HideInactiveGames && game.IsInactive) return false;"),
+            ("XboxViewModel.cs", "XboxGameItemViewModel", "if (HideInactiveTitles && game.IsInactive) return false;"),
+            ("PsnViewModel.cs", "PsnGameItemViewModel", "if (HideInactiveGames && game.IsInactive) return false;"),
+        })
+        {
+            var source = File.ReadAllText(Path.Combine(appRoot, "ViewModels", file));
+            True(source.Contains(filterLine, StringComparison.Ordinal));
+            True(source.Contains(
+                $"LiveFilteringProperties.Add(nameof({rowType}.IsInactive));", StringComparison.Ordinal));
+        }
+        var settingsCs = File.ReadAllText(Path.Combine(appRoot, "Views", "SettingsWindow.xaml.cs"));
+        foreach (var line in new[]
+        {
+            "_settings.SteamHideInactiveGames = SteamHideInactiveBox.IsChecked == true;",
+            "_settings.XboxHideInactiveTitles = XboxHideInactiveBox.IsChecked == true;",
+            "_settings.PsnHideInactiveGames = PsnHideInactiveBox.IsChecked == true;",
+            "SteamHideInactiveBox.IsChecked = settings.SteamHideInactiveGames;",
+            "XboxHideInactiveBox.IsChecked = settings.XboxHideInactiveTitles;",
+            "PsnHideInactiveBox.IsChecked = settings.PsnHideInactiveGames;",
+        })
+        {
+            True(settingsCs.Contains(line, StringComparison.Ordinal));
+        }
+    }
+
     // Live incident (21 July 2026, diagnostic d3ac85cf…): MainWindow's deferred-close handler
     // resumed synchronously when cleanup completed without yielding, so its Close() ran inside
     // the original InternalClose frame and WPF's VerifyNotClosing threw "Cannot … Close … while

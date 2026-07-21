@@ -69,6 +69,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
         {
             var game = (PsnGameItemViewModel)o;
             if (ShowOnlyTrophyGames && game.HasNoAchievements) return false;
+            if (HideInactiveGames && game.IsInactive) return false;
             return string.IsNullOrWhiteSpace(SearchText) ||
                    game.Name.Contains(SearchText, StringComparison.OrdinalIgnoreCase);
         };
@@ -84,6 +85,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
             // With the filter on, a title vanishes/appears live if a sync
             // changes whether it reports any trophies.
             liveGames.LiveFilteringProperties.Add(nameof(PsnGameItemViewModel.HasNoAchievements));
+            liveGames.LiveFilteringProperties.Add(nameof(PsnGameItemViewModel.IsInactive));
             liveGames.IsLiveFiltering = true;
         }
 
@@ -147,6 +149,10 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty]
     private bool showOnlyTrophyGames;
 
+    /// <summary>Hides games no longer in the trophy list (M-11). Persisted via Settings > PlayStation.</summary>
+    [ObservableProperty]
+    private bool hideInactiveGames;
+
     [ObservableProperty]
     private PsnGameItemViewModel? selectedGame;
 
@@ -206,6 +212,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
         _settings = settings;
         _cache = cache;
         ShowOnlyTrophyGames = settings.PsnShowOnlyTrophyGames;
+        HideInactiveGames = settings.PsnHideInactiveGames;
         var npsso = SettingsStore.TryGetPsnNpsso(settings);
         if (settings.IsPsnConfigured && npsso is not null)
         {
@@ -226,6 +233,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
         ClearPresenceForReconfigure();
         _settings = settings;
         ShowOnlyTrophyGames = settings.PsnShowOnlyTrophyGames;
+        HideInactiveGames = settings.PsnHideInactiveGames;
         if (_watcher is not null)
         {
             await _watcher.DisposeAsync();
@@ -374,6 +382,9 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
     {
         var unread = Games.ToDictionary(g => g.NpCommunicationId, g => g.UnreadUnlockCount,
             StringComparer.OrdinalIgnoreCase);
+        var inactive = _cache is not null && _settings.PsnAccountId is { } accountId
+            ? _cache.GetInactivePsnIds(accountId)
+            : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         _earnedByTitle.Clear();
         Games.Clear();
         foreach (var game in games)
@@ -381,6 +392,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
             _earnedByTitle[game.NpCommunicationId] = game.Earned;
             var item = new PsnGameItemViewModel(game);
             if (unread.TryGetValue(game.NpCommunicationId, out var count)) item.UnreadUnlockCount = count;
+            item.IsInactive = inactive.Contains(game.NpCommunicationId);
             Games.Add(item);
         }
     }
@@ -760,6 +772,8 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
     partial void OnSearchTextChanged(string value) => GamesView.Refresh();
 
     partial void OnShowOnlyTrophyGamesChanged(bool value) => GamesView.Refresh();
+
+    partial void OnHideInactiveGamesChanged(bool value) => GamesView.Refresh();
 
     partial void OnFilterModeChanged(string value) => AchievementsView.Refresh();
 

@@ -291,6 +291,11 @@
                                 <DataTrigger Binding="{Binding HasNoAchievements}" Value="True">
                                     <Setter Property="Opacity" Value="0.4" />
                                 </DataTrigger>
+                                <!-- M-11: greyed like no-achievement games when the platform's
+                                     complete library response no longer returns the title. -->
+                                <DataTrigger Binding="{Binding IsInactive}" Value="True">
+                                    <Setter Property="Opacity" Value="0.4" />
+                                </DataTrigger>
                             </Style.Triggers>
                         </Style>
                     </Grid.Style>

@@ -27,9 +27,21 @@ public partial class GameItemViewModel : ObservableObject
     /// <summary>Unix time the game was last played (0 = unknown). Drives list order.</summary>
     public long LastPlayedUnix { get; }
 
-    public string ToolTipText => LastPlayedUnix > 0
-        ? $"{PlaytimeText}\nLast played {DateTimeOffset.FromUnixTimeSeconds(LastPlayedUnix).LocalDateTime:d MMM yyyy}"
-        : PlaytimeText;
+    public string ToolTipText
+    {
+        get
+        {
+            var text = LastPlayedUnix > 0
+                ? $"{PlaytimeText}\nLast played {DateTimeOffset.FromUnixTimeSeconds(LastPlayedUnix).LocalDateTime:d MMM yyyy}"
+                : PlaytimeText;
+            return IsInactive ? $"{text}\nNo longer in your Steam library" : text;
+        }
+    }
+
+    // M-11: set when a complete owned-games response omitted this game. Display
+    // metadata only — cached achievements stay browsable and nothing is deleted.
+    [ObservableProperty]
+    private bool isInactive;
 
     [ObservableProperty]
     private int? achievementUnlocked;
@@ -69,6 +81,8 @@ public partial class GameItemViewModel : ObservableObject
     public void AddUnreadUnlock() => UnreadUnlockCount++;
 
     public void ClearUnreadUnlocks() => UnreadUnlockCount = 0;
+
+    partial void OnIsInactiveChanged(bool value) => OnPropertyChanged(nameof(ToolTipText));
 
     partial void OnAchievementUnlockedChanged(int? value) => RaiseDerived();
 
