@@ -17,7 +17,7 @@ public partial class PsnGameItemViewModel : ObservableObject
         Name = game.Name;
         IconUrl = game.IconUrl;
         Platform = game.Platform;
-        LastPlayedUnix = game.LastUpdated?.ToUnixTimeSeconds() ?? 0;
+        lastPlayedUnix = game.LastUpdated?.ToUnixTimeSeconds() ?? 0;
         earnedTotal = game.Earned.Total;
         definedTotal = game.Defined.Total;
         hasPlatinum = game.Earned.Platinum > 0;
@@ -29,7 +29,11 @@ public partial class PsnGameItemViewModel : ObservableObject
     public string Name { get; }
     public string? IconUrl { get; }
     public string Platform { get; }
-    public long LastPlayedUnix { get; }
+
+    // The activity poll advances this in-session so live sorting can re-order the library;
+    // it may only ever move forward because the poll's first-page data is partial.
+    [ObservableProperty]
+    private long lastPlayedUnix;
 
     [ObservableProperty]
     private int earnedTotal;
@@ -75,6 +79,12 @@ public partial class PsnGameItemViewModel : ObservableObject
         DefinedTotal = total;
     }
 
+    /// <summary>Monotonic: a stale partial activity page must never move a row backwards.</summary>
+    public void AdvanceActivity(long unix)
+    {
+        if (unix > LastPlayedUnix) LastPlayedUnix = unix;
+    }
+
     public void AddUnreadUnlock() => UnreadUnlockCount++;
 
     public void ClearUnreadUnlocks() => UnreadUnlockCount = 0;
@@ -84,6 +94,8 @@ public partial class PsnGameItemViewModel : ObservableObject
     partial void OnDefinedTotalChanged(int value) => RaiseDerived();
 
     partial void OnHasPlatinumChanged(bool value) => RaiseDerived();
+
+    partial void OnLastPlayedUnixChanged(long value) => OnPropertyChanged(nameof(ToolTipText));
 
     partial void OnUnreadUnlockCountChanged(int value)
     {

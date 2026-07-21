@@ -83,6 +83,7 @@ internal static partial class Program
             ("Settings window applies the UI scale maximum before its minimum", CheckSettingsWindowScaleRangeAsync),
             ("Presence preserves simultaneous PC and console titles", CheckMultiplePresenceAsync),
             ("Xbox and PlayStation reconfigure clear stale presence", CheckPresenceClearsOnReconfigureAsync),
+            ("PSN activity poll re-sorts and persists refreshed titles", CheckPsnActivityRefreshAsync),
             ("Xbox presence maps API device identifiers to friendly labels", CheckFriendlyXboxPresenceLabelsAsync),
             ("Xbox presence hides PlayStation-device sessions by default", CheckXboxPlayStationPresenceFilterAsync),
             ("Xbox account summary shows a compact Gamerscore with no prefix", CheckCompactXboxGamerscoreSummaryAsync),

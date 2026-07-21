@@ -77,6 +77,9 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
         if (GamesView is ICollectionViewLiveShaping liveGames)
         {
             liveGames.LiveSortingProperties.Add(nameof(PsnGameItemViewModel.HasNoAchievements));
+            // The activity poll advances LastPlayedUnix in-session (M-11); without live sorting
+            // on it, a title with new trophy activity would not re-sort until a full reload.
+            liveGames.LiveSortingProperties.Add(nameof(PsnGameItemViewModel.LastPlayedUnix));
             liveGames.IsLiveSorting = true;
             // With the filter on, a title vanishes/appears live if a sync
             // changes whether it reports any trophies.
@@ -651,9 +654,10 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
         _ => "🥉",
     };
 
-    private void OnTitlesRefreshed(IReadOnlyList<PsnGame> titles)
+    internal void OnTitlesRefreshed(IReadOnlyList<PsnGame> titles)
     {
         MarkAccountRefreshed();
+        List<PsnGame>? refreshed = null;
         foreach (var title in titles)
         {
             _earnedByTitle[title.NpCommunicationId] = title.Earned;
@@ -661,14 +665,22 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
                 g.NpCommunicationId.Equals(title.NpCommunicationId, StringComparison.OrdinalIgnoreCase));
             if (row is not null)
             {
+                // Persist only titles whose activity genuinely advanced: the PSN upsert
+                // overwrites last_updated, so a stale partial page must not reach it.
+                var advanced = (title.LastUpdated?.ToUnixTimeSeconds() ?? 0) > row.LastPlayedUnix;
                 row.SetCounts(title.Earned.Total, title.Defined.Total);
                 row.HasPlatinum = title.Earned.Platinum > 0;
+                row.AdvanceActivity(title.LastUpdated?.ToUnixTimeSeconds() ?? 0);
+                if (advanced) (refreshed ??= []).Add(title);
             }
             else
             {
                 Games.Add(new PsnGameItemViewModel(title));
+                (refreshed ??= []).Add(title);
             }
         }
+        if (refreshed is not null && _cache is not null && _settings.PsnAccountId is { } accountId)
+            _cache.UpsertPsnGames(accountId, refreshed);
         UpdateTrophyCounts(SumTrophyCounts(_earnedByTitle.Values));
     }
 

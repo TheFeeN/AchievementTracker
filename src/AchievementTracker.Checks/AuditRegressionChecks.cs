@@ -780,6 +780,59 @@ internal static partial class Program
         True(psnSource.Contains("_activePresencePlatform = null;", StringComparison.Ordinal));
     }
 
+    // M-11 Part 1 (Phase 3 Package E, 0.43.1): the PSN activity poll delivers the first
+    // trophyTitles page — partial by design. It must advance a visible row's activity timestamp
+    // monotonically (so live sorting re-orders the library in-session), persist the refreshed
+    // titles so cached ordering survives a restart, and never move a row backwards from a stale
+    // page. PsnGame upserts never remove rows, which is what makes persisting a partial page safe.
+    private static async Task CheckPsnActivityRefreshAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            static PsnGame Title(string id, string name, long updatedUnix, int earnedBronze) => new(
+                id, "trophy2", name, null, "PS5",
+                DateTimeOffset.FromUnixTimeSeconds(updatedUnix), 10,
+                new PsnTrophyCounts(earnedBronze, 0, 0, 0), new PsnTrophyCounts(10, 0, 0, 0));
+
+            await using var psn = new PsnViewModel();
+            await psn.InitializeAsync(new AppSettings { PsnAccountId = "account-a" }, cache);
+
+            // Initial page: B has the newest trophy activity.
+            psn.OnTitlesRefreshed([
+                Title("NPWR00001_00", "Game A", 1_000_000, earnedBronze: 1),
+                Title("NPWR00002_00", "Game B", 2_000_000, earnedBronze: 1),
+            ]);
+            var rowA = psn.Games.First(g => g.NpCommunicationId == "NPWR00001_00");
+            Equal(1_000_000, rowA.LastPlayedUnix);
+
+            // Fresh activity on A must advance its row past B and persist to the cache.
+            psn.OnTitlesRefreshed([Title("NPWR00001_00", "Game A", 3_000_000, earnedBronze: 2)]);
+            Equal(3_000_000, rowA.LastPlayedUnix);
+            psn.GamesView.Refresh();
+            Equal("NPWR00001_00",
+                psn.GamesView.Cast<PsnGameItemViewModel>().First().NpCommunicationId);
+            var persisted = cache.GetPsnGames("account-a")
+                .First(g => g.NpCommunicationId == "NPWR00001_00");
+            Equal(3_000_000, persisted.LastUpdated?.ToUnixTimeSeconds() ?? 0);
+            Equal(2, persisted.Earned.Total);
+
+            // A stale page must never move the row or the cache backwards.
+            psn.OnTitlesRefreshed([Title("NPWR00001_00", "Game A", 1_000_000, earnedBronze: 1)]);
+            Equal(3_000_000, rowA.LastPlayedUnix);
+            Equal(3_000_000, cache.GetPsnGames("account-a")
+                .First(g => g.NpCommunicationId == "NPWR00001_00")
+                .LastUpdated?.ToUnixTimeSeconds() ?? 0);
+
+            // Wiring: the timestamp must be a live-sorting property — a SortDescription alone
+            // only orders at refresh time, which is exactly the M-11 defect.
+            var source = File.ReadAllText(Path.Combine(
+                FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels", "PsnViewModel.cs"));
+            True(source.Contains(
+                "LiveSortingProperties.Add(nameof(PsnGameItemViewModel.LastPlayedUnix))",
+                StringComparison.Ordinal));
+        });
+    }
+
     // Owner request (19 July 2026): a green dot beside a platform tab name while a game is being
     // tracked there. Presentation only — it must reuse the presence state each platform already
     // maintains for its Now playing banner, never introduce a new poll (Xbox's free-tier request
