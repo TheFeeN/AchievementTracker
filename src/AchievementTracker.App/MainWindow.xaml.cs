@@ -44,7 +44,19 @@ public partial class MainWindow : Window
             _cleanupStarted = true;
             await BoundedShutdown.RunAsync(viewModel.DisposeAsync, CloseTimeout);
             _cleanupFinished = true;
-            Close();
+            // If cleanup completed synchronously the await above never yielded, so this line
+            // is still inside the original InternalClose frame — calling Close() there throws
+            // "Cannot … Close … while a Window is closing" (live incident, 21 July 2026).
+            // Task.Yield always posts, so the canceled close frame unwinds first.
+            await Task.Yield();
+            try
+            {
+                Close();
+            }
+            catch (InvalidOperationException)
+            {
+                // A concurrent close raced the deferred one; closing is already underway.
+            }
         };
     }
 }

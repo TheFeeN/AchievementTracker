@@ -114,6 +114,7 @@ internal static partial class Program
             ("Bounded shutdown completes, times out, and survives dispose failure", CheckBoundedShutdownAsync),
             ("Steam watcher and background sync dispose idempotently", CheckShutdownDisposalIdempotenceAsync),
             ("View models and main window coordinate async shutdown", CheckShutdownWiringAsync),
+            ("Deferred window close survives synchronous cleanup completion", CheckDeferredCloseReentryAsync),
             ("Partial snapshots preserve complete cached data", CheckPartialSnapshotPreservationAsync),
             ("Steam cache is isolated by account", CheckSteamCacheScopingAsync),
             ("Legacy Steam cache migrates to one validated account", CheckSteamCacheMigrationAsync),

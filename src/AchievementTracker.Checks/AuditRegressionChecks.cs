@@ -931,6 +931,48 @@ internal static partial class Program
         });
     }
 
+    // Live incident (21 July 2026, diagnostic d3ac85cf…): MainWindow's deferred-close handler
+    // resumed synchronously when cleanup completed without yielding, so its Close() ran inside
+    // the original InternalClose frame and WPF's VerifyNotClosing threw "Cannot … Close … while
+    // a Window is closing" — which the fatal dispatcher handler rightly treated as
+    // invariant-breaking and closed the app. The STA reproduction proves the WPF hazard both
+    // ways; the wiring assertions pin the production defenses (a guaranteed yield before the
+    // deferred Close, and a narrow already-closing catch for a racing concurrent close).
+    private static async Task CheckDeferredCloseReentryAsync()
+    {
+        await RunOnStaAsync(() =>
+        {
+            var window = new System.Windows.Window
+            {
+                ShowInTaskbar = false,
+                WindowStyle = System.Windows.WindowStyle.None,
+            };
+            var deferred = false;
+            Exception? inFrame = null;
+            window.Closing += (_, e) =>
+            {
+                if (deferred) return;
+                e.Cancel = true;
+                deferred = true;
+                try { window.Close(); } // the synchronous-resume path the incident hit
+                catch (Exception ex) { inFrame = ex; }
+            };
+            window.Close();
+            True(inFrame is InvalidOperationException); // re-entrant Close inside Closing throws
+
+            // After the canceled frame unwinds, the deferred Close must succeed normally.
+            var closed = false;
+            window.Closed += (_, _) => closed = true;
+            window.Close();
+            True(closed);
+        });
+
+        var source = File.ReadAllText(Path.Combine(
+            FindRepositoryRoot(), "src", "AchievementTracker.App", "MainWindow.xaml.cs"));
+        True(source.Contains("await Task.Yield();", StringComparison.Ordinal));
+        True(source.Contains("catch (InvalidOperationException)", StringComparison.Ordinal));
+    }
+
     private static Task RunOnStaAsync(Action action)
     {
         var completion = new TaskCompletionSource<bool>(
