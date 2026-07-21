@@ -2871,6 +2871,35 @@ internal static partial class Program
     // same strict secret/header/URL redaction before reaching disk.
     [SuppressMessage("Performance", "CA1849", Justification =
         "The deterministic check intentionally inspects the synchronous local file sink API.")]
+    // M-09 (0.43.8): the four batch SQLite writes the audit named — the Xbox/PSN library
+    // upserts (with their M-11 membership marking) and the two per-game snapshot saves —
+    // must hop off the dispatcher via an awaited Task.Run, with the write -> re-read ordering
+    // preserved by the await. Steam's batch writes moved off-dispatcher via the Core
+    // ConfigureAwait sweep (they live inside the provider).
+    private static Task CheckViewModelWritesHopOffDispatcherAsync()
+    {
+        var viewModelRoot = Path.Combine(
+            FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels");
+        var xbox = File.ReadAllText(Path.Combine(viewModelRoot, "XboxViewModel.cs"));
+        var psn = File.ReadAllText(Path.Combine(viewModelRoot, "PsnViewModel.cs"));
+
+        True(xbox.Contains("await Task.Run(() => _cache.SaveXboxSnapshot", StringComparison.Ordinal));
+        True(psn.Contains("await Task.Run(() => _cache.SavePsnSnapshot", StringComparison.Ordinal));
+
+        // The library upsert and membership marking sit inside one awaited hop.
+        foreach (var (source, upsertCall) in new[]
+        {
+            (xbox, "_cache.UpsertXboxGames"),
+            (psn, "_cache.UpsertPsnGames"),
+        })
+        {
+            var hop = source.IndexOf("await Task.Run(() =>", StringComparison.Ordinal);
+            var upsert = source.IndexOf(upsertCall, StringComparison.Ordinal);
+            True(hop >= 0 && upsert > hop && upsert - hop < 500);
+        }
+        return Task.CompletedTask;
+    }
+
     // Owner-data incident (21 July 2026): checks driving real view models reached
     // SettingsStore.Save through production code and overwrote the live settings.json with
     // fixture data, destroying stored credentials. The runner now redirects AppPaths for the

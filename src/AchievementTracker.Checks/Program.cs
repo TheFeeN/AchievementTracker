@@ -53,6 +53,7 @@ internal static partial class Program
             ("Malformed platform responses classify as MalformedResponse", CheckMalformedResponsesClassifyAsync),
             ("Structured diagnostics redact secrets and rotate within bounds", CheckDiagnosticRedactionRotationAsync),
             ("Perf timings write value-free Info events at pinned call sites", CheckPerfTimingEventsAsync),
+            ("View model batch writes hop off the dispatcher", CheckViewModelWritesHopOffDispatcherAsync),
             ("Malformed response diagnostics retain shape without values", CheckResponseShapeDiagnosticsAsync),
             ("Application diagnostics open locally and dispatcher faults close", CheckDiagnosticAppWiringAsync),
             ("Settings bug reports are bounded, redacted, and source-linked", CheckBugReportGeneratorAsync),

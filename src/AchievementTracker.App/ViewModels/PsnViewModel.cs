@@ -348,12 +348,18 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
         {
             var live = await _client.GetTrophyTitlesAsync(ct: operation.Token);
             if (!operation.IsCurrent) return;
-            _cache.UpsertPsnGames(_settings.PsnAccountId!, live);
-            // Membership marking is only valid here: the un-sized GetTrophyTitlesAsync paged
-            // the whole trophy library — the watcher's first-page activity poll must never
-            // reach it (M-11).
-            _cache.MarkPsnLibraryMembership(
-                _settings.PsnAccountId!, live.Select(g => g.NpCommunicationId));
+            // Batch persistence runs off the dispatcher (M-09); awaiting the hop preserves
+            // the write -> re-read ordering below.
+            await Task.Run(() =>
+            {
+                _cache.UpsertPsnGames(_settings.PsnAccountId!, live);
+                // Membership marking is only valid here: the un-sized GetTrophyTitlesAsync
+                // paged the whole trophy library — the watcher's first-page activity poll
+                // must never reach it (M-11).
+                _cache.MarkPsnLibraryMembership(
+                    _settings.PsnAccountId!, live.Select(g => g.NpCommunicationId));
+            });
+            if (!operation.IsCurrent) return;
             ReplaceGames(_cache.GetPsnGames(_settings.PsnAccountId!));
             UpdateTrophyCounts(SumTrophyCounts(live.Select(title => title.Earned)));
             MarkAccountRefreshed();
@@ -446,7 +452,12 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
                         game.NpCommunicationId, game.NpServiceName, operation.Token);
                     if (!operation.IsCurrent) return;
                     if (snapshot.Defs.Count > 0)
-                        _cache.SavePsnSnapshot(_settings.PsnAccountId!, snapshot);
+                    {
+                        // Multi-row snapshot write off the dispatcher (M-09).
+                        var toSave = snapshot;
+                        await Task.Run(() => _cache.SavePsnSnapshot(_settings.PsnAccountId!, toSave));
+                        if (!operation.IsCurrent) return;
+                    }
                     MarkAchievementsRefreshed();
                 }
                 catch (PsnApiException ex)

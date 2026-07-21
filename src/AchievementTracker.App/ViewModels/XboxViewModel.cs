@@ -340,10 +340,16 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
         {
             var live = await _client.GetTitleHistoryAsync(operation.Token);
             if (!operation.IsCurrent) return;
-            _cache.UpsertXboxGames(_settings.XboxXuid!, live);
-            // Membership marking is only valid here: GetTitleHistoryAsync consumed every
-            // continuation token, so this is the complete title history (M-11).
-            _cache.MarkXboxLibraryMembership(_settings.XboxXuid!, live.Select(g => g.TitleId));
+            // Batch persistence runs off the dispatcher (M-09); awaiting the hop preserves
+            // the write -> re-read ordering below.
+            await Task.Run(() =>
+            {
+                _cache.UpsertXboxGames(_settings.XboxXuid!, live);
+                // Membership marking is only valid here: GetTitleHistoryAsync consumed every
+                // continuation token, so this is the complete title history (M-11).
+                _cache.MarkXboxLibraryMembership(_settings.XboxXuid!, live.Select(g => g.TitleId));
+            });
+            if (!operation.IsCurrent) return;
             ReplaceGames(_cache.GetXboxGames(_settings.XboxXuid!));
             await RefreshAccountSummaryAsync(operation.Token);
             if (!operation.IsCurrent) return;
@@ -454,7 +460,12 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
                         _settings.XboxXuid!, game.TitleId, game.AchievementTotal, operation.Token);
                     if (!operation.IsCurrent) return;
                     if (snapshot.Defs.Count > 0)
-                        _cache.SaveXboxSnapshot(_settings.XboxXuid!, snapshot);
+                    {
+                        // Multi-row snapshot write off the dispatcher (M-09).
+                        var toSave = snapshot;
+                        await Task.Run(() => _cache.SaveXboxSnapshot(_settings.XboxXuid!, toSave));
+                        if (!operation.IsCurrent) return;
+                    }
                     MarkAchievementsRefreshed();
                 }
                 catch (XboxApiException ex)
