@@ -931,6 +931,81 @@ internal static partial class Program
         });
     }
 
+    // M-11 Part 2 (0.43.3): library membership. A COMPLETE library response stamps last_seen,
+    // marks previously cached rows it omits inactive (reversible — reappearance revives), and
+    // an empty "complete" response is refused outright. Absence is decided by set membership in
+    // one transaction, not clock comparison, so back-to-back same-second syncs reconcile.
+    // Partial sources (the PSN activity-page upsert) must never mark anything inactive.
+    private static Task CheckLibraryMembershipMarkingAsync()
+    {
+        WithCache(cache =>
+        {
+            static PsnGame Psn(string id) => new(
+                id, "trophy2", $"Game {id}", null, "PS5",
+                DateTimeOffset.FromUnixTimeSeconds(1_000_000), 10,
+                new PsnTrophyCounts(1, 0, 0, 0), new PsnTrophyCounts(5, 0, 0, 0));
+
+            // Steam: seed two, omit one, revive it, refuse an empty set.
+            cache.UpsertOwnedGames("acct", [new OwnedGame(1, "One", 10, null), new OwnedGame(2, "Two", 10, null)]);
+            cache.MarkSteamLibraryMembership("acct", [1u, 2u]);
+            Equal(0, cache.GetInactiveSteamAppIds("acct").Count);
+            cache.MarkSteamLibraryMembership("acct", [1u]);
+            True(cache.GetInactiveSteamAppIds("acct").SetEquals(new[] { 2u }));
+            cache.MarkSteamLibraryMembership("acct", [1u, 2u]);
+            Equal(0, cache.GetInactiveSteamAppIds("acct").Count);
+            cache.MarkSteamLibraryMembership("acct", []);
+            Equal(0, cache.GetInactiveSteamAppIds("acct").Count);
+
+            // Membership is account-scoped: another account's identical library is untouched.
+            cache.UpsertOwnedGames("other", [new OwnedGame(2, "Two", 10, null)]);
+            cache.MarkSteamLibraryMembership("acct", [1u]);
+            Equal(0, cache.GetInactiveSteamAppIds("other").Count);
+
+            // Xbox: same contract on title ids.
+            cache.UpsertXboxGames("xuid", [
+                XboxGameWith("t1", 100), XboxGameWith("t2", 100)]);
+            cache.MarkXboxLibraryMembership("xuid", ["t1", "t2"]);
+            Equal(0, cache.GetInactiveXboxTitleIds("xuid").Count);
+            cache.MarkXboxLibraryMembership("xuid", ["t1"]);
+            True(cache.GetInactiveXboxTitleIds("xuid").SetEquals(new[] { "t2" }));
+            cache.MarkXboxLibraryMembership("xuid", ["t1", "t2"]);
+            Equal(0, cache.GetInactiveXboxTitleIds("xuid").Count);
+
+            // PlayStation: same contract, and the partial activity-page upsert never marks.
+            cache.UpsertPsnGames("acct", [Psn("NPWR00001_00"), Psn("NPWR00002_00")]);
+            cache.MarkPsnLibraryMembership("acct", ["NPWR00001_00", "NPWR00002_00"]);
+            Equal(0, cache.GetInactivePsnIds("acct").Count);
+            cache.UpsertPsnGames("acct", [Psn("NPWR00001_00")]); // partial page persisted
+            Equal(0, cache.GetInactivePsnIds("acct").Count);
+            cache.MarkPsnLibraryMembership("acct", ["NPWR00001_00"]);
+            True(cache.GetInactivePsnIds("acct").SetEquals(new[] { "NPWR00002_00" }));
+            cache.MarkPsnLibraryMembership("acct", ["NPWR00001_00", "NPWR00002_00"]);
+            Equal(0, cache.GetInactivePsnIds("acct").Count);
+        });
+
+        // Wiring: exactly the three complete-response sites call the marking methods — the
+        // Steam owned-games write, the Xbox full title-history sync, and the PSN full library
+        // load. Partial paths (watcher polls, the activity page) must not gain a call site.
+        var root = FindRepositoryRoot();
+        var steamProvider = File.ReadAllText(Path.Combine(
+            root, "src", "AchievementTracker.Core", "Providers", "SteamAchievementProvider.cs"));
+        True(steamProvider.Contains("MarkSteamLibraryMembership", StringComparison.Ordinal));
+        var xboxViewModel = File.ReadAllText(Path.Combine(
+            root, "src", "AchievementTracker.App", "ViewModels", "XboxViewModel.cs"));
+        True(xboxViewModel.Contains("MarkXboxLibraryMembership", StringComparison.Ordinal));
+        var psnViewModel = File.ReadAllText(Path.Combine(
+            root, "src", "AchievementTracker.App", "ViewModels", "PsnViewModel.cs"));
+        // Exactly one call site each: the complete-response path, and nowhere else.
+        Equal(1, psnViewModel.Split("MarkPsnLibraryMembership", StringSplitOptions.None).Length - 1);
+        Equal(1, xboxViewModel.Split("MarkXboxLibraryMembership", StringSplitOptions.None).Length - 1);
+        Equal(1, steamProvider.Split("MarkSteamLibraryMembership", StringSplitOptions.None).Length - 1);
+        return Task.CompletedTask;
+    }
+
+    private static XboxGame XboxGameWith(string titleId, int total) => new(
+        titleId, $"Title {titleId}", null,
+        DateTimeOffset.FromUnixTimeSeconds(1_000_000), 1, total, 10, 1000);
+
     // Live incident (21 July 2026, diagnostic d3ac85cf…): MainWindow's deferred-close handler
     // resumed synchronously when cleanup completed without yielding, so its Close() ran inside
     // the original InternalClose frame and WPF's VerifyNotClosing threw "Cannot … Close … while

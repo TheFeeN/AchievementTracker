@@ -72,6 +72,7 @@ internal static partial class Program
             ("SQLite busy policy waits through a brief writer overlap", CheckCacheBusyTimeoutAsync),
             ("SQLite cache restores backups and preserves corrupt evidence", CheckCacheRecoveryAsync),
             ("Cache recovery names external interference when the main file re-appears", CheckCacheRecoveryInterferenceAsync),
+            ("Complete library responses stamp membership and revive returns", CheckLibraryMembershipMarkingAsync),
             ("App windows and taskbar expose the intended icon identity", CheckWindowIconWiringAsync),
             ("Unlock ping is a valid asset and plays once per burst", CheckUnlockSoundAsync),
             ("Unlock toast placement honors all eight positions and wiring", CheckUnlockToastPlacementAsync),

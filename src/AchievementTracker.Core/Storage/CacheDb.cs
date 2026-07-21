@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using AchievementTracker.Core.Models;
 using Microsoft.Data.Sqlite;
 
@@ -1228,5 +1229,122 @@ public sealed class CacheDb
         cmd.Parameters.AddWithValue("$time", unlockedAt.ToUnixTimeSeconds());
         cmd.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
         return cmd.ExecuteNonQuery() > 0;
+    }
+
+    // ---------- Library membership (M-11) ----------
+    //
+    // Callers pass the ids from a COMPLETE library response only. Partial sources — the PSN
+    // activity page, watcher polls, per-game refreshes — must never reach these methods, because
+    // an absent row is marked inactive. Rows are never deleted: inactive_since is reversible
+    // display metadata, and every present row is revived. An empty id set is refused outright —
+    // a zero-title "complete" response is indistinguishable from a broken one, mirroring the
+    // partial-snapshots-never-shrink rule. Absence is decided by set membership inside one
+    // transaction (tentative mark, clear on present, finalize), never by clock comparison —
+    // two complete syncs in the same second must still reconcile correctly.
+
+    public void MarkSteamLibraryMembership(string accountId, IEnumerable<uint> presentAppIds) =>
+        MarkLibraryMembership("steam_games_v2", "app_id", SqliteType.Integer, accountId,
+            presentAppIds.Select(id => (object)(long)id));
+
+    public void MarkXboxLibraryMembership(string accountId, IEnumerable<string> presentTitleIds) =>
+        MarkLibraryMembership("xbox_games_v2", "title_id", SqliteType.Text, accountId,
+            presentTitleIds.Select(id => (object)id));
+
+    public void MarkPsnLibraryMembership(string accountId, IEnumerable<string> presentNpCommIds) =>
+        MarkLibraryMembership("psn_games", "np_comm_id", SqliteType.Text, accountId,
+            presentNpCommIds.Select(id => (object)id));
+
+    public IReadOnlySet<uint> GetInactiveSteamAppIds(string accountId)
+    {
+        var ids = new HashSet<uint>();
+        foreach (var value in GetInactiveIds("steam_games_v2", "app_id", accountId))
+            ids.Add((uint)(long)value);
+        return ids;
+    }
+
+    public IReadOnlySet<string> GetInactiveXboxTitleIds(string accountId)
+    {
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var value in GetInactiveIds("xbox_games_v2", "title_id", accountId))
+            ids.Add((string)value);
+        return ids;
+    }
+
+    public IReadOnlySet<string> GetInactivePsnIds(string accountId)
+    {
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var value in GetInactiveIds("psn_games", "np_comm_id", accountId))
+            ids.Add((string)value);
+        return ids;
+    }
+
+    [SuppressMessage("Security", "CA2100", Justification =
+        "Table and key-column names are private compile-time constants selected above; SQLite cannot parameterize identifiers.")]
+    private void MarkLibraryMembership(
+        string table, string keyColumn, SqliteType keyType, string accountId,
+        IEnumerable<object> presentIds)
+    {
+        // Materialize first: an empty "complete" response is refused before any write.
+        var ids = presentIds.ToList();
+        if (ids.Count == 0) return;
+
+        using var conn = Open();
+        using var tx = conn.BeginTransaction();
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+
+        // Tentatively mark every not-yet-inactive row with a sentinel; the present pass
+        // clears it (and any real inactive mark); whatever still carries the sentinel was
+        // absent from this complete response. Rollback discards the sentinel on failure.
+        using (var tentative = conn.CreateCommand())
+        {
+            tentative.Transaction = tx;
+            tentative.CommandText =
+                $"UPDATE {table} SET inactive_since = -1 " +
+                "WHERE account_id = $account AND inactive_since IS NULL;";
+            tentative.Parameters.AddWithValue("$account", accountId);
+            tentative.ExecuteNonQuery();
+        }
+
+        using (var present = conn.CreateCommand())
+        {
+            present.Transaction = tx;
+            present.CommandText =
+                $"UPDATE {table} SET last_seen = $now, inactive_since = NULL " +
+                $"WHERE account_id = $account AND {keyColumn} = $id;";
+            var pId = present.Parameters.Add("$id", keyType);
+            present.Parameters.AddWithValue("$account", accountId);
+            present.Parameters.AddWithValue("$now", now);
+            foreach (var id in ids)
+            {
+                pId.Value = id;
+                present.ExecuteNonQuery();
+            }
+        }
+
+        using (var finalize = conn.CreateCommand())
+        {
+            finalize.Transaction = tx;
+            finalize.CommandText =
+                $"UPDATE {table} SET inactive_since = $now " +
+                "WHERE account_id = $account AND inactive_since = -1;";
+            finalize.Parameters.AddWithValue("$account", accountId);
+            finalize.Parameters.AddWithValue("$now", now);
+            finalize.ExecuteNonQuery();
+        }
+        tx.Commit();
+    }
+
+    [SuppressMessage("Security", "CA2100", Justification =
+        "Table and key-column names are private compile-time constants selected above; SQLite cannot parameterize identifiers.")]
+    private IEnumerable<object> GetInactiveIds(string table, string keyColumn, string accountId)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText =
+            $"SELECT {keyColumn} FROM {table} " +
+            "WHERE account_id = $account AND inactive_since IS NOT NULL;";
+        cmd.Parameters.AddWithValue("$account", accountId);
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read()) yield return reader.GetValue(0);
     }
 }

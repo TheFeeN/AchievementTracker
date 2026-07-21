@@ -340,6 +340,11 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
             var live = await _client.GetTrophyTitlesAsync(ct: operation.Token);
             if (!operation.IsCurrent) return;
             _cache.UpsertPsnGames(_settings.PsnAccountId!, live);
+            // Membership marking is only valid here: the un-sized GetTrophyTitlesAsync paged
+            // the whole trophy library — the watcher's first-page activity poll must never
+            // reach it (M-11).
+            _cache.MarkPsnLibraryMembership(
+                _settings.PsnAccountId!, live.Select(g => g.NpCommunicationId));
             ReplaceGames(_cache.GetPsnGames(_settings.PsnAccountId!));
             UpdateTrophyCounts(SumTrophyCounts(live.Select(title => title.Earned)));
             MarkAccountRefreshed();

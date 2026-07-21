@@ -29,7 +29,7 @@ internal sealed record CacheDatabaseInitialization(
 /// </summary>
 internal static class CacheDatabaseInitializer
 {
-    internal const int CurrentSchemaVersion = 5;
+    internal const int CurrentSchemaVersion = 6;
     internal const int BusyTimeoutMilliseconds = 5_000;
 
     private static readonly string[] RequiredTables =
@@ -215,6 +215,9 @@ internal static class CacheDatabaseInitializer
                     case 5:
                         AddSteamAchievementSkip(connection, transaction);
                         break;
+                    case 6:
+                        AddLibraryMembership(connection, transaction);
+                        break;
                     default:
                         throw new CacheDatabaseException(
                             $"No cache migration is registered for schema version {targetVersion}.");
@@ -229,6 +232,7 @@ internal static class CacheDatabaseInitializer
                     3 => "PRAGMA user_version = 3;",
                     4 => "PRAGMA user_version = 4;",
                     5 => "PRAGMA user_version = 5;",
+                    6 => "PRAGMA user_version = 6;",
                     _ => throw new CacheDatabaseException(
                         $"No cache version pragma is registered for schema version {targetVersion}."),
                 };
@@ -512,6 +516,22 @@ internal static class CacheDatabaseInitializer
             connection, transaction, "steam_games_v2", "ach_skip_reason", "TEXT");
     }
 
+    private static void AddLibraryMembership(
+        SqliteConnection connection,
+        SqliteTransaction transaction)
+    {
+        // M-11: last_seen is stamped only when a COMPLETE library response includes the row;
+        // inactive_since is set when a complete response omits a previously cached row and
+        // cleared when it returns. Deliberately not backfilled: NULL last_seen means "not yet
+        // observed in a complete response since this migration" — membership we did not see
+        // must not be claimed. Rows are never deleted; the flag is display metadata only.
+        foreach (var table in new[] { "steam_games_v2", "xbox_games_v2", "psn_games" })
+        {
+            AddColumnIfMissing(connection, transaction, table, "last_seen", "INTEGER");
+            AddColumnIfMissing(connection, transaction, table, "inactive_since", "INTEGER");
+        }
+    }
+
     private static void AddPlatformStateSynced(
         SqliteConnection connection,
         SqliteTransaction transaction)
@@ -609,6 +629,12 @@ internal static class CacheDatabaseInitializer
             ("steam_games_v2", "ach_skip_reason"),
             ("xbox_games_v2", "state_synced"),
             ("psn_games", "state_synced"),
+            ("steam_games_v2", "last_seen"),
+            ("steam_games_v2", "inactive_since"),
+            ("xbox_games_v2", "last_seen"),
+            ("xbox_games_v2", "inactive_since"),
+            ("psn_games", "last_seen"),
+            ("psn_games", "inactive_since"),
         })
         {
             if (!HasColumn(connection, null, table, column))

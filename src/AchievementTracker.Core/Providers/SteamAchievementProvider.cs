@@ -31,6 +31,9 @@ public sealed class SteamAchievementProvider : IAchievementProvider
         {
             var games = await _client.GetOwnedGamesAsync(_steamId64, ct);
             Cache.UpsertOwnedGames(_steamId64, games);
+            // Membership marking is only valid here: this is the complete owned-games list
+            // from a live response, never a partial page or a cached fallback (M-11).
+            Cache.MarkSteamLibraryMembership(_steamId64, games.Select(g => g.AppId));
             return new ProviderResult<IReadOnlyList<OwnedGame>>(games, DataProvenance.Live);
         }
         catch (SteamApiException ex)

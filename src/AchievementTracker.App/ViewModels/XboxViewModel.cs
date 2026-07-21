@@ -332,6 +332,9 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
             var live = await _client.GetTitleHistoryAsync(operation.Token);
             if (!operation.IsCurrent) return;
             _cache.UpsertXboxGames(_settings.XboxXuid!, live);
+            // Membership marking is only valid here: GetTitleHistoryAsync consumed every
+            // continuation token, so this is the complete title history (M-11).
+            _cache.MarkXboxLibraryMembership(_settings.XboxXuid!, live.Select(g => g.TitleId));
             ReplaceGames(_cache.GetXboxGames(_settings.XboxXuid!));
             await RefreshAccountSummaryAsync(operation.Token);
             if (!operation.IsCurrent) return;
