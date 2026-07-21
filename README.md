@@ -63,16 +63,19 @@ decrypt them, and each credential is sent only to its corresponding service.
 - `src/AchievementTracker.App` — WPF desktop UI (.NET 10).
 - `src/AchievementTracker.Checks` — offline fixture checks for all platforms.
 
-Current source is v0.43.0, which is also the latest owner-confirmed milestone (the multi-monitor
+Current source is v0.43.4 on owner-confirmed milestone v0.43.0 (the multi-monitor
 unlock-toast position picker with its Test button, the Steam unlock-detection re-read window,
 and the Steam background-sync auto-resume — the last closing post-Phase-1 delta-audit
-acceptance). Earlier the same day, milestone v0.42.0 confirmed the search-box clear buttons, the
-failing-Steam-games skip list (cache schema v5), and themed disabled buttons; v0.41.0 confirmed
-the unlock ping sound; v0.40.0 the Xbox PlayStation-session filter; and v0.39.0 the entire
-Codex-review remediation. Still In Testing (all event-dependent): the Steam retry-banner attempt
-counter, the expired PlayStation connection reminder, and the cache-interference startup
-message. The deterministic suite is 94/94 with clean Debug and Release warnings-as-errors
-builds, run as one command via `tools/validate.ps1`.
+acceptance). The 21 July candidates implement Phase 3 Package E (M-11): the PlayStation list
+re-sorts on trophy activity in-session, and titles a full library check no longer returns grey
+out (cache schema v6) with optional per-platform hide filters; a deferred-close race exposed
+during smoke testing was also fixed. Earlier milestones: v0.42.0 confirmed the search-box clear
+buttons, the failing-Steam-games skip list (cache schema v5), and themed disabled buttons;
+v0.41.0 the unlock ping sound; v0.40.0 the Xbox PlayStation-session filter; and v0.39.0 the
+entire Codex-review remediation. In Testing: the M-11 candidates and deferred-close fix, plus
+the event-dependent Steam retry-banner attempt counter, expired PlayStation connection
+reminder, and cache-interference startup message. The deterministic suite is 98/98 with clean
+Debug and Release warnings-as-errors builds, run as one command via `tools/validate.ps1`.
 
 Audit Phase 2 completed coordinated shutdown (M-01), cross-platform freshness/error normalization
 (M-02/M-03), atomic settings recovery (M-04), numbered/recoverable SQLite migrations (M-05),
@@ -80,8 +83,11 @@ OpenXBL/retry-timing hardening (M-10), controlled image loading (M-06), and boun
 diagnostics (M-12). The latest audit and its **Codex independent review** are in
 [`docs/DELTA-AUDIT-0.38.0.md`](docs/DELTA-AUDIT-0.38.0.md); every finding in it is fixed and
 owner-confirmed. Phase 3 was re-baselined on 20 July 2026
-([`docs/PHASE3-REASSESSMENT.md`](docs/PHASE3-REASSESSMENT.md)) and its hygiene Package A is
+([`docs/PHASE3-REASSESSMENT.md`](docs/PHASE3-REASSESSMENT.md)); its hygiene Package A is
 done (SDK pin, version-derived User-Agent, revocation checking everywhere, SQLite bundle
-advance, embedded symbols, unsigned-by-policy); the remaining packages start only on owner
-direction. There is no published build: root `publish/` is empty, and `publish-test/` contains
-only the owner-test milestone artifact at 0.43.0.0.
+advance, embedded symbols, unsigned-by-policy) and Package E (M-11 reconciliation,
+[`docs/PHASE3-M11-DESIGN.md`](docs/PHASE3-M11-DESIGN.md)) is implemented and awaiting owner
+acceptance; the remaining packages start only on owner direction. There is no published build:
+root `publish/` is empty, and `publish-test/` contains only the owner-test milestone artifact
+at 0.43.0.0 — which, being schema v5, cannot open the migrated v6 live cache, so owner testing
+uses the Debug build until the next milestone publish.
