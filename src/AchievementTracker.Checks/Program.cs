@@ -17,7 +17,19 @@ internal static partial class Program
 
     private static async Task<int> Main(string[] args)
     {
+        // The rehearsal mode must keep the REAL AppPaths so its refuse-the-live-cache guard
+        // compares against the genuine path; it never runs checks.
         if (args.Length > 0) return RunCacheMigrationRehearsal(args);
+
+        // Owner-data quarantine (21 July 2026 incident): every AppPaths-derived location —
+        // settings.json included — is redirected for the whole runner process BEFORE any
+        // check executes. A check that drives a real view model can reach
+        // SettingsStore.Save through production code paths; without this, that write lands
+        // in the owner's live settings.json (which is exactly what happened).
+        var quarantineDir = Path.Combine(
+            Path.GetTempPath(), "AchievementTrackerChecks", "data-" + Guid.NewGuid().ToString("N"));
+        AppPaths.RedirectDataDirForProcess(quarantineDir);
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => TryDeleteDirectory(quarantineDir);
 
         // M-12: every failure-path diagnostic emitted by fixtures is isolated
         // from the owner's real %APPDATA% folder, including pre-existing checks.
@@ -28,6 +40,7 @@ internal static partial class Program
 
         var checks = new (string Name, Func<Task> Run)[]
         {
+            ("Check runner is quarantined from the owner's real data folder", CheckOwnerDataQuarantineAsync),
             ("OpenXBL direct account response", CheckDirectAccountResponseAsync),
             ("OpenXBL uses the API hostname", CheckApiHostnameAsync),
             ("OpenXBL legacy profileUsers response", CheckLegacyAccountResponseAsync),

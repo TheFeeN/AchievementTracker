@@ -2871,6 +2871,34 @@ internal static partial class Program
     // same strict secret/header/URL redaction before reaching disk.
     [SuppressMessage("Performance", "CA1849", Justification =
         "The deterministic check intentionally inspects the synchronous local file sink API.")]
+    // Owner-data incident (21 July 2026): checks driving real view models reached
+    // SettingsStore.Save through production code and overwrote the live settings.json with
+    // fixture data, destroying stored credentials. The runner now redirects AppPaths for the
+    // whole process before any check executes; this check proves the quarantine holds and
+    // that the production save path lands inside it.
+    private static Task CheckOwnerDataQuarantineAsync()
+    {
+        var realDataDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            "AchievementTracker");
+        True(!AppPaths.DataDir.StartsWith(realDataDir, StringComparison.OrdinalIgnoreCase));
+        True(AppPaths.SettingsPath.StartsWith(AppPaths.DataDir, StringComparison.Ordinal));
+        True(AppPaths.CacheDbPath.StartsWith(AppPaths.DataDir, StringComparison.Ordinal));
+
+        // The exact production write a real view model can reach must land in quarantine.
+        Directory.CreateDirectory(AppPaths.DataDir);
+        SettingsStore.Save(new AppSettings { PsnAccountId = "quarantine-probe" });
+        True(File.Exists(AppPaths.SettingsPath));
+
+        // Wiring: the redirect happens in Main before any check executes.
+        var program = File.ReadAllText(Path.Combine(
+            FindRepositoryRoot(), "src", "AchievementTracker.Checks", "Program.cs"));
+        var redirect = program.IndexOf("AppPaths.RedirectDataDirForProcess(quarantineDir);", StringComparison.Ordinal);
+        var checksList = program.IndexOf("var checks = new (string Name, Func<Task> Run)[]", StringComparison.Ordinal);
+        True(redirect >= 0 && checksList > redirect);
+        return Task.CompletedTask;
+    }
+
     // M-09 (Phase 3 Package D, 0.43.5): perf timings are value-free Info events — duration,
     // counts, and fixed flags only — written through the same bounded/redacted event pipeline.
     // The wiring pins keep the measured operations stable so before/after numbers stay
