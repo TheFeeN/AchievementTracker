@@ -335,6 +335,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
         using var operation = _foregroundLoad.Begin();
         IsBusy = true;
         StatusMessage = "Syncing Xbox title history…";
+        var perf = System.Diagnostics.Stopwatch.StartNew();
         try
         {
             var live = await _client.GetTitleHistoryAsync(operation.Token);
@@ -348,6 +349,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
             if (!operation.IsCurrent) return;
             MarkAccountRefreshed();
             StatusMessage = $"Loaded {Games.Count} Xbox titles (games you've played on this account).";
+            DiagnosticLog.Current.WritePerf("Xbox", "Library.Sync", perf.Elapsed, $"{Games.Count} titles");
         }
         catch (OperationCanceledException) when (operation.Token.IsCancellationRequested)
         {
@@ -425,6 +427,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
 
         using var operation = _foregroundLoad.Begin();
         IsBusy = true;
+        var perf = System.Diagnostics.Stopwatch.StartNew();
         try
         {
             // Cache-first: a previously viewed game costs zero API calls.
@@ -490,6 +493,8 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
                     ? $"{game.Name}: showing only your {UnlockedCount} earned achievements — " +
                       $"the full Xbox 360 list ({game.AchievementTotal} total) isn't available from the data source."
                     : $"{game.Name}: {UnlockedCount}/{TotalCount} unlocked.{cacheNote}";
+            DiagnosticLog.Current.WritePerf("Xbox", "Achievements.Load", perf.Elapsed,
+                $"{Achievements.Count} rows, cached={fromCache}");
         }
         catch (OperationCanceledException) when (operation.Token.IsCancellationRequested)
         {

@@ -2871,6 +2871,54 @@ internal static partial class Program
     // same strict secret/header/URL redaction before reaching disk.
     [SuppressMessage("Performance", "CA1849", Justification =
         "The deterministic check intentionally inspects the synchronous local file sink API.")]
+    // M-09 (Phase 3 Package D, 0.43.5): perf timings are value-free Info events — duration,
+    // counts, and fixed flags only — written through the same bounded/redacted event pipeline.
+    // The wiring pins keep the measured operations stable so before/after numbers stay
+    // comparable across candidates.
+    private static Task CheckPerfTimingEventsAsync()
+    {
+        var dir = Path.Combine(
+            Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var diagnostics = new DiagnosticLog(
+                dir, "0.43.5-check", maxEventLogBytes: 64 * 1024,
+                maxEventArchives: 2, maxResponseReports: 2);
+            diagnostics.WritePerf("Steam", "Library.Load", TimeSpan.FromMilliseconds(1234), "469 games, live=True");
+            diagnostics.WritePerf("Application", "Startup.Initialize", TimeSpan.FromSeconds(2));
+
+            var lines = File.ReadAllLines(Path.Combine(dir, "events.ndjson"));
+            Equal(2, lines.Length);
+            using var first = JsonDocument.Parse(lines[0]);
+            Equal("Info", first.RootElement.GetProperty("severity").GetString());
+            True(first.RootElement.GetProperty("message").GetString()!
+                .StartsWith("Timed: 1234 ms (469 games", StringComparison.Ordinal));
+            True(first.RootElement.GetProperty("exceptionType").ValueKind == JsonValueKind.Null);
+            using var second = JsonDocument.Parse(lines[1]);
+            True(second.RootElement.GetProperty("message").GetString()!
+                .StartsWith("Timed: 2000 ms", StringComparison.Ordinal));
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+
+        // Wiring: the measured operations exist at their intended call sites.
+        var viewModelRoot = Path.Combine(
+            FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels");
+        var main = File.ReadAllText(Path.Combine(viewModelRoot, "MainViewModel.cs"));
+        True(main.Contains("WritePerf(\"Application\", \"Startup.Initialize\"", StringComparison.Ordinal));
+        True(main.Contains("WritePerf(\"Steam\", \"Library.Load\"", StringComparison.Ordinal));
+        True(main.Contains("WritePerf(\"Steam\", \"Achievements.Load\"", StringComparison.Ordinal));
+        var xbox = File.ReadAllText(Path.Combine(viewModelRoot, "XboxViewModel.cs"));
+        True(xbox.Contains("WritePerf(\"Xbox\", \"Library.Sync\"", StringComparison.Ordinal));
+        True(xbox.Contains("WritePerf(\"Xbox\", \"Achievements.Load\"", StringComparison.Ordinal));
+        var psn = File.ReadAllText(Path.Combine(viewModelRoot, "PsnViewModel.cs"));
+        True(psn.Contains("WritePerf(\"PlayStation\", \"Library.Sync\"", StringComparison.Ordinal));
+        True(psn.Contains("WritePerf(\"PlayStation\", \"Trophies.Load\"", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
     private static Task CheckDiagnosticRedactionRotationAsync()
     {
         var dir = Path.Combine(

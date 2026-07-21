@@ -39,6 +39,7 @@ internal static partial class Program
             ("PlayStation timeout classifies and does not stop the watcher", CheckPsnTimeoutContinuesWatcherAsync),
             ("Malformed platform responses classify as MalformedResponse", CheckMalformedResponsesClassifyAsync),
             ("Structured diagnostics redact secrets and rotate within bounds", CheckDiagnosticRedactionRotationAsync),
+            ("Perf timings write value-free Info events at pinned call sites", CheckPerfTimingEventsAsync),
             ("Malformed response diagnostics retain shape without values", CheckResponseShapeDiagnosticsAsync),
             ("Application diagnostics open locally and dispatcher faults close", CheckDiagnosticAppWiringAsync),
             ("Settings bug reports are bounded, redacted, and source-linked", CheckBugReportGeneratorAsync),
@@ -309,7 +310,9 @@ internal static partial class Program
         var concurrent = mainViewModel.IndexOf("ConcurrentStartup.RunAsync", StringComparison.Ordinal);
         var playStation = mainViewModel.IndexOf("() => Psn.InitializeAsync", StringComparison.Ordinal);
         var xbox = mainViewModel.IndexOf("() => Xbox.InitializeAsync", StringComparison.Ordinal);
-        var steam = mainViewModel.IndexOf("InitializeSteamAsync);", StringComparison.Ordinal);
+        // The initializers may be wrapped (e.g. the M-09 perf timing helper); pin the order,
+        // not the exact call syntax.
+        var steam = mainViewModel.IndexOf("InitializeSteamAsync)", StringComparison.Ordinal);
         True(concurrent >= 0 && concurrent < playStation && playStation < xbox && xbox < steam);
         True(!mainViewModel.Contains("await Psn.InitializeAsync", StringComparison.Ordinal));
 

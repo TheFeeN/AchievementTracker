@@ -250,10 +250,19 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         // library are visible before any live platform initialization finishes.
         // Each initializer keeps its existing request behavior; only the waits
         // are concurrent instead of Steam -> Xbox -> PlayStation sequential.
+        var startupTimer = System.Diagnostics.Stopwatch.StartNew();
         await ConcurrentStartup.RunAsync(
-            () => Psn.InitializeAsync(_settings, _cache),
-            () => Xbox.InitializeAsync(_settings, _cache),
-            InitializeSteamAsync);
+            () => TimedInitAsync("PlayStation", () => Psn.InitializeAsync(_settings, _cache)),
+            () => TimedInitAsync("Xbox", () => Xbox.InitializeAsync(_settings, _cache)),
+            () => TimedInitAsync("Steam", InitializeSteamAsync));
+        DiagnosticLog.Current.WritePerf("Application", "Startup.Initialize", startupTimer.Elapsed);
+    }
+
+    private static async Task TimedInitAsync(string platform, Func<Task> initializer)
+    {
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        await initializer();
+        DiagnosticLog.Current.WritePerf(platform, "Startup.Initialize", timer.Elapsed);
     }
 
     /// <summary>
@@ -455,6 +464,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         using var operation = _foregroundLoad.Begin();
         IsBusy = true;
         StatusMessage = "Loading your Steam library…";
+        var perf = System.Diagnostics.Stopwatch.StartNew();
         try
         {
             var result = await _provider.GetOwnedGamesAsync(operation.Token);
@@ -484,6 +494,8 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
                         "Steam", "Library.Load.CacheFallback", failure, severity: "Warning");
                 StatusMessage = $"Steam is unavailable ({result.Failure?.Message}) Showing {Games.Count} cached games; background sync is paused.";
             }
+            DiagnosticLog.Current.WritePerf("Steam", "Library.Load", perf.Elapsed,
+                $"{Games.Count} games, live={result.IsLive}");
             // The watcher may have announced the running game before the library
             // finished loading; recompute so the banner shows the real name.
             OnRunningGameChanged(_runningAppId);
@@ -519,6 +531,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         using var operation = _foregroundLoad.Begin();
         IsBusy = true;
         StatusMessage = $"Loading achievements for {game.Name}…";
+        var perf = System.Diagnostics.Stopwatch.StartNew();
         try
         {
             var result = await _provider.GetGameAchievementsAsync(game.AppId, operation.Token);
@@ -547,6 +560,8 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
                 : snapshot.Defs.Count == 0
                 ? $"{game.Name} has no Steam achievements."
                 : $"{game.Name}: {UnlockedCount}/{TotalCount} unlocked.";
+            DiagnosticLog.Current.WritePerf("Steam", "Achievements.Load", perf.Elapsed,
+                $"{Achievements.Count} rows, live={result.IsLive}");
         }
         catch (OperationCanceledException) when (operation.Token.IsCancellationRequested)
         {

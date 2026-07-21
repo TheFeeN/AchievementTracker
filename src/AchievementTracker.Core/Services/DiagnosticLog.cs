@@ -104,6 +104,20 @@ public sealed class DiagnosticLog
     }
 
     /// <summary>
+    /// Writes a value-free timing event (M-09 measurement evidence). Callers may put only
+    /// durations, counts, and fixed flags in <paramref name="detail"/> — never names,
+    /// identifiers, or response values.
+    /// </summary>
+    public string WritePerf(string platform, string operation, TimeSpan elapsed, string? detail = null)
+    {
+        var correlationId = CreateCorrelationId();
+        var suffix = string.IsNullOrEmpty(detail) ? "" : $" ({detail})";
+        WriteEvent(correlationId, platform, operation, "Info",
+            $"Timed: {(long)elapsed.TotalMilliseconds} ms{suffix}", null);
+        return correlationId;
+    }
+
+    /// <summary>
     /// Writes a value-free response-shape report plus a correlated event. No
     /// response string/number/Boolean value is serialized.
     /// </summary>

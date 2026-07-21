@@ -343,6 +343,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
         StatusMessage = Games.Count > 0
             ? "Showing cached PlayStation library while signing in and checking for trophy updates…"
             : "Signing in to PlayStation and syncing trophy titles…";
+        var perf = System.Diagnostics.Stopwatch.StartNew();
         try
         {
             var live = await _client.GetTrophyTitlesAsync(ct: operation.Token);
@@ -357,6 +358,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
             UpdateTrophyCounts(SumTrophyCounts(live.Select(title => title.Earned)));
             MarkAccountRefreshed();
             StatusMessage = $"Loaded {Games.Count} PlayStation titles (games with trophy data on this account).";
+            DiagnosticLog.Current.WritePerf("PlayStation", "Library.Sync", perf.Elapsed, $"{Games.Count} titles");
         }
         catch (OperationCanceledException) when (operation.Token.IsCancellationRequested)
         {
@@ -420,6 +422,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
 
         using var operation = _foregroundLoad.Begin();
         IsBusy = true;
+        var perf = System.Diagnostics.Stopwatch.StartNew();
         try
         {
             // Cache-first: a previously viewed game costs zero API calls.
@@ -480,6 +483,8 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
                 : snapshot.Defs.Count == 0
                     ? $"{game.Name} has no trophies."
                     : $"{game.Name}: {UnlockedCount}/{TotalCount} earned.{cacheNote}";
+            DiagnosticLog.Current.WritePerf("PlayStation", "Trophies.Load", perf.Elapsed,
+                $"{Achievements.Count} rows, cached={fromCache}");
         }
         catch (OperationCanceledException) when (operation.Token.IsCancellationRequested)
         {
