@@ -63,19 +63,21 @@ decrypt them, and each credential is sent only to its corresponding service.
 - `src/AchievementTracker.App` — WPF desktop UI (.NET 10).
 - `src/AchievementTracker.Checks` — offline fixture checks for all platforms.
 
-Current source is v0.43.4 on owner-confirmed milestone v0.43.0 (the multi-monitor
-unlock-toast position picker with its Test button, the Steam unlock-detection re-read window,
-and the Steam background-sync auto-resume — the last closing post-Phase-1 delta-audit
-acceptance). The 21 July candidates implement Phase 3 Package E (M-11): the PlayStation list
-re-sorts on trophy activity in-session, and titles a full library check no longer returns grey
-out (cache schema v6) with optional per-platform hide filters; a deferred-close race exposed
-during smoke testing was also fixed. Earlier milestones: v0.42.0 confirmed the search-box clear
-buttons, the failing-Steam-games skip list (cache schema v5), and themed disabled buttons;
-v0.41.0 the unlock ping sound; v0.40.0 the Xbox PlayStation-session filter; and v0.39.0 the
-entire Codex-review remediation. In Testing: the M-11 candidates and deferred-close fix, plus
-the event-dependent Steam retry-banner attempt counter, expired PlayStation connection
-reminder, and cache-interference startup message. The deterministic suite is 98/98 with clean
-Debug and Release warnings-as-errors builds, run as one command via `tools/validate.ps1`.
+Current source is v0.44.0, which is also the latest owner-confirmed milestone: Steam game
+views now paint cached achievements instantly (matching the Xbox/PlayStation cache-first
+presentation) while the live re-check still always runs. The 21 July candidates also
+implemented Phase 3 Package E (M-11: PlayStation in-session re-sort, inactive-title grey-out
+with per-platform hide filters, cache schema v6) and Package D (M-09: Core awaits freed from
+the dispatcher under a CA2007 build gate, view-model batch writes hopped to the thread pool,
+permanent perf timing events), fixed a deferred-close race, and survived an owner-data
+incident (the check runner is now process-quarantined from the real data folder; settings were
+restored from backup). Earlier milestones: v0.43.0 the toast position picker/unlock-detection
+re-read/auto-resume; v0.42.0 the search-box clear buttons, skip list, and themed disabled
+buttons; v0.41.0 the unlock ping; v0.40.0 the Xbox PlayStation-session filter; v0.39.0 the
+Codex-review remediation. In Testing: the M-11 candidates, the M-09 regression watch, the
+deferred-close fix, plus the event-dependent retry-banner counter, PSN expiry reminder, and
+cache-interference message. The deterministic suite is 102/102 with clean Debug and Release
+warnings-as-errors builds, run as one command via `tools/validate.ps1`.
 
 Audit Phase 2 completed coordinated shutdown (M-01), cross-platform freshness/error normalization
 (M-02/M-03), atomic settings recovery (M-04), numbered/recoverable SQLite migrations (M-05),
@@ -87,7 +89,8 @@ owner-confirmed. Phase 3 was re-baselined on 20 July 2026
 done (SDK pin, version-derived User-Agent, revocation checking everywhere, SQLite bundle
 advance, embedded symbols, unsigned-by-policy) and Package E (M-11 reconciliation,
 [`docs/PHASE3-M11-DESIGN.md`](docs/PHASE3-M11-DESIGN.md)) is implemented and awaiting owner
-acceptance; the remaining packages start only on owner direction. There is no published build:
-root `publish/` is empty, and `publish-test/` contains only the owner-test milestone artifact
-at 0.43.0.0 — which, being schema v5, cannot open the migrated v6 live cache, so owner testing
-uses the Debug build until the next milestone publish.
+acceptance, as is Package D (M-09,
+[`docs/PHASE3-M09-PROGRESS.md`](docs/PHASE3-M09-PROGRESS.md)); the remaining packages
+(C, the M-13 tail, B) start only on owner direction. There is no published build: root
+`publish/` is empty, and `publish-test/` contains only the owner-test milestone artifact at
+0.44.0.0, which opens the current v6 cache.
