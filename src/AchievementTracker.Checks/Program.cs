@@ -136,6 +136,7 @@ internal static partial class Program
             ("Steam cache is isolated by account", CheckSteamCacheScopingAsync),
             ("Legacy Steam cache migrates to one validated account", CheckSteamCacheMigrationAsync),
             ("Save-only never activates changed Steam credentials", CheckSteamSaveOnlyStagingAsync),
+            ("Steam game view paints the cached snapshot before the live check", CheckSteamCachedPaintAsync),
             ("Steam live snapshots preserve previously confirmed unlocks", CheckSteamLiveSnapshotPreservesUnlockAsync),
             ("Steam provisional unlocks survive stale rebuilds without duplicate confirmation", CheckSteamProvisionalUnlockPersistenceAsync),
             ("Steam background sync publishes and persists player state", CheckSteamSyncPublishesStateAsync),

@@ -534,6 +534,22 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         var perf = System.Diagnostics.Stopwatch.StartNew();
         try
         {
+            // Cache-first paint (owner request, 21 July 2026): a previously viewed game shows
+            // its cached achievements instantly, matching the Xbox/PlayStation presentation.
+            // The live re-check below still always runs and repaints when it returns; the
+            // cached paint stamps no freshness and makes no API request.
+            var cachedPaint = await Task.Run(() => _provider.GetCachedGameAchievements(game.AppId));
+            if (!operation.IsCurrent) return;
+            if (cachedPaint is { } cachedSnapshot && cachedSnapshot.Defs.Count > 0 &&
+                SelectedGame?.AppId == game.AppId)
+            {
+                foreach (var item in BuildItems(cachedSnapshot))
+                    Achievements.Add(item);
+                RecalculateCounts();
+                AchievementsView.Refresh();
+                StatusMessage = $"{game.Name}: showing cached achievements while re-checking with Steam…";
+            }
+
             var result = await _provider.GetGameAchievementsAsync(game.AppId, operation.Token);
             if (!operation.IsCurrent) return;
             var snapshot = result.Value;
@@ -543,6 +559,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
             if (result.IsLive) MarkSteamAchievementsRefreshed();
             if (SelectedGame?.AppId != game.AppId) return; // user moved on while we were loading
 
+            Achievements.Clear(); // replace the cached paint with the live result
             foreach (var item in BuildItems(snapshot))
                 Achievements.Add(item);
             if (_latestSteamStateAppId == game.AppId && _latestSteamState is { } latest)

@@ -1686,6 +1686,43 @@ internal static partial class Program
         });
     }
 
+    // Owner request (21 July 2026, 0.43.9): clicking a previously viewed Steam game paints the
+    // cached achievements instantly — matching the Xbox/PlayStation presentation — while the
+    // live re-check still always runs and repaints when it returns. Core: the cached read
+    // returns the persisted snapshot with no API traffic, null for never-synced games.
+    // Wiring: the cached paint precedes the live await, and the live result replaces it.
+    private static async Task CheckSteamCachedPaintAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            const string account = "76561198000000001";
+            const uint appId = 42;
+            var def = new AchievementDef("one", "One", "", false, "", "");
+            cache.UpsertOwnedGames(account, [new OwnedGame(appId, "Game", 0, null)]);
+            cache.SaveSnapshot(account, new GameAchievementSnapshot(
+                appId, [def],
+                new Dictionary<string, PlayerAchievement> { ["one"] = new("one", true, DateTimeOffset.UtcNow) },
+                new Dictionary<string, double> { ["one"] = 10 }, DateTimeOffset.UtcNow));
+
+            // A handler that always fails proves the cached read makes no API request.
+            var provider = new SteamAchievementProvider(
+                new SteamWebApiClient(
+                    new HttpClient(new StatusJsonHandler(HttpStatusCode.InternalServerError, "{}")), "key"),
+                cache, account);
+            var cached = provider.GetCachedGameAchievements(appId);
+            True(cached is not null && cached.Defs.Count == 1 && cached.PlayerState["one"].Unlocked);
+            True(provider.GetCachedGameAchievements(999) is null);
+            await Task.CompletedTask;
+        });
+
+        var main = File.ReadAllText(Path.Combine(
+            FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
+        var paint = main.IndexOf("_provider.GetCachedGameAchievements(game.AppId)", StringComparison.Ordinal);
+        var live = main.IndexOf("_provider.GetGameAchievementsAsync(game.AppId", StringComparison.Ordinal);
+        var replace = main.IndexOf("Achievements.Clear(); // replace the cached paint", StringComparison.Ordinal);
+        True(paint >= 0 && live > paint && replace > live);
+    }
+
     private static async Task CheckSteamLiveSnapshotPreservesUnlockAsync()
     {
         await WithCacheAsync(async cache =>

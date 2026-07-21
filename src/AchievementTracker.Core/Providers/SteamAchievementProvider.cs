@@ -114,6 +114,14 @@ public sealed class SteamAchievementProvider : IAchievementProvider
         }
     }
 
+    /// <summary>
+    /// Cached snapshot for the instant first paint (owner request, 21 July 2026): lets the
+    /// Steam view match Xbox/PlayStation presentation. Null when the game was never synced.
+    /// Purely a read — no freshness stamp, no API traffic.
+    /// </summary>
+    public GameAchievementSnapshot? GetCachedGameAchievements(uint appId) =>
+        Cache.TryLoadSnapshot(_steamId64, appId);
+
     /// <summary>Lightweight poll of just the player's locked/unlocked state (used by the unlock watcher).</summary>
     public Task<IReadOnlyList<PlayerAchievement>> GetPlayerStateAsync(uint appId, CancellationToken ct = default) =>
         _client.GetPlayerAchievementsAsync(_steamId64, appId, ct);
