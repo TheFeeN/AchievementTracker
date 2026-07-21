@@ -115,7 +115,7 @@ public sealed class UnlockWatcher : IAsyncDisposable
     {
         if (_cts is null) return;
         _cts.Cancel();
-        try { await (_loop ?? Task.CompletedTask); }
+        try { await (_loop ?? Task.CompletedTask).ConfigureAwait(false); }
         catch (OperationCanceledException) { }
         _cts.Dispose();
         _cts = null;
@@ -169,7 +169,7 @@ public sealed class UnlockWatcher : IAsyncDisposable
                 {
                     if (snapshot is null)
                     {
-                        var result = await _provider.GetGameAchievementsAsync(id, ct);
+                        var result = await _provider.GetGameAchievementsAsync(id, ct).ConfigureAwait(false);
                         snapshot = result.Value;
                         if (!result.IsLive)
                         {
@@ -268,7 +268,7 @@ public sealed class UnlockWatcher : IAsyncDisposable
                         {
                             forcePoll = false;
                             lastPoll = now;
-                            var state = await _provider.GetPlayerStateAsync(id, ct);
+                            var state = await _provider.GetPlayerStateAsync(id, ct).ConfigureAwait(false);
                             _provider.Cache.UpdatePlayerState(_steamId64, id, state);
                             _provisionalUnlocks.Confirm(id, state);
                             // A successful poll is a genuine live fetch — safe to advance freshness.
@@ -304,7 +304,7 @@ public sealed class UnlockWatcher : IAsyncDisposable
                         {
                             forceProgressRefresh = false;
                             lastProgressRefresh = now;
-                            var fresh = await _provider.GetGameProgressAsync(id, snapshot.Defs, ct);
+                            var fresh = await _provider.GetGameProgressAsync(id, snapshot.Defs, ct).ConfigureAwait(false);
                             var changed = new List<AchievementProgress>();
                             foreach (var item in fresh)
                             {
@@ -327,7 +327,7 @@ public sealed class UnlockWatcher : IAsyncDisposable
                 }
 
                 backoff = TimeSpan.Zero;
-                await Task.Delay(_options.TickInterval, ct);
+                await Task.Delay(_options.TickInterval, ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -345,7 +345,7 @@ public sealed class UnlockWatcher : IAsyncDisposable
                     ? TimeSpan.FromTicks(Math.Min(
                         TimeSpan.FromSeconds(10).Ticks, _options.MaxBackoff.Ticks))
                     : TimeSpan.FromTicks(Math.Min(backoff.Ticks * 2, _options.MaxBackoff.Ticks));
-                try { await Task.Delay(backoff, ct); }
+                try { await Task.Delay(backoff, ct).ConfigureAwait(false); }
                 catch (OperationCanceledException) { break; }
             }
         }

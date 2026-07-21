@@ -51,7 +51,8 @@ public sealed class SteamWebApiClient
     {
         using var doc = await GetAsync(
             "IPlayerService/GetOwnedGames/v1",
-            $"key={_apiKey}&steamid={steamId64}&include_appinfo=1&include_played_free_games=1", ct);
+            $"key={_apiKey}&steamid={steamId64}&include_appinfo=1&include_played_free_games=1", ct)
+            .ConfigureAwait(false);
 
         var games = new List<OwnedGame>();
         if (doc.RootElement.TryGetProperty("response", out var response) &&
@@ -77,7 +78,7 @@ public sealed class SteamWebApiClient
     {
         using var doc = await GetAsync(
             "ISteamUserStats/GetSchemaForGame/v2",
-            $"key={_apiKey}&appid={appId}&l=english", ct);
+            $"key={_apiKey}&appid={appId}&l=english", ct).ConfigureAwait(false);
 
         var defs = new List<AchievementDef>();
         if (doc.RootElement.TryGetProperty("game", out var game) &&
@@ -112,7 +113,7 @@ public sealed class SteamWebApiClient
         using var doc = await GetAsync(
             "ISteamUserStats/GetPlayerAchievements/v1",
             $"key={_apiKey}&steamid={steamId64}&appid={appId}&l=english", ct,
-            treatNoStatsAsEmpty: true);
+            treatNoStatsAsEmpty: true).ConfigureAwait(false);
 
         var result = new List<PlayerAchievement>();
         if (!doc.RootElement.TryGetProperty("playerstats", out var ps))
@@ -151,7 +152,7 @@ public sealed class SteamWebApiClient
         {
             using var doc = await GetAsync(
                 "ISteamUserStats/GetGlobalAchievementPercentagesForApp/v2",
-                $"gameid={appId}", ct);
+                $"gameid={appId}", ct).ConfigureAwait(false);
 
             if (doc.RootElement.TryGetProperty("achievementpercentages", out var root) &&
                 root.TryGetProperty("achievements", out var arr))
@@ -184,7 +185,7 @@ public sealed class SteamWebApiClient
     {
         using var doc = await GetAsync(
             "ISteamUser/GetPlayerSummaries/v2",
-            $"key={_apiKey}&steamids={steamId64}", ct);
+            $"key={_apiKey}&steamids={steamId64}", ct).ConfigureAwait(false);
 
         if (doc.RootElement.TryGetProperty("response", out var response) &&
             response.TryGetProperty("players", out var players))
@@ -218,7 +219,7 @@ public sealed class SteamWebApiClient
     {
         using var doc = await GetAsync(
             "ISteamUser/ResolveVanityURL/v1",
-            $"key={_apiKey}&vanityurl={Uri.EscapeDataString(vanityName)}", ct);
+            $"key={_apiKey}&vanityurl={Uri.EscapeDataString(vanityName)}", ct).ConfigureAwait(false);
 
         if (doc.RootElement.TryGetProperty("response", out var response) &&
             response.TryGetProperty("success", out var ok) && ok.GetInt32() == 1)

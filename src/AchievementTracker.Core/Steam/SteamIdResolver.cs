@@ -33,7 +33,7 @@ public static partial class SteamIdResolver
         var vanityMatch = VanityUrlRegex().Match(input);
         var vanityName = vanityMatch.Success ? vanityMatch.Groups[1].Value : input;
 
-        var resolved = await client.ResolveVanityUrlAsync(vanityName, ct);
+        var resolved = await client.ResolveVanityUrlAsync(vanityName, ct).ConfigureAwait(false);
         return resolved ?? throw new SteamApiException(
             $"Could not find a Steam profile named \"{vanityName}\". " +
             "Paste your full profile URL or 17-digit SteamID64 instead.");

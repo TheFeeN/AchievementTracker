@@ -79,9 +79,12 @@ public sealed class SingleInstanceCoordinator : IDisposable
         {
             try
             {
-                await using var server = new NamedPipeServerStream(
+                // `await using var x = …` cannot be configured directly; the discard form
+                // attaches ConfigureAwait(false) to the same scope-end disposal.
+                var server = new NamedPipeServerStream(
                     _pipeName, PipeDirection.In, 1, PipeTransmissionMode.Byte,
                     PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+                await using var _ = server.ConfigureAwait(false);
                 await server.WaitForConnectionAsync(ct).ConfigureAwait(false);
                 var signal = new byte[1];
                 if (await server.ReadAsync(signal, ct).ConfigureAwait(false) > 0)

@@ -77,7 +77,7 @@ public sealed class OpenXblClient : IXboxDataSource
 
     private async Task<XboxAccount> GetAccountCoreAsync(CancellationToken ct)
     {
-        using var doc = await GetAsync("account", ct);
+        using var doc = await GetAsync("account", ct).ConfigureAwait(false);
 
         // OpenXBL's newer profile response is a compact object. Keep support
         // for the older Xbox profileUsers/settings payload below as the
@@ -150,7 +150,7 @@ public sealed class OpenXblClient : IXboxDataSource
 
     private async Task<IReadOnlyList<XboxGame>> GetTitleHistoryCoreAsync(CancellationToken ct)
     {
-        using var doc = await GetPagedAsync("player/titleHistory", "titles", ct);
+        using var doc = await GetPagedAsync("player/titleHistory", "titles", ct).ConfigureAwait(false);
         var games = new List<XboxGame>();
         if (!doc.RootElement.TryGetProperty("titles", out var titles))
             return games;
@@ -198,7 +198,7 @@ public sealed class OpenXblClient : IXboxDataSource
 
     private async Task<XboxPresence> GetPresenceCoreAsync(string xuid, CancellationToken ct)
     {
-        using var doc = await GetAsync($"{xuid}/presence", ct);
+        using var doc = await GetAsync($"{xuid}/presence", ct).ConfigureAwait(false);
         var root = doc.RootElement;
         var entries = root.ValueKind == JsonValueKind.Array
             ? root.EnumerateArray().ToList()
@@ -251,7 +251,8 @@ public sealed class OpenXblClient : IXboxDataSource
             try
             {
                 using var earnedDoc = await GetPagedAsync(
-                    $"achievements/x360/{xuid}/title/{titleId}", "achievements", ct);
+                    $"achievements/x360/{xuid}/title/{titleId}", "achievements", ct)
+                    .ConfigureAwait(false);
                 var earnedOverlay = ParseLegacyTitleList(earnedDoc, titleId);
                 var refreshed = MergeLegacy(titleId, knownLegacy, earnedOverlay);
                 _legacySnapshots[legacyKey] = refreshed;
@@ -264,7 +265,7 @@ public sealed class OpenXblClient : IXboxDataSource
         }
 
         using var doc = await GetPagedAsync(
-            $"achievements/player/{xuid}/{titleId}", "achievements", ct);
+            $"achievements/player/{xuid}/{titleId}", "achievements", ct).ConfigureAwait(false);
         var modern = ParseModernAchievements(doc, titleId);
 
         var looksTruncated = modern.Defs.Count == 0 ||
@@ -281,7 +282,8 @@ public sealed class OpenXblClient : IXboxDataSource
         try
         {
             using var defsDoc = await GetPagedAsync(
-                $"achievements/player/{xuid}/title/{titleId}", "achievements", ct);
+                $"achievements/player/{xuid}/title/{titleId}", "achievements", ct)
+                .ConfigureAwait(false);
             fullDefs = ParseLegacyTitleList(defsDoc, titleId);
         }
         catch (XboxApiException) when (modern.Defs.Count > 0)
@@ -293,7 +295,8 @@ public sealed class OpenXblClient : IXboxDataSource
         try
         {
             using var earnedDoc = await GetPagedAsync(
-                $"achievements/x360/{xuid}/title/{titleId}", "achievements", ct);
+                $"achievements/x360/{xuid}/title/{titleId}", "achievements", ct)
+                .ConfigureAwait(false);
             earned = ParseLegacyTitleList(earnedDoc, titleId);
         }
         catch (XboxApiException ex) when (!ex.Unauthorized)
@@ -618,7 +621,7 @@ public sealed class OpenXblClient : IXboxDataSource
             var path = token is null
                 ? basePath
                 : $"{basePath}{(basePath.Contains('?') ? '&' : '?')}continuationToken={Uri.EscapeDataString(token)}";
-            using var doc = await GetAsync(path, ct);
+            using var doc = await GetAsync(path, ct).ConfigureAwait(false);
             var root = doc.RootElement;
             if (root.TryGetProperty(collectionProperty, out var collection) &&
                 collection.ValueKind == JsonValueKind.Array)

@@ -70,7 +70,8 @@ public sealed class PsnClient : IPsnDataSource, IDisposable
     {
         // The trophy summary is the cheapest authenticated call that returns
         // the numeric account id.
-        using var doc = await GetAsync($"{TrophyBaseUrl}/v1/users/me/trophySummary", ct);
+        using var doc = await GetAsync($"{TrophyBaseUrl}/v1/users/me/trophySummary", ct)
+            .ConfigureAwait(false);
         var accountId = FlexString(doc.RootElement, "accountId")
             ?? throw new PsnApiException(
                 "PlayStation's trophy summary did not include an account id.",
@@ -82,7 +83,8 @@ public sealed class PsnClient : IPsnDataSource, IDisposable
         var onlineId = "PlayStation user";
         try
         {
-            using var profile = await GetAsync($"{UserBaseUrl}/v1/internal/users/{accountId}/profiles", ct);
+            using var profile = await GetAsync($"{UserBaseUrl}/v1/internal/users/{accountId}/profiles", ct)
+                .ConfigureAwait(false);
             if (FlexString(profile.RootElement, "onlineId") is { Length: > 0 } id)
                 onlineId = id;
         }
@@ -101,7 +103,8 @@ public sealed class PsnClient : IPsnDataSource, IDisposable
         using var doc = await GetAsync(
             $"{UserBaseUrl}/v1/internal/users/{Uri.EscapeDataString(accountId)}/basicPresences?type=primary",
             ct,
-            forbiddenMessage: "PlayStation presence is hidden by your privacy settings or unavailable while appearing offline.");
+            forbiddenMessage: "PlayStation presence is hidden by your privacy settings or unavailable while appearing offline.")
+            .ConfigureAwait(false);
 
         var root = doc.RootElement;
         if (root.TryGetProperty("basicPresence", out var basic)) root = basic;
@@ -143,7 +146,8 @@ public sealed class PsnClient : IPsnDataSource, IDisposable
         {
             var limit = Math.Min(PageLimit, maxTitles - games.Count);
             using var doc = await GetAsync(
-                $"{TrophyBaseUrl}/v1/users/me/trophyTitles?limit={limit}&offset={offset}", ct);
+                $"{TrophyBaseUrl}/v1/users/me/trophyTitles?limit={limit}&offset={offset}", ct)
+                .ConfigureAwait(false);
 
             var pageCount = 0;
             if (doc.RootElement.TryGetProperty("trophyTitles", out var titles))
@@ -191,11 +195,11 @@ public sealed class PsnClient : IPsnDataSource, IDisposable
     {
         var defs = await FetchTrophyPagesAsync(
             $"{TrophyBaseUrl}/v1/npCommunicationIds/{npCommunicationId}/trophyGroups/all/trophies",
-            npServiceName, ParseDef, ct);
+            npServiceName, ParseDef, ct).ConfigureAwait(false);
 
         var states = await FetchTrophyPagesAsync(
             $"{TrophyBaseUrl}/v1/users/me/npCommunicationIds/{npCommunicationId}/trophyGroups/all/trophies",
-            npServiceName, ParseState, ct);
+            npServiceName, ParseState, ct).ConfigureAwait(false);
 
         var stateById = new Dictionary<int, PsnTrophyState>();
         foreach (var state in states)
@@ -213,7 +217,8 @@ public sealed class PsnClient : IPsnDataSource, IDisposable
         while (true)
         {
             using var doc = await GetAsync(
-                $"{baseUrl}?npServiceName={npServiceName}&limit={PageLimit}&offset={offset}", ct);
+                $"{baseUrl}?npServiceName={npServiceName}&limit={PageLimit}&offset={offset}", ct)
+                .ConfigureAwait(false);
 
             var pageCount = 0;
             if (doc.RootElement.TryGetProperty("trophies", out var trophies))

@@ -1,0 +1,6 @@
+# M-09 (Phase 3 Package D): Core is a context-free library — every await must opt out of
+# context capture so network parsing and persistence continuations never resume on the WPF
+# dispatcher. Enforced as a build error here only; the App project MUST keep context capture
+# and the Checks runner has no dispatcher to protect.
+[*.cs]
+dotnet_diagnostic.CA2007.severity = error

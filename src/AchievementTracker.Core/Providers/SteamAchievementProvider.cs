@@ -29,7 +29,7 @@ public sealed class SteamAchievementProvider : IAchievementProvider
     {
         try
         {
-            var games = await _client.GetOwnedGamesAsync(_steamId64, ct);
+            var games = await _client.GetOwnedGamesAsync(_steamId64, ct).ConfigureAwait(false);
             Cache.UpsertOwnedGames(_steamId64, games);
             // Membership marking is only valid here: this is the complete owned-games list
             // from a live response, never a partial page or a cached fallback (M-11).
@@ -53,7 +53,7 @@ public sealed class SteamAchievementProvider : IAchievementProvider
             var stateTask = _client.GetPlayerAchievementsAsync(_steamId64, appId, ct);
             var percentTask = _client.GetGlobalPercentagesAsync(appId, ct);
             var progressTask = CommunityProgress.FetchAsync(_client.Http, _steamId64, appId, ct);
-            await Task.WhenAll(schemaTask, stateTask, percentTask, progressTask);
+            await Task.WhenAll(schemaTask, stateTask, percentTask, progressTask).ConfigureAwait(false);
 
             var state = stateTask.Result.ToDictionary(a => a.ApiName, StringComparer.OrdinalIgnoreCase);
 
@@ -126,7 +126,8 @@ public sealed class SteamAchievementProvider : IAchievementProvider
     public async Task<IReadOnlyList<AchievementProgress>> GetGameProgressAsync(
         uint appId, IReadOnlyList<AchievementDef> defs, CancellationToken ct = default)
     {
-        var progress = await CommunityProgress.FetchAsync(_client.Http, _steamId64, appId, ct);
+        var progress = await CommunityProgress.FetchAsync(_client.Http, _steamId64, appId, ct)
+            .ConfigureAwait(false);
         return MatchProgress(defs, progress);
     }
 

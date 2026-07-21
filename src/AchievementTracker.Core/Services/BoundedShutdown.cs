@@ -21,11 +21,12 @@ public static class BoundedShutdown
         }
 
         using var timeoutCancellation = new CancellationTokenSource();
-        var completed = await Task.WhenAny(run, Task.Delay(timeout, timeoutCancellation.Token));
+        var completed = await Task.WhenAny(run, Task.Delay(timeout, timeoutCancellation.Token))
+            .ConfigureAwait(false);
         if (completed != run) return false;
 
         timeoutCancellation.Cancel();
-        try { await run; }
+        try { await run.ConfigureAwait(false); }
         catch (Exception) { }
         return true;
     }

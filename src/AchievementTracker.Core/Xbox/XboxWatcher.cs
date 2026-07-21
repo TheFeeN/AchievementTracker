@@ -69,7 +69,7 @@ public sealed class XboxWatcher : IAsyncDisposable
     {
         if (_cts is null) return;
         _cts.Cancel();
-        try { await (_loop ?? Task.CompletedTask); }
+        try { await (_loop ?? Task.CompletedTask).ConfigureAwait(false); }
         catch (OperationCanceledException) { }
         _cts.Dispose();
         _cts = null;
@@ -89,7 +89,7 @@ public sealed class XboxWatcher : IAsyncDisposable
             {
                 if (IsPaused)
                 {
-                    await Task.Delay(_options.TickInterval, ct);
+                    await Task.Delay(_options.TickInterval, ct).ConfigureAwait(false);
                     continue;
                 }
 
@@ -97,7 +97,7 @@ public sealed class XboxWatcher : IAsyncDisposable
                 if (now - lastPresence >= _options.PresenceInterval)
                 {
                     lastPresence = now;
-                    var presence = FilterHiddenDevices(await _source.GetPresenceAsync(_xuid, ct));
+                    var presence = FilterHiddenDevices(await _source.GetPresenceAsync(_xuid, ct).ConfigureAwait(false));
                     var reportedIds = presence.ActiveTitles
                         .Select(t => t.TitleId)
                         .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -132,7 +132,7 @@ public sealed class XboxWatcher : IAsyncDisposable
                     if (DateTimeOffset.UtcNow - watch.LastPoll < perTitleInterval) continue;
                     watch.LastPoll = DateTimeOffset.UtcNow;
                     if (await RefreshTitleAsync(titleId, watch.KnownUnlocked,
-                            watch.BaselineEstablished, ct))
+                            watch.BaselineEstablished, ct).ConfigureAwait(false))
                     {
                         watch.BaselineEstablished = true;
                     }
@@ -145,11 +145,11 @@ public sealed class XboxWatcher : IAsyncDisposable
                     finalRefreshes.Remove(endedTitle);
                     var endedKnown = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     var hasBaseline = SeedKnownUnlocked(endedTitle, endedKnown);
-                    await RefreshTitleAsync(endedTitle, endedKnown, hasBaseline, ct);
+                    await RefreshTitleAsync(endedTitle, endedKnown, hasBaseline, ct).ConfigureAwait(false);
                 }
 
                 backoff = TimeSpan.Zero;
-                await Task.Delay(_options.TickInterval, ct);
+                await Task.Delay(_options.TickInterval, ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -182,7 +182,7 @@ public sealed class XboxWatcher : IAsyncDisposable
                             : TimeSpan.FromTicks(Math.Min(backoff.Ticks * 2, _options.MaxBackoff.Ticks)),
                         _options.JitterSource());
                 StatusChanged?.Invoke($"Xbox sync: {ex.Message}");
-                try { await Task.Delay(wait, ct); }
+                try { await Task.Delay(wait, ct).ConfigureAwait(false); }
                 catch (OperationCanceledException) { break; }
             }
         }
@@ -192,7 +192,8 @@ public sealed class XboxWatcher : IAsyncDisposable
         bool notifyNewUnlocks, CancellationToken ct)
     {
         var expectedTotal = _cache.GetXboxAchTotal(_xuid, titleId);
-        var snapshot = await _source.GetAchievementsAsync(_xuid, titleId, expectedTotal, ct);
+        var snapshot = await _source.GetAchievementsAsync(_xuid, titleId, expectedTotal, ct)
+            .ConfigureAwait(false);
         if (snapshot.Defs.Count == 0) return false;
 
         _cache.SaveXboxSnapshot(_xuid, snapshot);

@@ -95,7 +95,7 @@ public sealed class LibrarySyncService : IAsyncDisposable
     {
         if (_cts is null) return;
         _cts.Cancel();
-        try { await (_run ?? Task.CompletedTask); }
+        try { await (_run ?? Task.CompletedTask).ConfigureAwait(false); }
         catch (OperationCanceledException) { }
         _cts.Dispose();
         _cts = null;
@@ -122,7 +122,7 @@ public sealed class LibrarySyncService : IAsyncDisposable
         var resumeAttempts = 0;
         while (!ct.IsCancellationRequested)
         {
-            var pass = await RunPassAsync(batch, ct);
+            var pass = await RunPassAsync(batch, ct).ConfigureAwait(false);
 
             // Auth/privacy/malformed already surfaced their guidance via Paused; a
             // cancellation is a silent shutdown. Either way there is nothing to retry.
@@ -175,7 +175,7 @@ public sealed class LibrarySyncService : IAsyncDisposable
                     $"{failed} game(s) couldn't be reached ({pass.LastTransientError}); " +
                     $"retry {resumeAttempts} of {_options.MaxResumeAttempts} in " +
                     $"{Describe(cooldown)} ({succeeded} of {total} checked so far).");
-            try { await Task.Delay(cooldown, ct); }
+            try { await Task.Delay(cooldown, ct).ConfigureAwait(false); }
             catch (OperationCanceledException) { return; }
             batch = pass.Retry;
         }
@@ -203,7 +203,8 @@ public sealed class LibrarySyncService : IAsyncDisposable
             var spacing = _options.CallSpacing;
             try
             {
-                var state = await _client.GetPlayerAchievementsAsync(_steamId64, appId, ct);
+                var state = await _client.GetPlayerAchievementsAsync(_steamId64, appId, ct)
+                    .ConfigureAwait(false);
                 consecutiveTransientFailures = 0;
                 var unlocked = state.Count(a => a.Unlocked);
                 if (state.Count > 0)
@@ -257,7 +258,7 @@ public sealed class LibrarySyncService : IAsyncDisposable
 
             done++;
             ProgressChanged?.Invoke(done, appIds.Count);
-            try { await Task.Delay(spacing, ct); }
+            try { await Task.Delay(spacing, ct).ConfigureAwait(false); }
             catch (OperationCanceledException)
             {
                 return new PassResult(PassOutcome.HardStop, retry, lastTransientError, maxRetryAfter);

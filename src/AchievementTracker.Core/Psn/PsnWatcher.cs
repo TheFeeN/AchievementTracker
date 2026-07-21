@@ -89,7 +89,7 @@ public sealed class PsnWatcher : IAsyncDisposable
     {
         if (_cts is null) return;
         _cts.Cancel();
-        try { await (_loop ?? Task.CompletedTask); }
+        try { await (_loop ?? Task.CompletedTask).ConfigureAwait(false); }
         catch (OperationCanceledException) { }
         _cts.Dispose();
         _cts = null;
@@ -111,7 +111,7 @@ public sealed class PsnWatcher : IAsyncDisposable
             {
                 if (Volatile.Read(ref _isPaused) == 1)
                 {
-                    await Task.Delay(_options.TickInterval, ct);
+                    await Task.Delay(_options.TickInterval, ct).ConfigureAwait(false);
                     continue;
                 }
 
@@ -119,8 +119,9 @@ public sealed class PsnWatcher : IAsyncDisposable
                 if (now - lastPoll >= PollInterval())
                 {
                     lastPoll = now;
-                    await PollPresenceAsync(ct);
-                    var recent = await _source.GetTrophyTitlesAsync(ActivityPageSize, ct);
+                    await PollPresenceAsync(ct).ConfigureAwait(false);
+                    var recent = await _source.GetTrophyTitlesAsync(ActivityPageSize, ct)
+                        .ConfigureAwait(false);
                     TitlesRefreshed?.Invoke(recent);
 
                     foreach (var title in recent)
@@ -161,7 +162,7 @@ public sealed class PsnWatcher : IAsyncDisposable
                     var id = item.Title.NpCommunicationId;
                     try
                     {
-                        if (!await RefreshTitleAsync(item.Title, item.NotifyNewUnlocks, ct))
+                        if (!await RefreshTitleAsync(item.Title, item.NotifyNewUnlocks, ct).ConfigureAwait(false))
                             throw new PsnApiException("PlayStation returned an incomplete trophy snapshot.");
 
                         var updated = item.Title.LastUpdated!.Value;
@@ -193,7 +194,7 @@ public sealed class PsnWatcher : IAsyncDisposable
                     }
                 }
 
-                await Task.Delay(_options.TickInterval, ct);
+                await Task.Delay(_options.TickInterval, ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -218,7 +219,7 @@ public sealed class PsnWatcher : IAsyncDisposable
                     ? NormalizeRetryAfter(retryAfter)
                     : backoff = NextBackoff(backoff);
                 StatusChanged?.Invoke($"PSN sync: {ex.Message}");
-                try { await Task.Delay(wait, ct); }
+                try { await Task.Delay(wait, ct).ConfigureAwait(false); }
                 catch (OperationCanceledException) { break; }
             }
         }
@@ -228,7 +229,7 @@ public sealed class PsnWatcher : IAsyncDisposable
     {
         try
         {
-            PresenceChanged?.Invoke(await _source.GetPresenceAsync(_accountId, ct));
+            PresenceChanged?.Invoke(await _source.GetPresenceAsync(_accountId, ct).ConfigureAwait(false));
         }
         catch (PsnApiException ex) when (ex.Unauthorized)
         {
@@ -259,7 +260,8 @@ public sealed class PsnWatcher : IAsyncDisposable
             notifyNewUnlocks = false; // first complete snapshot = history only
         }
 
-        var snapshot = await _source.GetTrophiesAsync(title.NpCommunicationId, title.NpServiceName, ct);
+        var snapshot = await _source.GetTrophiesAsync(title.NpCommunicationId, title.NpServiceName, ct)
+            .ConfigureAwait(false);
         if (snapshot.Defs.Count == 0) return false;
 
         _cache.SavePsnSnapshot(_accountId, snapshot);
