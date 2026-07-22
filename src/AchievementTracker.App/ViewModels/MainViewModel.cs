@@ -734,8 +734,8 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     private void OnAchievementUnlocked(UnlockedAchievement unlock)
     {
         StatusMessage = $"Achievement unlocked: {unlock.Def.DisplayName}!";
-        RecordSteamUnlock(unlock);
-        ShowToast(unlock, provisional: false);
+        var celebration = RecordSteamUnlock(unlock);
+        ShowToast(unlock, provisional: false, celebration);
     }
 
     /// <summary>
@@ -745,8 +745,8 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     private void OnProvisionalUnlock(UnlockedAchievement unlock)
     {
         StatusMessage = $"Achievement unlocked: {unlock.Def.DisplayName}! (detected locally — syncing to Steam)";
-        RecordSteamUnlock(unlock);
-        ShowToast(unlock, provisional: true);
+        var celebration = RecordSteamUnlock(unlock);
+        ShowToast(unlock, provisional: true, celebration);
 
         if (SelectedGame?.AppId == unlock.AppId)
         {
@@ -769,11 +769,11 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     [SuppressMessage("Design", "CA1031", Justification =
         "A WPF toast must be fail-soft so it cannot break the watcher event chain; failures are logged.")]
-    private static void ShowToast(UnlockedAchievement unlock, bool provisional)
+    private static void ShowToast(UnlockedAchievement unlock, bool provisional, string celebration)
     {
         try
         {
-            Views.NotificationWindow.ShowUnlock(unlock, provisional);
+            Views.NotificationWindow.ShowUnlock(unlock, provisional, celebration);
         }
         catch (Exception ex)
         {
@@ -784,7 +784,8 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
-    private void RecordSteamUnlock(UnlockedAchievement unlock)
+    /// <summary>Returns the toast's celebration header ("" for a normal unlock).</summary>
+    private string RecordSteamUnlock(UnlockedAchievement unlock)
     {
         var gameName = Games.FirstOrDefault(g => g.AppId == unlock.AppId)?.Name ?? $"App {unlock.AppId}";
         double? rarity = null;
@@ -795,6 +796,20 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         RecordInAppUnlock(new InAppUnlockInfo(
             "Steam", unlock.AppId.ToString(), gameName, unlock.Def.DisplayName,
             rarity, 0, unlock.UnlockTime));
+
+        // Completion check against the persisted snapshot, counting this unlock even when
+        // the stored row lags (provisional unlocks live in history, not player state). A
+        // stale snapshot can only under-count: a celebration may be missed, never faked.
+        var completesGame = false;
+        if (cached is not null && cached.Defs.Count > 0)
+        {
+            var unlockedCount = cached.PlayerState.Values.Count(s => s.Unlocked);
+            if (!(cached.PlayerState.TryGetValue(unlock.Def.ApiName, out var self) && self.Unlocked))
+                unlockedCount++;
+            completesGame = unlockedCount >= cached.Defs.Count;
+        }
+        return UnlockCelebrations.Label(
+            UnlockCelebrations.Decide(completesGame, "", rarity), rarity);
     }
 
     private void RecordInAppUnlock(InAppUnlockInfo info)

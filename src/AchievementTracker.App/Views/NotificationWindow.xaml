@@ -5,7 +5,7 @@
         Width="390" Height="112"
         WindowStyle="None" AllowsTransparency="True" Background="Transparent"
         Topmost="True" ShowInTaskbar="False" ShowActivated="False" ResizeMode="NoResize">
-    <Border Background="{DynamicResource BgPanel}" CornerRadius="10" BorderBrush="{DynamicResource Accent}" BorderThickness="1"
+    <Border x:Name="ToastBorder" Background="{DynamicResource BgPanel}" CornerRadius="10" BorderBrush="{DynamicResource Accent}" BorderThickness="1"
             MouseLeftButtonDown="Border_MouseLeftButtonDown" Cursor="Hand"
             ToolTip="Click to dismiss">
         <Grid Margin="12">
@@ -18,7 +18,7 @@
                                      Width="64" Height="64" />
             </Border>
             <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
-                <TextBlock Text="ACHIEVEMENT UNLOCKED" Foreground="#FFD700"
+                <TextBlock x:Name="HeaderText" Text="ACHIEVEMENT UNLOCKED" Foreground="#FFD700"
                            FontWeight="Bold" FontSize="11" />
                 <TextBlock x:Name="NameText" Foreground="White" FontSize="15" FontWeight="SemiBold"
                            TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />

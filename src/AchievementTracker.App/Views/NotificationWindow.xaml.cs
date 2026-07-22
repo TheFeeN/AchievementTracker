@@ -25,12 +25,14 @@ public partial class NotificationWindow : Window
     public static void SetPosition(string? position) =>
         _position = AppSettings.NormalizeUnlockToastPosition(position);
 
-    public static void ShowUnlock(UnlockedAchievement unlock, bool provisional = false)
+    public static void ShowUnlock(UnlockedAchievement unlock, bool provisional = false,
+        string celebration = "")
     {
         // Every platform's unlock notification funnels through here, so the ping is hooked once
-        // and inherits the existing exactly-once notification guarantee.
+        // and inherits the existing exactly-once notification guarantee. A celebration restyles
+        // the toast only (owner design, 22 July 2026): same sound, same duration.
         UnlockSound.Play();
-        new NotificationWindow(unlock, provisional, _position).Show();
+        new NotificationWindow(unlock, provisional, _position, celebration).Show();
     }
 
     /// <summary>
@@ -53,7 +55,8 @@ public partial class NotificationWindow : Window
             AppSettings.NormalizeUnlockToastPosition(position)).Show();
     }
 
-    private NotificationWindow(UnlockedAchievement unlock, bool provisional, string position)
+    private NotificationWindow(UnlockedAchievement unlock, bool provisional, string position,
+        string celebration = "")
     {
         InitializeComponent();
         _toastPosition = position;
@@ -62,6 +65,15 @@ public partial class NotificationWindow : Window
         DescText.Text = unlock.Def.Description;
         if (provisional)
             SyncText.Visibility = Visibility.Visible;
+        if (celebration.Length > 0)
+        {
+            // Milestone celebration: the header line carries the milestone and the border
+            // goes gold. Deliberately nothing else — the owner chose styling-only.
+            HeaderText.Text = celebration;
+            ToastBorder.BorderBrush = new System.Windows.Media.SolidColorBrush(
+                System.Windows.Media.Color.FromRgb(0xFF, 0xD7, 0x00));
+            ToastBorder.BorderThickness = new Thickness(2);
+        }
         IconImage.Url = unlock.Def.IconUrl;
 
         Loaded += (_, _) =>

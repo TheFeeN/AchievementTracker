@@ -1943,6 +1943,48 @@ internal static partial class Program
             StringComparison.Ordinal));
     }
 
+    private static async Task CheckUnlockCelebrationsAsync()
+    {
+        // Owner design (22 July 2026): celebrate 100% completion, platinum trophies, and
+        // sub-5% rarity — in that priority order; styling only.
+        Equal(UnlockCelebrationKind.GameComplete, UnlockCelebrations.Decide(true, "platinum", 0.5));
+        Equal(UnlockCelebrationKind.Platinum, UnlockCelebrations.Decide(false, "Platinum", 0.5));
+        Equal(UnlockCelebrationKind.UltraRare, UnlockCelebrations.Decide(false, "gold", 4.9));
+        Equal(UnlockCelebrationKind.None, UnlockCelebrations.Decide(false, "", 5.0)); // exclusive bar
+        Equal(UnlockCelebrationKind.None, UnlockCelebrations.Decide(false, "", null));
+        Equal(UnlockCelebrationKind.None, UnlockCelebrations.Decide(false, "", 0)); // 0 = no data
+        Equal(UnlockCelebrationKind.None, UnlockCelebrations.Decide(false, "bronze", 60));
+
+        // Labels: platform-safe wording (platinum says trophy), rarity carries its number,
+        // and a normal unlock stays empty so the toast is untouched.
+        True(UnlockCelebrations.Label(UnlockCelebrationKind.GameComplete, null)
+            .Contains("100%", StringComparison.Ordinal));
+        True(UnlockCelebrations.Label(UnlockCelebrationKind.Platinum, null)
+            .Contains("TROPHY", StringComparison.Ordinal));
+        True(UnlockCelebrations.Label(UnlockCelebrationKind.UltraRare, 1.2)
+            .Contains($"{1.2:0.#}%", StringComparison.Ordinal));
+        Equal("", UnlockCelebrations.Label(UnlockCelebrationKind.None, 1.0));
+
+        // Wiring: all three platform toast sites decide a celebration, the window restyles
+        // only (header + border), and the sound/duration lines are unchanged.
+        var root = FindRepositoryRoot();
+        var vmRoot = Path.Combine(root, "src", "AchievementTracker.App", "ViewModels");
+        var main = await File.ReadAllTextAsync(Path.Combine(vmRoot, "MainViewModel.cs"));
+        True(main.Contains("UnlockCelebrations.Decide(completesGame, \"\", rarity)", StringComparison.Ordinal));
+        var xbox = await File.ReadAllTextAsync(Path.Combine(vmRoot, "XboxViewModel.cs"));
+        True(xbox.Contains("UnlockCelebrations.Decide(row?.IsCompleted == true, \"\", def.RarityPercent)",
+            StringComparison.Ordinal));
+        var psn = await File.ReadAllTextAsync(Path.Combine(vmRoot, "PsnViewModel.cs"));
+        True(psn.Contains("UnlockCelebrations.Decide(row?.IsCompleted == true, def.Type, state.RarityPercent)",
+            StringComparison.Ordinal));
+
+        var toast = await File.ReadAllTextAsync(Path.Combine(
+            root, "src", "AchievementTracker.App", "Views", "NotificationWindow.xaml.cs"));
+        True(toast.Contains("HeaderText.Text = celebration;", StringComparison.Ordinal));
+        True(toast.Contains("TimeSpan.FromSeconds(7)", StringComparison.Ordinal)); // duration unchanged
+        True(toast.Contains("UnlockSound.Play();", StringComparison.Ordinal));     // same sound path
+    }
+
     private static async Task CheckMutedLockedIconsAsync()
     {
         // Xbox/PlayStation ship one image for both states, so their locked rows mute;

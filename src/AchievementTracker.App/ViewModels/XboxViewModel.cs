@@ -656,16 +656,22 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
             _settings.XboxGamerscore = Gamerscore;
             SettingsStore.Save(_settings);
         }
-        var gameName = Games.FirstOrDefault(g =>
-            g.TitleId.Equals(titleId, StringComparison.OrdinalIgnoreCase))?.Name ?? $"Title {titleId}";
+        var row = Games.FirstOrDefault(g =>
+            g.TitleId.Equals(titleId, StringComparison.OrdinalIgnoreCase));
+        var gameName = row?.Name ?? $"Title {titleId}";
         InAppAchievementUnlocked?.Invoke(new InAppUnlockInfo(
             "Xbox", titleId, gameName, def.Name, def.RarityPercent, def.Gamerscore, unlockedAt));
         try
         {
+            // The watcher refreshed row counts (StateRefreshed) before raising this unlock,
+            // so the row's completion state already includes it.
+            var celebration = UnlockCelebrations.Label(
+                UnlockCelebrations.Decide(row?.IsCompleted == true, "", def.RarityPercent),
+                def.RarityPercent);
             var description = def.Gamerscore > 0 ? $"{def.Description}  (+{def.Gamerscore} G)" : def.Description;
             Views.NotificationWindow.ShowUnlock(new UnlockedAchievement(
                 0, new AchievementDef(def.Id, def.Name, description, def.Secret, def.IconUrl, def.IconUrl),
-                unlockedAt));
+                unlockedAt), celebration: celebration);
         }
         catch (Exception ex)
         {

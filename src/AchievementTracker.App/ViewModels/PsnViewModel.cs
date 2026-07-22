@@ -653,9 +653,9 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
     private void OnTrophyEarned(string npCommunicationId, PsnTrophyDef def, PsnTrophyState state)
     {
         StatusMessage = $"Trophy earned: {def.Name}!";
-        var gameName = Games.FirstOrDefault(g =>
-            g.NpCommunicationId.Equals(npCommunicationId, StringComparison.OrdinalIgnoreCase))?.Name
-            ?? npCommunicationId;
+        var row = Games.FirstOrDefault(g =>
+            g.NpCommunicationId.Equals(npCommunicationId, StringComparison.OrdinalIgnoreCase));
+        var gameName = row?.Name ?? npCommunicationId;
         var earnedAt = state.EarnedAt ?? DateTimeOffset.Now;
 
         InAppAchievementUnlocked?.Invoke(new InAppUnlockInfo(
@@ -664,13 +664,18 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
 
         try
         {
+            // The watcher refreshed row counts (StateRefreshed) before raising this trophy,
+            // so the row's completion state already includes it.
+            var celebration = UnlockCelebrations.Label(
+                UnlockCelebrations.Decide(row?.IsCompleted == true, def.Type, state.RarityPercent),
+                state.RarityPercent);
             var tier = def.Type.Length > 0
                 ? $"{TierEmoji(def.Type)} {char.ToUpperInvariant(def.Type[0])}{def.Type[1..]} trophy"
                 : "";
             var description = tier.Length > 0 ? $"{def.Detail}  ({tier})" : def.Detail;
             Views.NotificationWindow.ShowUnlock(new UnlockedAchievement(
                 0, new AchievementDef(def.TrophyId.ToString(), def.Name, description, def.Hidden, def.IconUrl, def.IconUrl),
-                earnedAt));
+                earnedAt), celebration: celebration);
         }
         catch (Exception ex)
         {
