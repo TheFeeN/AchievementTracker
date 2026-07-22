@@ -47,6 +47,12 @@ public sealed class AppSettings
     /// <summary>UI scale as a percentage; 100 is the standard size (100–175).</summary>
     public int UiScalePercent { get; set; } = DefaultUiScalePercent;
 
+    /// <summary>Owner-chosen folder for data backups (settings + cache). Null = not configured.</summary>
+    public string? BackupFolder { get; set; }
+
+    /// <summary>When the last automatic weekly data backup completed.</summary>
+    public DateTimeOffset? LastAutoBackupAt { get; set; }
+
     /// <summary>Hide Steam games not confirmed to have achievements from the library list.</summary>
     public bool SteamShowOnlyAchievementGames { get; set; }
 

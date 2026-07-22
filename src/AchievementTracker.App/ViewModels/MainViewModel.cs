@@ -113,6 +113,33 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         Psn.InAppAchievementUnlocked += info => RunOnUi(() => RecordInAppUnlock(info));
     }
 
+    /// <summary>
+    /// Weekly data backup (owner design, 22 July 2026): runs on the first launch of the
+    /// week once a backup folder is configured. Failures log and never block startup;
+    /// the manual Settings button deliberately does not advance this clock.
+    /// </summary>
+    [SuppressMessage("Design", "CA1031", Justification =
+        "The automatic backup is a fail-soft startup task; failures are logged and surfaced as status text.")]
+    private async Task RunWeeklyBackupIfDueAsync()
+    {
+        var folder = _settings.BackupFolder;
+        if (string.IsNullOrWhiteSpace(folder)) return;
+        if (!DataBackup.IsAutoBackupDue(_settings.LastAutoBackupAt, DateTimeOffset.Now)) return;
+        try
+        {
+            var zipPath = await Task.Run(() => DataBackup.CreateBackup(folder, DateTimeOffset.Now));
+            _settings.LastAutoBackupAt = DateTimeOffset.Now; // resumes on the dispatcher
+            SettingsStore.Save(_settings);
+            StatusMessage = $"Weekly data backup created: {System.IO.Path.GetFileName(zipPath)}";
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLog.Current.WriteException(
+                "Application", "Backup.Weekly", ex, severity: "Warning");
+            StatusMessage = "Weekly data backup failed — see diagnostics.";
+        }
+    }
+
     private void ApplyNotificationPreferences()
     {
         _unlockBannerTimer.Interval =
@@ -246,6 +273,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         ShowOnlyAchievementGames = _settings.SteamShowOnlyAchievementGames;
         HideInactiveGames = _settings.SteamHideInactiveGames;
         ApplyNotificationPreferences();
+        _ = RunWeeklyBackupIfDueAsync();
 
         // PlayStation starts first so its configured identity and cached
         // library are visible before any live platform initialization finishes.

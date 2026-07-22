@@ -143,6 +143,7 @@ internal static partial class Program
             ("Locked icons mute only where the platform ships no grey art", CheckMutedLockedIconsAsync),
             ("Milestone unlocks celebrate with a restyled toast only", CheckUnlockCelebrationsAsync),
             ("Closest-to-100% sort ranks in-progress games and bottoms completed", CheckClosestToCompletionSortAsync),
+            ("Data backup zips live files safely and prunes to the newest five", CheckDataBackupAsync),
             ("Hidden reveal wiring targets schema-blank Steam rows only", CheckHiddenRevealWiringAsync),
             ("Steam live snapshots preserve previously confirmed unlocks", CheckSteamLiveSnapshotPreservesUnlockAsync),
             ("Steam provisional unlocks survive stale rebuilds without duplicate confirmation", CheckSteamProvisionalUnlockPersistenceAsync),
@@ -834,6 +835,9 @@ internal static partial class Program
         True(defaults?.SteamShowHiddenNames == false);
         True(defaults?.XboxShowHiddenNames == false);
         True(defaults?.PsnShowHiddenNames == false);
+        // Backups are off until a folder is chosen; no weekly clock exists yet.
+        True(defaults?.BackupFolder is null);
+        True(defaults?.LastAutoBackupAt is null);
 
         var json = JsonSerializer.Serialize(new AppSettings
         {
@@ -850,12 +854,16 @@ internal static partial class Program
             SteamShowHiddenNames = true,
             XboxShowHiddenNames = true,
             PsnShowHiddenNames = true,
+            BackupFolder = @"E:\Backups",
+            LastAutoBackupAt = DateTimeOffset.FromUnixTimeSeconds(1_753_000_000),
         });
         var restored = JsonSerializer.Deserialize<AppSettings>(json);
         True(restored?.XboxAutoSyncPaused == true);
         True(restored?.SteamShowHiddenNames == true);
         True(restored?.XboxShowHiddenNames == true);
         True(restored?.PsnShowHiddenNames == true);
+        Equal(@"E:\Backups", restored?.BackupFolder);
+        Equal(DateTimeOffset.FromUnixTimeSeconds(1_753_000_000), restored?.LastAutoBackupAt);
         Equal("https://steamcommunity.com/id/example", restored?.SteamAccountInput);
         Equal(24, restored?.UnlockBannerSeconds);
         Equal(135, restored?.UiScalePercent);

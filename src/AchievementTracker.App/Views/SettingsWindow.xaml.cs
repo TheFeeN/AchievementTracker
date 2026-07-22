@@ -54,6 +54,7 @@ public partial class SettingsWindow : Window
         SteamOnlyAchievementsBox.IsChecked = settings.SteamShowOnlyAchievementGames;
         SteamHideInactiveBox.IsChecked = settings.SteamHideInactiveGames;
         SteamShowHiddenNamesBox.IsChecked = settings.SteamShowHiddenNames;
+        BackupFolderBox.Text = settings.BackupFolder ?? "";
 
         XboxPollBox.Text = settings.XboxPollIntervalSeconds.ToString();
         XboxAutoSyncPausedBox.IsChecked = settings.XboxAutoSyncPaused;
@@ -199,6 +200,45 @@ public partial class SettingsWindow : Window
 
     private void OpenDiagnosticsButton_Click(object sender, RoutedEventArgs e) =>
         TryOpenDiagnosticsFolder();
+
+    private void ChooseBackupFolderButton_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "Choose the data backup folder" };
+        var current = BackupFolderBox.Text.Trim();
+        if (current.Length > 0 && Directory.Exists(current))
+            dialog.InitialDirectory = current;
+        if (dialog.ShowDialog(this) == true)
+            BackupFolderBox.Text = dialog.FolderName;
+    }
+
+    [SuppressMessage("Design", "CA1031", Justification =
+        "The manual backup is a fail-soft owner action; any failure is shown in the status line.")]
+    private async void BackupNowButton_Click(object sender, RoutedEventArgs e)
+    {
+        var folder = BackupFolderBox.Text.Trim();
+        if (folder.Length == 0)
+        {
+            BackupStatusText.Text = "Choose a backup folder first.";
+            return;
+        }
+        BackupNowButton.IsEnabled = false;
+        BackupStatusText.Text = "Backing up…";
+        try
+        {
+            var zipPath = await Task.Run(() => DataBackup.CreateBackup(folder, DateTimeOffset.Now));
+            BackupStatusText.Text = $"Backed up to {zipPath}";
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLog.Current.WriteException(
+                "Application", "Backup.Manual", ex, severity: "Warning");
+            BackupStatusText.Text = $"Backup failed: {ex.Message}";
+        }
+        finally
+        {
+            BackupNowButton.IsEnabled = true;
+        }
+    }
 
     [SuppressMessage("Design", "CA1031", Justification =
         "Opening diagnostics is a fail-soft support action; every shell failure is correlated and shown.")]
@@ -522,6 +562,9 @@ public partial class SettingsWindow : Window
         _settings.SteamShowOnlyAchievementGames = SteamOnlyAchievementsBox.IsChecked == true;
         _settings.SteamHideInactiveGames = SteamHideInactiveBox.IsChecked == true;
         _settings.SteamShowHiddenNames = SteamShowHiddenNamesBox.IsChecked == true;
+        _settings.BackupFolder = string.IsNullOrWhiteSpace(BackupFolderBox.Text)
+            ? null
+            : BackupFolderBox.Text.Trim();
         if (int.TryParse(XboxPollBox.Text.Trim(), out var xboxPoll))
             _settings.XboxPollIntervalSeconds = Math.Max(60, xboxPoll);
         _settings.XboxAutoSyncPaused = XboxAutoSyncPausedBox.IsChecked == true;

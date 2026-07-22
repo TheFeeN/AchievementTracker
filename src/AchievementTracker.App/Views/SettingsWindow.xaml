@@ -151,6 +151,28 @@
                         </StackPanel>
                         <TextBlock x:Name="BugReportStatusText" Foreground="{DynamicResource UnlockGreen}"
                                    TextWrapping="Wrap" Margin="0,3,0,12" />
+
+                        <TextBlock Text="Data backup" FontSize="18" FontWeight="Bold"
+                                   Foreground="{StaticResource TextPrimary}" Margin="0,12,0,12" />
+                        <TextBlock Text="Backs up your settings and cached data (settings.json and cache.db with their .bak siblings, roughly 8–16 MB) into the folder below as a timestamped zip; the newest 5 are kept and older ones are pruned. Once a folder is chosen, a backup also runs automatically on the first launch of each week. A folder on a different drive gives the best protection."
+                                   Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,8" />
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                            <TextBox x:Name="BackupFolderBox" Width="300" IsReadOnly="True"
+                                     Padding="6,4" VerticalAlignment="Center"
+                                     Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
+                                     BorderBrush="{DynamicResource BorderMuted}"
+                                     ToolTip="Where backup zips are written" />
+                            <Button Content="Choose folder…" Style="{StaticResource ActionButton}"
+                                    Padding="14,7" Margin="10,0,0,0"
+                                    Click="ChooseBackupFolderButton_Click"
+                                    ToolTip="Pick the folder backup zips are written to (applies when settings are saved)" />
+                            <Button x:Name="BackupNowButton" Content="Back up now"
+                                    Style="{StaticResource ActionButton}" Padding="14,7" Margin="10,0,0,0"
+                                    Click="BackupNowButton_Click"
+                                    ToolTip="Create a backup zip in the chosen folder immediately" />
+                        </StackPanel>
+                        <TextBlock x:Name="BackupStatusText" Foreground="{DynamicResource UnlockGreen}"
+                                   TextWrapping="Wrap" Margin="0,3,0,12" />
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>

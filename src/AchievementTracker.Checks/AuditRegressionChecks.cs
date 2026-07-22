@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using System.Globalization;
+using System.IO.Compression;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -1942,6 +1943,95 @@ internal static partial class Program
             root, "src", "AchievementTracker.App", "ViewModels", "XboxViewModel.cs"));
         True(xboxVm.Contains("RevealedDescription = !unlocked && def.Secret && def.Description.Length > 0",
             StringComparison.Ordinal));
+    }
+
+    private static async Task CheckDataBackupAsync()
+    {
+        // Weekly cadence: due when never run or 7+ days old.
+        var now = DateTimeOffset.Now;
+        True(DataBackup.IsAutoBackupDue(null, now));
+        True(DataBackup.IsAutoBackupDue(now.AddDays(-8), now));
+        True(!DataBackup.IsAutoBackupDue(now.AddDays(-6), now));
+
+        // End-to-end under the process quarantine: AppPaths is redirected, so fixture
+        // data files stand in for the owner's real ones. Existing quarantine files are
+        // restored afterwards so later checks see whatever they expect.
+        Directory.CreateDirectory(AppPaths.DataDir);
+        var preserved = new Dictionary<string, byte[]?>();
+        foreach (var path in new[] { AppPaths.SettingsPath, AppPaths.SettingsPath + ".bak", AppPaths.CacheDbPath })
+            preserved[path] = File.Exists(path) ? await File.ReadAllBytesAsync(path) : null;
+
+        var dest = Path.Combine(Path.GetTempPath(),
+            "AchievementTrackerChecks", "backup-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            await File.WriteAllTextAsync(AppPaths.SettingsPath, "{\"fixture\":true}");
+            await File.WriteAllTextAsync(AppPaths.SettingsPath + ".bak", "{}");
+            if (File.Exists(AppPaths.CacheDbPath)) File.Delete(AppPaths.CacheDbPath);
+            using (var db = new SqliteConnection($"Data Source={AppPaths.CacheDbPath};Pooling=False"))
+            {
+                db.Open();
+                using var create = db.CreateCommand();
+                create.CommandText = "CREATE TABLE fixture(x INTEGER); INSERT INTO fixture VALUES (42);";
+                create.ExecuteNonQuery();
+            }
+
+            var zip = DataBackup.CreateBackup(dest, now);
+            True(File.Exists(zip));
+            True(Path.GetFileName(zip).StartsWith(DataBackup.FilePrefix, StringComparison.Ordinal));
+            var restored = Path.Combine(dest, "restored-cache.db");
+            using (var archive = System.IO.Compression.ZipFile.OpenRead(zip))
+            {
+                var names = archive.Entries.Select(e => e.FullName).ToList();
+                True(names.Contains("settings.json"));
+                True(names.Contains("settings.json.bak"));
+                True(names.Contains("cache.db"));
+                archive.Entries.First(e => e.FullName == "cache.db").ExtractToFile(restored);
+            }
+            // The archived database is a genuine, openable SQLite copy with the data.
+            using (var check = new SqliteConnection($"Data Source={restored};Mode=ReadOnly;Pooling=False"))
+            {
+                check.Open();
+                using var query = check.CreateCommand();
+                query.CommandText = "SELECT x FROM fixture";
+                Equal(42L, (long)query.ExecuteScalar()!);
+            }
+            File.Delete(restored);
+
+            // Retention: distinct-stamp backups prune to the newest five, oldest deleted.
+            for (var i = 1; i <= 6; i++)
+                DataBackup.CreateBackup(dest, now.AddMinutes(i));
+            var kept = Directory.GetFiles(dest, DataBackup.FilePrefix + "*.zip")
+                .Select(Path.GetFileName).OrderBy(f => f, StringComparer.Ordinal).ToList();
+            Equal(DataBackup.RetainedBackups, kept.Count);
+            True(!kept.Contains(Path.GetFileName(zip))); // the original (oldest) was pruned
+        }
+        finally
+        {
+            foreach (var (path, bytes) in preserved)
+            {
+                if (bytes is null) File.Delete(path);
+                else await File.WriteAllBytesAsync(path, bytes);
+            }
+            TryDeleteDirectory(dest);
+        }
+
+        // Wiring: the settings carry the folder + weekly clock, the Settings tab has the
+        // section and both actions, and startup runs the weekly backup fail-soft.
+        var root = FindRepositoryRoot();
+        var settingsView = await File.ReadAllTextAsync(Path.Combine(
+            root, "src", "AchievementTracker.App", "Views", "SettingsWindow.xaml.cs"));
+        True(settingsView.Contains("BackupFolderBox.Text = settings.BackupFolder ?? \"\";", StringComparison.Ordinal));
+        True(settingsView.Contains("_settings.BackupFolder = string.IsNullOrWhiteSpace(BackupFolderBox.Text)", StringComparison.Ordinal));
+        True(settingsView.Contains("DataBackup.CreateBackup(folder, DateTimeOffset.Now)", StringComparison.Ordinal));
+        var settingsXaml = await File.ReadAllTextAsync(Path.Combine(
+            root, "src", "AchievementTracker.App", "Views", "SettingsWindow.xaml"));
+        True(settingsXaml.Contains("x:Name=\"BackupFolderBox\"", StringComparison.Ordinal));
+        True(settingsXaml.Contains("x:Name=\"BackupNowButton\"", StringComparison.Ordinal));
+        var main = await File.ReadAllTextAsync(Path.Combine(
+            root, "src", "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
+        True(main.Contains("_ = RunWeeklyBackupIfDueAsync();", StringComparison.Ordinal));
+        True(main.Contains("DataBackup.IsAutoBackupDue(_settings.LastAutoBackupAt", StringComparison.Ordinal));
     }
 
     private static async Task CheckClosestToCompletionSortAsync()
