@@ -207,8 +207,14 @@ public partial class SettingsWindow : Window
         var current = BackupFolderBox.Text.Trim();
         if (current.Length > 0 && Directory.Exists(current))
             dialog.InitialDirectory = current;
-        if (dialog.ShowDialog(this) == true)
-            BackupFolderBox.Text = dialog.FolderName;
+        if (dialog.ShowDialog(this) != true) return;
+        BackupFolderBox.Text = dialog.FolderName;
+        // Owner-reported (22 July 2026): the folder must survive backing out of Settings
+        // without Save — "Back up now" working implies it stuck, and the weekly auto-backup
+        // never arms until the folder is persisted. Save it the moment it is chosen.
+        _settings.BackupFolder = dialog.FolderName;
+        SettingsStore.Save(_settings);
+        BackupStatusText.Text = "Backup folder saved.";
     }
 
     [SuppressMessage("Design", "CA1031", Justification =

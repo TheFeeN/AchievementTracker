@@ -165,7 +165,7 @@
                             <Button Content="Choose folder…" Style="{StaticResource ActionButton}"
                                     Padding="14,7" Margin="10,0,0,0"
                                     Click="ChooseBackupFolderButton_Click"
-                                    ToolTip="Pick the folder backup zips are written to (applies when settings are saved)" />
+                                    ToolTip="Pick the folder backup zips are written to (saved immediately)" />
                             <Button x:Name="BackupNowButton" Content="Back up now"
                                     Style="{StaticResource ActionButton}" Padding="14,7" Margin="10,0,0,0"
                                     Click="BackupNowButton_Click"

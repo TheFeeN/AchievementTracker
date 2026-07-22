@@ -2098,6 +2098,12 @@ internal static partial class Program
         True(settingsView.Contains("BackupFolderBox.Text = settings.BackupFolder ?? \"\";", StringComparison.Ordinal));
         True(settingsView.Contains("_settings.BackupFolder = string.IsNullOrWhiteSpace(BackupFolderBox.Text)", StringComparison.Ordinal));
         True(settingsView.Contains("DataBackup.CreateBackup(folder, DateTimeOffset.Now)", StringComparison.Ordinal));
+        // Owner-reported (22 July 2026): choosing a folder persists immediately — backing
+        // out of Settings without Save must not lose it or leave the weekly backup unarmed.
+        var choose = settingsView.IndexOf("ChooseBackupFolderButton_Click", StringComparison.Ordinal);
+        var persist = settingsView.IndexOf("_settings.BackupFolder = dialog.FolderName;", StringComparison.Ordinal);
+        var persistSave = settingsView.IndexOf("SettingsStore.Save(_settings);", choose, StringComparison.Ordinal);
+        True(choose >= 0 && persist > choose && persistSave > persist);
         var settingsXaml = await File.ReadAllTextAsync(Path.Combine(
             root, "src", "AchievementTracker.App", "Views", "SettingsWindow.xaml"));
         True(settingsXaml.Contains("x:Name=\"BackupFolderBox\"", StringComparison.Ordinal));
