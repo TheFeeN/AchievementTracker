@@ -2,6 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using AchievementTracker.Core.Services;
 
@@ -23,7 +24,13 @@ public sealed class SafeRemoteImage : Image
         nameof(DecodePixelWidth), typeof(int), typeof(SafeRemoteImage),
         new PropertyMetadata(64, OnLoadPropertyChanged, CoerceDecodePixelWidth));
 
+    public static readonly DependencyProperty MutedProperty = DependencyProperty.Register(
+        nameof(Muted), typeof(bool), typeof(SafeRemoteImage),
+        new PropertyMetadata(false, OnMutedChanged));
+
     private CancellationTokenSource? _loadCancellation;
+    private BitmapSource? _colourSource;
+    private BitmapSource? _mutedSource;
 
     public SafeRemoteImage()
     {
@@ -45,9 +52,25 @@ public sealed class SafeRemoteImage : Image
         set => SetValue(DecodePixelWidthProperty, value);
     }
 
+    /// <summary>
+    /// Greys out and dims the image (locked rows on platforms that ship no separate
+    /// grey art). Purely presentational: toggling re-presents the already-downloaded
+    /// bytes and never triggers another fetch.
+    /// </summary>
+    public bool Muted
+    {
+        get => (bool)GetValue(MutedProperty);
+        set => SetValue(MutedProperty, value);
+    }
+
     private static void OnLoadPropertyChanged(DependencyObject target, DependencyPropertyChangedEventArgs args)
     {
         if (target is SafeRemoteImage image && image.IsLoaded) image.StartLoad();
+    }
+
+    private static void OnMutedChanged(DependencyObject target, DependencyPropertyChangedEventArgs args)
+    {
+        if (target is SafeRemoteImage image) image.ApplyPresentation();
     }
 
     [SuppressMessage("Performance", "CA1859", Justification =
@@ -58,7 +81,9 @@ public sealed class SafeRemoteImage : Image
     private void StartLoad()
     {
         CancelLoad();
-        Source = null;
+        _colourSource = null;
+        _mutedSource = null;
+        ApplyPresentation();
         if (!IsLoaded || string.IsNullOrWhiteSpace(Url)) return;
 
         var cancellation = new CancellationTokenSource();
@@ -91,7 +116,12 @@ public sealed class SafeRemoteImage : Image
             image.StreamSource = stream;
             image.EndInit();
             image.Freeze();
-            if (ReferenceEquals(_loadCancellation, cancellation)) Source = image;
+            if (ReferenceEquals(_loadCancellation, cancellation))
+            {
+                _colourSource = image;
+                _mutedSource = null;
+                ApplyPresentation();
+            }
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
@@ -106,5 +136,55 @@ public sealed class SafeRemoteImage : Image
             if (ReferenceEquals(_loadCancellation, cancellation)) _loadCancellation = null;
             cancellation.Dispose();
         }
+    }
+
+    /// <summary>Presents the downloaded image in its current muted/normal state.</summary>
+    private void ApplyPresentation()
+    {
+        if (_colourSource is null)
+        {
+            Source = null;
+            Opacity = 1.0;
+            return;
+        }
+        if (Muted)
+        {
+            _mutedSource ??= CreateMutedSource(_colourSource);
+            Source = _mutedSource;
+            Opacity = 0.75;
+        }
+        else
+        {
+            Source = _colourSource;
+            Opacity = 1.0;
+        }
+    }
+
+    /// <summary>
+    /// Greyscale copy of an already-decoded image (ITU-R BT.601 luma, alpha preserved).
+    /// Used for locked rows on platforms that supply no separate grey art, so a locked
+    /// achievement/trophy never shows full-colour art that reads as unlocked.
+    /// </summary>
+    public static BitmapSource CreateMutedSource(BitmapSource source)
+    {
+        var bgra = source.Format == PixelFormats.Bgra32
+            ? source
+            : new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
+        var width = bgra.PixelWidth;
+        var height = bgra.PixelHeight;
+        var stride = width * 4;
+        var pixels = new byte[stride * height];
+        bgra.CopyPixels(pixels, stride, 0);
+        for (var i = 0; i < pixels.Length; i += 4)
+        {
+            var luma = (byte)((pixels[i + 2] * 299 + pixels[i + 1] * 587 + pixels[i] * 114) / 1000);
+            pixels[i] = luma;
+            pixels[i + 1] = luma;
+            pixels[i + 2] = luma;
+        }
+        var muted = BitmapSource.Create(width, height, bgra.DpiX, bgra.DpiY,
+            PixelFormats.Bgra32, null, pixels, stride);
+        muted.Freeze();
+        return muted;
     }
 }

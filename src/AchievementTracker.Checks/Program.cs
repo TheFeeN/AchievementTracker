@@ -140,6 +140,7 @@ internal static partial class Program
             ("Steam hidden-details feed parses real descriptions and fails soft", CheckSteamHiddenDetailsFeedAsync),
             ("Hidden reveal keeps masking and search safe until an explicit click", CheckHiddenRevealMaskingAsync),
             ("Hidden-name toggles unmask names only and keep descriptions click-to-reveal", CheckHiddenNameTogglesAsync),
+            ("Locked icons mute only where the platform ships no grey art", CheckMutedLockedIconsAsync),
             ("Hidden reveal wiring targets schema-blank Steam rows only", CheckHiddenRevealWiringAsync),
             ("Steam live snapshots preserve previously confirmed unlocks", CheckSteamLiveSnapshotPreservesUnlockAsync),
             ("Steam provisional unlocks survive stale rebuilds without duplicate confirmation", CheckSteamProvisionalUnlockPersistenceAsync),

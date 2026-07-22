@@ -344,6 +344,7 @@
                         </Grid.ColumnDefinitions>
                         <Border Width="48" Height="48" CornerRadius="4" Background="{DynamicResource BgDark}">
                             <conv:SafeRemoteImage Url="{Binding DisplayIcon}" DecodePixelWidth="48"
+                                                  Muted="{Binding IsIconMuted}"
                                                   Width="48" Height="48" />
                         </Border>
                         <StackPanel Grid.Column="1" Margin="10,0,10,0" VerticalAlignment="Center">

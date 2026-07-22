@@ -10,6 +10,8 @@ using System.Text;
 using System.Windows.Automation;
 using System.Windows.Automation.Peers;
 using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Xml.Linq;
 using AchievementTracker.App;
 using AchievementTracker.App.ViewModels;
@@ -1939,6 +1941,59 @@ internal static partial class Program
             root, "src", "AchievementTracker.App", "ViewModels", "XboxViewModel.cs"));
         True(xboxVm.Contains("RevealedDescription = !unlocked && def.Secret && def.Description.Length > 0",
             StringComparison.Ordinal));
+    }
+
+    private static async Task CheckMutedLockedIconsAsync()
+    {
+        // Xbox/PlayStation ship one image for both states, so their locked rows mute;
+        // Steam's dedicated grey art keeps its normal presentation; unlocking un-mutes live.
+        static AchievementItemViewModel Row(bool unlocked, string icon, string iconGray) => new(
+            "a", "A", "", false, icon, iconGray, null, unlocked,
+            unlocked ? DateTimeOffset.UtcNow : null, null, null, null, isPinnable: true);
+
+        var xboxLocked = Row(unlocked: false, "https://img.example/one.png", "https://img.example/one.png");
+        True(!xboxLocked.HasDistinctLockedIcon && xboxLocked.IsIconMuted);
+        xboxLocked.Unlocked = true;
+        True(!xboxLocked.IsIconMuted);
+
+        var steamLocked = Row(unlocked: false, "https://img.example/colour.jpg", "https://img.example/grey.jpg");
+        True(steamLocked.HasDistinctLockedIcon && !steamLocked.IsIconMuted);
+
+        // A missing grey URL falls back to the colour icon, which mutes while locked.
+        True(Row(unlocked: false, "https://img.example/one.png", "").IsIconMuted);
+        True(!Row(unlocked: true, "https://img.example/one.png", "").IsIconMuted);
+
+        // The greyscale copy: every pixel lands on R==G==B with alpha untouched.
+        await RunOnStaAsync(() =>
+        {
+            var pixels = new byte[]
+            {
+                0, 0, 255, 255,     // opaque red
+                255, 0, 0, 128,     // half-transparent blue
+            };
+            var source = BitmapSource.Create(2, 1, 96, 96, PixelFormats.Bgra32, null, pixels, 8);
+            var muted = SafeRemoteImage.CreateMutedSource(source);
+            Equal(PixelFormats.Bgra32, muted.Format);
+            var result = new byte[8];
+            muted.CopyPixels(result, 8, 0);
+            True(result[0] == result[1] && result[1] == result[2]); // grey
+            Equal((byte)255, result[3]);                            // alpha preserved
+            True(result[4] == result[5] && result[5] == result[6]);
+            Equal((byte)128, result[7]);
+            True(result[2] != result[6]); // red and blue land on different luma
+            True(muted.IsFrozen);
+        });
+
+        // Wiring: the achievement row binds the mute, and toggling Muted re-presents
+        // without another download (only Url/DecodePixelWidth reload).
+        var root = FindRepositoryRoot();
+        var appXaml = await File.ReadAllTextAsync(Path.Combine(
+            root, "src", "AchievementTracker.App", "App.xaml"));
+        True(appXaml.Contains("Muted=\"{Binding IsIconMuted}\"", StringComparison.Ordinal));
+        var control = await File.ReadAllTextAsync(Path.Combine(
+            root, "src", "AchievementTracker.App", "SafeRemoteImage.cs"));
+        True(control.Contains("new PropertyMetadata(false, OnMutedChanged)", StringComparison.Ordinal));
+        True(control.Contains("image.ApplyPresentation();", StringComparison.Ordinal));
     }
 
     private static async Task CheckHiddenRevealWiringAsync()

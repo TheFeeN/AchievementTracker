@@ -213,6 +213,16 @@ public partial class AchievementItemViewModel : ObservableObject
         }
     }
 
+    /// <summary>The platform ships dedicated locked-state art (Steam's grey icons).</summary>
+    public bool HasDistinctLockedIcon =>
+        IconGrayUrl.Length > 0 && !string.Equals(IconUrl, IconGrayUrl, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Locked rows on platforms that supply one image for both states (Xbox,
+    /// PlayStation) grey out locally so they never read as unlocked at a glance.
+    /// </summary>
+    public bool IsIconMuted => !Unlocked && !HasDistinctLockedIcon;
+
     public string UnlockText => Unlocked
         ? IsProvisional
             ? "Unlocked — syncing to Steam…"
@@ -236,6 +246,7 @@ public partial class AchievementItemViewModel : ObservableObject
     partial void OnUnlockedChanged(bool value)
     {
         OnPropertyChanged(nameof(DisplayIcon));
+        OnPropertyChanged(nameof(IsIconMuted));
         OnPropertyChanged(nameof(UnlockText));
         OnPropertyChanged(nameof(HasProgress));
         RaiseSortChanged();
