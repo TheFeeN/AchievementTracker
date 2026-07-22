@@ -62,6 +62,19 @@ public partial class XboxGameItemViewModel : ObservableObject
     /// <summary>Titles reporting no achievements and no Gamerscore (apps, demos).</summary>
     public bool HasNoAchievements => AchievementTotal == 0 && ScoreTotal == 0 && AchievementUnlocked == 0;
 
+    // "Closest to 100%" sort keys (owner request, 22 July 2026). Same member names on
+    // all three platforms' game rows so GameListSort can drive any of the lists.
+    /// <summary>0 = in progress, 1 = counts not confirmed, 2 = completed (bottom block).</summary>
+    public int CompletionSortBucket => IsCompleted ? 2 : AchievementTotal > 0 ? 0 : 1;
+
+    public int CompletionRemaining => AchievementTotal > 0
+        ? Math.Max(0, AchievementTotal - AchievementUnlocked)
+        : int.MaxValue;
+
+    public double CompletionFraction => AchievementTotal > 0
+        ? (double)AchievementUnlocked / AchievementTotal
+        : -1;
+
     public string ToolTipText
     {
         get
@@ -123,5 +136,8 @@ public partial class XboxGameItemViewModel : ObservableObject
         OnPropertyChanged(nameof(AchievementText));
         OnPropertyChanged(nameof(IsCompleted));
         OnPropertyChanged(nameof(HasNoAchievements));
+        OnPropertyChanged(nameof(CompletionSortBucket));
+        OnPropertyChanged(nameof(CompletionRemaining));
+        OnPropertyChanged(nameof(CompletionFraction));
     }
 }

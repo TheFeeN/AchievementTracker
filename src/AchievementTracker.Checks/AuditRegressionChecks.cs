@@ -10,6 +10,7 @@ using System.Text;
 using System.Windows.Automation;
 using System.Windows.Automation.Peers;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Xml.Linq;
@@ -1941,6 +1942,87 @@ internal static partial class Program
             root, "src", "AchievementTracker.App", "ViewModels", "XboxViewModel.cs"));
         True(xboxVm.Contains("RevealedDescription = !unlocked && def.Secret && def.Description.Length > 0",
             StringComparison.Ordinal));
+    }
+
+    private static async Task CheckClosestToCompletionSortAsync()
+    {
+        // Row sort keys share one contract on all three platforms: bucket 0 = in
+        // progress, 1 = counts not confirmed, 2 = completed (the bottom block).
+        var steam = new GameItemViewModel(new OwnedGame(1, "Game", 0, null));
+        Equal(1, steam.CompletionSortBucket); // counts still unknown (null)
+        Equal(int.MaxValue, steam.CompletionRemaining);
+        steam.SetCounts(8, 10);
+        Equal(0, steam.CompletionSortBucket);
+        Equal(2, steam.CompletionRemaining);
+        Equal(0.8, steam.CompletionFraction);
+        steam.SetCounts(10, 10);
+        Equal(2, steam.CompletionSortBucket);
+
+        var xbox = new XboxGameItemViewModel(new XboxGame("t1", "Title", null, null, 0, 0, 0, 0));
+        Equal(1, xbox.CompletionSortBucket);
+        xbox.SetCounts(1, 50);
+        Equal(49, xbox.CompletionRemaining);
+        var psn = new PsnGameItemViewModel(new PsnGame(
+            "NPWR1", "trophy2", "Game", null, "PS5", null, 0,
+            PsnTrophyCounts.Zero, PsnTrophyCounts.Zero));
+        Equal(1, psn.CompletionSortBucket);
+        psn.SetCounts(30, 31);
+        Equal(0, psn.CompletionSortBucket);
+        Equal(1, psn.CompletionRemaining);
+
+        // The shared sorter really orders a live view: in-progress first (fewest
+        // remaining, or highest percentage), unknown-count games next, completed last —
+        // and switching back restores the default recently-played ordering.
+        await RunOnStaAsync(() =>
+        {
+            GameItemViewModel Game(string name, long played, int? unlocked, int? total)
+            {
+                var row = new GameItemViewModel(new OwnedGame(1, name, 0, null, played));
+                if (unlocked is { } u && total is { } t) row.SetCounts(u, t);
+                return row;
+            }
+
+            var oneLeft = Game("one-left", 100, 9, 10);        // 1 remaining, 90%
+            var richPercent = Game("rich", 200, 98, 100);      // 2 remaining, 98%
+            var unknown = Game("unknown", 400, null, null);
+            var done = Game("done", 300, 5, 5);
+            var view = new ListCollectionView(
+                new List<GameItemViewModel> { done, unknown, richPercent, oneLeft });
+
+            GameListSort.Apply(view, byCompletion: true, byPercent: false,
+                nameof(GameItemViewModel.HasNoAchievements), nameof(GameItemViewModel.LastPlayedUnix));
+            Equal("one-left,rich,unknown,done",
+                string.Join(",", view.Cast<GameItemViewModel>().Select(g => g.Name)));
+
+            GameListSort.Apply(view, byCompletion: true, byPercent: true,
+                nameof(GameItemViewModel.HasNoAchievements), nameof(GameItemViewModel.LastPlayedUnix));
+            Equal("rich,one-left,unknown,done",
+                string.Join(",", view.Cast<GameItemViewModel>().Select(g => g.Name)));
+
+            GameListSort.Apply(view, byCompletion: false, byPercent: false,
+                nameof(GameItemViewModel.HasNoAchievements), nameof(GameItemViewModel.LastPlayedUnix));
+            Equal("unknown,done,rich,one-left",
+                string.Join(",", view.Cast<GameItemViewModel>().Select(g => g.Name)));
+        });
+
+        // Wiring: all three tabs expose the mode + secondary toggle, and all three view
+        // models apply the shared sorter.
+        var root = FindRepositoryRoot();
+        var xaml = await File.ReadAllTextAsync(Path.Combine(
+            root, "src", "AchievementTracker.App", "MainWindow.xaml"));
+        const string modeBox = "Content=\"Closest to 100%\" IsChecked=\"{Binding SortByCompletion}\"";
+        Equal(3, (xaml.Length - xaml.Replace(modeBox, "", StringComparison.Ordinal).Length) / modeBox.Length);
+        const string percentBox = "IsChecked=\"{Binding CompletionSortByPercent}\"";
+        Equal(3, (xaml.Length - xaml.Replace(percentBox, "", StringComparison.Ordinal).Length) / percentBox.Length);
+        True(xaml.Contains("fewest trophies remaining", StringComparison.Ordinal)); // PSN terminology
+
+        foreach (var file in new[] { "MainViewModel.cs", "XboxViewModel.cs", "PsnViewModel.cs" })
+        {
+            var source = await File.ReadAllTextAsync(Path.Combine(
+                root, "src", "AchievementTracker.App", "ViewModels", file));
+            True(source.Contains("private void ApplyGameSort() => GameListSort.Apply(", StringComparison.Ordinal));
+            True(source.Contains("GameListSort.RegisterLiveSortingProperties(liveGames);", StringComparison.Ordinal));
+        }
     }
 
     private static async Task CheckUnlockCelebrationsAsync()

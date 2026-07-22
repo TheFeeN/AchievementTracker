@@ -56,6 +56,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
             liveGames.LiveFilteringProperties.Add(nameof(GameItemViewModel.HasAchievements));
             liveGames.LiveFilteringProperties.Add(nameof(GameItemViewModel.IsInactive));
             liveGames.IsLiveFiltering = true;
+            GameListSort.RegisterLiveSortingProperties(liveGames);
         }
 
         AchievementsView = CollectionViewSource.GetDefaultView(Achievements);
@@ -1066,6 +1067,23 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     partial void OnShowOnlyAchievementGamesChanged(bool value) => GamesView.Refresh();
 
     partial void OnHideInactiveGamesChanged(bool value) => GamesView.Refresh();
+
+    /// <summary>"Closest to 100%" game-list mode (session-only; owner design 22 July 2026).</summary>
+    [ObservableProperty]
+    private bool sortByCompletion;
+
+    /// <summary>Within the completion sort: rank by percentage instead of fewest remaining.</summary>
+    [ObservableProperty]
+    private bool completionSortByPercent;
+
+    partial void OnSortByCompletionChanged(bool value) => ApplyGameSort();
+
+    partial void OnCompletionSortByPercentChanged(bool value) => ApplyGameSort();
+
+    private void ApplyGameSort() => GameListSort.Apply(
+        GamesView, SortByCompletion, CompletionSortByPercent,
+        nameof(GameItemViewModel.HasNoAchievements),
+        nameof(GameItemViewModel.LastPlayedUnix));
 
     partial void OnFilterModeChanged(string value) => AchievementsView.Refresh();
 

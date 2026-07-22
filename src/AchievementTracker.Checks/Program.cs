@@ -142,6 +142,7 @@ internal static partial class Program
             ("Hidden-name toggles unmask names only and keep descriptions click-to-reveal", CheckHiddenNameTogglesAsync),
             ("Locked icons mute only where the platform ships no grey art", CheckMutedLockedIconsAsync),
             ("Milestone unlocks celebrate with a restyled toast only", CheckUnlockCelebrationsAsync),
+            ("Closest-to-100% sort ranks in-progress games and bottoms completed", CheckClosestToCompletionSortAsync),
             ("Hidden reveal wiring targets schema-blank Steam rows only", CheckHiddenRevealWiringAsync),
             ("Steam live snapshots preserve previously confirmed unlocks", CheckSteamLiveSnapshotPreservesUnlockAsync),
             ("Steam provisional unlocks survive stale rebuilds without duplicate confirmation", CheckSteamProvisionalUnlockPersistenceAsync),

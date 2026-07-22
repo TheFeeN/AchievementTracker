@@ -69,6 +69,19 @@ public partial class PsnGameItemViewModel : ObservableObject
 
     public bool HasNoAchievements => DefinedTotal == 0 && EarnedTotal == 0;
 
+    // "Closest to 100%" sort keys (owner request, 22 July 2026). Same member names on
+    // all three platforms' game rows so GameListSort can drive any of the lists.
+    /// <summary>0 = in progress, 1 = counts not confirmed, 2 = completed (bottom block).</summary>
+    public int CompletionSortBucket => IsCompleted ? 2 : DefinedTotal > 0 ? 0 : 1;
+
+    public int CompletionRemaining => DefinedTotal > 0
+        ? Math.Max(0, DefinedTotal - EarnedTotal)
+        : int.MaxValue;
+
+    public double CompletionFraction => DefinedTotal > 0
+        ? (double)EarnedTotal / DefinedTotal
+        : -1;
+
     public string ToolTipText
     {
         get
@@ -122,5 +135,8 @@ public partial class PsnGameItemViewModel : ObservableObject
         OnPropertyChanged(nameof(AchievementText));
         OnPropertyChanged(nameof(IsCompleted));
         OnPropertyChanged(nameof(HasNoAchievements));
+        OnPropertyChanged(nameof(CompletionSortBucket));
+        OnPropertyChanged(nameof(CompletionRemaining));
+        OnPropertyChanged(nameof(CompletionFraction));
     }
 }

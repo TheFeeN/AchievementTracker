@@ -72,6 +72,19 @@ public partial class GameItemViewModel : ObservableObject
     /// <summary>Confirmed to have achievements (unknown-support games are excluded).</summary>
     public bool HasAchievements => AchievementTotal is > 0;
 
+    // "Closest to 100%" sort keys (owner request, 22 July 2026). Same member names on
+    // all three platforms' game rows so GameListSort can drive any of the lists.
+    /// <summary>0 = in progress, 1 = counts not confirmed, 2 = completed (bottom block).</summary>
+    public int CompletionSortBucket => IsCompleted ? 2 : AchievementTotal is > 0 ? 0 : 1;
+
+    public int CompletionRemaining => AchievementTotal is int total and > 0
+        ? Math.Max(0, total - (AchievementUnlocked ?? 0))
+        : int.MaxValue;
+
+    public double CompletionFraction => AchievementTotal is int t and > 0
+        ? (double)(AchievementUnlocked ?? 0) / t
+        : -1;
+
     public void SetCounts(int unlocked, int total)
     {
         AchievementUnlocked = unlocked;
@@ -100,5 +113,13 @@ public partial class GameItemViewModel : ObservableObject
         OnPropertyChanged(nameof(IsCompleted));
         OnPropertyChanged(nameof(HasNoAchievements));
         OnPropertyChanged(nameof(HasAchievements));
+        RaiseCompletionSortChanged();
+    }
+
+    private void RaiseCompletionSortChanged()
+    {
+        OnPropertyChanged(nameof(CompletionSortBucket));
+        OnPropertyChanged(nameof(CompletionRemaining));
+        OnPropertyChanged(nameof(CompletionFraction));
     }
 }

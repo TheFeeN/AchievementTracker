@@ -152,6 +152,15 @@
                                         Style="{StaticResource ActionButton}" Padding="8,2"
                                         Command="{Binding RefreshLibraryCommand}"
                                         ToolTip="Refresh the Steam game library" />
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <CheckBox Content="Closest to 100%" IsChecked="{Binding SortByCompletion}"
+                                              Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center"
+                                              ToolTip="Sort games by how close they are to completion instead of recently played; completed games gather at the bottom" />
+                                    <CheckBox Content="by %" Margin="10,0,0,0" IsChecked="{Binding CompletionSortByPercent}"
+                                              Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center"
+                                              Visibility="{Binding SortByCompletion, Converter={StaticResource BoolToVis}}"
+                                              ToolTip="Rank by completion percentage instead of fewest achievements remaining" />
+                                </StackPanel>
                             </DockPanel>
                             <Grid Grid.Row="1" Margin="0,0,0,8">
                                 <TextBox Padding="6,4,24,4"
@@ -333,6 +342,15 @@
                                     <Button DockPanel.Dock="Right" Content="Sync" Style="{StaticResource ActionButton}"
                                             Padding="8,2" Command="{Binding RefreshLibraryCommand}"
                                             ToolTip="Refresh the Xbox title history" />
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <CheckBox Content="Closest to 100%" IsChecked="{Binding SortByCompletion}"
+                                                  Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center"
+                                                  ToolTip="Sort titles by how close they are to completion instead of recently played; completed titles gather at the bottom" />
+                                        <CheckBox Content="by %" Margin="10,0,0,0" IsChecked="{Binding CompletionSortByPercent}"
+                                                  Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center"
+                                                  Visibility="{Binding SortByCompletion, Converter={StaticResource BoolToVis}}"
+                                                  ToolTip="Rank by completion percentage instead of fewest achievements remaining" />
+                                    </StackPanel>
                                 </DockPanel>
                                 <Grid Grid.Row="1" Margin="0,0,0,8">
                                     <TextBox Padding="6,4,24,4"
@@ -529,6 +547,15 @@
                                 <Button DockPanel.Dock="Right" Content="Sync" Style="{StaticResource ActionButton}"
                                         Padding="8,2" Command="{Binding RefreshLibraryCommand}"
                                         ToolTip="Refresh the PlayStation trophy title list" />
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <CheckBox Content="Closest to 100%" IsChecked="{Binding SortByCompletion}"
+                                              Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center"
+                                              ToolTip="Sort games by how close they are to completion instead of recently played; completed games gather at the bottom" />
+                                    <CheckBox Content="by %" Margin="10,0,0,0" IsChecked="{Binding CompletionSortByPercent}"
+                                              Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center"
+                                              Visibility="{Binding SortByCompletion, Converter={StaticResource BoolToVis}}"
+                                              ToolTip="Rank by completion percentage instead of fewest trophies remaining" />
+                                </StackPanel>
                             </DockPanel>
                             <Grid Grid.Row="1" Margin="0,0,0,8">
                                 <TextBox Padding="6,4,24,4"
