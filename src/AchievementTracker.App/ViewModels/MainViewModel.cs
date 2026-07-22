@@ -597,19 +597,94 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     private IEnumerable<AchievementItemViewModel> BuildItems(GameAchievementSnapshot snapshot)
     {
         var pins = _cache?.GetPins(_settings.SteamId64!, snapshot.AppId) ?? new HashSet<string>();
+        _hiddenDetailsByApp.TryGetValue(snapshot.AppId, out var hiddenDetails);
         foreach (var def in snapshot.Defs)
         {
             snapshot.PlayerState.TryGetValue(def.ApiName, out var state);
             var overlaid = _provisionalSteamUnlocks.Overlay(snapshot.AppId, def.ApiName, state);
             double? percent = snapshot.GlobalPercent.TryGetValue(def.ApiName, out var p) ? p : null;
+            // Only rows the schema left blank get the community lookup; already-fetched
+            // details survive the live repaint through the session map.
+            var needsHiddenDetails = def.Hidden && def.Description.Length == 0;
+            string? knownDescription = null;
+            if (needsHiddenDetails) hiddenDetails?.TryGetValue(def.ApiName, out knownDescription);
             yield return new AchievementItemViewModel(def, overlaid.State, percent)
             {
                 IsPinned = pins.Contains(def.ApiName),
                 GameName = SelectedGame?.Name ?? "",
                 IsProvisional = overlaid.IsProvisional,
+                RevealedDescription = knownDescription,
+                HiddenDetailsResolver = needsHiddenDetails
+                    ? item => ResolveHiddenDetailsAsync(snapshot.AppId, item)
+                    : null,
             };
         }
         // Ordering lives in AchievementsView's sort descriptions.
+    }
+
+    /// <summary>Session cache of community hidden-details maps (API name → description) per game.</summary>
+    private readonly Dictionary<uint, IReadOnlyDictionary<string, string>> _hiddenDetailsByApp = [];
+    private readonly Dictionary<uint, Task<IReadOnlyDictionary<string, string>>> _hiddenDetailsFetches = [];
+
+    /// <summary>
+    /// Fetches the hidden-details map for a game (once per session; concurrent reveals
+    /// share one request) and fills every visible row the schema left blank — masked
+    /// rows keep masking what they now hold until their own explicit reveal. The
+    /// clicked row's pending flag always clears, even on failure.
+    /// </summary>
+    private async Task ResolveHiddenDetailsAsync(uint appId, AchievementItemViewModel item)
+    {
+        try
+        {
+            var details = await GetHiddenDetailsMapAsync(appId);
+            if (details.TryGetValue(item.ApiName, out var description))
+                item.RevealedDescription = description;
+            if (SelectedGame?.AppId != appId) return;
+            foreach (var row in Achievements)
+            {
+                if (row.RevealedDescription is null && row.HiddenDetailsResolver is not null &&
+                    details.TryGetValue(row.ApiName, out var other))
+                {
+                    row.RevealedDescription = other;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            // The fetch itself fails soft; this guards the fire-and-forget boundary.
+            DiagnosticLog.Current.WriteException("Steam", "HiddenDetails.Resolve", ex, severity: "Warning");
+        }
+        finally
+        {
+            item.IsRevealPending = false;
+        }
+    }
+
+    private Task<IReadOnlyDictionary<string, string>> GetHiddenDetailsMapAsync(uint appId)
+    {
+        if (_hiddenDetailsByApp.TryGetValue(appId, out var cached)) return Task.FromResult(cached);
+        if (_hiddenDetailsFetches.TryGetValue(appId, out var inFlight)) return inFlight;
+        var fetch = FetchHiddenDetailsMapAsync(appId);
+        // A synchronously completed fetch already ran its cleanup; don't re-register it.
+        if (!fetch.IsCompleted) _hiddenDetailsFetches[appId] = fetch;
+        return fetch;
+    }
+
+    private async Task<IReadOnlyDictionary<string, string>> FetchHiddenDetailsMapAsync(uint appId)
+    {
+        try
+        {
+            IReadOnlyDictionary<string, string> details = _provider is null
+                ? new Dictionary<string, string>()
+                : await _provider.GetHiddenAchievementDetailsAsync(appId);
+            // An empty map is not cached, so a later explicit reveal can retry.
+            if (details.Count > 0) _hiddenDetailsByApp[appId] = details;
+            return details;
+        }
+        finally
+        {
+            _hiddenDetailsFetches.Remove(appId);
+        }
     }
 
     [RelayCommand]

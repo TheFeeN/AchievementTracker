@@ -122,6 +122,15 @@ public sealed class SteamAchievementProvider : IAchievementProvider
     public GameAchievementSnapshot? GetCachedGameAchievements(uint appId) =>
         Cache.TryLoadSnapshot(_steamId64, appId);
 
+    /// <summary>
+    /// Real descriptions for hidden achievements whose schema entry has none, keyed by
+    /// API name. Best-effort and account-scoped like the progress scrape; an empty map
+    /// means the caller keeps its placeholder text.
+    /// </summary>
+    public Task<IReadOnlyDictionary<string, string>> GetHiddenAchievementDetailsAsync(
+        uint appId, CancellationToken ct = default) =>
+        CommunityHiddenDetails.FetchAsync(_client.Http, _steamId64, appId, ct);
+
     /// <summary>Lightweight poll of just the player's locked/unlocked state (used by the unlock watcher).</summary>
     public Task<IReadOnlyList<PlayerAchievement>> GetPlayerStateAsync(uint appId, CancellationToken ct = default) =>
         _client.GetPlayerAchievementsAsync(_steamId64, appId, ct);

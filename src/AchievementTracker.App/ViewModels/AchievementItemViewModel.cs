@@ -107,6 +107,25 @@ public partial class AchievementItemViewModel : ObservableObject
     [ObservableProperty]
     private bool isRevealed;
 
+    /// <summary>
+    /// Real description fetched from the community feed when the schema omits it
+    /// (session-only). Masked display and search never read it before reveal.
+    /// </summary>
+    [ObservableProperty]
+    private string? revealedDescription;
+
+    /// <summary>A hidden-details lookup for this row is in flight.</summary>
+    [ObservableProperty]
+    private bool isRevealPending;
+
+    /// <summary>
+    /// Asynchronous source for a hidden achievement's real description when the
+    /// schema omits it (wired for Steam rows only). Invoked on explicit click; the
+    /// resolver sets <see cref="RevealedDescription"/> where the feed has text and
+    /// always clears <see cref="IsRevealPending"/>.
+    /// </summary>
+    public Func<AchievementItemViewModel, Task>? HiddenDetailsResolver { get; init; }
+
     /// <summary>Unlock detected in Steam's local files, not yet confirmed by the Web API.</summary>
     [ObservableProperty]
     private bool isProvisional;
@@ -141,13 +160,20 @@ public partial class AchievementItemViewModel : ObservableObject
 
     public string DisplayNameText => IsMasked ? "Hidden achievement" : DisplayName;
 
-    public string DescriptionText => IsMasked
-        ? "Click to reveal what this achievement is."
-        : Description.Length > 0
-            ? Description
-            : Hidden
-                ? "The description stays hidden until you unlock it — try Find guide."
-                : "";
+    public string DescriptionText
+    {
+        get
+        {
+            if (IsMasked) return "Click to reveal what this achievement is.";
+            if (Description.Length > 0) return Description;
+            if (RevealedDescription is { Length: > 0 } revealed) return revealed;
+            if (!Hidden) return "";
+            if (IsRevealPending) return "Looking up the hidden description…";
+            if (HiddenDetailsResolver is not null && Unlocked)
+                return "Click to look up the hidden description.";
+            return "The description stays hidden until you unlock it — try Find guide.";
+        }
+    }
 
     public string GlobalPercentText =>
         GlobalPercent is { } p ? $"{p:0.#}% of players" : "";
@@ -184,6 +210,14 @@ public partial class AchievementItemViewModel : ObservableObject
     private void Reveal()
     {
         if (IsMasked) IsRevealed = true;
+
+        // Hidden rows the schema left blank (just revealed, or already unlocked):
+        // ask the resolver for the real text. At most one lookup is in flight per
+        // row, and a fetched description is never requested again.
+        if (HiddenDetailsResolver is null || !Hidden || Description.Length > 0) return;
+        if (IsMasked || IsRevealPending || RevealedDescription is { Length: > 0 }) return;
+        IsRevealPending = true;
+        _ = HiddenDetailsResolver(this);
     }
 
     partial void OnUnlockedChanged(bool value)
@@ -218,6 +252,12 @@ public partial class AchievementItemViewModel : ObservableObject
         OnPropertyChanged(nameof(UnlockText));
 
     partial void OnIsRevealedChanged(bool value) => RaiseMaskChanged();
+
+    partial void OnRevealedDescriptionChanged(string? value) =>
+        OnPropertyChanged(nameof(DescriptionText));
+
+    partial void OnIsRevealPendingChanged(bool value) =>
+        OnPropertyChanged(nameof(DescriptionText));
 
     private void RaiseProgressChanged()
     {

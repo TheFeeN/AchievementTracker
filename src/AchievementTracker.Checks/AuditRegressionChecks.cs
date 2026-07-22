@@ -1723,6 +1723,148 @@ internal static partial class Program
         True(paint >= 0 && live > paint && replace > live);
     }
 
+    private const string HiddenDetailsFeedFixture = """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <playerstats>
+          <game><gameName><![CDATA[Fixture Game]]></gameName></game>
+          <achievements>
+            <achievement closed="0">
+              <name><![CDATA[Secret Ending]]></name>
+              <apiname><![CDATA[SECRET_END]]></apiname>
+              <description><![CDATA[Reach the hidden ending.]]></description>
+            </achievement>
+            <achievement closed="1">
+              <name><![CDATA[First Step]]></name>
+              <apiname><![CDATA[FIRST_STEP]]></apiname>
+              <description><![CDATA[Finish the first level.]]></description>
+              <unlockTimestamp>1734865613</unlockTimestamp>
+            </achievement>
+            <achievement closed="0">
+              <name><![CDATA[No Description]]></name>
+              <apiname><![CDATA[BLANK]]></apiname>
+              <description><![CDATA[]]></description>
+            </achievement>
+          </achievements>
+        </playerstats>
+        """;
+
+    private static async Task CheckSteamHiddenDetailsFeedAsync()
+    {
+        // The feed maps API name → real description, locked hidden entries included,
+        // and skips entries whose description is genuinely absent.
+        var parsed = CommunityHiddenDetails.Parse(HiddenDetailsFeedFixture);
+        Equal(2, parsed.Count);
+        Equal("Reach the hidden ending.", parsed["secret_end"]); // keys match case-insensitively
+        Equal("Finish the first level.", parsed["FIRST_STEP"]);
+        True(!parsed.ContainsKey("BLANK"));
+
+        // The retired-feed shape (an HTML page) and garbage both fail soft to "no data".
+        Equal(0, CommunityHiddenDetails.Parse("<html><body>Achievements</body></html>").Count);
+        Equal(0, CommunityHiddenDetails.Parse("not xml at all").Count);
+
+        // A served fixture parses end-to-end; a failing service yields an empty map.
+        var fetched = await CommunityHiddenDetails.FetchAsync(
+            new HttpClient(new StatusJsonHandler(HttpStatusCode.OK, HiddenDetailsFeedFixture)),
+            "76561198000000001", 42);
+        Equal(2, fetched.Count);
+        var failing = await CommunityHiddenDetails.FetchAsync(
+            new HttpClient(new StatusJsonHandler(HttpStatusCode.InternalServerError, "{}")),
+            "76561198000000001", 42);
+        Equal(0, failing.Count);
+    }
+
+    private static async Task CheckHiddenRevealMaskingAsync()
+    {
+        static AchievementItemViewModel HiddenRow(
+            bool unlocked, Func<AchievementItemViewModel, Task>? resolver) => new(
+            "SECRET_END", "Secret Ending", "", hidden: true, "", "", 3.5,
+            unlocked, unlocked ? DateTimeOffset.UtcNow : null, null, null,
+            gamerscore: null, isPinnable: true)
+        {
+            HiddenDetailsResolver = resolver,
+        };
+
+        // A fetched real description arriving on a still-masked row (the backfill path)
+        // must not change what the row displays — or what search can match — until the
+        // row's own explicit reveal.
+        var resolves = 0;
+        Func<AchievementItemViewModel, Task> resolver = item =>
+        {
+            resolves++;
+            item.RevealedDescription = "Reach the hidden ending.";
+            item.IsRevealPending = false;
+            return Task.CompletedTask;
+        };
+        var backfilled = HiddenRow(unlocked: false, resolver);
+        backfilled.RevealedDescription = "Reach the hidden ending.";
+        True(backfilled.IsMasked);
+        Equal("Hidden achievement", backfilled.DisplayNameText);
+        Equal("Click to reveal what this achievement is.", backfilled.DescriptionText);
+        True(!AchievementTextFilter.Matches(
+            "hidden ending", backfilled.DisplayNameText, backfilled.DescriptionText));
+
+        // Its reveal shows the stored text without another lookup.
+        backfilled.RevealCommand.Execute(null);
+        True(backfilled.IsRevealed && !backfilled.IsMasked);
+        Equal("Secret Ending", backfilled.DisplayNameText);
+        Equal("Reach the hidden ending.", backfilled.DescriptionText);
+        Equal(0, resolves);
+
+        // A row without a stored description resolves exactly once, even when clicked again.
+        var fetchedRow = HiddenRow(unlocked: false, resolver);
+        fetchedRow.RevealCommand.Execute(null);
+        fetchedRow.RevealCommand.Execute(null);
+        Equal(1, resolves);
+        Equal("Reach the hidden ending.", fetchedRow.DescriptionText);
+
+        // An unlocked hidden row is never masked; it invites the lookup and resolves on click.
+        var unlockedRow = HiddenRow(unlocked: true, resolver);
+        True(!unlockedRow.IsMasked);
+        Equal("Click to look up the hidden description.", unlockedRow.DescriptionText);
+        unlockedRow.RevealCommand.Execute(null);
+        Equal(2, resolves);
+        Equal("Reach the hidden ending.", unlockedRow.DescriptionText);
+
+        // While a lookup is in flight the row says so; a lookup that finds nothing
+        // falls back to the placeholder and stays clickable for a retry.
+        var pendingRow = HiddenRow(unlocked: false, _ => Task.CompletedTask);
+        pendingRow.RevealCommand.Execute(null);
+        True(pendingRow.IsRevealPending);
+        Equal("Looking up the hidden description…", pendingRow.DescriptionText);
+        pendingRow.IsRevealPending = false;
+        Equal("The description stays hidden until you unlock it — try Find guide.",
+            pendingRow.DescriptionText);
+
+        // Rows with no resolver (Xbox/PlayStation, or a schema that has the text) never look up.
+        var plainRow = HiddenRow(unlocked: false, resolver: null);
+        plainRow.RevealCommand.Execute(null);
+        Equal(2, resolves);
+        await Task.CompletedTask;
+    }
+
+    private static async Task CheckHiddenRevealWiringAsync()
+    {
+        var root = FindRepositoryRoot();
+        var main = await File.ReadAllTextAsync(Path.Combine(
+            root, "src", "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
+        // Only schema-blank hidden Steam rows get the resolver; the session map refills
+        // rows across the live repaint; the fetch is lazy and shared per game.
+        True(main.Contains("def.Hidden && def.Description.Length == 0", StringComparison.Ordinal));
+        True(main.Contains("HiddenDetailsResolver = needsHiddenDetails", StringComparison.Ordinal));
+        True(main.Contains("_hiddenDetailsByApp.TryGetValue(snapshot.AppId", StringComparison.Ordinal));
+        True(main.Contains("GetHiddenAchievementDetailsAsync(", StringComparison.Ordinal));
+
+        // The Core feed reader pins the exact community URL shape and the fail-soft parse.
+        var core = await File.ReadAllTextAsync(Path.Combine(
+            root, "src", "AchievementTracker.Core", "Steam", "CommunityHiddenDetails.cs"));
+        True(core.Contains("achievements/?xml=1", StringComparison.Ordinal));
+        True(core.Contains("steamcommunity.com/profiles/", StringComparison.Ordinal));
+
+        // The masking rule stands: search receives displayed text only (0.33.5).
+        True(main.Contains("AchievementSearchText, item.DisplayNameText, item.DescriptionText",
+            StringComparison.Ordinal));
+    }
+
     private static async Task CheckSteamLiveSnapshotPreservesUnlockAsync()
     {
         await WithCacheAsync(async cache =>
