@@ -490,6 +490,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
             // known total from title history.
             game.SetCounts(UnlockedCount, Math.Max(TotalCount, game.AchievementTotal));
             TryRepairGamerscore(game, snapshot);
+            TryCorrectInflatedTotal(game, snapshot);
 
             var cacheNote = "";
             if (fromCache)
@@ -558,6 +559,23 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
             _cache.RepairXboxGameScore(
                 _settings.XboxXuid!, row.TitleId, totals.Earned, totals.Total);
         }
+    }
+
+    /// <summary>
+    /// The one deliberate exception to the no-shrink rule (owner-found 22 July 2026,
+    /// Murdered: Soul Suspect on Xbox 360: title history claims 49 achievements while
+    /// exactly 48 exist worth the full 1000 G). When the viewed snapshot proves
+    /// completion — every achievement earned, all of the title's Gamerscore accounted
+    /// for — the inflated total corrects down to reality in the row and the cache; the
+    /// upsert clamp keeps the stale service total from re-raising it on the next sync.
+    /// </summary>
+    private void TryCorrectInflatedTotal(XboxGameItemViewModel game, XboxSnapshot snapshot)
+    {
+        if (_cache is null || _settings.XboxXuid is null) return;
+        if (!XboxCompletionCorrection.ShouldCorrect(
+                snapshot, game.ScoreEarned, game.ScoreTotal, game.AchievementTotal)) return;
+        if (_cache.CorrectXboxAchTotal(_settings.XboxXuid, game.TitleId, snapshot.Defs.Count))
+            game.SetCounts(snapshot.Defs.Count, snapshot.Defs.Count);
     }
 
     private IEnumerable<AchievementItemViewModel> BuildItems(XboxSnapshot snapshot, string gameName)

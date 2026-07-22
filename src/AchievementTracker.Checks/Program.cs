@@ -107,6 +107,7 @@ internal static partial class Program
             ("Xbox achievements worth 0 G still show a Gamerscore badge", CheckGamerscoreZeroIsShownAsync),
             ("Xbox Gamerscore survives a zero report and repairs from achievements", CheckXboxGamerscoreSurvivesZeroReportAsync),
             ("Xbox library rows reject positive partial shrinkage", CheckXboxLibraryRowsStayMonotonicAsync),
+            ("Xbox inflated totals correct down only on proof of completion", CheckXboxInflatedTotalCorrectionAsync),
             ("Selected-game search matches displayed achievement and trophy text", CheckSelectedGameTextSearchAsync),
             ("Steam sync planner re-checks played games and skips completed", CheckLibrarySyncPlannerAsync),
             ("Failed Steam checks persist a retry timestamp", CheckSyncAttemptPersistenceAsync),

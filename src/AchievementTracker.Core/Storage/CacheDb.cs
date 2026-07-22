@@ -582,7 +582,19 @@ public sealed class CacheDb
                 -- Title history can be partial for legacy titles. Every accumulated count/score
                 -- is monotonic: zero and smaller positive snapshots must preserve richer state.
                 ach_unlocked = MAX(xbox_games_v2.ach_unlocked, excluded.ach_unlocked),
-                ach_total = MAX(xbox_games_v2.ach_total, excluded.ach_total),
+                -- Clamp partner to CorrectXboxAchTotal: a provably complete row (full
+                -- Gamerscore earned, every counted achievement unlocked) ignores a larger
+                -- claimed total unless the service also raises the Gamerscore total —
+                -- genuine new content raises both, the known-inflated history total does not.
+                ach_total = CASE
+                    WHEN excluded.ach_total > xbox_games_v2.ach_total
+                         AND xbox_games_v2.score_total > 0
+                         AND xbox_games_v2.score_earned = xbox_games_v2.score_total
+                         AND xbox_games_v2.ach_unlocked = xbox_games_v2.ach_total
+                         AND excluded.score_total <= xbox_games_v2.score_total
+                    THEN xbox_games_v2.ach_total
+                    ELSE MAX(xbox_games_v2.ach_total, excluded.ach_total)
+                END,
                 score_earned = MAX(xbox_games_v2.score_earned, excluded.score_earned),
                 score_total = MAX(xbox_games_v2.score_total, excluded.score_total),
                 last_synced = excluded.last_synced;
@@ -633,6 +645,30 @@ public sealed class CacheDb
         cmd.Parameters.AddWithValue("$account", accountId);
         cmd.Parameters.AddWithValue("$title", titleId);
         cmd.Parameters.AddWithValue("$earned", earned);
+        cmd.Parameters.AddWithValue("$total", total);
+        return cmd.ExecuteNonQuery() > 0;
+    }
+
+    /// <summary>
+    /// The one deliberate exception to the library no-shrink rule (see
+    /// <see cref="Xbox.XboxCompletionCorrection"/>): lowers an inflated achievement
+    /// total to the proven earned count. The SQL re-checks the completion evidence,
+    /// so a stale or buggy caller can never shrink a row that is not provably
+    /// complete (full Gamerscore earned, no achievement beyond the new total).
+    /// </summary>
+    public bool CorrectXboxAchTotal(string accountId, string titleId, int total)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            UPDATE xbox_games_v2
+               SET ach_total = $total, ach_unlocked = $total
+             WHERE account_id = $account AND title_id = $title
+               AND ach_total > $total AND ach_unlocked <= $total AND $total > 0
+               AND score_total > 0 AND score_earned = score_total;
+            """;
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$title", titleId);
         cmd.Parameters.AddWithValue("$total", total);
         return cmd.ExecuteNonQuery() > 0;
     }

@@ -1945,6 +1945,80 @@ internal static partial class Program
             StringComparison.Ordinal));
     }
 
+    // Owner-found (22 July 2026): Murdered: Soul Suspect's Xbox 360 title history claims
+    // 49 achievements while exactly 48 exist worth the full 1000 G, the 360 definitions
+    // endpoint returns nothing to refute it, and the no-shrink guards preserved the
+    // inflated total forever — a fully completed game showed as one-remaining and
+    // re-fetched on every view. The evidence-gated correction is the one deliberate
+    // exception to no-shrink; the upsert clamp keeps the stale total from bouncing back.
+    private static async Task CheckXboxInflatedTotalCorrectionAsync()
+    {
+        static XboxSnapshot AllEarnedSnapshot(int count, int scoreEach) => new(
+            "title",
+            Enumerable.Range(1, count).Select(i => new XboxAchievementDef(
+                i.ToString(), "scid", $"A{i}", "", "", false, "", scoreEach, null)).ToList(),
+            Enumerable.Range(1, count).ToDictionary(
+                i => $"scid:{i}",
+                i => new XboxAchievementState(i.ToString(), "scid", "achieved", DateTimeOffset.UtcNow, null, null)),
+            DateTimeOffset.UtcNow);
+
+        // The gate fires only on airtight evidence: all earned, full score accounted for,
+        // and a claimed total larger than what provably exists.
+        var proven = AllEarnedSnapshot(48, 20); // 48 × 20 G = 960
+        True(XboxCompletionCorrection.ShouldCorrect(proven, 960, 960, 49));
+        True(!XboxCompletionCorrection.ShouldCorrect(proven, 960, 960, 48));  // nothing inflated
+        True(!XboxCompletionCorrection.ShouldCorrect(proven, 940, 960, 49));  // score not fully earned
+        True(!XboxCompletionCorrection.ShouldCorrect(proven, 1000, 1000, 49)); // score gap: a real 49th could hold the rest
+        True(!XboxCompletionCorrection.ShouldCorrect(AllEarnedSnapshot(0, 0), 0, 0, 1));
+        var oneLocked = proven with
+        {
+            PlayerState = proven.PlayerState.ToDictionary(
+                p => p.Key,
+                p => p.Key == "scid:48" ? p.Value with { State = "inProgress" } : p.Value),
+        };
+        True(!XboxCompletionCorrection.ShouldCorrect(oneLocked, 960, 960, 49));
+
+        await WithCacheAsync(cache =>
+        {
+            const string account = "xuid";
+            // The Murdered shape in miniature: 2 of a claimed 3, full score earned.
+            cache.UpsertXboxGames(account, [new XboxGame("t", "Game", null, null, 2, 3, 100, 100)]);
+
+            // Correction lowers the total to the proven earned count…
+            True(cache.CorrectXboxAchTotal(account, "t", 2));
+            var row = cache.GetXboxGames(account).Single();
+            Equal(2, row.AchUnlocked);
+            Equal(2, row.AchTotal);
+
+            // …and the clamp stops the stale service total from re-raising it…
+            cache.UpsertXboxGames(account, [new XboxGame("t", "Game", null, null, 2, 3, 100, 100)]);
+            row = cache.GetXboxGames(account).Single();
+            Equal(2, row.AchTotal);
+
+            // …while genuine new content (Gamerscore total rises too) still raises.
+            cache.UpsertXboxGames(account, [new XboxGame("t", "Game", null, null, 2, 3, 100, 150)]);
+            row = cache.GetXboxGames(account).Single();
+            Equal(3, row.AchTotal);
+            Equal(150, row.ScoreTotal);
+
+            // The correction itself refuses rows that are not provably complete.
+            cache.UpsertXboxGames(account, [new XboxGame("u", "Other", null, null, 1, 3, 50, 100)]);
+            True(!cache.CorrectXboxAchTotal(account, "u", 1));
+            Equal(3, cache.GetXboxGames(account).First(g => g.TitleId == "u").AchTotal);
+
+            // The ordinary no-shrink raise for incomplete rows is untouched.
+            cache.UpsertXboxGames(account, [new XboxGame("u", "Other", null, null, 1, 4, 50, 100)]);
+            Equal(4, cache.GetXboxGames(account).First(g => g.TitleId == "u").AchTotal);
+            return Task.CompletedTask;
+        });
+
+        // Wiring: the view path runs the correction after the existing repairs.
+        var xboxVm = await File.ReadAllTextAsync(Path.Combine(
+            FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels", "XboxViewModel.cs"));
+        True(xboxVm.Contains("TryCorrectInflatedTotal(game, snapshot);", StringComparison.Ordinal));
+        True(xboxVm.Contains("XboxCompletionCorrection.ShouldCorrect(", StringComparison.Ordinal));
+    }
+
     private static async Task CheckDataBackupAsync()
     {
         // Weekly cadence: due when never run or 7+ days old.
