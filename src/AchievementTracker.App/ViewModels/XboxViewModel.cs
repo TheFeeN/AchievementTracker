@@ -224,6 +224,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
         _settings = settings;
         ShowOnlyAchievementGames = settings.XboxShowOnlyAchievementGames;
         HideInactiveTitles = settings.XboxHideInactiveTitles;
+        foreach (var row in Achievements) row.ShowHiddenName = settings.XboxShowHiddenNames;
         if (_watcher is not null)
         {
             await _watcher.DisposeAsync();
@@ -581,6 +582,12 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
                 GameName = gameName,
                 StateKey = stateKey,
                 IsPinned = pins.Contains(stateKey),
+                ShowHiddenName = _settings.XboxShowHiddenNames,
+                // A locked secret row shows the teaser as its Description; the explicit
+                // click-to-reveal shows the genuine text, which Xbox supplies up front.
+                RevealedDescription = !unlocked && def.Secret && def.Description.Length > 0
+                    ? def.Description
+                    : null,
             };
         }
     }

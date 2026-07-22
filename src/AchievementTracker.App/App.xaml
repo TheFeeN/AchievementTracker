@@ -380,8 +380,10 @@
                                        Foreground="{StaticResource RareGold}" FontSize="12" Margin="0,2,0,0" />
                             <TextBlock Text="{Binding TrophyTierText}" HorizontalAlignment="Right"
                                        Foreground="{StaticResource RareGold}" FontSize="12" Margin="0,2,0,0" />
+                            <!-- The guide link searches by real name, so it follows the name mask:
+                                 hidden until reveal, or immediately visible with names shown. -->
                             <TextBlock HorizontalAlignment="Right" FontSize="12" Margin="0,2,0,0"
-                                       Visibility="{Binding IsMasked, Converter={StaticResource InvBoolToVis}}">
+                                       Visibility="{Binding IsNameMasked, Converter={StaticResource InvBoolToVis}}">
                                 <Hyperlink Foreground="{DynamicResource Accent}"
                                            Command="{Binding DataContext.OpenGuideCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                            CommandParameter="{Binding}">🔍 Find guide</Hyperlink>

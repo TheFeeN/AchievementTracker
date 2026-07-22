@@ -53,11 +53,13 @@ public partial class SettingsWindow : Window
             ApiKeyBox.Password = existingKey;
         SteamOnlyAchievementsBox.IsChecked = settings.SteamShowOnlyAchievementGames;
         SteamHideInactiveBox.IsChecked = settings.SteamHideInactiveGames;
+        SteamShowHiddenNamesBox.IsChecked = settings.SteamShowHiddenNames;
 
         XboxPollBox.Text = settings.XboxPollIntervalSeconds.ToString();
         XboxAutoSyncPausedBox.IsChecked = settings.XboxAutoSyncPaused;
         XboxOnlyAchievementsBox.IsChecked = settings.XboxShowOnlyAchievementGames;
         XboxHideInactiveBox.IsChecked = settings.XboxHideInactiveTitles;
+        XboxShowHiddenNamesBox.IsChecked = settings.XboxShowHiddenNames;
         XboxHidePlayStationBox.IsChecked = settings.XboxHidePlayStationPresence;
         if (SettingsStore.TryGetXboxApiKey(settings) is { } existingXboxKey)
             XboxKeyBox.Password = existingXboxKey;
@@ -69,6 +71,7 @@ public partial class SettingsWindow : Window
         PsnAutoSyncPausedBox.IsChecked = settings.PsnAutoSyncPaused;
         PsnOnlyTrophiesBox.IsChecked = settings.PsnShowOnlyTrophyGames;
         PsnHideInactiveBox.IsChecked = settings.PsnHideInactiveGames;
+        PsnShowHiddenNamesBox.IsChecked = settings.PsnShowHiddenNames;
         if (SettingsStore.TryGetPsnNpsso(settings) is { } existingNpsso)
             PsnNpssoBox.Password = existingNpsso;
         PsnStatusText.Text = settings.IsPsnConfigured
@@ -518,17 +521,20 @@ public partial class SettingsWindow : Window
         _settings.UnlockToastPosition = SelectedToastPosition();
         _settings.SteamShowOnlyAchievementGames = SteamOnlyAchievementsBox.IsChecked == true;
         _settings.SteamHideInactiveGames = SteamHideInactiveBox.IsChecked == true;
+        _settings.SteamShowHiddenNames = SteamShowHiddenNamesBox.IsChecked == true;
         if (int.TryParse(XboxPollBox.Text.Trim(), out var xboxPoll))
             _settings.XboxPollIntervalSeconds = Math.Max(60, xboxPoll);
         _settings.XboxAutoSyncPaused = XboxAutoSyncPausedBox.IsChecked == true;
         _settings.XboxShowOnlyAchievementGames = XboxOnlyAchievementsBox.IsChecked == true;
         _settings.XboxHideInactiveTitles = XboxHideInactiveBox.IsChecked == true;
+        _settings.XboxShowHiddenNames = XboxShowHiddenNamesBox.IsChecked == true;
         _settings.XboxHidePlayStationPresence = XboxHidePlayStationBox.IsChecked == true;
         if (int.TryParse(PsnPollBox.Text.Trim(), out var psnPoll))
             _settings.PsnPollIntervalSeconds = Math.Max(60, psnPoll);
         _settings.PsnAutoSyncPaused = PsnAutoSyncPausedBox.IsChecked == true;
         _settings.PsnShowOnlyTrophyGames = PsnOnlyTrophiesBox.IsChecked == true;
         _settings.PsnHideInactiveGames = PsnHideInactiveBox.IsChecked == true;
+        _settings.PsnShowHiddenNames = PsnShowHiddenNamesBox.IsChecked == true;
         _settings.AccentColor = AccentBox.Text.Trim();
         _settings.BackgroundColor = BackgroundBox.Text.Trim();
         _settings.UiScalePercent = AppSettings.ClampUiScalePercent((int)Math.Round(UiScaleSlider.Value));

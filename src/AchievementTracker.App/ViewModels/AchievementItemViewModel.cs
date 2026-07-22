@@ -158,15 +158,28 @@ public partial class AchievementItemViewModel : ObservableObject
     /// <summary>Hidden, still locked, and not yet revealed by the user.</summary>
     public bool IsMasked => Hidden && !Unlocked && !IsRevealed;
 
-    public string DisplayNameText => IsMasked ? "Hidden achievement" : DisplayName;
+    /// <summary>
+    /// Owner preference (Settings, per platform): show hidden rows' real names while
+    /// the description stays click-to-reveal (session-applied, settable live).
+    /// </summary>
+    [ObservableProperty]
+    private bool showHiddenName;
+
+    /// <summary>The name is masked; also gates the guide link, which searches by real name.</summary>
+    public bool IsNameMasked => IsMasked && !ShowHiddenName;
+
+    public string DisplayNameText => IsNameMasked ? "Hidden achievement" : DisplayName;
 
     public string DescriptionText
     {
         get
         {
             if (IsMasked) return "Click to reveal what this achievement is.";
-            if (Description.Length > 0) return Description;
+            // A revealed real description outranks the row's own text: Xbox secret rows
+            // carry the vague pre-unlock teaser as Description, and the reveal shows the
+            // genuine text instead (Steam schema-blank rows have an empty Description).
             if (RevealedDescription is { Length: > 0 } revealed) return revealed;
+            if (Description.Length > 0) return Description;
             if (!Hidden) return "";
             if (IsRevealPending) return "Looking up the hidden description…";
             if (HiddenDetailsResolver is not null && Unlocked)
@@ -268,9 +281,16 @@ public partial class AchievementItemViewModel : ObservableObject
         RaiseSortChanged();
     }
 
+    partial void OnShowHiddenNameChanged(bool value)
+    {
+        OnPropertyChanged(nameof(IsNameMasked));
+        OnPropertyChanged(nameof(DisplayNameText));
+    }
+
     private void RaiseMaskChanged()
     {
         OnPropertyChanged(nameof(IsMasked));
+        OnPropertyChanged(nameof(IsNameMasked));
         OnPropertyChanged(nameof(DisplayNameText));
         OnPropertyChanged(nameof(DescriptionText));
     }

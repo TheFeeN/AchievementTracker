@@ -419,6 +419,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         _cache = new CacheDb(AppPaths.CacheDbPath, _settings.SteamId64);
         ShowOnlyAchievementGames = _settings.SteamShowOnlyAchievementGames;
         HideInactiveGames = _settings.SteamHideInactiveGames;
+        foreach (var row in Achievements) row.ShowHiddenName = _settings.SteamShowHiddenNames;
         ApplyNotificationPreferences();
         await Xbox.ReconfigureAsync(_settings);
         await Psn.ReconfigureAsync(_settings);
@@ -613,6 +614,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
                 IsPinned = pins.Contains(def.ApiName),
                 GameName = SelectedGame?.Name ?? "",
                 IsProvisional = overlaid.IsProvisional,
+                ShowHiddenName = _settings.SteamShowHiddenNames,
                 RevealedDescription = knownDescription,
                 HiddenDetailsResolver = needsHiddenDetails
                     ? item => ResolveHiddenDetailsAsync(snapshot.AppId, item)

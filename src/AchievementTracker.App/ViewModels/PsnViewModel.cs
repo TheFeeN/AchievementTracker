@@ -234,6 +234,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
         _settings = settings;
         ShowOnlyTrophyGames = settings.PsnShowOnlyTrophyGames;
         HideInactiveGames = settings.PsnHideInactiveGames;
+        foreach (var row in Achievements) row.ShowHiddenName = settings.PsnShowHiddenNames;
         if (_watcher is not null)
         {
             await _watcher.DisposeAsync();
@@ -540,6 +541,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
                 StateKey = $"psn:{def.TrophyId}",
                 TrophyTier = def.Type,
                 IsPinned = pins.Contains(def.TrophyId),
+                ShowHiddenName = _settings.PsnShowHiddenNames,
             };
         }
     }

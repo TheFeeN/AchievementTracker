@@ -1842,6 +1842,105 @@ internal static partial class Program
         await Task.CompletedTask;
     }
 
+    private static async Task CheckHiddenNameTogglesAsync()
+    {
+        // The per-platform preference unmasks the NAME only: the description stays
+        // click-to-reveal, so search gains the name but never the hidden text.
+        var row = new AchievementItemViewModel(
+            "SECRET_END", "Secret Ending", "", hidden: true, "", "", 3.5,
+            unlocked: false, null, null, null, gamerscore: null, isPinnable: true);
+        True(row.IsMasked && row.IsNameMasked);
+        Equal("Hidden achievement", row.DisplayNameText);
+
+        row.ShowHiddenName = true;
+        True(row.IsMasked && !row.IsNameMasked);
+        Equal("Secret Ending", row.DisplayNameText);
+        Equal("Click to reveal what this achievement is.", row.DescriptionText);
+        True(AchievementTextFilter.Matches("secret", row.DisplayNameText, row.DescriptionText));
+
+        // Turning the preference back off re-masks a still-unrevealed name live.
+        row.ShowHiddenName = false;
+        Equal("Hidden achievement", row.DisplayNameText);
+
+        // An Xbox-style secret row: the teaser is its Description while locked, the real
+        // text is staged as RevealedDescription — masked first, genuine text on reveal.
+        var xbox = new AchievementItemViewModel(
+            "12", "MP 1000", "Keep playing to unlock this secret achievement.", hidden: true,
+            "", "", 1.0, unlocked: false, null, null, null, gamerscore: 75, isPinnable: true)
+        {
+            RevealedDescription = "Participate in 1000 ranked Multiplayer games of any type.",
+        };
+        Equal("Click to reveal what this achievement is.", xbox.DescriptionText);
+        // Even with the name shown, the staged real text is not searchable before reveal.
+        xbox.ShowHiddenName = true;
+        True(!AchievementTextFilter.Matches("1000 ranked", xbox.DisplayNameText, xbox.DescriptionText));
+        xbox.RevealCommand.Execute(null);
+        Equal("Participate in 1000 ranked Multiplayer games of any type.", xbox.DescriptionText);
+
+        // Unlocked rows are never masked regardless of the preference.
+        var unlockedRow = new AchievementItemViewModel(
+            "A", "Armacham", "Completed Interval 7.", hidden: true, "", "", 24.3,
+            unlocked: true, DateTimeOffset.UtcNow, null, null, gamerscore: 5, isPinnable: true);
+        True(!unlockedRow.IsMasked && !unlockedRow.IsNameMasked);
+        Equal("Armacham", unlockedRow.DisplayNameText);
+
+        // Wiring: settings load/save, the three checkboxes, per-platform row assignment,
+        // and live re-application when settings change.
+        var root = FindRepositoryRoot();
+        var settingsView = await File.ReadAllTextAsync(Path.Combine(
+            root, "src", "AchievementTracker.App", "Views", "SettingsWindow.xaml.cs"));
+        foreach (var pin in new[]
+        {
+            "SteamShowHiddenNamesBox.IsChecked = settings.SteamShowHiddenNames;",
+            "XboxShowHiddenNamesBox.IsChecked = settings.XboxShowHiddenNames;",
+            "PsnShowHiddenNamesBox.IsChecked = settings.PsnShowHiddenNames;",
+            "_settings.SteamShowHiddenNames = SteamShowHiddenNamesBox.IsChecked == true;",
+            "_settings.XboxShowHiddenNames = XboxShowHiddenNamesBox.IsChecked == true;",
+            "_settings.PsnShowHiddenNames = PsnShowHiddenNamesBox.IsChecked == true;",
+        })
+        {
+            True(settingsView.Contains(pin, StringComparison.Ordinal));
+        }
+
+        var settingsXaml = await File.ReadAllTextAsync(Path.Combine(
+            root, "src", "AchievementTracker.App", "Views", "SettingsWindow.xaml"));
+        True(settingsXaml.Contains("x:Name=\"SteamShowHiddenNamesBox\"", StringComparison.Ordinal));
+        True(settingsXaml.Contains("x:Name=\"XboxShowHiddenNamesBox\"", StringComparison.Ordinal));
+        True(settingsXaml.Contains("x:Name=\"PsnShowHiddenNamesBox\"", StringComparison.Ordinal));
+        // Owner layout rule: the Steam checkbox sits above the problem-games expander.
+        True(settingsXaml.IndexOf("x:Name=\"SteamShowHiddenNamesBox\"", StringComparison.Ordinal) <
+             settingsXaml.IndexOf("x:Name=\"SteamProblemSection\"", StringComparison.Ordinal));
+        // PlayStation terminology: the PlayStation checkbox says trophies, never achievements.
+        True(settingsXaml.Contains("Show hidden trophies' names", StringComparison.Ordinal));
+
+        foreach (var (file, setting) in new[]
+        {
+            ("MainViewModel.cs", "ShowHiddenName = _settings.SteamShowHiddenNames"),
+            ("XboxViewModel.cs", "ShowHiddenName = _settings.XboxShowHiddenNames"),
+            ("PsnViewModel.cs", "ShowHiddenName = _settings.PsnShowHiddenNames"),
+        })
+        {
+            var source = await File.ReadAllTextAsync(Path.Combine(
+                root, "src", "AchievementTracker.App", "ViewModels", file));
+            True(source.Contains(setting, StringComparison.Ordinal));
+            True(source.Contains("foreach (var row in Achievements) row.ShowHiddenName =",
+                StringComparison.Ordinal));
+        }
+
+        // The guide link follows the NAME mask (it searches by real name).
+        var appXaml = await File.ReadAllTextAsync(Path.Combine(
+            root, "src", "AchievementTracker.App", "App.xaml"));
+        True(appXaml.Contains(
+            "Visibility=\"{Binding IsNameMasked, Converter={StaticResource InvBoolToVis}}\"",
+            StringComparison.Ordinal));
+
+        // Xbox stages the real description for locked secret rows.
+        var xboxVm = await File.ReadAllTextAsync(Path.Combine(
+            root, "src", "AchievementTracker.App", "ViewModels", "XboxViewModel.cs"));
+        True(xboxVm.Contains("RevealedDescription = !unlocked && def.Secret && def.Description.Length > 0",
+            StringComparison.Ordinal));
+    }
+
     private static async Task CheckHiddenRevealWiringAsync()
     {
         var root = FindRepositoryRoot();

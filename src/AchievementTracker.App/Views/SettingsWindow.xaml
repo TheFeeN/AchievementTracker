@@ -215,6 +215,14 @@
                             </TextBlock>
                         </CheckBox>
 
+                        <CheckBox x:Name="SteamShowHiddenNamesBox" Margin="0,0,0,14"
+                                  Foreground="{StaticResource TextPrimary}">
+                            <TextBlock TextWrapping="Wrap">
+                                <Run Text="Show hidden achievements' names" FontWeight="SemiBold" />
+                                <Run Text=" — hidden achievements show their real name in the list, like Steam's own Global Achievements page. Their description stays hidden until you click the row to reveal it." />
+                            </TextBlock>
+                        </CheckBox>
+
                         <!-- OWNER LAYOUT RULE (20 July 2026): this problem-games section stays
                              the LAST item in the Steam tab. Insert any future Steam setting
                              ABOVE it, unless TheFeeN_ explicitly asks for something below it. -->
@@ -311,6 +319,14 @@
                             </TextBlock>
                         </CheckBox>
 
+                        <CheckBox x:Name="XboxShowHiddenNamesBox" Margin="0,0,0,14"
+                                  Foreground="{StaticResource TextPrimary}">
+                            <TextBlock TextWrapping="Wrap">
+                                <Run Text="Show secret achievements' names" FontWeight="SemiBold" />
+                                <Run Text=" — secret achievements show their real name in the list. Their description stays hidden until you click the row to reveal it." />
+                            </TextBlock>
+                        </CheckBox>
+
                         <CheckBox x:Name="XboxHidePlayStationBox" Margin="0,0,0,14"
                                   Foreground="{StaticResource TextPrimary}">
                             <TextBlock TextWrapping="Wrap">
@@ -389,6 +405,14 @@
                             <TextBlock TextWrapping="Wrap">
                                 <Run Text="Hide games no longer in your trophy list" FontWeight="SemiBold" />
                                 <Run Text=" — hides games a full trophy-library sync no longer returns. They are otherwise shown greyed out; cached trophies stay browsable either way." />
+                            </TextBlock>
+                        </CheckBox>
+
+                        <CheckBox x:Name="PsnShowHiddenNamesBox" Margin="0,0,0,14"
+                                  Foreground="{StaticResource TextPrimary}">
+                            <TextBlock TextWrapping="Wrap">
+                                <Run Text="Show hidden trophies' names" FontWeight="SemiBold" />
+                                <Run Text=" — hidden trophies show their real name in the list. Their details stay hidden until you click the row to reveal them." />
                             </TextBlock>
                         </CheckBox>
                     </StackPanel>

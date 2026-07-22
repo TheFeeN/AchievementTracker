@@ -139,6 +139,7 @@ internal static partial class Program
             ("Steam game view paints the cached snapshot before the live check", CheckSteamCachedPaintAsync),
             ("Steam hidden-details feed parses real descriptions and fails soft", CheckSteamHiddenDetailsFeedAsync),
             ("Hidden reveal keeps masking and search safe until an explicit click", CheckHiddenRevealMaskingAsync),
+            ("Hidden-name toggles unmask names only and keep descriptions click-to-reveal", CheckHiddenNameTogglesAsync),
             ("Hidden reveal wiring targets schema-blank Steam rows only", CheckHiddenRevealWiringAsync),
             ("Steam live snapshots preserve previously confirmed unlocks", CheckSteamLiveSnapshotPreservesUnlockAsync),
             ("Steam provisional unlocks survive stale rebuilds without duplicate confirmation", CheckSteamProvisionalUnlockPersistenceAsync),
@@ -826,6 +827,10 @@ internal static partial class Program
         var defaults = JsonSerializer.Deserialize<AppSettings>("{}");
         Equal(AppSettings.DefaultUnlockBannerSeconds, defaults?.UnlockBannerSeconds);
         Equal(AppSettings.DefaultUiScalePercent, defaults?.UiScalePercent);
+        // Hidden names stay masked unless the owner opts in, per platform.
+        True(defaults?.SteamShowHiddenNames == false);
+        True(defaults?.XboxShowHiddenNames == false);
+        True(defaults?.PsnShowHiddenNames == false);
 
         var json = JsonSerializer.Serialize(new AppSettings
         {
@@ -839,9 +844,15 @@ internal static partial class Program
             PsnSilverTrophies = 200,
             PsnGoldTrophies = 40,
             PsnPlatinumTrophies = 10,
+            SteamShowHiddenNames = true,
+            XboxShowHiddenNames = true,
+            PsnShowHiddenNames = true,
         });
         var restored = JsonSerializer.Deserialize<AppSettings>(json);
         True(restored?.XboxAutoSyncPaused == true);
+        True(restored?.SteamShowHiddenNames == true);
+        True(restored?.XboxShowHiddenNames == true);
+        True(restored?.PsnShowHiddenNames == true);
         Equal("https://steamcommunity.com/id/example", restored?.SteamAccountInput);
         Equal(24, restored?.UnlockBannerSeconds);
         Equal(135, restored?.UiScalePercent);
