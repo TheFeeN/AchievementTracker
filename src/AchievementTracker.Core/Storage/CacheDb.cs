@@ -816,7 +816,13 @@ public sealed class CacheDb
             VALUES ($account, $id, $name, $icon, $played, $unlocked, $total, $earned, $scoreTotal, $now)
             ON CONFLICT(account_id, title_id) DO UPDATE SET
                 name = excluded.name,
-                icon_url = excluded.icon_url,
+                -- No-shrink guard (0.45.19): title history intermittently omits a
+                -- title's artwork; an artless response must not wipe a stored icon.
+                -- Live-observed 23 July 2026: 39 rows blanked, incl. recent titles.
+                icon_url = CASE
+                    WHEN IFNULL(excluded.icon_url, '') = '' THEN xbox_games_v2.icon_url
+                    ELSE excluded.icon_url
+                END,
                 last_played = CASE
                     WHEN excluded.last_played IS NULL THEN xbox_games_v2.last_played
                     WHEN xbox_games_v2.last_played IS NULL THEN excluded.last_played

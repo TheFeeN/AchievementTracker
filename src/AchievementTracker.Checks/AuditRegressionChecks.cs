@@ -3298,6 +3298,33 @@ internal static partial class Program
         });
     }
 
+    // 0.45.19: Xbox title history intermittently omits a title's artwork, and the
+    // library upsert used to write icon_url unconditionally — an artless response
+    // permanently wiped a stored icon (live-observed 23 July 2026: 39 blanked rows,
+    // including recently played titles). Same no-shrink class as CR-M01. The guard
+    // keeps the stored icon on empty/null and still accepts genuinely new artwork.
+    private static Task CheckXboxIconUrlNoShrinkAsync()
+    {
+        WithCache(cache =>
+        {
+            const string icon = "https://store-images.s-microsoft.com/a.png";
+            cache.UpsertXboxGames("acct", [new XboxGame("t1", "Game", icon, null, 1, 10, 100, 1000)]);
+            Equal(icon, cache.GetXboxGames("acct").Single().IconUrl);
+
+            // An artless sync — empty or null — keeps the stored icon.
+            cache.UpsertXboxGames("acct", [new XboxGame("t1", "Game", "", null, 1, 10, 100, 1000)]);
+            Equal(icon, cache.GetXboxGames("acct").Single().IconUrl);
+            cache.UpsertXboxGames("acct", [new XboxGame("t1", "Game", null, null, 1, 10, 100, 1000)]);
+            Equal(icon, cache.GetXboxGames("acct").Single().IconUrl);
+
+            // Genuinely new artwork still replaces the old.
+            const string newer = "https://store-images.s-microsoft.com/b.png";
+            cache.UpsertXboxGames("acct", [new XboxGame("t1", "Game", newer, null, 1, 10, 100, 1000)]);
+            Equal(newer, cache.GetXboxGames("acct").Single().IconUrl);
+        });
+        return Task.CompletedTask;
+    }
+
     // Minimal Valve binary-KeyValues writer for the fixtures above.
     private sealed class BinaryKvWriter
     {
