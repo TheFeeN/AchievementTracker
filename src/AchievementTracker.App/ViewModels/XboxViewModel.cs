@@ -356,7 +356,13 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
             await RefreshAccountSummaryAsync(operation.Token);
             if (!operation.IsCurrent) return;
             MarkAccountRefreshed();
-            StatusMessage = $"Loaded {Games.Count} Xbox titles (games you've played on this account).";
+            // The loaded count reflects what the list actually shows: with the
+            // no-achievement/inactive filters on, counting every cached title-history
+            // row reads as wrong (owner-reported: "Loaded 995" vs ~796 real games).
+            var visible = GamesView.Cast<object>().Count();
+            StatusMessage = visible < Games.Count
+                ? $"Loaded {visible} Xbox titles ({Games.Count - visible} hidden by your filters)."
+                : $"Loaded {visible} Xbox titles (games you've played on this account).";
             DiagnosticLog.Current.WritePerf("Xbox", "Library.Sync", perf.Elapsed, $"{Games.Count} titles");
         }
         catch (OperationCanceledException) when (operation.Token.IsCancellationRequested)

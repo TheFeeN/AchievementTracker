@@ -365,7 +365,12 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
             ReplaceGames(_cache.GetPsnGames(_settings.PsnAccountId!));
             UpdateTrophyCounts(SumTrophyCounts(live.Select(title => title.Earned)));
             MarkAccountRefreshed();
-            StatusMessage = $"Loaded {Games.Count} PlayStation titles (games with trophy data on this account).";
+            // Mirrors the Xbox rule: the count states what the list shows, and names
+            // how many rows the owner's filters hide.
+            var visible = GamesView.Cast<object>().Count();
+            StatusMessage = visible < Games.Count
+                ? $"Loaded {visible} PlayStation titles ({Games.Count - visible} hidden by your filters)."
+                : $"Loaded {visible} PlayStation titles (games with trophy data on this account).";
             DiagnosticLog.Current.WritePerf("PlayStation", "Library.Sync", perf.Elapsed, $"{Games.Count} titles");
         }
         catch (OperationCanceledException) when (operation.Token.IsCancellationRequested)

@@ -532,7 +532,11 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
             if (result.IsLive)
             {
                 MarkSteamAccountRefreshed();
-                StatusMessage = $"Loaded {Games.Count} games. Select one to see its achievements.";
+                // Same visible-count rule as the Xbox/PlayStation messages (0.45.20).
+                var visible = GamesView.Cast<object>().Count();
+                StatusMessage = visible < Games.Count
+                    ? $"Loaded {visible} games ({Games.Count - visible} hidden by your filters). Select one to see its achievements."
+                    : $"Loaded {visible} games. Select one to see its achievements.";
             }
             else
             {
