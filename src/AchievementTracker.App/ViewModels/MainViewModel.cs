@@ -35,14 +35,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     public MainViewModel()
     {
         GamesView = CollectionViewSource.GetDefaultView(Games);
-        GamesView.Filter = o =>
-        {
-            var game = (GameItemViewModel)o;
-            if (ShowOnlyAchievementGames && !game.HasAchievements) return false;
-            if (HideInactiveGames && game.IsInactive) return false;
-            return string.IsNullOrWhiteSpace(SearchText) ||
-                   game.Name.Contains(SearchText, StringComparison.OrdinalIgnoreCase);
-        };
+        GamesView.Filter = o => IsGameVisible((GameItemViewModel)o);
         // Most recently played first; games with no achievement support sink to
         // the bottom (live: they sink as the background sync discovers them).
         GamesView.SortDescriptions.Add(new SortDescription(nameof(GameItemViewModel.HasNoAchievements), ListSortDirection.Ascending));
@@ -532,8 +525,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
             if (result.IsLive)
             {
                 MarkSteamAccountRefreshed();
-                // Same visible-count rule as the Xbox/PlayStation messages (0.45.20).
-                var visible = GamesView.Cast<object>().Count();
+                // Same visible-count rule as the Xbox/PlayStation messages (0.45.20);
+                // counted against the backing list, never the live-shaped view.
+                var visible = Games.Count(IsGameVisible);
                 StatusMessage = visible < Games.Count
                     ? $"Loaded {visible} games ({Games.Count - visible} hidden by your filters). Select one to see its achievements."
                     : $"Loaded {visible} games. Select one to see its achievements.";
@@ -1244,6 +1238,21 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     {
         AchievementSearchText = "";
         _ = LoadAchievementsAsync(value);
+    }
+
+    /// <summary>
+    /// The game-list filter, shared by the view predicate and the loaded-count
+    /// message. The message must NOT enumerate <see cref="GamesView"/>: with live
+    /// shaping on, a bulk rebuild leaves the view pending a deferred refresh, and
+    /// enumerating it in that window returns 0 rows (live incident, 23 July 2026 —
+    /// "Loaded 0 games (469 hidden by your filters)" under a fully visible list).
+    /// </summary>
+    private bool IsGameVisible(GameItemViewModel game)
+    {
+        if (ShowOnlyAchievementGames && !game.HasAchievements) return false;
+        if (HideInactiveGames && game.IsInactive) return false;
+        return string.IsNullOrWhiteSpace(SearchText) ||
+               game.Name.Contains(SearchText, StringComparison.OrdinalIgnoreCase);
     }
 
     private static void RunOnUi(Action action)

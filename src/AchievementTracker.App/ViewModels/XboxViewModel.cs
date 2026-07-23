@@ -60,14 +60,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
     public XboxViewModel()
     {
         GamesView = CollectionViewSource.GetDefaultView(Games);
-        GamesView.Filter = o =>
-        {
-            var game = (XboxGameItemViewModel)o;
-            if (ShowOnlyAchievementGames && game.HasNoAchievements) return false;
-            if (HideInactiveTitles && game.IsInactive) return false;
-            return string.IsNullOrWhiteSpace(SearchText) ||
-                   game.Name.Contains(SearchText, StringComparison.OrdinalIgnoreCase);
-        };
+        GamesView.Filter = o => IsGameVisible((XboxGameItemViewModel)o);
         GamesView.SortDescriptions.Add(new SortDescription(nameof(XboxGameItemViewModel.HasNoAchievements), ListSortDirection.Ascending));
         GamesView.SortDescriptions.Add(new SortDescription(nameof(XboxGameItemViewModel.LastPlayedUnix), ListSortDirection.Descending));
         if (GamesView is ICollectionViewLiveShaping liveGames)
@@ -301,6 +294,15 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
     [RelayCommand]
     private void SetFilter(string mode) => FilterMode = mode;
 
+    /// <summary>Shared by the view predicate and the loaded-count message (0.45.21).</summary>
+    private bool IsGameVisible(XboxGameItemViewModel game)
+    {
+        if (ShowOnlyAchievementGames && game.HasNoAchievements) return false;
+        if (HideInactiveTitles && game.IsInactive) return false;
+        return string.IsNullOrWhiteSpace(SearchText) ||
+               game.Name.Contains(SearchText, StringComparison.OrdinalIgnoreCase);
+    }
+
     [RelayCommand]
     private void ClearAchievementSearch() => AchievementSearchText = "";
 
@@ -359,7 +361,9 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
             // The loaded count reflects what the list actually shows: with the
             // no-achievement/inactive filters on, counting every cached title-history
             // row reads as wrong (owner-reported: "Loaded 995" vs ~796 real games).
-            var visible = GamesView.Cast<object>().Count();
+            // Counted against the backing list — enumerating a live-shaped view
+            // mid-rebuild can return 0 rows (Steam incident, 23 July 2026).
+            var visible = Games.Count(IsGameVisible);
             StatusMessage = visible < Games.Count
                 ? $"Loaded {visible} Xbox titles ({Games.Count - visible} hidden by your filters)."
                 : $"Loaded {visible} Xbox titles (games you've played on this account).";

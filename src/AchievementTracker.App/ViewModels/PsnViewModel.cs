@@ -65,14 +65,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
     public PsnViewModel()
     {
         GamesView = CollectionViewSource.GetDefaultView(Games);
-        GamesView.Filter = o =>
-        {
-            var game = (PsnGameItemViewModel)o;
-            if (ShowOnlyTrophyGames && game.HasNoAchievements) return false;
-            if (HideInactiveGames && game.IsInactive) return false;
-            return string.IsNullOrWhiteSpace(SearchText) ||
-                   game.Name.Contains(SearchText, StringComparison.OrdinalIgnoreCase);
-        };
+        GamesView.Filter = o => IsGameVisible((PsnGameItemViewModel)o);
         GamesView.SortDescriptions.Add(new SortDescription(nameof(PsnGameItemViewModel.HasNoAchievements), ListSortDirection.Ascending));
         GamesView.SortDescriptions.Add(new SortDescription(nameof(PsnGameItemViewModel.LastPlayedUnix), ListSortDirection.Descending));
         if (GamesView is ICollectionViewLiveShaping liveGames)
@@ -366,8 +359,9 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
             UpdateTrophyCounts(SumTrophyCounts(live.Select(title => title.Earned)));
             MarkAccountRefreshed();
             // Mirrors the Xbox rule: the count states what the list shows, and names
-            // how many rows the owner's filters hide.
-            var visible = GamesView.Cast<object>().Count();
+            // how many rows the owner's filters hide. Counted against the backing
+            // list — a live-shaped view mid-rebuild can enumerate 0 rows.
+            var visible = Games.Count(IsGameVisible);
             StatusMessage = visible < Games.Count
                 ? $"Loaded {visible} PlayStation titles ({Games.Count - visible} hidden by your filters)."
                 : $"Loaded {visible} PlayStation titles (games with trophy data on this account).";
@@ -796,6 +790,15 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
             SelectedGame?.SetCounts(UnlockedCount, TotalCount);
             AchievementsView.Refresh();
         }
+    }
+
+    /// <summary>Shared by the view predicate and the loaded-count message (0.45.21).</summary>
+    private bool IsGameVisible(PsnGameItemViewModel game)
+    {
+        if (ShowOnlyTrophyGames && game.HasNoAchievements) return false;
+        if (HideInactiveGames && game.IsInactive) return false;
+        return string.IsNullOrWhiteSpace(SearchText) ||
+               game.Name.Contains(SearchText, StringComparison.OrdinalIgnoreCase);
     }
 
     partial void OnSearchTextChanged(string value) => GamesView.Refresh();
