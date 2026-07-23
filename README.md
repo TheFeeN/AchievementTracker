@@ -63,21 +63,25 @@ decrypt them, and each credential is sent only to its corresponding service.
 - `src/AchievementTracker.App` — WPF desktop UI (.NET 10).
 - `src/AchievementTracker.Checks` — offline fixture checks for all platforms.
 
-Current source is v0.44.0, which is also the latest owner-confirmed milestone: Steam game
-views now paint cached achievements instantly (matching the Xbox/PlayStation cache-first
-presentation) while the live re-check still always runs. The 21 July candidates also
-implemented Phase 3 Package E (M-11: PlayStation in-session re-sort, inactive-title grey-out
-with per-platform hide filters, cache schema v6) and Package D (M-09: Core awaits freed from
-the dispatcher under a CA2007 build gate, view-model batch writes hopped to the thread pool,
-permanent perf timing events), fixed a deferred-close race, and survived an owner-data
-incident (the check runner is now process-quarantined from the real data folder; settings were
-restored from backup). Earlier milestones: v0.43.0 the toast position picker/unlock-detection
-re-read/auto-resume; v0.42.0 the search-box clear buttons, skip list, and themed disabled
-buttons; v0.41.0 the unlock ping; v0.40.0 the Xbox PlayStation-session filter; v0.39.0 the
-Codex-review remediation. In Testing: the M-11 candidates, the M-09 regression watch, the
-deferred-close fix, plus the event-dependent retry-banner counter, PSN expiry reminder, and
-cache-interference message. The deterministic suite is 102/102 with clean Debug and Release
-warnings-as-errors builds, run as one command via `tools/validate.ps1`.
+Current source is v0.46.0, which is also the latest owner-confirmed milestone
+(23 July 2026): a full cross-platform unlock history feed in the unlock centre, a new
+Stats tab (totals/completion, account summaries, rarest unlocks, stacked per-platform
+monthly chart, platform filter), owner-provided platform logo badges throughout, a
+data-backup feature (weekly + on demand), the Steam binary stat-store unlock trigger
+plumbing, an Xbox library-icon no-shrink guard, honest filtered loaded-counts, the
+inactive-title grey-out/hide filters (M-11 Part 2), the background-threading work
+(Phase 3 Package D / M-09, now fully owner-accepted), and the celebration
+toasts/closest-to-100% sort/inflated-total correction/muted locked icons/deferred-close
+fixes confirmed earlier. Earlier milestones: v0.45.0 hidden-name toggles + hidden Steam
+reveal; v0.44.0 the Steam cached-first game view; v0.43.0 the toast position
+picker/unlock-detection re-read/auto-resume; v0.42.0 the search-box clear buttons, skip
+list, and themed disabled buttons; v0.41.0 the unlock ping; v0.40.0 the Xbox
+PlayStation-session filter; v0.39.0 the Codex-review remediation. In Testing: the
+binary stat-store trigger (`0.45.6`), the synced-status wording (`0.45.7`), the PSN
+in-session re-sort (`0.43.1`), plus the event-dependent retry-banner counter, PSN
+expiry reminder, and cache-interference message. The deterministic suite is 118/118
+with clean Debug and Release warnings-as-errors builds, run as one command via
+`tools/validate.ps1`.
 
 Audit Phase 2 completed coordinated shutdown (M-01), cross-platform freshness/error normalization
 (M-02/M-03), atomic settings recovery (M-04), numbered/recoverable SQLite migrations (M-05),
