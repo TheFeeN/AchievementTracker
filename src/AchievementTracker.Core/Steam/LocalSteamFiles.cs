@@ -7,6 +7,13 @@ public sealed record LocalSteamPaths(string SteamDir, string LibraryCacheDir, st
 {
     public string AppCachePath(uint appId) => Path.Combine(LibraryCacheDir, $"{appId}.json");
     public string ProgressPath => Path.Combine(LibraryCacheDir, "achievement_progress.json");
+
+    // Steam's per-game binary stat store and its schema, keyed by the short account id
+    // (not the SteamID64) in the file names. See UserGameStatsFiles for the reader.
+    public string UserGameStatsPath(long accountId, uint appId) =>
+        Path.Combine(SteamDir, "appcache", "stats", $"UserGameStats_{accountId}_{appId}.bin");
+    public string UserGameStatsSchemaPath(uint appId) =>
+        Path.Combine(SteamDir, "appcache", "stats", $"UserGameStatsSchema_{appId}.bin");
 }
 
 public sealed record LocalAchievement(
@@ -30,6 +37,12 @@ public static class LocalSteamFiles
 {
     private const long SteamId64Base = 76561197960265728;
 
+    /// <summary>The short account id Steam uses in local file names, from a SteamID64.</summary>
+    public static long? TryGetAccountId(string steamId64) =>
+        long.TryParse(steamId64, out var id64) && id64 > SteamId64Base
+            ? id64 - SteamId64Base
+            : null;
+
     public static LocalSteamPaths? TryLocate(string steamId64)
     {
         try
@@ -39,8 +52,7 @@ public static class LocalSteamFiles
                 return null;
             steamDir = Path.GetFullPath(steamDir.Replace('/', '\\'));
 
-            if (!long.TryParse(steamId64, out var id64)) return null;
-            var accountId = id64 - SteamId64Base;
+            if (TryGetAccountId(steamId64) is not { } accountId) return null;
             var libraryCache = Path.Combine(steamDir, "userdata", accountId.ToString(), "config", "librarycache");
             if (!Directory.Exists(libraryCache)) return null;
 

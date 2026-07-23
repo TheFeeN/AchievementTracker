@@ -33,8 +33,10 @@ public sealed record UnlockWatcherOptions(
 ///
 /// 1. LOCAL (near-instant): the Steam client rewrites its librarycache files
 ///    the moment an achievement pops. Watching those files (plus stats_log
-///    activity) yields a provisional unlock within ~1 s, before the Web API
-///    knows about it.
+///    activity and the binary UserGameStats stat store, which is written on
+///    time even when the client rate-limits a stat-spamming title's uploads
+///    and the librarycache rewrite lags by minutes) yields a provisional
+///    unlock within ~1 s, before the Web API knows about it.
 /// 2. WEB API (authoritative): interval polling, plus an immediate poll
 ///    whenever a local trigger fires. API results confirm provisional unlocks
 ///    and reconcile the cache.
@@ -125,6 +127,8 @@ public sealed class UnlockWatcher : IAsyncDisposable
     private async Task RunAsync(CancellationToken ct)
     {
         var paths = _locateLocalFiles(_steamId64);
+        // The binary stat store's file names carry the short account id, not the SteamID64.
+        var accountId = LocalSteamFiles.TryGetAccountId(_steamId64);
 
         GameAchievementSnapshot? snapshot = null;
         var unlockedBaseline = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -140,8 +144,10 @@ public sealed class UnlockWatcher : IAsyncDisposable
         // Local trigger bookkeeping (reset per game session).
         var lastCacheWrite = DateTime.MinValue;
         var lastProgressWrite = DateTime.MinValue;
+        var lastStatsWrite = DateTime.MinValue;
         long lastLogLength = -1;
         var pendingLocalReads = 0;
+        IReadOnlyDictionary<(string StatId, int Bit), string>? statsSchema = null;
 
         while (!ct.IsCancellationRequested)
         {
@@ -160,8 +166,10 @@ public sealed class UnlockWatcher : IAsyncDisposable
                     forceProgressRefresh = false;
                     lastCacheWrite = DateTime.MinValue;
                     lastProgressWrite = DateTime.MinValue;
+                    lastStatsWrite = DateTime.MinValue;
                     lastLogLength = -1;
                     pendingLocalReads = 0;
+                    statsSchema = null;
                     RunningGameChanged?.Invoke(appId);
                 }
 
@@ -206,6 +214,15 @@ public sealed class UnlockWatcher : IAsyncDisposable
                             lastCacheWrite = SafeWriteTime(paths.AppCachePath(id));
                             lastProgressWrite = SafeWriteTime(paths.ProgressPath);
                             lastLogLength = SafeLength(paths.StatsLogPath);
+                            if (accountId is { } acct)
+                            {
+                                lastStatsWrite = SafeWriteTime(paths.UserGameStatsPath(acct, id));
+                                // One schema parse per game session maps (stat, bit) to
+                                // achievement API names; empty means the binary trigger
+                                // simply never matches anything (fail-soft).
+                                statsSchema = UserGameStatsFiles.ReadSchemaAchievementMap(
+                                    paths.UserGameStatsSchemaPath(id));
+                            }
                         }
 
                         if (snapshot.Defs.Count > 0)
@@ -235,6 +252,21 @@ public sealed class UnlockWatcher : IAsyncDisposable
                                 pendingLocalReads = Math.Max(1, _options.LocalReadAttempts);
                             }
 
+                            // Third local trigger: the binary stat store is written the moment
+                            // an unlock is stored, even when the client's per-title rate limiter
+                            // delays the librarycache rewrite by minutes (idle games).
+                            if (accountId is { } acct)
+                            {
+                                var statsWrite = SafeWriteTime(paths.UserGameStatsPath(acct, id));
+                                if (statsWrite > lastStatsWrite)
+                                {
+                                    lastStatsWrite = statsWrite;
+                                    forcePoll = true;
+                                    forceProgressRefresh = true;
+                                    pendingLocalReads = Math.Max(1, _options.LocalReadAttempts);
+                                }
+                            }
+
                             // Steam bumps the file's write time when the achievement pops, but the
                             // row is not necessarily readable on the very next tick: the file can
                             // still be mid-write or briefly locked, and the timestamp can land
@@ -247,7 +279,9 @@ public sealed class UnlockWatcher : IAsyncDisposable
                             if (pendingLocalReads > 0)
                             {
                                 pendingLocalReads--;
-                                RaiseProvisionalUnlocks(id, snapshot, unlockedBaseline, provisional, paths);
+                                RaiseProvisionalUnlocks(
+                                    id, snapshot, unlockedBaseline, provisional, paths,
+                                    accountId, statsSchema);
                             }
 
                             var logLength = SafeLength(paths.StatsLogPath);
@@ -356,7 +390,9 @@ public sealed class UnlockWatcher : IAsyncDisposable
         GameAchievementSnapshot snapshot,
         HashSet<string> unlockedBaseline,
         HashSet<string> provisional,
-        LocalSteamPaths paths)
+        LocalSteamPaths paths,
+        long? accountId,
+        IReadOnlyDictionary<(string StatId, int Bit), string>? statsSchema)
     {
         foreach (var local in LocalSteamFiles.ParseAppCache(paths.AppCachePath(appId)))
         {
@@ -377,26 +413,52 @@ public sealed class UnlockWatcher : IAsyncDisposable
             if (def.IconUrl.Length == 0 && local.IconUrl.Length > 0)
                 def = def with { IconUrl = local.IconUrl };
 
-            var unlockedAt = local.UnlockedAt ?? DateTimeOffset.Now;
-            bool isNewUnlock;
-            try
-            {
-                isNewUnlock = _provider.Cache.RecordLocalSteamUnlock(
-                    _steamId64, appId, local.ApiName, unlockedAt);
-            }
-            catch
-            {
-                // Allow API confirmation (or a later local rewrite) to deliver
-                // the notification if the atomic local persistence failed.
-                provisional.Remove(local.ApiName);
-                throw;
-            }
-            _provisionalUnlocks.Mark(appId, local.ApiName, unlockedAt);
-            if (!isNewUnlock) continue;
-
-            AchievementProvisionallyUnlocked?.Invoke(
-                new UnlockedAchievement(appId, def, unlockedAt));
+            RecordAndRaiseProvisional(
+                appId, local.ApiName, def, local.UnlockedAt ?? DateTimeOffset.Now, provisional);
         }
+
+        // Third source: the binary stat store knows about an unlock before the
+        // librarycache rewrite when Steam is rate-limiting the title's stat uploads
+        // (idle games). Same dedupe path — the baseline, the provisional set, and the
+        // durable history all guard it, so overlapping with the read above is harmless.
+        if (accountId is not { } acct || statsSchema is not { Count: > 0 }) return;
+        foreach (var unlock in UserGameStatsFiles.ReadAchievedAchievements(
+                     paths.UserGameStatsPath(acct, appId), statsSchema))
+        {
+            if (unlockedBaseline.Contains(unlock.ApiName) || !provisional.Add(unlock.ApiName))
+                continue;
+
+            RecordAndRaiseProvisional(
+                appId, unlock.ApiName, FindDef(snapshot, unlock.ApiName),
+                unlock.UnlockedAt ?? DateTimeOffset.Now, provisional);
+        }
+    }
+
+    private void RecordAndRaiseProvisional(
+        uint appId,
+        string apiName,
+        AchievementDef def,
+        DateTimeOffset unlockedAt,
+        HashSet<string> provisional)
+    {
+        bool isNewUnlock;
+        try
+        {
+            isNewUnlock = _provider.Cache.RecordLocalSteamUnlock(
+                _steamId64, appId, apiName, unlockedAt);
+        }
+        catch
+        {
+            // Allow API confirmation (or a later local rewrite) to deliver
+            // the notification if the atomic local persistence failed.
+            provisional.Remove(apiName);
+            throw;
+        }
+        _provisionalUnlocks.Mark(appId, apiName, unlockedAt);
+        if (!isNewUnlock) return;
+
+        AchievementProvisionallyUnlocked?.Invoke(
+            new UnlockedAchievement(appId, def, unlockedAt));
     }
 
     private static AchievementDef FindDef(GameAchievementSnapshot snapshot, string apiName) =>

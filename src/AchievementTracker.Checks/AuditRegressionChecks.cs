@@ -2833,6 +2833,228 @@ internal static partial class Program
         }
     }
 
+    // 0.45.6 (User Request #1): Steam's binary stat store
+    // (appcache\stats\UserGameStats_<account>_<app>.bin) is the third local unlock
+    // trigger — it is written on time even when Steam's client rate-limits an idle
+    // game's stat uploads and the librarycache rewrite lags by minutes (the diagnosed
+    // Idle Slayer incident). The fixtures mirror the real Valve binary-KeyValues layout
+    // observed on the owner's machine (cache → stat → data bitfield + AchievementTimes;
+    // schema → stats → bits → name), value-free.
+    private static Task CheckUserGameStatsParserAsync()
+    {
+        var dir = Path.Combine(
+            Path.GetTempPath(), $"AchievementTracker-ugstats-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var schemaPath = Path.Combine(dir, "UserGameStatsSchema_42.bin");
+            var statsPath = Path.Combine(dir, "UserGameStats_39734273_42.bin");
+            File.WriteAllBytes(schemaPath, UserGameStatsSchemaFixture());
+            File.WriteAllBytes(statsPath, UserGameStatsFixture(thirtyAchieved: true));
+
+            var map = UserGameStatsFiles.ReadSchemaAchievementMap(schemaPath);
+            Equal(3, map.Count);
+            Equal("one", map[("19", 30)]);
+            Equal("zero_bit", map[("20", 0)]);
+            Equal("one_bit", map[("20", 1)]);
+
+            // Achieved via the data bitfield with a real time, and via a bit set
+            // without a time (null unlock time); an unset mapped bit stays absent.
+            var achieved = UserGameStatsFiles.ReadAchievedAchievements(statsPath, map);
+            Equal(2, achieved.Count);
+            var thirty = achieved.Single(a => a.ApiName == "one");
+            Equal(DateTimeOffset.FromUnixTimeSeconds(1_700_000_000), thirty.UnlockedAt!.Value);
+            True(achieved.Single(a => a.ApiName == "zero_bit").UnlockedAt is null);
+
+            // The same file with the bit clear no longer reports it.
+            File.WriteAllBytes(statsPath, UserGameStatsFixture(thirtyAchieved: false));
+            var cleared = UserGameStatsFiles.ReadAchievedAchievements(statsPath, map);
+            Equal("zero_bit", cleared.Single().ApiName);
+
+            // Fail-soft: a truncated (mid-write) file, a missing schema, and an empty
+            // map all yield "no data" rather than throwing or misreading.
+            var truncated = UserGameStatsFixture(thirtyAchieved: true);
+            File.WriteAllBytes(statsPath, truncated[..(truncated.Length / 2)]);
+            Equal(0, UserGameStatsFiles.ReadAchievedAchievements(statsPath, map).Count);
+            Equal(0, UserGameStatsFiles.ReadSchemaAchievementMap(
+                Path.Combine(dir, "missing.bin")).Count);
+            Equal(0, UserGameStatsFiles.ReadAchievedAchievements(
+                statsPath, new Dictionary<(string, int), string>()).Count);
+            return Task.CompletedTask;
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    // The end-to-end shape of the Idle Slayer incident: the librarycache JSON never
+    // shows the unlock and the Web API never confirms it, yet the binary stat store
+    // write must raise exactly one provisional unlock, backdated to the stored time.
+    private static async Task CheckUserGameStatsTriggerAsync()
+    {
+        const string account = "76561198000000001"; // short account id 39734273
+        const uint appId = 42;
+        var localDir = Path.Combine(
+            Path.GetTempPath(), $"AchievementTracker-ugstrigger-{Guid.NewGuid():N}");
+        var libraryCache = Path.Combine(localDir, "librarycache");
+        var statsLog = Path.Combine(localDir, "stats_log.txt");
+        var statsDir = Path.Combine(localDir, "appcache", "stats");
+        var statsBin = Path.Combine(statsDir, "UserGameStats_39734273_42.bin");
+        Directory.CreateDirectory(libraryCache);
+        Directory.CreateDirectory(statsDir);
+        File.WriteAllText(Path.Combine(libraryCache, $"{appId}.json"),
+            """{"a":[{"strID":"one","bAchieved":false}]}""");
+        File.WriteAllText(Path.Combine(libraryCache, "achievement_progress.json"), "{}");
+        File.WriteAllText(statsLog, "");
+        File.WriteAllBytes(Path.Combine(statsDir, "UserGameStatsSchema_42.bin"),
+            UserGameStatsSchemaFixture());
+        File.WriteAllBytes(statsBin, UserGameStatsFixture(thirtyAchieved: false));
+
+        try
+        {
+            await WithCacheAsync(async cache =>
+            {
+                cache.UpsertOwnedGames(account, [new OwnedGame(appId, "Game", 0, null)]);
+                // The API never reports the unlock; only the stat store knows.
+                var handler = new SteamFixtureHandler(playerUnlocked: false);
+                var provider = new SteamAchievementProvider(
+                    new SteamWebApiClient(new HttpClient(handler), "key"), cache, account);
+                var options = new UnlockWatcherOptions(
+                    TimeSpan.FromMilliseconds(5), TimeSpan.Zero, TimeSpan.FromHours(1),
+                    TimeSpan.FromHours(1), TimeSpan.FromSeconds(1), LocalReadAttempts: 200);
+                var paths = new LocalSteamPaths(localDir, libraryCache, statsLog);
+                await using var watcher = new UnlockWatcher(
+                    provider, () => 3600, account, runningAppId: () => appId,
+                    options: options, locateLocalFiles: _ => paths);
+
+                var raisedEvents = new System.Collections.Concurrent.ConcurrentQueue<UnlockedAchievement>();
+                var unlocked = new TaskCompletionSource<UnlockedAchievement>(
+                    TaskCreationOptions.RunContinuationsAsynchronously);
+                watcher.AchievementProvisionallyUnlocked += u =>
+                {
+                    raisedEvents.Enqueue(u);
+                    if (u.Def.ApiName == "one") unlocked.TrySetResult(u);
+                };
+                watcher.Start();
+
+                // Let the first snapshot seed the write-time stamps and the schema map.
+                await WaitUntilAsync(() => Volatile.Read(ref handler.PlayerRequestCount) >= 1);
+                await Task.Delay(150);
+
+                // Steam stores the unlock in the binary stat store on time; nothing
+                // else moves (the librarycache rewrite is minutes away).
+                File.WriteAllBytes(statsBin, UserGameStatsFixture(thirtyAchieved: true));
+                File.SetLastWriteTimeUtc(statsBin, DateTime.UtcNow.AddSeconds(5));
+
+                var raised = await unlocked.Task.WaitAsync(TimeSpan.FromSeconds(3));
+                Equal(appId, raised.AppId);
+                // Backdated to the stored unlock time, not the detection time.
+                Equal(DateTimeOffset.FromUnixTimeSeconds(1_700_000_000), raised.UnlockTime);
+
+                // The re-read window keeps parsing the same achieved bits; the
+                // provisional set must swallow every repeat, so each achievement in
+                // the file raises exactly once. "zero_bit" was achieved before the
+                // watch began and unknown to the API — surfacing it mirrors how the
+                // librarycache trigger surfaces unlocks missed while the app was off.
+                await Task.Delay(300);
+                var names = raisedEvents.Select(u => u.Def.ApiName).OrderBy(n => n).ToList();
+                Equal(2, names.Count);
+                Equal("one", names[0]);
+                Equal("zero_bit", names[1]);
+            });
+        }
+        finally
+        {
+            Directory.Delete(localDir, recursive: true);
+        }
+    }
+
+    // Minimal Valve binary-KeyValues writer for the fixtures above.
+    private sealed class BinaryKvWriter
+    {
+        private readonly MemoryStream _stream = new();
+
+        public BinaryKvWriter BeginObject(string key) { WriteHeader(0x00, key); return this; }
+
+        public BinaryKvWriter End() { _stream.WriteByte(0x08); return this; }
+
+        public BinaryKvWriter String(string key, string value)
+        {
+            WriteHeader(0x01, key);
+            var bytes = Encoding.UTF8.GetBytes(value);
+            _stream.Write(bytes, 0, bytes.Length);
+            _stream.WriteByte(0);
+            return this;
+        }
+
+        public BinaryKvWriter Int(string key, int value)
+        {
+            WriteHeader(0x02, key);
+            var bytes = BitConverter.GetBytes(value);
+            _stream.Write(bytes, 0, bytes.Length);
+            return this;
+        }
+
+        public byte[] ToArray() => _stream.ToArray();
+
+        private void WriteHeader(byte type, string key)
+        {
+            _stream.WriteByte(type);
+            var bytes = Encoding.UTF8.GetBytes(key);
+            _stream.Write(bytes, 0, bytes.Length);
+            _stream.WriteByte(0);
+        }
+    }
+
+    private static byte[] UserGameStatsSchemaFixture() =>
+        new BinaryKvWriter()
+            .BeginObject("42")
+                .BeginObject("stats")
+                    .BeginObject("19")
+                        .BeginObject("bits")
+                            .BeginObject("30")
+                                .String("name", "one")
+                                .BeginObject("display").String("name", "One").End()
+                            .End()
+                        .End()
+                        .String("type", "ACHIEVEMENTS")
+                    .End()
+                    .BeginObject("20")
+                        .BeginObject("bits")
+                            .BeginObject("0").String("name", "zero_bit").End()
+                            .BeginObject("1").String("name", "one_bit").End()
+                        .End()
+                        .String("type", "ACHIEVEMENTS")
+                    .End()
+                .End()
+                .Int("version", 29)
+            .End()
+            .ToArray();
+
+    private static byte[] UserGameStatsFixture(bool thirtyAchieved)
+    {
+        var writer = new BinaryKvWriter()
+            .BeginObject("cache")
+            .Int("crc", 123)
+            .Int("PendingChanges", 0)
+            .BeginObject("19");
+        if (thirtyAchieved)
+        {
+            writer.Int("data", 1 << 30)
+                .BeginObject("AchievementTimes").Int("30", 1_700_000_000).End();
+        }
+        else
+        {
+            writer.Int("data", 0);
+        }
+        return writer
+            .End() // stat 19
+            .BeginObject("20").Int("data", 1).End() // bit 0 achieved, no stored time
+            .End() // cache
+            .ToArray();
+    }
+
     private static async Task CheckSteamLocalProgressRefreshAsync()
     {
         const string account = "76561198000000001";

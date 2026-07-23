@@ -145,6 +145,8 @@ internal static partial class Program
             ("Milestone unlocks celebrate with a restyled toast only", CheckUnlockCelebrationsAsync),
             ("Closest-to-100% sort ranks in-progress games and bottoms completed", CheckClosestToCompletionSortAsync),
             ("Data backup zips live files safely and prunes to the newest five", CheckDataBackupAsync),
+            ("Steam binary stat store maps achieved bits through its schema", CheckUserGameStatsParserAsync),
+            ("Steam binary stat store triggers a provisional unlock exactly once", CheckUserGameStatsTriggerAsync),
             ("Hidden reveal wiring targets schema-blank Steam rows only", CheckHiddenRevealWiringAsync),
             ("Steam live snapshots preserve previously confirmed unlocks", CheckSteamLiveSnapshotPreservesUnlockAsync),
             ("Steam provisional unlocks survive stale rebuilds without duplicate confirmation", CheckSteamProvisionalUnlockPersistenceAsync),
