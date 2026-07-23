@@ -696,10 +696,20 @@
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
+                        <!-- Scope filter: every block narrows to the selected platform. -->
+                        <StackPanel Grid.Row="0" Grid.Column="1" Orientation="Horizontal"
+                                    HorizontalAlignment="Right" Margin="0,0,0,8">
+                            <TextBlock Text="Show:" Foreground="{StaticResource TextMuted}"
+                                       VerticalAlignment="Center" Margin="0,0,8,0" />
+                            <ComboBox Width="150" ItemsSource="{Binding Stats.PlatformFilters}"
+                                      SelectedItem="{Binding Stats.SelectedPlatformFilter}" />
+                        </StackPanel>
+
                         <!-- Totals & completion -->
-                        <Border Grid.Row="0" Grid.Column="0" Background="{DynamicResource BgPanel}"
+                        <Border Grid.Row="1" Grid.Column="0" Background="{DynamicResource BgPanel}"
                                 CornerRadius="8" Padding="14" Margin="0,0,8,8">
                             <StackPanel>
                                 <TextBlock Text="Totals &amp; completion" Foreground="{DynamicResource Accent}"
@@ -766,7 +776,7 @@
                         </Border>
 
                         <!-- Account summaries -->
-                        <Border Grid.Row="0" Grid.Column="1" Background="{DynamicResource BgPanel}"
+                        <Border Grid.Row="1" Grid.Column="1" Background="{DynamicResource BgPanel}"
                                 CornerRadius="8" Padding="14" Margin="8,0,0,8">
                             <StackPanel>
                                 <TextBlock Text="Accounts" Foreground="{DynamicResource Accent}"
@@ -783,7 +793,7 @@
                         </Border>
 
                         <!-- Rarest unlocks -->
-                        <Border Grid.Row="1" Grid.Column="0" Background="{DynamicResource BgPanel}"
+                        <Border Grid.Row="2" Grid.Column="0" Background="{DynamicResource BgPanel}"
                                 CornerRadius="8" Padding="14" Margin="0,0,8,0">
                             <StackPanel>
                                 <TextBlock Text="Rarest unlocks" Foreground="{DynamicResource Accent}"
@@ -821,7 +831,7 @@
                         </Border>
 
                         <!-- Unlocks over time -->
-                        <Border Grid.Row="1" Grid.Column="1" Background="{DynamicResource BgPanel}"
+                        <Border Grid.Row="2" Grid.Column="1" Background="{DynamicResource BgPanel}"
                                 CornerRadius="8" Padding="14" Margin="8,0,0,0">
                             <StackPanel>
                                 <TextBlock Text="Unlocks per month" Foreground="{DynamicResource Accent}"

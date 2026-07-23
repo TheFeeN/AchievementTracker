@@ -41,6 +41,15 @@ public sealed partial class StatsViewModel : ObservableObject
     public ObservableCollection<MonthBarViewModel> Months { get; } = [];
     public ObservableCollection<string> AccountSummaries { get; } = [];
 
+    /// <summary>Owner-requested scope filter: every block narrows to the selection.</summary>
+    public IReadOnlyList<string> PlatformFilters { get; } =
+        ["All platforms", "Steam", "Xbox", "PlayStation"];
+
+    [ObservableProperty]
+    private string selectedPlatformFilter = "All platforms";
+
+    partial void OnSelectedPlatformFilterChanged(string value) => _ = RefreshAsync();
+
     [ObservableProperty]
     private bool hasData;
 
@@ -57,21 +66,32 @@ public sealed partial class StatsViewModel : ObservableObject
         try
         {
             var cache = _cache;
-            var steam = _settings.SteamId64;
-            var xbox = _settings.XboxXuid;
-            var psn = _settings.PsnAccountId;
+            // The scope filter simply blanks the excluded platforms' account ids —
+            // every query already treats a null account as "no rows".
+            var filter = SelectedPlatformFilter;
+            var all = filter == "All platforms";
+            var steam = all || filter == "Steam" ? _settings.SteamId64 : null;
+            var xbox = all || filter == "Xbox" ? _settings.XboxXuid : null;
+            var psn = all || filter == "PlayStation" ? _settings.PsnAccountId : null;
             var stats = await Task.Run(() => cache.GetPlatformStats(steam, xbox, psn));
             var rarest = await Task.Run(() => cache.GetRarestUnlocks(
                 steam, xbox, psn, StatsOverview.RarestCount));
             var monthly = await Task.Run(() => cache.GetMonthlyUnlockCounts(steam, xbox, psn));
 
+            var included = new[]
+            {
+                (Row: stats[0], Active: steam is { Length: > 0 }),
+                (Row: stats[1], Active: xbox is { Length: > 0 }),
+                (Row: stats[2], Active: psn is { Length: > 0 }),
+            };
             TotalRows.Clear();
             var overallGames = 0;
             var overallUnlocked = 0;
             var overallTotal = 0;
             var overallCompleted = 0;
-            foreach (var row in stats)
+            foreach (var (row, active) in included)
             {
+                if (!active) continue;
                 overallGames += row.GamesWithAchievements;
                 overallUnlocked += row.Unlocked;
                 overallTotal += row.Total;
@@ -84,13 +104,16 @@ public sealed partial class StatsViewModel : ObservableObject
                     ExtraText(row),
                     IsOverall: false));
             }
-            TotalRows.Add(new StatsRowViewModel(
-                "Overall",
-                overallGames.ToString("N0"),
-                StatsOverview.CompletionText(overallUnlocked, overallTotal),
-                overallCompleted.ToString("N0"),
-                "",
-                IsOverall: true));
+            if (all)
+            {
+                TotalRows.Add(new StatsRowViewModel(
+                    "Overall",
+                    overallGames.ToString("N0"),
+                    StatsOverview.CompletionText(overallUnlocked, overallTotal),
+                    overallCompleted.ToString("N0"),
+                    "",
+                    IsOverall: true));
+            }
 
             RarestUnlocks.Clear();
             foreach (var entry in rarest)
@@ -108,24 +131,26 @@ public sealed partial class StatsViewModel : ObservableObject
 
             AccountSummaries.Clear();
             var names = NamesProvider?.Invoke() ?? ("", "", "");
-            if (names.Steam is { Length: > 0 })
+            if (steam is { Length: > 0 } && names.Steam is { Length: > 0 })
             {
                 var s = stats[0];
                 AccountSummaries.Add(
                     $"S  {names.Steam} — {s.Unlocked:N0} achievements across {s.GamesWithAchievements:N0} games");
             }
-            if (names.Xbox is { Length: > 0 })
+            if (xbox is { Length: > 0 } && names.Xbox is { Length: > 0 })
             {
                 var x = stats[1];
                 AccountSummaries.Add(
-                    $"X  {names.Xbox} — {x.GamerscoreEarned ?? 0:N0} G · {x.Unlocked:N0} achievements");
+                    $"X  {names.Xbox} — {AccountGamerscore(x):N0} G · {x.Unlocked:N0} achievements");
             }
-            if (names.Psn is { Length: > 0 })
+            if (psn is { Length: > 0 } && names.Psn is { Length: > 0 })
             {
                 var p = stats[2];
                 AccountSummaries.Add(
-                    $"P  {names.Psn} — trophies: {p.Platinum ?? 0:N0} platinum · {p.Gold ?? 0:N0} gold · " +
-                    $"{p.Silver ?? 0:N0} silver · {p.Bronze ?? 0:N0} bronze");
+                    $"P  {names.Psn} — trophies: {_settings.PsnPlatinumTrophies ?? p.Platinum ?? 0:N0} platinum · " +
+                    $"{_settings.PsnGoldTrophies ?? p.Gold ?? 0:N0} gold · " +
+                    $"{_settings.PsnSilverTrophies ?? p.Silver ?? 0:N0} silver · " +
+                    $"{_settings.PsnBronzeTrophies ?? p.Bronze ?? 0:N0} bronze");
             }
 
             HasData = TotalRows.Count > 0;
@@ -140,13 +165,25 @@ public sealed partial class StatsViewModel : ObservableObject
         }
     }
 
-    private static string ExtraText(PlatformStats row)
+    /// <summary>
+    /// The per-row detail line prefers the ACCOUNT-LEVEL values the services report
+    /// (the same numbers as the top-bar hover). The library-derived sums undercount
+    /// whenever cached title history is incomplete — live-observed 23 July 2026:
+    /// the Xbox library rows summed 342,495 G while the account reported 343,005 G.
+    /// </summary>
+    private string ExtraText(PlatformStats row)
     {
-        if (row.GamerscoreEarned is { } score) return $"{score:N0} G";
+        if (row.GamerscoreEarned is not null) return $"{AccountGamerscore(row):N0} G";
         if (row.Platinum is not null)
         {
-            return $"{row.Platinum:N0} P · {row.Gold:N0} G · {row.Silver:N0} S · {row.Bronze:N0} B";
+            return $"{_settings.PsnPlatinumTrophies ?? row.Platinum:N0} P · " +
+                   $"{_settings.PsnGoldTrophies ?? row.Gold:N0} G · " +
+                   $"{_settings.PsnSilverTrophies ?? row.Silver:N0} S · " +
+                   $"{_settings.PsnBronzeTrophies ?? row.Bronze:N0} B";
         }
         return "";
     }
+
+    private long AccountGamerscore(PlatformStats xboxRow) =>
+        _settings.XboxGamerscore ?? xboxRow.GamerscoreEarned ?? 0;
 }
