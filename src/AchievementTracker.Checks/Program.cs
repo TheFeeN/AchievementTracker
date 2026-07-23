@@ -150,6 +150,7 @@ internal static partial class Program
             ("API confirmation retires the provisional syncing status wording", CheckUnlockSyncConfirmedAsync),
             ("Unlock history feed merges platforms newest-first with paging", CheckUnlockHistoryFeedAsync),
             ("Stats aggregates compute totals, rarest, and monthly counts", CheckStatsOverviewAsync),
+            ("Embedded image and audio resources resolve through pack URIs", CheckEmbeddedResourcesResolveAsync),
             ("Hidden reveal wiring targets schema-blank Steam rows only", CheckHiddenRevealWiringAsync),
             ("Steam live snapshots preserve previously confirmed unlocks", CheckSteamLiveSnapshotPreservesUnlockAsync),
             ("Steam provisional unlocks survive stale rebuilds without duplicate confirmation", CheckSteamProvisionalUnlockPersistenceAsync),

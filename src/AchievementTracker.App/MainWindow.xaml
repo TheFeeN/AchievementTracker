@@ -27,30 +27,27 @@
                     <!-- Linked accounts: Steam persona and Xbox gamertag -->
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0"
                                 Visibility="{Binding IsConfigured, Converter={StaticResource BoolToVis}}">
-                        <Border Background="#2A475E" CornerRadius="3" Padding="5,1" VerticalAlignment="Center"
-                                ToolTip="Steam account">
-                            <TextBlock Text="S" FontSize="10" FontWeight="Bold" Foreground="#66C0F4" />
-                        </Border>
+                        <Image Source="/Assets/platform-steam.png" Width="16" Height="16"
+                               VerticalAlignment="Center" ToolTip="Steam account"
+                               RenderOptions.BitmapScalingMode="HighQuality" />
                         <TextBlock Text="{Binding PersonaName}" Foreground="{StaticResource TextMuted}"
                                    VerticalAlignment="Center" Margin="5,0,0,0" />
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0"
                                 Visibility="{Binding Xbox.IsConfigured, Converter={StaticResource BoolToVis}}"
                                 ToolTip="{Binding Xbox.AccountSummaryText}">
-                        <Border Background="#107C10" CornerRadius="3" Padding="5,1" VerticalAlignment="Center"
-                                ToolTip="Xbox account">
-                            <TextBlock Text="X" FontSize="10" FontWeight="Bold" Foreground="White" />
-                        </Border>
+                        <Image Source="/Assets/platform-xbox.png" Width="16" Height="16"
+                               VerticalAlignment="Center" ToolTip="Xbox account"
+                               RenderOptions.BitmapScalingMode="HighQuality" />
                         <TextBlock Text="{Binding Xbox.Gamertag}" Foreground="{StaticResource TextMuted}"
                                    VerticalAlignment="Center" Margin="5,0,0,0" />
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,14,0"
                                 Visibility="{Binding Psn.IsConfigured, Converter={StaticResource BoolToVis}}"
                                 ToolTip="{Binding Psn.AccountSummaryText}">
-                        <Border Background="#0070D1" CornerRadius="3" Padding="5,1" VerticalAlignment="Center"
-                                ToolTip="PlayStation account">
-                            <TextBlock Text="P" FontSize="10" FontWeight="Bold" Foreground="White" />
-                        </Border>
+                        <Image Source="/Assets/platform-psn.png" Width="16" Height="16"
+                               VerticalAlignment="Center" ToolTip="PlayStation account"
+                               RenderOptions.BitmapScalingMode="HighQuality" />
                         <TextBlock Text="{Binding Psn.OnlineId}" Foreground="{StaticResource TextMuted}"
                                    VerticalAlignment="Center" Margin="5,0,0,0" />
                     </StackPanel>
@@ -776,8 +773,13 @@
                                 <ItemsControl ItemsSource="{Binding Stats.AccountSummaries}">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
-                                            <TextBlock Text="{Binding}" Foreground="{StaticResource TextPrimary}"
-                                                       Margin="0,4,0,0" TextWrapping="Wrap" />
+                                            <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                                                <Image Source="{Binding LogoSource}" Width="16" Height="16"
+                                                       VerticalAlignment="Center" Margin="0,0,8,0"
+                                                       RenderOptions.BitmapScalingMode="HighQuality" />
+                                                <TextBlock Text="{Binding Text}" Foreground="{StaticResource TextPrimary}"
+                                                           VerticalAlignment="Center" TextWrapping="Wrap" />
+                                            </StackPanel>
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>

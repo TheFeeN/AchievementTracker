@@ -3253,6 +3253,45 @@ internal static partial class Program
         });
     }
 
+    // 0.45.14: the platform logos are embedded WPF resources, and a WPF resource that
+    // fails to resolve fails SILENTLY (GetResourceStream returns null, nothing throws
+    // — hard-won rule in AGENTS.md). This resolves every embedded image/audio resource
+    // through the real pack-URI mechanism and decodes the PNGs, so a renamed or
+    // dropped Resource item fails the suite instead of blanking the UI.
+    private static async Task CheckEmbeddedResourcesResolveAsync()
+    {
+        await RunOnStaAsync(() =>
+        {
+            // Force pack-scheme registration; the assembly-qualified URI form works
+            // no matter what ResourceAssembly an earlier check left behind.
+            _ = System.IO.Packaging.PackUriHelper.UriSchemePack;
+            foreach (var path in new[]
+                     {
+                         "Assets/platform-steam.png",
+                         "Assets/platform-xbox.png",
+                         "Assets/platform-psn.png",
+                         "Assets/app.ico",
+                         "Assets/unlock-ping.wav",
+                     })
+            {
+                var resource = System.Windows.Application.GetResourceStream(
+                    new Uri($"pack://application:,,,/AchievementTracker.App;component/{path}"));
+                True(resource is not null);
+                using var stream = resource!.Stream;
+                if (path.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+                {
+                    var frame = BitmapFrame.Create(stream,
+                        BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+                    True(frame.PixelWidth > 0 && frame.PixelHeight > 0);
+                }
+                else
+                {
+                    True(stream.Length > 0);
+                }
+            }
+        });
+    }
+
     // Minimal Valve binary-KeyValues writer for the fixtures above.
     private sealed class BinaryKvWriter
     {

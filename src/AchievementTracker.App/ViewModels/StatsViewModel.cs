@@ -19,6 +19,9 @@ public sealed record MonthBarViewModel(string Label, int Count, double BarHeight
     public string CountText => Count > 0 ? Count.ToString("N0") : "";
 }
 
+/// <summary>One Accounts-block line: the platform logo and the summary text.</summary>
+public sealed record AccountLineViewModel(string LogoSource, string Text);
+
 /// <summary>
 /// Drives the Stats tab: cache-only aggregates recomputed each time the tab is
 /// selected (a handful of SQL aggregate reads, run off the dispatcher). Account
@@ -38,7 +41,7 @@ public sealed partial class StatsViewModel : ObservableObject
     public ObservableCollection<StatsRowViewModel> TotalRows { get; } = [];
     public ObservableCollection<UnlockFeedItemViewModel> RarestUnlocks { get; } = [];
     public ObservableCollection<MonthBarViewModel> Months { get; } = [];
-    public ObservableCollection<string> AccountSummaries { get; } = [];
+    public ObservableCollection<AccountLineViewModel> AccountSummaries { get; } = [];
 
     /// <summary>Owner-requested scope filter: every block narrows to the selection.</summary>
     public IReadOnlyList<string> PlatformFilters { get; } =
@@ -131,23 +134,23 @@ public sealed partial class StatsViewModel : ObservableObject
             if (steam is { Length: > 0 } && names.Steam is { Length: > 0 })
             {
                 var s = stats[0];
-                AccountSummaries.Add(
-                    $"S  {names.Steam} — {s.Unlocked:N0} achievements across {s.GamesWithAchievements:N0} games");
+                AccountSummaries.Add(new AccountLineViewModel("/Assets/platform-steam.png",
+                    $"{names.Steam} — {s.Unlocked:N0} achievements across {s.GamesWithAchievements:N0} games"));
             }
             if (xbox is { Length: > 0 } && names.Xbox is { Length: > 0 })
             {
                 var x = stats[1];
-                AccountSummaries.Add(
-                    $"X  {names.Xbox} — {AccountGamerscore(x):N0} G · {x.Unlocked:N0} achievements");
+                AccountSummaries.Add(new AccountLineViewModel("/Assets/platform-xbox.png",
+                    $"{names.Xbox} — {AccountGamerscore(x):N0} G · {x.Unlocked:N0} achievements"));
             }
             if (psn is { Length: > 0 } && names.Psn is { Length: > 0 })
             {
                 var p = stats[2];
-                AccountSummaries.Add(
-                    $"P  {names.Psn} — trophies: {_settings.PsnPlatinumTrophies ?? p.Platinum ?? 0:N0} Platinum · " +
+                AccountSummaries.Add(new AccountLineViewModel("/Assets/platform-psn.png",
+                    $"{names.Psn} — trophies: {_settings.PsnPlatinumTrophies ?? p.Platinum ?? 0:N0} Platinum · " +
                     $"{_settings.PsnGoldTrophies ?? p.Gold ?? 0:N0} Gold · " +
                     $"{_settings.PsnSilverTrophies ?? p.Silver ?? 0:N0} Silver · " +
-                    $"{_settings.PsnBronzeTrophies ?? p.Bronze ?? 0:N0} Bronze");
+                    $"{_settings.PsnBronzeTrophies ?? p.Bronze ?? 0:N0} Bronze"));
             }
 
             HasData = TotalRows.Count > 0;
