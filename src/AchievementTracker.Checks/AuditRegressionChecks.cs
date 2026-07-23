@@ -907,8 +907,13 @@ internal static partial class Program
             FindRepositoryRoot(), "src", "AchievementTracker.App", "MainWindow.xaml");
         var document = XDocument.Load(mainWindowPath);
         XNamespace presentation = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
+        // Only COMPOSED headers need the explicit attribute — a plain string header
+        // (the Stats tab, 0.45.9) becomes its own automation name natively, so tabs
+        // without the attribute are fine as long as the three composed platform
+        // headers keep theirs.
         var names = document.Descendants(presentation + "TabItem")
             .Select(tab => tab.Attribute("AutomationProperties.Name")?.Value)
+            .Where(name => name is not null)
             .ToArray();
         Equal(3, names.Length);
         True(names.SequenceEqual(new[] { "Steam", "Xbox", "PlayStation" }));
@@ -3143,6 +3148,107 @@ internal static partial class Program
             // Account scoping: unrelated or absent accounts contribute nothing.
             Equal(0, cache.GetUnlockHistoryFeed("other", null, null, 10, 0).Count);
             Equal(1, cache.GetUnlockHistoryFeed(null, "xuid", null, 10, 0).Count);
+            return Task.CompletedTask;
+        });
+    }
+
+    // 0.45.9 (User Request: stats/overview tab): the Stats tab's cache-only
+    // aggregates — per-platform totals with 100%'d counts, Gamerscore and trophy-tier
+    // sums, the rarest-unlocks ordering (rarity ascending, unknown rarity excluded,
+    // undated allowed), monthly unlock grouping, and the UI-free month-fill and
+    // completion-text rules.
+    private static async Task CheckStatsOverviewAsync()
+    {
+        Equal("2 / 3 (66.7%)", StatsOverview.CompletionText(2, 3));
+        Equal("—", StatsOverview.CompletionText(0, 0));
+
+        // Gap-filling: a continuous run ending at "now", zero-counted where silent.
+        var now = new DateTimeOffset(2024, 1, 15, 12, 0, 0, TimeSpan.Zero);
+        var filled = StatsOverview.FillMonths(
+            [new MonthlyUnlocks(2023, 11, 3), new MonthlyUnlocks(2023, 12, 1)], now, 3);
+        Equal(3, filled.Count);
+        Equal(3, filled[0].Count);
+        Equal(1, filled[1].Count);
+        Equal(0, filled[2].Count);
+        Equal(2024, filled[2].Year);
+        Equal(1, filled[2].Month);
+
+        await WithCacheAsync(cache =>
+        {
+            var t0 = DateTimeOffset.FromUnixTimeSeconds(1_700_000_000);
+
+            // Steam: game 42 half done (1/2, one dated + one locked), game 43 complete.
+            cache.UpsertOwnedGames("steam-acct",
+                [new OwnedGame(42, "Steam Game", 0, null), new OwnedGame(43, "Done Game", 0, null)]);
+            cache.SaveSnapshot("steam-acct", new GameAchievementSnapshot(42,
+                [new AchievementDef("a_new", "Newest", "", false, "", ""),
+                 new AchievementDef("a_locked", "Locked", "", false, "", "")],
+                new Dictionary<string, PlayerAchievement>(StringComparer.OrdinalIgnoreCase),
+                new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase) { ["a_new"] = 12.5 },
+                t0));
+            cache.UpdatePlayerState("steam-acct", 42,
+                [new PlayerAchievement("a_new", true, t0.AddHours(3), null, null),
+                 new PlayerAchievement("a_locked", false, null, null, null)]);
+            cache.UpdatePlayerState("steam-acct", 43,
+                [new PlayerAchievement("done_one", true, t0.AddHours(4), null, null)]);
+
+            // Xbox: one complete game; the achieved row is deliberately UNDATED but
+            // carries the lowest rarity — it must lead the rarest list and stay out
+            // of the monthly counts.
+            cache.UpsertXboxGames("xuid", [new XboxGame("title1", "Xbox Game", null, null, 1, 1, 100, 100)]);
+            var xstate = new XboxAchievementState("1", "scid", "achieved", null, null, null);
+            cache.SaveXboxSnapshot("xuid", new XboxSnapshot("title1",
+                [new XboxAchievementDef("1", "scid", "Xbox Ach", "", "", false, "", 100, 2.5)],
+                new Dictionary<string, XboxAchievementState> { [xstate.Key] = xstate }, t0));
+
+            // PlayStation: 2 of 5 trophies earned (progress 50), one earned the next month.
+            cache.UpsertPsnGames("psn-acct", [new PsnGame("NPWR1_00", "trophy2", "PSN Game", null,
+                "PS5", t0, 50, new PsnTrophyCounts(1, 0, 1, 0), new PsnTrophyCounts(2, 1, 1, 1))]);
+            cache.SavePsnSnapshot("psn-acct", new PsnSnapshot("NPWR1_00",
+                [new PsnTrophyDef(1, "gold", "PSN Trophy", "", "", false, null)],
+                new Dictionary<int, PsnTrophyState> { [1] = new(1, true, t0.AddDays(40), 5.5, null) }, t0));
+
+            var stats = cache.GetPlatformStats("steam-acct", "xuid", "psn-acct");
+            Equal(3, stats.Count);
+            Equal("Steam", stats[0].Platform);
+            Equal(2, stats[0].GamesWithAchievements);
+            Equal(2, stats[0].Unlocked);
+            Equal(3, stats[0].Total);
+            Equal(1, stats[0].Completed100);
+            True(stats[0].GamerscoreEarned is null);
+            Equal("Xbox", stats[1].Platform);
+            Equal(1, stats[1].GamesWithAchievements);
+            Equal(1, stats[1].Completed100);
+            Equal(100L, stats[1].GamerscoreEarned!.Value);
+            Equal("PlayStation", stats[2].Platform);
+            Equal(1, stats[2].GamesWithAchievements);
+            Equal(2, stats[2].Unlocked);
+            Equal(5, stats[2].Total);
+            Equal(0, stats[2].Completed100);
+            Equal(1, stats[2].Bronze!.Value);
+            Equal(1, stats[2].Gold!.Value);
+
+            // Absent accounts yield zeroed rows, not errors.
+            var empty = cache.GetPlatformStats(null, null, null);
+            Equal(0, empty[0].GamesWithAchievements + empty[1].GamesWithAchievements
+                + empty[2].GamesWithAchievements);
+
+            // Rarest: rarity ascending; the undated Xbox row leads; rows with no
+            // cached rarity (a_locked, done_one) never appear.
+            var rarest = cache.GetRarestUnlocks("steam-acct", "xuid", "psn-acct", 10);
+            Equal(3, rarest.Count);
+            Equal("Xbox Ach", rarest[0].Name);
+            Equal(2.5, rarest[0].RarityPercent!.Value);
+            Equal("PSN Trophy", rarest[1].Name);
+            Equal("Newest", rarest[2].Name);
+            Equal(1, cache.GetRarestUnlocks("steam-acct", "xuid", "psn-acct", 1).Count);
+
+            // Monthly: the two dated Steam unlocks land in t0's month, the PSN trophy
+            // the month after, the undated Xbox row nowhere.
+            var monthly = cache.GetMonthlyUnlockCounts("steam-acct", "xuid", "psn-acct");
+            Equal(2, monthly.Count);
+            Equal(2, monthly[0].Count);
+            Equal(1, monthly[1].Count);
             return Task.CompletedTask;
         });
     }

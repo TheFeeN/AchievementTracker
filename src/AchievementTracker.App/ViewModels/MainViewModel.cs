@@ -160,6 +160,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     /// <summary>Drives the PlayStation tab; same isolation as the Xbox view model.</summary>
     public PsnViewModel Psn { get; } = new();
 
+    /// <summary>Drives the Stats tab: cache-only aggregates, recomputed on tab selection.</summary>
+    public StatsViewModel Stats { get; } = new();
+
     /// <summary>"S: 5 min ago" — when Steam data was last fetched (any trigger).</summary>
     [ObservableProperty]
     private string steamRefreshText = "S: never";
@@ -284,6 +287,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         HideInactiveGames = _settings.SteamHideInactiveGames;
         ApplyNotificationPreferences();
         _ = RunWeeklyBackupIfDueAsync();
+
+        Stats.Configure(_settings, _cache);
+        Stats.NamesProvider = () => (PersonaName, Xbox.Gamertag, Psn.OnlineId);
 
         // PlayStation starts first so its configured identity and cached
         // library are visible before any live platform initialization finishes.

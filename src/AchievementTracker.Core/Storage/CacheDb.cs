@@ -551,6 +551,177 @@ public sealed class CacheDb
         return results;
     }
 
+    /// <summary>
+    /// Per-platform aggregate totals for the Stats tab, from the three games tables
+    /// only (no per-achievement scan). Rows appear in Steam/Xbox/PlayStation order;
+    /// a null/empty account yields a zeroed row. Steam/Xbox count games with a known
+    /// positive achievement total; PlayStation uses its defined-trophy counts and its
+    /// service-reported 100% progress flag.
+    /// </summary>
+    public IReadOnlyList<PlatformStats> GetPlatformStats(
+        string? steamAccountId, string? xboxAccountId, string? psnAccountId)
+    {
+        var results = new List<PlatformStats>();
+        using var conn = Open();
+
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = """
+                SELECT COUNT(*),
+                       IFNULL(SUM(ach_unlocked), 0),
+                       IFNULL(SUM(ach_total), 0),
+                       IFNULL(SUM(CASE WHEN ach_unlocked >= ach_total THEN 1 ELSE 0 END), 0)
+                FROM steam_games_v2
+                WHERE account_id = $account AND IFNULL(ach_total, 0) > 0
+                """;
+            cmd.Parameters.AddWithValue("$account", steamAccountId ?? "");
+            using var reader = cmd.ExecuteReader();
+            reader.Read();
+            results.Add(new PlatformStats("Steam", reader.GetInt32(0), reader.GetInt32(1),
+                reader.GetInt32(2), reader.GetInt32(3), null, null, null, null, null));
+        }
+
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = """
+                SELECT COUNT(*),
+                       IFNULL(SUM(ach_unlocked), 0),
+                       IFNULL(SUM(ach_total), 0),
+                       IFNULL(SUM(CASE WHEN ach_unlocked >= ach_total THEN 1 ELSE 0 END), 0),
+                       IFNULL(SUM(score_earned), 0)
+                FROM xbox_games_v2
+                WHERE account_id = $account AND ach_total > 0
+                """;
+            cmd.Parameters.AddWithValue("$account", xboxAccountId ?? "");
+            using var reader = cmd.ExecuteReader();
+            reader.Read();
+            results.Add(new PlatformStats("Xbox", reader.GetInt32(0), reader.GetInt32(1),
+                reader.GetInt32(2), reader.GetInt32(3), reader.GetInt64(4), null, null, null, null));
+        }
+
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = """
+                SELECT COUNT(*),
+                       IFNULL(SUM(e_bronze + e_silver + e_gold + e_platinum), 0),
+                       IFNULL(SUM(d_bronze + d_silver + d_gold + d_platinum), 0),
+                       IFNULL(SUM(CASE WHEN progress >= 100 THEN 1 ELSE 0 END), 0),
+                       IFNULL(SUM(e_bronze), 0), IFNULL(SUM(e_silver), 0),
+                       IFNULL(SUM(e_gold), 0), IFNULL(SUM(e_platinum), 0)
+                FROM psn_games
+                WHERE account_id = $account AND (d_bronze + d_silver + d_gold + d_platinum) > 0
+                """;
+            cmd.Parameters.AddWithValue("$account", psnAccountId ?? "");
+            using var reader = cmd.ExecuteReader();
+            reader.Read();
+            results.Add(new PlatformStats("PlayStation", reader.GetInt32(0), reader.GetInt32(1),
+                reader.GetInt32(2), reader.GetInt32(3), null,
+                reader.GetInt32(4), reader.GetInt32(5), reader.GetInt32(6), reader.GetInt32(7)));
+        }
+
+        return results;
+    }
+
+    /// <summary>
+    /// The rarest earned achievements/trophies across all three platforms — lowest
+    /// known global rarity first; rows without a cached rarity are excluded rather
+    /// than treated as rare. Reuses the unlock-feed row shape (undated unlocks are
+    /// allowed here: rarity, not chronology, is the point — UnlockedAt is epoch for
+    /// them).
+    /// </summary>
+    public IReadOnlyList<UnlockHistoryEntry> GetRarestUnlocks(
+        string? steamAccountId, string? xboxAccountId, string? psnAccountId, int limit)
+    {
+        var results = new List<UnlockHistoryEntry>();
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT platform, game_name, item_name, unlocked_at, rarity, gamerscore, trophy_type
+            FROM (
+                SELECT 'Steam' AS platform, g.name AS game_name, d.display_name AS item_name,
+                       IFNULL(p.unlock_time, 0) AS unlocked_at, d.global_percent AS rarity,
+                       NULL AS gamerscore, NULL AS trophy_type
+                FROM steam_player_achievements_v2 p
+                JOIN steam_achievement_defs_v2 d
+                  ON d.account_id = p.account_id AND d.app_id = p.app_id AND d.api_name = p.api_name
+                JOIN steam_games_v2 g ON g.account_id = p.account_id AND g.app_id = p.app_id
+                WHERE p.account_id = $steam AND p.unlocked = 1 AND d.global_percent IS NOT NULL
+                UNION ALL
+                SELECT 'Xbox', g.name, d.name, IFNULL(p.unlock_time, 0), d.rarity, d.gamerscore, NULL
+                FROM xbox_player_achievements_v2 p
+                JOIN xbox_achievement_defs_v2 d
+                  ON d.account_id = p.account_id AND d.title_id = p.title_id
+                 AND d.achievement_id = p.achievement_id AND d.scid = p.scid
+                JOIN xbox_games_v2 g ON g.account_id = p.account_id AND g.title_id = p.title_id
+                WHERE p.account_id = $xbox AND LOWER(p.state) = 'achieved' AND d.rarity IS NOT NULL
+                UNION ALL
+                SELECT 'PlayStation', g.name, d.name, IFNULL(p.earned_at, 0), p.rarity, NULL, d.type
+                FROM psn_player_trophies p
+                JOIN psn_trophy_defs d
+                  ON d.account_id = p.account_id AND d.np_comm_id = p.np_comm_id
+                 AND d.trophy_id = p.trophy_id
+                JOIN psn_games g ON g.account_id = p.account_id AND g.np_comm_id = p.np_comm_id
+                WHERE p.account_id = $psn AND p.earned = 1 AND p.rarity IS NOT NULL
+            )
+            ORDER BY rarity ASC, platform, game_name, item_name
+            LIMIT $limit
+            """;
+        cmd.Parameters.AddWithValue("$steam", steamAccountId ?? "");
+        cmd.Parameters.AddWithValue("$xbox", xboxAccountId ?? "");
+        cmd.Parameters.AddWithValue("$psn", psnAccountId ?? "");
+        cmd.Parameters.AddWithValue("$limit", limit);
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            results.Add(new UnlockHistoryEntry(
+                reader.GetString(0),
+                reader.GetString(1),
+                reader.GetString(2),
+                DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(3)),
+                reader.GetDouble(4),
+                reader.IsDBNull(5) ? null : reader.GetInt32(5),
+                reader.IsDBNull(6) ? null : reader.GetString(6)));
+        }
+        return results;
+    }
+
+    /// <summary>
+    /// Dated unlock counts grouped by local calendar month across all three
+    /// platforms, for the unlocks-over-time chart. Months with no unlocks are
+    /// absent — <see cref="StatsOverview.FillMonths"/> fills the gaps.
+    /// </summary>
+    public IReadOnlyList<MonthlyUnlocks> GetMonthlyUnlockCounts(
+        string? steamAccountId, string? xboxAccountId, string? psnAccountId)
+    {
+        var results = new List<MonthlyUnlocks>();
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT CAST(strftime('%Y', datetime(unlocked_at, 'unixepoch', 'localtime')) AS INTEGER),
+                   CAST(strftime('%m', datetime(unlocked_at, 'unixepoch', 'localtime')) AS INTEGER),
+                   COUNT(*)
+            FROM (
+                SELECT unlock_time AS unlocked_at FROM steam_player_achievements_v2
+                WHERE account_id = $steam AND unlocked = 1 AND IFNULL(unlock_time, 0) > 0
+                UNION ALL
+                SELECT unlock_time FROM xbox_player_achievements_v2
+                WHERE account_id = $xbox AND LOWER(state) = 'achieved' AND IFNULL(unlock_time, 0) > 0
+                UNION ALL
+                SELECT earned_at FROM psn_player_trophies
+                WHERE account_id = $psn AND earned = 1 AND IFNULL(earned_at, 0) > 0
+            )
+            GROUP BY 1, 2
+            ORDER BY 1, 2
+            """;
+        cmd.Parameters.AddWithValue("$steam", steamAccountId ?? "");
+        cmd.Parameters.AddWithValue("$xbox", xboxAccountId ?? "");
+        cmd.Parameters.AddWithValue("$psn", psnAccountId ?? "");
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+            results.Add(new MonthlyUnlocks(reader.GetInt32(0), reader.GetInt32(1), reader.GetInt32(2)));
+        return results;
+    }
+
     public bool RecordUnlock(string accountId, uint appId, string apiName, DateTimeOffset unlockedAt)
     {
         using var conn = Open();

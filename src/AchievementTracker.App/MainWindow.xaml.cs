@@ -20,6 +20,16 @@ public partial class MainWindow : Window
         AppTitleText.Text = $"🏆 Achievement Tracker {versionText}";
         var viewModel = new MainViewModel();
         DataContext = viewModel;
+
+        // The Stats tab recomputes its cache-only aggregates each time it is
+        // selected. SelectionChanged bubbles from child selectors (lists, combos),
+        // so only react to the TabControl's own selection.
+        PlatformTabs.SelectionChanged += (sender, e) =>
+        {
+            if (!ReferenceEquals(e.Source, PlatformTabs)) return;
+            if (ReferenceEquals(PlatformTabs.SelectedItem, StatsTab))
+                _ = viewModel.Stats.RefreshAsync();
+        };
         Loaded += async (_, _) =>
         {
             await viewModel.InitializeAsync();

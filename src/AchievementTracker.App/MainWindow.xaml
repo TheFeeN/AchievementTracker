@@ -681,6 +681,178 @@
                     </Border>
                 </Grid>
             </TabItem>
+
+            <!-- Stats tab: cache-only aggregates recomputed on selection (see
+                 PlatformTabs_SelectionChanged). A plain string header deliberately —
+                 no presence dot, and string headers keep template fonts and an
+                 automation name without the composed-header traps. -->
+            <TabItem x:Name="StatsTab" Header="Stats">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="14">
+                    <Grid MaxWidth="1150" HorizontalAlignment="Center">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <!-- Totals & completion -->
+                        <Border Grid.Row="0" Grid.Column="0" Background="{DynamicResource BgPanel}"
+                                CornerRadius="8" Padding="14" Margin="0,0,8,8">
+                            <StackPanel>
+                                <TextBlock Text="Totals &amp; completion" Foreground="{DynamicResource Accent}"
+                                           FontSize="15" FontWeight="Bold" Margin="0,0,0,8" />
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="110" />
+                                        <ColumnDefinition Width="70" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="70" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Platform" Foreground="{StaticResource TextMuted}" FontSize="11" />
+                                    <TextBlock Grid.Column="1" Text="Games" Foreground="{StaticResource TextMuted}" FontSize="11" />
+                                    <TextBlock Grid.Column="2" Text="Unlocked" Foreground="{StaticResource TextMuted}" FontSize="11" />
+                                    <TextBlock Grid.Column="3" Text="100%'d" Foreground="{StaticResource TextMuted}" FontSize="11" />
+                                </Grid>
+                                <ItemsControl ItemsSource="{Binding Stats.TotalRows}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <StackPanel>
+                                                <Grid Margin="0,5,0,0">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="110" />
+                                                        <ColumnDefinition Width="70" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="70" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Text="{Binding Name}" Foreground="{StaticResource TextPrimary}">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock">
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsOverall}" Value="True">
+                                                                        <Setter Property="FontWeight" Value="Bold" />
+                                                                        <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
+                                                    <TextBlock Grid.Column="1" Text="{Binding GamesText}"
+                                                               Foreground="{StaticResource TextPrimary}" />
+                                                    <TextBlock Grid.Column="2" Text="{Binding CompletionText}"
+                                                               Foreground="{StaticResource TextPrimary}" />
+                                                    <TextBlock Grid.Column="3" Text="{Binding CompletedText}"
+                                                               Foreground="{StaticResource UnlockGreen}" />
+                                                </Grid>
+                                                <TextBlock Text="{Binding ExtraText}" Foreground="{StaticResource RareGold}"
+                                                           FontSize="11" Margin="110,1,0,0">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding ExtraText}" Value="">
+                                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Account summaries -->
+                        <Border Grid.Row="0" Grid.Column="1" Background="{DynamicResource BgPanel}"
+                                CornerRadius="8" Padding="14" Margin="8,0,0,8">
+                            <StackPanel>
+                                <TextBlock Text="Accounts" Foreground="{DynamicResource Accent}"
+                                           FontSize="15" FontWeight="Bold" Margin="0,0,0,8" />
+                                <ItemsControl ItemsSource="{Binding Stats.AccountSummaries}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding}" Foreground="{StaticResource TextPrimary}"
+                                                       Margin="0,4,0,0" TextWrapping="Wrap" />
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Rarest unlocks -->
+                        <Border Grid.Row="1" Grid.Column="0" Background="{DynamicResource BgPanel}"
+                                CornerRadius="8" Padding="14" Margin="0,0,8,0">
+                            <StackPanel>
+                                <TextBlock Text="Rarest unlocks" Foreground="{DynamicResource Accent}"
+                                           FontSize="15" FontWeight="Bold" Margin="0,0,0,8" />
+                                <ItemsControl ItemsSource="{Binding Stats.RarestUnlocks}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Margin="0,3">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="170" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <Border Background="{Binding BadgeBackground}" CornerRadius="3"
+                                                        Padding="5,1" Margin="0,0,8,0" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding BadgeLetter}" FontSize="10" FontWeight="Bold"
+                                                               Foreground="{Binding BadgeForeground}" />
+                                                </Border>
+                                                <TextBlock Grid.Column="1" Text="{Binding GameName}"
+                                                           Foreground="{StaticResource TextMuted}"
+                                                           TextTrimming="CharacterEllipsis" Margin="0,0,10,0"
+                                                           VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="2" Text="{Binding Name}"
+                                                           Foreground="{StaticResource TextPrimary}"
+                                                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="3" Text="{Binding DetailText}"
+                                                           Foreground="{StaticResource RareGold}" Margin="12,0,0,0"
+                                                           VerticalAlignment="Center" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Unlocks over time -->
+                        <Border Grid.Row="1" Grid.Column="1" Background="{DynamicResource BgPanel}"
+                                CornerRadius="8" Padding="14" Margin="8,0,0,0">
+                            <StackPanel>
+                                <TextBlock Text="Unlocks per month" Foreground="{DynamicResource Accent}"
+                                           FontSize="15" FontWeight="Bold" Margin="0,0,0,10" />
+                                <ItemsControl ItemsSource="{Binding Stats.Months}" HorizontalAlignment="Center">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <StackPanel Orientation="Horizontal" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <StackPanel Margin="3,0" Width="34">
+                                                <TextBlock Text="{Binding CountText}" Foreground="{StaticResource TextMuted}"
+                                                           FontSize="10" HorizontalAlignment="Center" />
+                                                <Border Height="112" VerticalAlignment="Bottom">
+                                                    <Rectangle Width="22" Height="{Binding BarHeight}"
+                                                               Fill="{DynamicResource Accent}" RadiusX="2" RadiusY="2"
+                                                               VerticalAlignment="Bottom" HorizontalAlignment="Center" />
+                                                </Border>
+                                                <TextBlock Text="{Binding Label}" Foreground="{StaticResource TextMuted}"
+                                                           FontSize="10" HorizontalAlignment="Center" Margin="0,3,0,0" />
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                </ScrollViewer>
+            </TabItem>
         </TabControl>
 
         <!-- Unlock history: the full cached account history across all three platforms,
