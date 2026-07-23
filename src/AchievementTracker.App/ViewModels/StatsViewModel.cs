@@ -11,7 +11,6 @@ public sealed record StatsRowViewModel(
     string GamesText,
     string CompletionText,
     string CompletedText,
-    string ExtraText,
     bool IsOverall);
 
 /// <summary>One bar of the unlocks-per-month chart.</summary>
@@ -101,7 +100,6 @@ public sealed partial class StatsViewModel : ObservableObject
                     row.GamesWithAchievements.ToString("N0"),
                     StatsOverview.CompletionText(row.Unlocked, row.Total),
                     row.Completed100.ToString("N0"),
-                    ExtraText(row),
                     IsOverall: false));
             }
             if (all)
@@ -111,7 +109,6 @@ public sealed partial class StatsViewModel : ObservableObject
                     overallGames.ToString("N0"),
                     StatsOverview.CompletionText(overallUnlocked, overallTotal),
                     overallCompleted.ToString("N0"),
-                    "",
                     IsOverall: true));
             }
 
@@ -147,10 +144,10 @@ public sealed partial class StatsViewModel : ObservableObject
             {
                 var p = stats[2];
                 AccountSummaries.Add(
-                    $"P  {names.Psn} — trophies: {_settings.PsnPlatinumTrophies ?? p.Platinum ?? 0:N0} platinum · " +
-                    $"{_settings.PsnGoldTrophies ?? p.Gold ?? 0:N0} gold · " +
-                    $"{_settings.PsnSilverTrophies ?? p.Silver ?? 0:N0} silver · " +
-                    $"{_settings.PsnBronzeTrophies ?? p.Bronze ?? 0:N0} bronze");
+                    $"P  {names.Psn} — trophies: {_settings.PsnPlatinumTrophies ?? p.Platinum ?? 0:N0} Platinum · " +
+                    $"{_settings.PsnGoldTrophies ?? p.Gold ?? 0:N0} Gold · " +
+                    $"{_settings.PsnSilverTrophies ?? p.Silver ?? 0:N0} Silver · " +
+                    $"{_settings.PsnBronzeTrophies ?? p.Bronze ?? 0:N0} Bronze");
             }
 
             HasData = TotalRows.Count > 0;
@@ -166,24 +163,11 @@ public sealed partial class StatsViewModel : ObservableObject
     }
 
     /// <summary>
-    /// The per-row detail line prefers the ACCOUNT-LEVEL values the services report
-    /// (the same numbers as the top-bar hover). The library-derived sums undercount
+    /// The Accounts block prefers the ACCOUNT-LEVEL values the services report (the
+    /// same numbers as the top-bar hover). The library-derived sums undercount
     /// whenever cached title history is incomplete — live-observed 23 July 2026:
     /// the Xbox library rows summed 342,495 G while the account reported 343,005 G.
     /// </summary>
-    private string ExtraText(PlatformStats row)
-    {
-        if (row.GamerscoreEarned is not null) return $"{AccountGamerscore(row):N0} G";
-        if (row.Platinum is not null)
-        {
-            return $"{_settings.PsnPlatinumTrophies ?? row.Platinum:N0} P · " +
-                   $"{_settings.PsnGoldTrophies ?? row.Gold:N0} G · " +
-                   $"{_settings.PsnSilverTrophies ?? row.Silver:N0} S · " +
-                   $"{_settings.PsnBronzeTrophies ?? row.Bronze:N0} B";
-        }
-        return "";
-    }
-
     private long AccountGamerscore(PlatformStats xboxRow) =>
         _settings.XboxGamerscore ?? xboxRow.GamerscoreEarned ?? 0;
 }
