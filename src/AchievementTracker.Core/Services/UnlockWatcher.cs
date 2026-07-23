@@ -90,6 +90,13 @@ public sealed class UnlockWatcher : IAsyncDisposable
     public event Action<UnlockedAchievement>? AchievementProvisionallyUnlocked;
 
     /// <summary>
+    /// A locally announced unlock the Web API has now confirmed. No new toast — the
+    /// consumer uses this to retire "syncing to Steam" wording that would otherwise
+    /// linger and read like a pending sync (owner-reported 23 July 2026).
+    /// </summary>
+    public event Action<UnlockedAchievement>? AchievementSyncConfirmed;
+
+    /// <summary>
     /// Full player state for the running game. The <see cref="DataProvenance"/> says whether it came
     /// from a live API fetch or a cached fallback — a cached snapshot may still populate the list, but
     /// the consumer must not advance live achievement freshness for it (D-M02).
@@ -317,8 +324,14 @@ public sealed class UnlockWatcher : IAsyncDisposable
                                     _steamId64, id, a.ApiName, unlockedAt);
 
                                 // Already announced from the local files — the API
-                                // fetch just confirmed it; don't toast twice.
-                                if (provisional.Remove(a.ApiName)) continue;
+                                // fetch just confirmed it; don't toast twice, but tell
+                                // the UI so its "syncing to Steam" wording can retire.
+                                if (provisional.Remove(a.ApiName))
+                                {
+                                    AchievementSyncConfirmed?.Invoke(new UnlockedAchievement(
+                                        id, FindDef(snapshot, a.ApiName), unlockedAt));
+                                    continue;
+                                }
                                 // Durable history is the final notification gate,
                                 // including across watcher resets and app restarts.
                                 if (!isNewUnlock) continue;

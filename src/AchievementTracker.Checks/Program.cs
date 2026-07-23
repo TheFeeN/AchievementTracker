@@ -147,6 +147,7 @@ internal static partial class Program
             ("Data backup zips live files safely and prunes to the newest five", CheckDataBackupAsync),
             ("Steam binary stat store maps achieved bits through its schema", CheckUserGameStatsParserAsync),
             ("Steam binary stat store triggers a provisional unlock exactly once", CheckUserGameStatsTriggerAsync),
+            ("API confirmation retires the provisional syncing status wording", CheckUnlockSyncConfirmedAsync),
             ("Hidden reveal wiring targets schema-blank Steam rows only", CheckHiddenRevealWiringAsync),
             ("Steam live snapshots preserve previously confirmed unlocks", CheckSteamLiveSnapshotPreservesUnlockAsync),
             ("Steam provisional unlocks survive stale rebuilds without duplicate confirmation", CheckSteamProvisionalUnlockPersistenceAsync),

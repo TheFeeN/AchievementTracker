@@ -369,6 +369,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         _watcher.RunningGameChanged += id => RunOnUi(() => OnRunningGameChanged(id));
         _watcher.AchievementUnlocked += u => RunOnUi(() => OnAchievementUnlocked(u));
         _watcher.AchievementProvisionallyUnlocked += u => RunOnUi(() => OnProvisionalUnlock(u));
+        _watcher.AchievementSyncConfirmed += u => RunOnUi(() => OnUnlockSyncConfirmed(u));
         _watcher.StateRefreshed += (id, state, provenance) => RunOnUi(() => OnStateRefreshed(id, state, provenance));
         _watcher.ProgressRefreshed += (id, progress) => RunOnUi(() => OnProgressRefreshed(id, progress));
         _watcher.StatusChanged += s => RunOnUi(() => StatusMessage = s);
@@ -773,7 +774,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     /// </summary>
     private void OnProvisionalUnlock(UnlockedAchievement unlock)
     {
-        StatusMessage = $"Achievement unlocked: {unlock.Def.DisplayName}! (detected locally — syncing to Steam)";
+        StatusMessage = UnlockStatusText.ProvisionalUnlock(unlock.Def.DisplayName);
         var celebration = RecordSteamUnlock(unlock);
         ShowToast(unlock, provisional: true, celebration);
 
@@ -794,6 +795,17 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// The Web API confirmed a locally announced unlock. No new toast; just retire the
+    /// "(detected locally — syncing to Steam)" status wording, which otherwise lingers
+    /// and reads like a pending sync. A status that has since moved on is left alone.
+    /// </summary>
+    private void OnUnlockSyncConfirmed(UnlockedAchievement unlock)
+    {
+        if (UnlockStatusText.ShouldReplaceWithConfirmed(StatusMessage, unlock.Def.DisplayName))
+            StatusMessage = UnlockStatusText.ConfirmedUnlock(unlock.Def.DisplayName);
     }
 
     [SuppressMessage("Design", "CA1031", Justification =

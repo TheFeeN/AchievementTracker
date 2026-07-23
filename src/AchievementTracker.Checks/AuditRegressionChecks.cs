@@ -2970,6 +2970,94 @@ internal static partial class Program
         }
     }
 
+    // 0.45.7 (owner-reported 23 July 2026): the "(detected locally — syncing to Steam)"
+    // status wording lingered after the Web API had long confirmed the unlock, reading
+    // like a pending sync. The watcher now raises AchievementSyncConfirmed when a poll
+    // confirms a provisional unlock — without a duplicate AchievementUnlocked toast —
+    // and the shared wording rule only upgrades the still-current provisional text.
+    private static async Task CheckUnlockSyncConfirmedAsync()
+    {
+        // The wording rule: upgrade the exact provisional message, never a newer status.
+        True(UnlockStatusText.ShouldReplaceWithConfirmed(
+            UnlockStatusText.ProvisionalUnlock("One"), "One"));
+        True(!UnlockStatusText.ShouldReplaceWithConfirmed("Library achievement check complete", "One"));
+        True(!UnlockStatusText.ShouldReplaceWithConfirmed(
+            UnlockStatusText.ProvisionalUnlock("One"), "Two"));
+        True(UnlockStatusText.ConfirmedUnlock("One").Contains("(synced to Steam)", StringComparison.Ordinal));
+
+        const string account = "76561198000000001";
+        const uint appId = 42;
+        var localDir = Path.Combine(
+            Path.GetTempPath(), $"AchievementTracker-syncconfirm-{Guid.NewGuid():N}");
+        var libraryCache = Path.Combine(localDir, "librarycache");
+        var statsLog = Path.Combine(localDir, "stats_log.txt");
+        var appCache = Path.Combine(libraryCache, $"{appId}.json");
+        Directory.CreateDirectory(libraryCache);
+        File.WriteAllText(appCache, """{"a":[{"strID":"one","bAchieved":false}]}""");
+        File.WriteAllText(Path.Combine(libraryCache, "achievement_progress.json"), "{}");
+        File.WriteAllText(statsLog, "");
+
+        try
+        {
+            await WithCacheAsync(async cache =>
+            {
+                cache.UpsertOwnedGames(account, [new OwnedGame(appId, "Game", 0, null)]);
+                var handler = new SteamFixtureHandler(playerUnlocked: false);
+                var provider = new SteamAchievementProvider(
+                    new SteamWebApiClient(new HttpClient(handler), "key"), cache, account);
+                var options = new UnlockWatcherOptions(
+                    TimeSpan.FromMilliseconds(5), TimeSpan.Zero, TimeSpan.FromHours(1),
+                    TimeSpan.FromHours(1), TimeSpan.FromSeconds(1), LocalReadAttempts: 200);
+                var paths = new LocalSteamPaths(localDir, libraryCache, statsLog);
+                await using var watcher = new UnlockWatcher(
+                    provider, () => 3600, account, runningAppId: () => appId,
+                    options: options, locateLocalFiles: _ => paths);
+
+                var confirmedCount = 0;
+                var toastCount = 0;
+                var provisionalRaised = new TaskCompletionSource<UnlockedAchievement>(
+                    TaskCreationOptions.RunContinuationsAsynchronously);
+                var confirmed = new TaskCompletionSource<UnlockedAchievement>(
+                    TaskCreationOptions.RunContinuationsAsynchronously);
+                watcher.AchievementProvisionallyUnlocked += u => provisionalRaised.TrySetResult(u);
+                watcher.AchievementUnlocked += _ => Interlocked.Increment(ref toastCount);
+                watcher.AchievementSyncConfirmed += u =>
+                {
+                    Interlocked.Increment(ref confirmedCount);
+                    confirmed.TrySetResult(u);
+                };
+                watcher.Start();
+
+                await WaitUntilAsync(() => Volatile.Read(ref handler.PlayerRequestCount) >= 1);
+                await Task.Delay(150);
+
+                // The unlock pops locally while the API still says locked.
+                File.WriteAllText(appCache,
+                    """{"a":[{"strID":"one","bAchieved":true,"rtUnlocked":1700000000,"strName":"One"}]}""");
+                File.SetLastWriteTimeUtc(appCache, DateTime.UtcNow.AddSeconds(5));
+                var provisional = await provisionalRaised.Task.WaitAsync(TimeSpan.FromSeconds(3));
+                Equal("one", provisional.Def.ApiName);
+
+                // Steam's servers accept it; the next forced poll must confirm quietly.
+                handler.PlayerUnlocked = true;
+                File.SetLastWriteTimeUtc(appCache, DateTime.UtcNow.AddSeconds(10));
+
+                var result = await confirmed.Task.WaitAsync(TimeSpan.FromSeconds(3));
+                Equal("one", result.Def.ApiName);
+                Equal(appId, result.AppId);
+
+                // Confirmation retires the wording exactly once and never re-toasts.
+                await Task.Delay(300);
+                Equal(1, Volatile.Read(ref confirmedCount));
+                Equal(0, Volatile.Read(ref toastCount));
+            });
+        }
+        finally
+        {
+            Directory.Delete(localDir, recursive: true);
+        }
+    }
+
     // Minimal Valve binary-KeyValues writer for the fixtures above.
     private sealed class BinaryKvWriter
     {
@@ -4419,6 +4507,10 @@ internal sealed class SteamFixtureHandler(bool playerUnlocked) : HttpMessageHand
 {
     public int PlayerRequestCount;
 
+    // Mutable so a check can flip the API from locked to unlocked mid-run,
+    // mirroring Steam's servers accepting a locally detected unlock.
+    public volatile bool PlayerUnlocked = playerUnlocked;
+
     protected override Task<HttpResponseMessage> SendAsync(
         HttpRequestMessage request, CancellationToken cancellationToken)
     {
@@ -4442,8 +4534,8 @@ internal sealed class SteamFixtureHandler(bool playerUnlocked) : HttpMessageHand
         else if (path.Contains("GetPlayerAchievements", StringComparison.OrdinalIgnoreCase))
         {
             Interlocked.Increment(ref PlayerRequestCount);
-            var achieved = playerUnlocked ? 1 : 0;
-            var unlockTime = playerUnlocked ? 1700000000 : 0;
+            var achieved = PlayerUnlocked ? 1 : 0;
+            var unlockTime = PlayerUnlocked ? 1700000000 : 0;
             body = $$$"""
                 {"playerstats":{"success":true,"achievements":[
                   {"apiname":"one","achieved":{{{achieved}}},"unlocktime":{{{unlockTime}}}}
