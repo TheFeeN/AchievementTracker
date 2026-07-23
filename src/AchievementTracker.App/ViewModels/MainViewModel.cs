@@ -522,6 +522,20 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
                 item.IsInactive = inactive.Contains(game.AppId);
                 Games.Add(item); // view sorts by last played
             }
+            // Cached achievement counts must land BEFORE the loaded-message below:
+            // freshly built rows have unknown totals, and with "only achievement
+            // games" on, the visibility filter rejects every unknown row — the
+            // 0.45.20/0.45.21 message counted zero visible games under a list that
+            // filled in moments later when StartLibrarySync applied these counts.
+            if (_cache is not null && _settings.SteamId64 is { } countsAccount)
+            {
+                var counts = _cache.GetGameSyncInfo(countsAccount);
+                foreach (var game in Games)
+                {
+                    if (counts.TryGetValue(game.AppId, out var c) && c.Total is { } total)
+                        game.SetCounts(c.Unlocked, total);
+                }
+            }
             if (result.IsLive)
             {
                 MarkSteamAccountRefreshed();
