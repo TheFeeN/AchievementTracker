@@ -3077,10 +3077,11 @@ internal static partial class Program
         Equal(older.ToLocalTime().ToString("d MMMM yyyy", CultureInfo.CurrentCulture),
             UnlockHistoryFeed.DayLabel(older, now));
 
-        // Detail text: trophy tier (mandatory trophy terminology), rarity, Gamerscore.
+        // Detail text: trophy tier (mandatory trophy terminology), Gamerscore, then
+        // rarity — rarity deliberately LAST on every platform so mixed rows align.
         Equal("Gold trophy · 5.5% rarity", UnlockHistoryFeed.DetailText(
             new UnlockHistoryEntry("PlayStation", "G", "N", now, 5.5, null, "gold")));
-        Equal("2.5% rarity · 100 G", UnlockHistoryFeed.DetailText(
+        Equal("100 G · 2.5% rarity", UnlockHistoryFeed.DetailText(
             new UnlockHistoryEntry("Xbox", "G", "N", now, 2.5, 100, null)));
         Equal("", UnlockHistoryFeed.DetailText(
             new UnlockHistoryEntry("Steam", "G", "N", now, null, null, null)));

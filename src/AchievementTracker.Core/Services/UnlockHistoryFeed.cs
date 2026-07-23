@@ -40,9 +40,12 @@ public static class UnlockHistoryFeed
     }
 
     /// <summary>
-    /// The right-hand detail text for a feed row: rarity, Gamerscore, and trophy
-    /// tier where the platform supplies them. A PlayStation tier reads
-    /// "Gold trophy" (mandatory trophy terminology).
+    /// The right-hand detail text for a feed row: trophy tier, Gamerscore, then
+    /// rarity where the platform supplies them. Rarity is deliberately LAST on
+    /// every platform so the values align down a mixed list (owner request,
+    /// 23 July 2026 — Xbox rows previously ended in "· 10 G" while Steam and
+    /// PlayStation ended in rarity). A PlayStation tier reads "Gold trophy"
+    /// (mandatory trophy terminology).
     /// </summary>
     public static string DetailText(UnlockHistoryEntry entry)
     {
@@ -52,8 +55,8 @@ public static class UnlockHistoryFeed
             parts.Add(CultureInfo.CurrentCulture.TextInfo.ToTitleCase(
                 tier.ToLowerInvariant()) + " trophy");
         }
-        if (entry.RarityPercent is { } rarity) parts.Add($"{rarity:0.#}% rarity");
         if (entry.Gamerscore is > 0) parts.Add($"{entry.Gamerscore} G");
+        if (entry.RarityPercent is { } rarity) parts.Add($"{rarity:0.#}% rarity");
         return string.Join(" · ", parts);
     }
 }
