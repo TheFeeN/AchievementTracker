@@ -687,8 +687,12 @@
                  no presence dot, and string headers keep template fonts and an
                  automation name without the composed-header traps. -->
             <TabItem x:Name="StatsTab" Header="Stats">
-                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="14">
-                    <Grid MaxWidth="1150" HorizontalAlignment="Center">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                              Padding="14">
+                    <!-- Fixed width so every Show-filter option renders at the identical
+                         size — with MaxWidth the whole layout shrank to fit whichever
+                         platform's content was narrowest (owner-reported, 0.45.12). -->
+                    <Grid Width="1150" HorizontalAlignment="Center">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="*" />
@@ -724,7 +728,8 @@
                                     <TextBlock Text="Platform" Foreground="{StaticResource TextMuted}" FontSize="11" />
                                     <TextBlock Grid.Column="1" Text="Games" Foreground="{StaticResource TextMuted}" FontSize="11" />
                                     <TextBlock Grid.Column="2" Text="Unlocked" Foreground="{StaticResource TextMuted}" FontSize="11" />
-                                    <TextBlock Grid.Column="3" Text="100%'d" Foreground="{StaticResource TextMuted}" FontSize="11" />
+                                    <TextBlock Grid.Column="3" Text="100%'d" Foreground="{StaticResource TextMuted}"
+                                               FontSize="11" Margin="12,0,0,0" />
                                 </Grid>
                                 <ItemsControl ItemsSource="{Binding Stats.TotalRows}">
                                     <ItemsControl.ItemTemplate>
@@ -754,7 +759,8 @@
                                                     <TextBlock Grid.Column="2" Text="{Binding CompletionText}"
                                                                Foreground="{StaticResource TextPrimary}" />
                                                     <TextBlock Grid.Column="3" Text="{Binding CompletedText}"
-                                                               Foreground="{StaticResource UnlockGreen}" />
+                                                               Foreground="{StaticResource UnlockGreen}"
+                                                               Margin="12,0,0,0" />
                                                 </Grid>
                                                 <TextBlock Text="{Binding ExtraText}" Foreground="{StaticResource RareGold}"
                                                            FontSize="11" Margin="110,1,0,0">
