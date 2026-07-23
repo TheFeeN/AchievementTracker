@@ -27,23 +27,7 @@ public sealed class UnlockFeedItemViewModel(UnlockHistoryEntry entry)
     public string DetailText { get; } = UnlockHistoryFeed.DetailText(entry);
     public DateTimeOffset UnlockedAt { get; } = entry.UnlockedAt;
 
-    public string BadgeLetter { get; } = entry.Platform switch
-    {
-        "Xbox" => "X",
-        "PlayStation" => "P",
-        _ => "S",
-    };
-
-    public string BadgeBackground { get; } = entry.Platform switch
-    {
-        "Xbox" => "#107C10",
-        "PlayStation" => "#0070D1",
-        _ => "#2A475E",
-    };
-
-    public string BadgeForeground { get; } = entry.Platform == "Steam" ? "#66C0F4" : "#FFFFFF";
-
-    /// <summary>The owner-provided platform logo (0.45.14); used where rows show logos.</summary>
+    /// <summary>The owner-provided platform logo (0.45.14) shown at the row's left edge.</summary>
     public string LogoSource { get; } = entry.Platform switch
     {
         "Xbox" => "/Assets/platform-xbox.png",
