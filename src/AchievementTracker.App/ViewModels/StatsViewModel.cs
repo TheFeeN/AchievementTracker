@@ -76,8 +76,17 @@ public sealed partial class StatsViewModel : ObservableObject
             var xbox = all || filter == "Xbox" ? _settings.XboxXuid : null;
             var psn = all || filter == "PlayStation" ? _settings.PsnAccountId : null;
             var stats = await Task.Run(() => cache.GetPlatformStats(steam, xbox, psn));
-            var rarest = await Task.Run(() => cache.GetRarestUnlocks(
-                steam, xbox, psn, StatsOverview.RarestCount));
+            // "All platforms" takes each platform's own rarest few and merges by
+            // rarity, so one platform's rarity scale cannot monopolise the list; a
+            // single-platform view shows that platform's full top ten.
+            var rarest = await Task.Run(() => all
+                ? cache.GetRarestUnlocks(steam, null, null, StatsOverview.RarestPerPlatform)
+                    .Concat(cache.GetRarestUnlocks(null, xbox, null, StatsOverview.RarestPerPlatform))
+                    .Concat(cache.GetRarestUnlocks(null, null, psn, StatsOverview.RarestPerPlatform))
+                    .OrderBy(e => e.RarityPercent ?? double.MaxValue)
+                    .ToList()
+                : (IReadOnlyList<UnlockHistoryEntry>)cache.GetRarestUnlocks(
+                    steam, xbox, psn, StatsOverview.RarestCount));
             var monthly = await Task.Run(() => cache.GetMonthlyUnlockCounts(steam, xbox, psn));
 
             var included = new[]

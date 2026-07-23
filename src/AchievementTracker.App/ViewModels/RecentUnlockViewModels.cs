@@ -43,6 +43,14 @@ public sealed class UnlockFeedItemViewModel(UnlockHistoryEntry entry)
 
     public string BadgeForeground { get; } = entry.Platform == "Steam" ? "#66C0F4" : "#FFFFFF";
 
+    /// <summary>The owner-provided platform logo (0.45.14); used where rows show logos.</summary>
+    public string LogoSource { get; } = entry.Platform switch
+    {
+        "Xbox" => "/Assets/platform-xbox.png",
+        "PlayStation" => "/Assets/platform-psn.png",
+        _ => "/Assets/platform-steam.png",
+    };
+
     public string Key { get; } =
         $"{entry.Platform}|{entry.GameName}|{entry.Name}|{entry.UnlockedAt.ToUnixTimeSeconds()}";
 

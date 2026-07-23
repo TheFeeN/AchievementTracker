@@ -802,11 +802,9 @@
                                                     <ColumnDefinition Width="*" />
                                                     <ColumnDefinition Width="Auto" />
                                                 </Grid.ColumnDefinitions>
-                                                <Border Background="{Binding BadgeBackground}" CornerRadius="3"
-                                                        Padding="5,1" Margin="0,0,8,0" VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding BadgeLetter}" FontSize="10" FontWeight="Bold"
-                                                               Foreground="{Binding BadgeForeground}" />
-                                                </Border>
+                                                <Image Source="{Binding LogoSource}" Width="16" Height="16"
+                                                       Margin="0,0,8,0" VerticalAlignment="Center"
+                                                       RenderOptions.BitmapScalingMode="HighQuality" />
                                                 <TextBlock Grid.Column="1" Text="{Binding GameName}"
                                                            Foreground="{StaticResource TextMuted}"
                                                            TextTrimming="CharacterEllipsis" Margin="0,0,10,0"

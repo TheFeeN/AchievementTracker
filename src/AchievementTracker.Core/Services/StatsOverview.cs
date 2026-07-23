@@ -34,8 +34,15 @@ public static class StatsOverview
     /// <summary>Months shown in the unlocks-over-time chart (newest at the right).</summary>
     public const int ChartMonths = 12;
 
-    /// <summary>Rows in the rarest-unlocks showcase.</summary>
+    /// <summary>Rows in the rarest-unlocks showcase for a single-platform view.</summary>
     public const int RarestCount = 10;
+
+    /// <summary>
+    /// Rows contributed per platform in the "All platforms" rarest showcase. A single
+    /// merged top-10 tends to be monopolised by one platform's rarity scale
+    /// (owner-observed: ten Xbox DOOM rows), so each platform shows its own rarest few.
+    /// </summary>
+    public const int RarestPerPlatform = 3;
 
     public static string CompletionText(int unlocked, int total) =>
         total > 0
