@@ -13,8 +13,12 @@ public sealed record StatsRowViewModel(
     string CompletedText,
     bool IsOverall);
 
-/// <summary>One bar of the unlocks-per-month chart.</summary>
-public sealed record MonthBarViewModel(string Label, int Count, double BarHeight)
+/// <summary>
+/// One stacked bar of the unlocks-per-month chart: per-platform segment heights
+/// (Steam sits at the bottom, then Xbox, then PlayStation) plus a breakdown tooltip.
+/// </summary>
+public sealed record MonthBarViewModel(
+    string Label, int Count, double SteamHeight, double XboxHeight, double PsnHeight, string ToolTip)
 {
     public string CountText => Count > 0 ? Count.ToString("N0") : "";
 }
@@ -135,7 +139,14 @@ public sealed partial class StatsViewModel : ObservableObject
             foreach (var month in filled)
             {
                 var height = month.Count == 0 ? 0 : Math.Max(3, MaxBarHeight * month.Count / max);
-                Months.Add(new MonthBarViewModel(month.Label, month.Count, height));
+                Months.Add(new MonthBarViewModel(
+                    month.Label,
+                    month.Count,
+                    height * month.Steam / Math.Max(1, month.Count),
+                    height * month.Xbox / Math.Max(1, month.Count),
+                    height * month.Psn / Math.Max(1, month.Count),
+                    $"{month.Label} — Steam {month.Steam:N0} · Xbox {month.Xbox:N0} · " +
+                    $"PlayStation {month.Psn:N0} (total {month.Count:N0})"));
             }
 
             AccountSummaries.Clear();

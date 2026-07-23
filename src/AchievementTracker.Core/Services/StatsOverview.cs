@@ -21,9 +21,14 @@ public sealed record PlatformStats(
     int? Gold,
     int? Platinum);
 
-/// <summary>A calendar month's unlock count for the unlocks-over-time chart.</summary>
-public sealed record MonthlyUnlocks(int Year, int Month, int Count)
+/// <summary>
+/// A calendar month's unlock counts for the unlocks-over-time chart, split per
+/// platform so the stacked bars can colour each platform's share.
+/// </summary>
+public sealed record MonthlyUnlocks(int Year, int Month, int Steam, int Xbox, int Psn)
 {
+    public int Count => Steam + Xbox + Psn;
+
     public string Label => new DateTime(Year, Month, 1)
         .ToString("MMM yy", CultureInfo.CurrentCulture);
 }
@@ -57,14 +62,14 @@ public static class StatsOverview
     public static IReadOnlyList<MonthlyUnlocks> FillMonths(
         IReadOnlyList<MonthlyUnlocks> counts, DateTimeOffset now, int months)
     {
-        var byKey = counts.ToDictionary(c => (c.Year, c.Month), c => c.Count);
+        var byKey = counts.ToDictionary(c => (c.Year, c.Month), c => c);
         var results = new List<MonthlyUnlocks>(months);
         var local = now.ToLocalTime();
         var cursor = new DateTime(local.Year, local.Month, 1).AddMonths(-(months - 1));
         for (var i = 0; i < months; i++)
         {
-            results.Add(new MonthlyUnlocks(cursor.Year, cursor.Month,
-                byKey.GetValueOrDefault((cursor.Year, cursor.Month))));
+            results.Add(byKey.GetValueOrDefault((cursor.Year, cursor.Month))
+                ?? new MonthlyUnlocks(cursor.Year, cursor.Month, 0, 0, 0));
             cursor = cursor.AddMonths(1);
         }
         return results;

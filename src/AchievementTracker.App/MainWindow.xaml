@@ -826,8 +826,24 @@
                         <Border Grid.Row="2" Grid.Column="1" Background="{DynamicResource BgPanel}"
                                 CornerRadius="8" Padding="14" Margin="8,0,0,0">
                             <StackPanel>
-                                <TextBlock Text="Unlocks per month" Foreground="{DynamicResource Accent}"
-                                           FontSize="15" FontWeight="Bold" Margin="0,0,0,10" />
+                                <DockPanel Margin="0,0,0,10">
+                                    <!-- Legend: Steam is white because that is how its glyph reads on
+                                         a dark UI; Xbox/PlayStation use their brand colours. -->
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal"
+                                                VerticalAlignment="Center">
+                                        <Rectangle Width="9" Height="9" Fill="#E9F0F4" RadiusX="2" RadiusY="2" />
+                                        <TextBlock Text="Steam" Foreground="{StaticResource TextMuted}" FontSize="10"
+                                                   Margin="4,0,10,0" VerticalAlignment="Center" />
+                                        <Rectangle Width="9" Height="9" Fill="#107C10" RadiusX="2" RadiusY="2" />
+                                        <TextBlock Text="Xbox" Foreground="{StaticResource TextMuted}" FontSize="10"
+                                                   Margin="4,0,10,0" VerticalAlignment="Center" />
+                                        <Rectangle Width="9" Height="9" Fill="#0070D1" RadiusX="2" RadiusY="2" />
+                                        <TextBlock Text="PlayStation" Foreground="{StaticResource TextMuted}" FontSize="10"
+                                                   Margin="4,0,0,0" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                    <TextBlock Text="Unlocks per month" Foreground="{DynamicResource Accent}"
+                                               FontSize="15" FontWeight="Bold" />
+                                </DockPanel>
                                 <ItemsControl ItemsSource="{Binding Stats.Months}" HorizontalAlignment="Center">
                                     <ItemsControl.ItemsPanel>
                                         <ItemsPanelTemplate>
@@ -836,13 +852,18 @@
                                     </ItemsControl.ItemsPanel>
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
-                                            <StackPanel Margin="3,0" Width="34">
+                                            <StackPanel Margin="3,0" Width="34" ToolTip="{Binding ToolTip}"
+                                                        Background="Transparent">
                                                 <TextBlock Text="{Binding CountText}" Foreground="{StaticResource TextMuted}"
                                                            FontSize="10" HorizontalAlignment="Center" />
-                                                <Border Height="112" VerticalAlignment="Bottom">
-                                                    <Rectangle Width="22" Height="{Binding BarHeight}"
-                                                               Fill="{DynamicResource Accent}" RadiusX="2" RadiusY="2"
-                                                               VerticalAlignment="Bottom" HorizontalAlignment="Center" />
+                                                <Border Height="112">
+                                                    <!-- Stacked: Steam at the bottom, Xbox, then PlayStation. -->
+                                                    <StackPanel VerticalAlignment="Bottom" Width="22"
+                                                                HorizontalAlignment="Center">
+                                                        <Rectangle Height="{Binding PsnHeight}" Fill="#0070D1" />
+                                                        <Rectangle Height="{Binding XboxHeight}" Fill="#107C10" />
+                                                        <Rectangle Height="{Binding SteamHeight}" Fill="#E9F0F4" />
+                                                    </StackPanel>
                                                 </Border>
                                                 <TextBlock Text="{Binding Label}" Foreground="{StaticResource TextMuted}"
                                                            FontSize="10" HorizontalAlignment="Center" Margin="0,3,0,0" />

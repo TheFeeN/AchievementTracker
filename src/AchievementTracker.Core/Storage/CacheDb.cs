@@ -699,15 +699,17 @@ public sealed class CacheDb
         cmd.CommandText = """
             SELECT CAST(strftime('%Y', datetime(unlocked_at, 'unixepoch', 'localtime')) AS INTEGER),
                    CAST(strftime('%m', datetime(unlocked_at, 'unixepoch', 'localtime')) AS INTEGER),
-                   COUNT(*)
+                   SUM(CASE platform WHEN 's' THEN 1 ELSE 0 END),
+                   SUM(CASE platform WHEN 'x' THEN 1 ELSE 0 END),
+                   SUM(CASE platform WHEN 'p' THEN 1 ELSE 0 END)
             FROM (
-                SELECT unlock_time AS unlocked_at FROM steam_player_achievements_v2
+                SELECT unlock_time AS unlocked_at, 's' AS platform FROM steam_player_achievements_v2
                 WHERE account_id = $steam AND unlocked = 1 AND IFNULL(unlock_time, 0) > 0
                 UNION ALL
-                SELECT unlock_time FROM xbox_player_achievements_v2
+                SELECT unlock_time, 'x' FROM xbox_player_achievements_v2
                 WHERE account_id = $xbox AND LOWER(state) = 'achieved' AND IFNULL(unlock_time, 0) > 0
                 UNION ALL
-                SELECT earned_at FROM psn_player_trophies
+                SELECT earned_at, 'p' FROM psn_player_trophies
                 WHERE account_id = $psn AND earned = 1 AND IFNULL(earned_at, 0) > 0
             )
             GROUP BY 1, 2
@@ -718,7 +720,10 @@ public sealed class CacheDb
         cmd.Parameters.AddWithValue("$psn", psnAccountId ?? "");
         using var reader = cmd.ExecuteReader();
         while (reader.Read())
-            results.Add(new MonthlyUnlocks(reader.GetInt32(0), reader.GetInt32(1), reader.GetInt32(2)));
+        {
+            results.Add(new MonthlyUnlocks(reader.GetInt32(0), reader.GetInt32(1),
+                reader.GetInt32(2), reader.GetInt32(3), reader.GetInt32(4)));
+        }
         return results;
     }
 

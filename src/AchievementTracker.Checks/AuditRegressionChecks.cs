@@ -3162,12 +3162,15 @@ internal static partial class Program
         Equal("2 / 3 (66.7%)", StatsOverview.CompletionText(2, 3));
         Equal("—", StatsOverview.CompletionText(0, 0));
 
-        // Gap-filling: a continuous run ending at "now", zero-counted where silent.
+        // Gap-filling: a continuous run ending at "now", zero-counted where silent,
+        // with the per-platform split preserved for the stacked bars.
         var now = new DateTimeOffset(2024, 1, 15, 12, 0, 0, TimeSpan.Zero);
         var filled = StatsOverview.FillMonths(
-            [new MonthlyUnlocks(2023, 11, 3), new MonthlyUnlocks(2023, 12, 1)], now, 3);
+            [new MonthlyUnlocks(2023, 11, 2, 1, 0), new MonthlyUnlocks(2023, 12, 0, 0, 1)], now, 3);
         Equal(3, filled.Count);
         Equal(3, filled[0].Count);
+        Equal(2, filled[0].Steam);
+        Equal(1, filled[0].Xbox);
         Equal(1, filled[1].Count);
         Equal(0, filled[2].Count);
         Equal(2024, filled[2].Year);
@@ -3244,11 +3247,14 @@ internal static partial class Program
             Equal(1, cache.GetRarestUnlocks("steam-acct", "xuid", "psn-acct", 1).Count);
 
             // Monthly: the two dated Steam unlocks land in t0's month, the PSN trophy
-            // the month after, the undated Xbox row nowhere.
+            // the month after, the undated Xbox row nowhere — split per platform.
             var monthly = cache.GetMonthlyUnlockCounts("steam-acct", "xuid", "psn-acct");
             Equal(2, monthly.Count);
             Equal(2, monthly[0].Count);
+            Equal(2, monthly[0].Steam);
+            Equal(0, monthly[0].Xbox);
             Equal(1, monthly[1].Count);
+            Equal(1, monthly[1].Psn);
             return Task.CompletedTask;
         });
     }
