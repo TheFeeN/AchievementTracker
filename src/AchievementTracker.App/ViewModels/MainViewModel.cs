@@ -150,7 +150,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     public ObservableCollection<GameItemViewModel> Games { get; } = [];
     public ObservableCollection<AchievementItemViewModel> Achievements { get; } = [];
-    public ObservableCollection<RecentUnlockGroupViewModel> RecentUnlockGroups { get; } = [];
+    public ObservableCollection<UnlockFeedDayViewModel> UnlockFeedDays { get; } = [];
     public ICollectionView GamesView { get; }
     public ICollectionView AchievementsView { get; }
 
@@ -212,8 +212,18 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty]
     private int recentUnlockCount;
 
-    public bool HasRecentUnlocks => RecentUnlockCount > 0;
-    public string RecentUnlockButtonText => $"🏆 Recent unlocks ({RecentUnlockCount})";
+    public string RecentUnlockButtonText =>
+        RecentUnlockCount > 0 ? $"🏆 Unlocks ({RecentUnlockCount} new)" : "🏆 Unlocks";
+
+    // Unlock history feed state: entries loaded from the cache so far (paging
+    // offset for "Show more") and the keys already shown (dedupes a live insert
+    // against a later batch). Rebuilt every time the panel opens.
+    private int _unlockFeedDbLoaded;
+    private readonly HashSet<string> _unlockFeedKeys = new(StringComparer.Ordinal);
+    private bool _unlockFeedLoading;
+
+    [ObservableProperty]
+    private bool canShowMoreUnlocks;
 
     [ObservableProperty]
     private string searchText = "";
@@ -855,15 +865,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     private void RecordInAppUnlock(InAppUnlockInfo info)
     {
-        var group = RecentUnlockGroups.FirstOrDefault(g =>
-            g.Platform.Equals(info.Platform, StringComparison.OrdinalIgnoreCase) &&
-            g.GameKey.Equals(info.GameKey, StringComparison.OrdinalIgnoreCase));
-        if (group is null)
-        {
-            group = new RecentUnlockGroupViewModel(info.Platform, info.GameKey, info.GameName);
-            RecentUnlockGroups.Insert(0, group);
-        }
-        group.Add(info);
+        InsertLiveUnlockIntoFeed(info);
         RecentUnlockCount++;
 
         if (info.Platform.Equals("Steam", StringComparison.OrdinalIgnoreCase) &&
@@ -887,7 +889,15 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     }
 
     [RelayCommand]
-    private void ToggleRecentUnlocks() => IsRecentUnlocksOpen = !IsRecentUnlocksOpen;
+    private void ToggleRecentUnlocks()
+    {
+        IsRecentUnlocksOpen = !IsRecentUnlocksOpen;
+        if (!IsRecentUnlocksOpen) return;
+        // Opening acknowledges the "new" count; the per-game badges stay until
+        // "Mark all read" (or per-game marking) clears them.
+        RecentUnlockCount = 0;
+        _ = ReloadUnlockFeedAsync();
+    }
 
     [RelayCommand]
     private void CloseRecentUnlocks() => IsRecentUnlocksOpen = false;
@@ -902,7 +912,6 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         foreach (var game in Psn.Games)
             game.ClearUnreadUnlocks();
 
-        RecentUnlockGroups.Clear();
         RecentUnlockCount = 0;
         IsRecentUnlocksOpen = false;
 
@@ -910,6 +919,101 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         IsUnlockBannerVisible = false;
         _bannerUnlockCount = 0;
         UnlockBannerText = "";
+    }
+
+    /// <summary>
+    /// Rebuilds the history feed from the cache: the newest batch of every dated
+    /// unlock across all three platforms, grouped by local day. The SQLite read
+    /// hops off the dispatcher (M-09); a failure leaves the previous content.
+    /// </summary>
+    private async Task ReloadUnlockFeedAsync()
+    {
+        if (_cache is null || _unlockFeedLoading) return;
+        _unlockFeedLoading = true;
+        try
+        {
+            var cache = _cache;
+            var batch = await Task.Run(() => cache.GetUnlockHistoryFeed(
+                _settings.SteamId64, _settings.XboxXuid, _settings.PsnAccountId,
+                UnlockHistoryFeed.BatchSize, 0));
+            UnlockFeedDays.Clear();
+            _unlockFeedKeys.Clear();
+            AppendUnlockFeedEntries(batch);
+            _unlockFeedDbLoaded = batch.Count;
+            CanShowMoreUnlocks = batch.Count == UnlockHistoryFeed.BatchSize;
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLog.Current.WriteException("App", "UnlockFeed.Reload", ex, severity: "Warning");
+        }
+        finally
+        {
+            _unlockFeedLoading = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task ShowMoreUnlocksAsync()
+    {
+        if (_cache is null || _unlockFeedLoading) return;
+        _unlockFeedLoading = true;
+        try
+        {
+            var cache = _cache;
+            var offset = _unlockFeedDbLoaded;
+            var batch = await Task.Run(() => cache.GetUnlockHistoryFeed(
+                _settings.SteamId64, _settings.XboxXuid, _settings.PsnAccountId,
+                UnlockHistoryFeed.BatchSize, offset));
+            AppendUnlockFeedEntries(batch);
+            _unlockFeedDbLoaded += batch.Count;
+            CanShowMoreUnlocks = batch.Count == UnlockHistoryFeed.BatchSize;
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLog.Current.WriteException("App", "UnlockFeed.ShowMore", ex, severity: "Warning");
+        }
+        finally
+        {
+            _unlockFeedLoading = false;
+        }
+    }
+
+    /// <summary>Appends already-DESC-ordered entries, opening a new day group on each label change.</summary>
+    private void AppendUnlockFeedEntries(IEnumerable<UnlockHistoryEntry> entries)
+    {
+        var now = DateTimeOffset.Now;
+        foreach (var entry in entries)
+        {
+            var item = new UnlockFeedItemViewModel(entry);
+            if (!_unlockFeedKeys.Add(item.Key)) continue;
+            var label = UnlockHistoryFeed.DayLabel(entry.UnlockedAt, now);
+            var group = UnlockFeedDays.LastOrDefault();
+            if (group is null || group.Label != label)
+            {
+                group = new UnlockFeedDayViewModel(label);
+                UnlockFeedDays.Add(group);
+            }
+            group.Items.Add(item);
+        }
+    }
+
+    /// <summary>A fresh in-session unlock lands at the top of today's group immediately.</summary>
+    private void InsertLiveUnlockIntoFeed(InAppUnlockInfo info)
+    {
+        // Nothing to maintain before the feed has ever been built; the next open
+        // reloads from the cache, which already holds this unlock durably.
+        if (UnlockFeedDays.Count == 0 && !IsRecentUnlocksOpen) return;
+
+        var item = UnlockFeedItemViewModel.FromLiveUnlock(info);
+        if (!_unlockFeedKeys.Add(item.Key)) return;
+        var label = UnlockHistoryFeed.DayLabel(info.UnlockedAt, DateTimeOffset.Now);
+        var group = UnlockFeedDays.FirstOrDefault();
+        if (group is null || group.Label != label)
+        {
+            group = new UnlockFeedDayViewModel(label);
+            UnlockFeedDays.Insert(0, group);
+        }
+        group.Items.Insert(0, item);
     }
 
     [RelayCommand]
@@ -929,11 +1033,8 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
-    partial void OnRecentUnlockCountChanged(int value)
-    {
-        OnPropertyChanged(nameof(HasRecentUnlocks));
+    partial void OnRecentUnlockCountChanged(int value) =>
         OnPropertyChanged(nameof(RecentUnlockButtonText));
-    }
 
     /// <summary>
     /// Applies freshly fetched player state to the visible list, so the UI stays

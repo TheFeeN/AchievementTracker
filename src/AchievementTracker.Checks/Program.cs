@@ -148,6 +148,7 @@ internal static partial class Program
             ("Steam binary stat store maps achieved bits through its schema", CheckUserGameStatsParserAsync),
             ("Steam binary stat store triggers a provisional unlock exactly once", CheckUserGameStatsTriggerAsync),
             ("API confirmation retires the provisional syncing status wording", CheckUnlockSyncConfirmedAsync),
+            ("Unlock history feed merges platforms newest-first with paging", CheckUnlockHistoryFeedAsync),
             ("Hidden reveal wiring targets schema-blank Steam rows only", CheckHiddenRevealWiringAsync),
             ("Steam live snapshots preserve previously confirmed unlocks", CheckSteamLiveSnapshotPreservesUnlockAsync),
             ("Steam provisional unlocks survive stale rebuilds without duplicate confirmation", CheckSteamProvisionalUnlockPersistenceAsync),

@@ -3058,6 +3058,95 @@ internal static partial class Program
         }
     }
 
+    // 0.45.8 (User Request: unlock history feed): the unlock centre shows the full
+    // cached account history across all three platforms, newest first, with
+    // per-platform detail fields, undated unlocks omitted, and limit/offset paging
+    // for "Show more". Also pins the UI-free day-label and detail-text rules.
+    private static async Task CheckUnlockHistoryFeedAsync()
+    {
+        // Day labels are judged in local calendar days.
+        var now = DateTimeOffset.Now;
+        Equal("Today", UnlockHistoryFeed.DayLabel(now, now));
+        Equal("Yesterday", UnlockHistoryFeed.DayLabel(now.AddDays(-1), now));
+        var older = now.AddDays(-7);
+        Equal(older.ToLocalTime().ToString("d MMMM yyyy", CultureInfo.CurrentCulture),
+            UnlockHistoryFeed.DayLabel(older, now));
+
+        // Detail text: trophy tier (mandatory trophy terminology), rarity, Gamerscore.
+        Equal("Gold trophy · 5.5% rarity", UnlockHistoryFeed.DetailText(
+            new UnlockHistoryEntry("PlayStation", "G", "N", now, 5.5, null, "gold")));
+        Equal("2.5% rarity · 100 G", UnlockHistoryFeed.DetailText(
+            new UnlockHistoryEntry("Xbox", "G", "N", now, 2.5, 100, null)));
+        Equal("", UnlockHistoryFeed.DetailText(
+            new UnlockHistoryEntry("Steam", "G", "N", now, null, null, null)));
+
+        await WithCacheAsync(cache =>
+        {
+            var t0 = DateTimeOffset.FromUnixTimeSeconds(1_700_000_000);
+
+            // Steam: dated unlock, older dated unlock, undated unlock, locked row.
+            cache.UpsertOwnedGames("steam-acct", [new OwnedGame(42, "Steam Game", 0, null)]);
+            var defs = new List<AchievementDef>
+            {
+                new("a_new", "Newest", "", false, "", ""),
+                new("a_old", "Oldest", "", false, "", ""),
+                new("a_undated", "Undated", "", false, "", ""),
+                new("a_locked", "Locked", "", false, "", ""),
+            };
+            var state = new Dictionary<string, PlayerAchievement>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["a_new"] = new("a_new", true, t0.AddHours(3), null, null),
+                ["a_old"] = new("a_old", true, t0.AddHours(-30), null, null),
+                ["a_undated"] = new("a_undated", true, null, null, null),
+                ["a_locked"] = new("a_locked", false, null, null, null),
+            };
+            var percents = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["a_new"] = 12.5,
+            };
+            cache.SaveSnapshot("steam-acct",
+                new GameAchievementSnapshot(42, defs, state, percents, t0));
+
+            cache.UpsertXboxGames("xuid", [new XboxGame("title1", "Xbox Game", null, null, 1, 10, 100, 1000)]);
+            var xstate = new XboxAchievementState("1", "scid", "achieved", t0.AddHours(2), null, null);
+            cache.SaveXboxSnapshot("xuid", new XboxSnapshot("title1",
+                [new XboxAchievementDef("1", "scid", "Xbox Ach", "", "", false, "", 100, 2.5)],
+                new Dictionary<string, XboxAchievementState> { [xstate.Key] = xstate }, t0));
+
+            cache.UpsertPsnGames("psn-acct", [new PsnGame("NPWR1_00", "trophy2", "PSN Game", null,
+                "PS5", t0, 50, new PsnTrophyCounts(1, 0, 1, 0), new PsnTrophyCounts(2, 1, 1, 1))]);
+            cache.SavePsnSnapshot("psn-acct", new PsnSnapshot("NPWR1_00",
+                [new PsnTrophyDef(1, "gold", "PSN Trophy", "", "", false, null)],
+                new Dictionary<int, PsnTrophyState> { [1] = new(1, true, t0.AddHours(1), 5.5, null) }, t0));
+
+            // Newest first across platforms; undated and locked rows never appear.
+            var all = cache.GetUnlockHistoryFeed("steam-acct", "xuid", "psn-acct", 10, 0);
+            Equal(4, all.Count);
+            Equal("Newest", all[0].Name);
+            Equal("Xbox Ach", all[1].Name);
+            Equal("PSN Trophy", all[2].Name);
+            Equal("Oldest", all[3].Name);
+            Equal("Steam", all[0].Platform);
+            Equal("Steam Game", all[0].GameName);
+            Equal(12.5, all[0].RarityPercent!.Value);
+            Equal(t0.AddHours(3), all[0].UnlockedAt);
+            Equal(100, all[1].Gamerscore!.Value);
+            Equal("gold", all[2].TrophyTier);
+            Equal(5.5, all[2].RarityPercent!.Value);
+
+            // Paging via limit/offset for the "Show more" batches.
+            var page = cache.GetUnlockHistoryFeed("steam-acct", "xuid", "psn-acct", 2, 2);
+            Equal(2, page.Count);
+            Equal("PSN Trophy", page[0].Name);
+            Equal("Oldest", page[1].Name);
+
+            // Account scoping: unrelated or absent accounts contribute nothing.
+            Equal(0, cache.GetUnlockHistoryFeed("other", null, null, 10, 0).Count);
+            Equal(1, cache.GetUnlockHistoryFeed(null, "xuid", null, 10, 0).Count);
+            return Task.CompletedTask;
+        });
+    }
+
     // Minimal Valve binary-KeyValues writer for the fixtures above.
     private sealed class BinaryKvWriter
     {

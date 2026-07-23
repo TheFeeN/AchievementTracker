@@ -75,16 +75,17 @@
                         <!-- The Steam "Now playing" indicator lives inside the Steam tab
                              (matching the Xbox/PlayStation presence banners); only unlock
                              notifications remain in this top-centre area. -->
+                        <!-- Always visible: the panel now holds the full unlock history,
+                             not just this session's unlocks; the count shows unread. -->
                         <Button Content="{Binding RecentUnlockButtonText}" Style="{StaticResource ActionButton}"
-                                Padding="10,2" Command="{Binding ToggleRecentUnlocksCommand}"
-                                Visibility="{Binding HasRecentUnlocks, Converter={StaticResource BoolToVis}}" />
+                                Padding="10,2" Command="{Binding ToggleRecentUnlocksCommand}" />
                     </StackPanel>
 
                     <Button Command="{Binding ToggleRecentUnlocksCommand}" Padding="14,4"
                             Background="{DynamicResource BgControl}" BorderBrush="{DynamicResource Accent}"
                             BorderThickness="2" Cursor="Hand"
                             Visibility="{Binding IsUnlockBannerVisible, Converter={StaticResource BoolToVis}}"
-                            ToolTip="Click to view recent unlocks from this app session">
+                            ToolTip="Click to view the unlock history">
                         <TextBlock Text="{Binding UnlockBannerText}" Foreground="{DynamicResource Accent}"
                                    FontWeight="Bold" FontSize="13" TextTrimming="CharacterEllipsis"
                                    MaxWidth="650" />
@@ -682,7 +683,8 @@
             </TabItem>
         </TabControl>
 
-        <!-- Session-only recent unlock history, grouped by platform and game. -->
+        <!-- Unlock history: the full cached account history across all three platforms,
+             newest first, grouped by day. This session's unlocks appear live at the top. -->
         <Border Grid.Row="1" Width="680" MaxHeight="470" Margin="0,8,0,0"
                 HorizontalAlignment="Center" VerticalAlignment="Top" Panel.ZIndex="20"
                 Background="{DynamicResource BgPanel}" BorderBrush="{DynamicResource Accent}"
@@ -696,49 +698,69 @@
                 <DockPanel Margin="0,0,0,10">
                     <Button DockPanel.Dock="Right" Content="Close" Style="{StaticResource ActionButton}"
                             Padding="10,3" Command="{Binding CloseRecentUnlocksCommand}" />
-                    <Button DockPanel.Dock="Right" Content="Clear" Style="{StaticResource ActionButton}"
+                    <Button DockPanel.Dock="Right" Content="Mark all read" Style="{StaticResource ActionButton}"
                             Padding="10,3" Margin="0,0,8,0"
-                            ToolTip="Dismiss all recent unlocks and clear every game-row new badge"
+                            ToolTip="Clear every game-row new badge and the unread count (history stays)"
                             Command="{Binding ClearRecentUnlocksCommand}" />
-                    <TextBlock Text="Recent unlocks this session" Foreground="{DynamicResource Accent}"
+                    <TextBlock Text="Unlock history" Foreground="{DynamicResource Accent}"
                                FontSize="17" FontWeight="Bold" VerticalAlignment="Center" />
                 </DockPanel>
                 <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
-                    <ItemsControl ItemsSource="{Binding RecentUnlockGroups}">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate>
-                                <Border Background="{DynamicResource BgItem}" CornerRadius="6"
-                                        Padding="10" Margin="0,0,0,8">
-                                    <StackPanel>
-                                        <TextBlock Text="{Binding HeaderText}" Foreground="{DynamicResource Accent}"
-                                                   FontWeight="SemiBold" FontSize="14" Margin="0,0,0,6" />
-                                        <ItemsControl ItemsSource="{Binding Items}">
-                                            <ItemsControl.ItemTemplate>
-                                                <DataTemplate>
-                                                    <Grid Margin="4,3">
-                                                        <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="*" />
-                                                            <ColumnDefinition Width="Auto" />
-                                                            <ColumnDefinition Width="Auto" />
-                                                        </Grid.ColumnDefinitions>
-                                                        <TextBlock Text="{Binding AchievementName}"
-                                                                   Foreground="{StaticResource TextPrimary}"
-                                                                   TextTrimming="CharacterEllipsis" />
-                                                        <TextBlock Grid.Column="1" Text="{Binding DetailText}"
-                                                                   Foreground="{StaticResource RareGold}"
-                                                                   Margin="12,0,0,0" />
-                                                        <TextBlock Grid.Column="2" Text="{Binding UnlockTimeText}"
-                                                                   Foreground="{StaticResource TextMuted}"
-                                                                   Margin="12,0,2,0" />
-                                                    </Grid>
-                                                </DataTemplate>
-                                            </ItemsControl.ItemTemplate>
-                                        </ItemsControl>
-                                    </StackPanel>
-                                </Border>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
+                    <StackPanel>
+                        <ItemsControl ItemsSource="{Binding UnlockFeedDays}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Background="{DynamicResource BgItem}" CornerRadius="6"
+                                            Padding="10" Margin="0,0,0,8">
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding Label}" Foreground="{DynamicResource Accent}"
+                                                       FontWeight="SemiBold" FontSize="14" Margin="0,0,0,6" />
+                                            <ItemsControl ItemsSource="{Binding Items}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <Grid Margin="4,3">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="Auto" />
+                                                                <ColumnDefinition Width="220" />
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <Border Background="{Binding BadgeBackground}"
+                                                                    CornerRadius="3" Padding="5,1" Margin="0,0,8,0"
+                                                                    VerticalAlignment="Center">
+                                                                <TextBlock Text="{Binding BadgeLetter}" FontSize="10"
+                                                                           FontWeight="Bold"
+                                                                           Foreground="{Binding BadgeForeground}" />
+                                                            </Border>
+                                                            <TextBlock Grid.Column="1" Text="{Binding GameName}"
+                                                                       Foreground="{StaticResource TextMuted}"
+                                                                       TextTrimming="CharacterEllipsis"
+                                                                       Margin="0,0,10,0" VerticalAlignment="Center" />
+                                                            <TextBlock Grid.Column="2" Text="{Binding Name}"
+                                                                       Foreground="{StaticResource TextPrimary}"
+                                                                       TextTrimming="CharacterEllipsis"
+                                                                       VerticalAlignment="Center" />
+                                                            <TextBlock Grid.Column="3" Text="{Binding DetailText}"
+                                                                       Foreground="{StaticResource RareGold}"
+                                                                       Margin="12,0,0,0" VerticalAlignment="Center" />
+                                                            <TextBlock Grid.Column="4" Text="{Binding TimeText}"
+                                                                       Foreground="{StaticResource TextMuted}"
+                                                                       Margin="12,0,2,0" VerticalAlignment="Center" />
+                                                        </Grid>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <Button Content="Show more" Style="{StaticResource ActionButton}"
+                                HorizontalAlignment="Center" Padding="14,4" Margin="0,2,0,2"
+                                Command="{Binding ShowMoreUnlocksCommand}"
+                                Visibility="{Binding CanShowMoreUnlocks, Converter={StaticResource BoolToVis}}" />
+                    </StackPanel>
                 </ScrollViewer>
             </Grid>
         </Border>

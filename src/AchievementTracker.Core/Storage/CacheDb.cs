@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using AchievementTracker.Core.Models;
+using AchievementTracker.Core.Services;
 using Microsoft.Data.Sqlite;
 
 namespace AchievementTracker.Core.Storage;
@@ -482,6 +483,72 @@ public sealed class CacheDb
         }
 
         return new GameAchievementSnapshot(appId, defs, state, percents, DateTimeOffset.MinValue);
+    }
+
+    /// <summary>
+    /// The cross-platform unlock history feed: every dated unlocked achievement/trophy
+    /// the cache knows for the given accounts, newest first, joined to its cached
+    /// definition and game names. A null/empty account contributes no rows. Undated
+    /// unlocks (some Xbox 360 rows report no time) are deliberately omitted — the
+    /// feed is chronological. Paged via limit/offset for the "Show more" batches.
+    /// </summary>
+    public IReadOnlyList<UnlockHistoryEntry> GetUnlockHistoryFeed(
+        string? steamAccountId, string? xboxAccountId, string? psnAccountId,
+        int limit, int offset)
+    {
+        var results = new List<UnlockHistoryEntry>();
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT platform, game_name, item_name, unlocked_at, rarity, gamerscore, trophy_type
+            FROM (
+                SELECT 'Steam' AS platform, g.name AS game_name, d.display_name AS item_name,
+                       p.unlock_time AS unlocked_at, d.global_percent AS rarity,
+                       NULL AS gamerscore, NULL AS trophy_type
+                FROM steam_player_achievements_v2 p
+                JOIN steam_achievement_defs_v2 d
+                  ON d.account_id = p.account_id AND d.app_id = p.app_id AND d.api_name = p.api_name
+                JOIN steam_games_v2 g ON g.account_id = p.account_id AND g.app_id = p.app_id
+                WHERE p.account_id = $steam AND p.unlocked = 1 AND IFNULL(p.unlock_time, 0) > 0
+                UNION ALL
+                SELECT 'Xbox', g.name, d.name, p.unlock_time, d.rarity, d.gamerscore, NULL
+                FROM xbox_player_achievements_v2 p
+                JOIN xbox_achievement_defs_v2 d
+                  ON d.account_id = p.account_id AND d.title_id = p.title_id
+                 AND d.achievement_id = p.achievement_id AND d.scid = p.scid
+                JOIN xbox_games_v2 g ON g.account_id = p.account_id AND g.title_id = p.title_id
+                WHERE p.account_id = $xbox AND LOWER(p.state) = 'achieved'
+                  AND IFNULL(p.unlock_time, 0) > 0
+                UNION ALL
+                SELECT 'PlayStation', g.name, d.name, p.earned_at, p.rarity, NULL, d.type
+                FROM psn_player_trophies p
+                JOIN psn_trophy_defs d
+                  ON d.account_id = p.account_id AND d.np_comm_id = p.np_comm_id
+                 AND d.trophy_id = p.trophy_id
+                JOIN psn_games g ON g.account_id = p.account_id AND g.np_comm_id = p.np_comm_id
+                WHERE p.account_id = $psn AND p.earned = 1 AND IFNULL(p.earned_at, 0) > 0
+            )
+            ORDER BY unlocked_at DESC, platform, game_name, item_name
+            LIMIT $limit OFFSET $offset
+            """;
+        cmd.Parameters.AddWithValue("$steam", steamAccountId ?? "");
+        cmd.Parameters.AddWithValue("$xbox", xboxAccountId ?? "");
+        cmd.Parameters.AddWithValue("$psn", psnAccountId ?? "");
+        cmd.Parameters.AddWithValue("$limit", limit);
+        cmd.Parameters.AddWithValue("$offset", offset);
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            results.Add(new UnlockHistoryEntry(
+                reader.GetString(0),
+                reader.GetString(1),
+                reader.GetString(2),
+                DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(3)),
+                reader.IsDBNull(4) ? null : reader.GetDouble(4),
+                reader.IsDBNull(5) ? null : reader.GetInt32(5),
+                reader.IsDBNull(6) ? null : reader.GetString(6)));
+        }
+        return results;
     }
 
     public bool RecordUnlock(string accountId, uint appId, string apiName, DateTimeOffset unlockedAt)
