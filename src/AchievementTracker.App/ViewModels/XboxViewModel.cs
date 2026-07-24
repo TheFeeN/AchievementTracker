@@ -168,7 +168,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
 
     /// <summary>"X: 5 min ago" — when Xbox data was last fetched from OpenXBL (any trigger).</summary>
     [ObservableProperty]
-    private string lastRefreshText = "X: never";
+    private string lastRefreshText = "never";
 
     [ObservableProperty]
     private string lastRefreshToolTip = "Last account/library sync: never\nLast achievement sync: never";
@@ -191,7 +191,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
     /// <summary>Re-renders the relative time; called by the main view model's clock.</summary>
     public void UpdateRefreshText()
     {
-        LastRefreshText = $"X: {TimeText.Ago(_syncActivity.Latest)}";
+        LastRefreshText = TimeText.Ago(_syncActivity.Latest);
         LastRefreshToolTip = TimeText.SyncToolTip(_syncActivity);
     }
 

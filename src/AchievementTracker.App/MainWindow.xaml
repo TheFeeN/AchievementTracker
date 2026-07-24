@@ -1001,20 +1001,42 @@
         <!-- Shared platform status: content switches between Steam and Xbox with the selected tab. -->
         <Border Grid.Row="2" Background="{DynamicResource BgPanel}" Padding="14,6">
             <DockPanel>
+                <!-- Sync ages: the platform logos (0.45.14) replace the old "S:"/"X:"/"P:"
+                     letters, and sub-minute ages show real seconds on a one-second clock
+                     (owner request, 0.46.12). The age TextBlocks carry automation names
+                     because the visible text alone no longer says which platform it is. -->
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="{Binding SteamRefreshText}" Foreground="{StaticResource TextMuted}"
-                               FontSize="11" VerticalAlignment="Center"
-                               ToolTip="{Binding SteamRefreshToolTip}" />
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center"
+                                ToolTip="{Binding SteamRefreshToolTip}">
+                        <Image Source="/Assets/platform-steam.png" Width="12" Height="12"
+                               VerticalAlignment="Center"
+                               RenderOptions.BitmapScalingMode="HighQuality" />
+                        <TextBlock Text="{Binding SteamRefreshText}" Foreground="{StaticResource TextMuted}"
+                                   FontSize="11" VerticalAlignment="Center" Margin="4,0,0,0"
+                                   AutomationProperties.Name="Steam last checked" />
+                    </StackPanel>
                     <TextBlock Text="  ·  " Foreground="{StaticResource TextMuted}" FontSize="11"
                                VerticalAlignment="Center" />
-                    <TextBlock Text="{Binding Xbox.LastRefreshText}" Foreground="{StaticResource TextMuted}"
-                               FontSize="11" VerticalAlignment="Center"
-                               ToolTip="{Binding Xbox.LastRefreshToolTip}" />
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center"
+                                ToolTip="{Binding Xbox.LastRefreshToolTip}">
+                        <Image Source="/Assets/platform-xbox.png" Width="12" Height="12"
+                               VerticalAlignment="Center"
+                               RenderOptions.BitmapScalingMode="HighQuality" />
+                        <TextBlock Text="{Binding Xbox.LastRefreshText}" Foreground="{StaticResource TextMuted}"
+                                   FontSize="11" VerticalAlignment="Center" Margin="4,0,0,0"
+                                   AutomationProperties.Name="Xbox last checked" />
+                    </StackPanel>
                     <TextBlock Text="  ·  " Foreground="{StaticResource TextMuted}" FontSize="11"
                                VerticalAlignment="Center" />
-                    <TextBlock Text="{Binding Psn.LastRefreshText}" Foreground="{StaticResource TextMuted}"
-                               FontSize="11" VerticalAlignment="Center"
-                               ToolTip="{Binding Psn.LastRefreshToolTip}" />
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center"
+                                ToolTip="{Binding Psn.LastRefreshToolTip}">
+                        <Image Source="/Assets/platform-psn.png" Width="12" Height="12"
+                               VerticalAlignment="Center"
+                               RenderOptions.BitmapScalingMode="HighQuality" />
+                        <TextBlock Text="{Binding Psn.LastRefreshText}" Foreground="{StaticResource TextMuted}"
+                                   FontSize="11" VerticalAlignment="Center" Margin="4,0,0,0"
+                                   AutomationProperties.Name="PlayStation last checked" />
+                    </StackPanel>
                 </StackPanel>
                 <TextBlock DockPanel.Dock="Right" Text="Xbox auto-sync paused" Margin="12,0,14,0"
                            Foreground="{StaticResource RareGold}" FontWeight="SemiBold" FontSize="12">

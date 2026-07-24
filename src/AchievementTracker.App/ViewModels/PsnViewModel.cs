@@ -178,7 +178,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
 
     /// <summary>"P: 5 min ago" — when PSN data was last fetched (any trigger).</summary>
     [ObservableProperty]
-    private string lastRefreshText = "P: never";
+    private string lastRefreshText = "never";
 
     [ObservableProperty]
     private string lastRefreshToolTip = "Last account/library sync: never\nLast trophy sync: never";
@@ -201,7 +201,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
     /// <summary>Re-renders the relative time; called by the main view model's clock.</summary>
     public void UpdateRefreshText()
     {
-        LastRefreshText = $"P: {TimeText.Ago(_syncActivity.Latest)}";
+        LastRefreshText = TimeText.Ago(_syncActivity.Latest);
         LastRefreshToolTip = TimeText.SyncToolTip(_syncActivity, "trophy");
     }
 

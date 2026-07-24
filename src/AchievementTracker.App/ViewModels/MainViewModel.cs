@@ -80,9 +80,13 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         }
 
         // Keeps the "last refresh" ages in the status bar honest as time passes.
+        // One-second ticks so the sub-minute seconds display counts truthfully
+        // (owner request, 0.46.12); each tick is three tiny string formats, and the
+        // [ObservableProperty] setters skip PropertyChanged when the text has not
+        // changed, so ages past the minute mark cost nothing per tick.
         _refreshClock = new System.Windows.Threading.DispatcherTimer
         {
-            Interval = TimeSpan.FromSeconds(30),
+            Interval = TimeSpan.FromSeconds(1),
         };
         _refreshClock.Tick += (_, _) =>
         {
@@ -156,9 +160,13 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     /// <summary>Drives the Stats tab: cache-only aggregates, recomputed on tab selection.</summary>
     public StatsViewModel Stats { get; } = new();
 
-    /// <summary>"S: 5 min ago" — when Steam data was last fetched (any trigger).</summary>
+    /// <summary>
+    /// "42 s ago" / "5 min ago" — when Steam data was last fetched (any trigger).
+    /// The platform logo beside it in the status bar carries the identity, so the
+    /// text is the bare age (the old "S:" prefix moved into the logo, 0.46.12).
+    /// </summary>
     [ObservableProperty]
-    private string steamRefreshText = "S: never";
+    private string steamRefreshText = "never";
 
     [ObservableProperty]
     private string steamRefreshToolTip = "Last account/library sync: never\nLast achievement sync: never";
@@ -180,7 +188,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     private void UpdateSteamRefreshText()
     {
-        SteamRefreshText = $"S: {TimeText.Ago(_steamSyncActivity.Latest)}";
+        SteamRefreshText = TimeText.Ago(_steamSyncActivity.Latest);
         SteamRefreshToolTip = TimeText.SyncToolTip(_steamSyncActivity);
     }
 

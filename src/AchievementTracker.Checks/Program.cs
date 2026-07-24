@@ -137,6 +137,7 @@ internal static partial class Program
             ("Composed platform tabs expose useful automation names", CheckTabHeaderAutomationNamesAsync),
             ("Steam tracked counters refresh periodically without local signals", CheckSteamProgressFallbackRefreshAsync),
             ("Steam live-progress wiring updates rows and retains manual Refresh", CheckSteamProgressUiWiringAsync),
+            ("Sync ages show real seconds under a minute on logo-labelled rows", CheckSyncAgeTextAsync),
             ("Bounded shutdown completes, times out, and survives dispose failure", CheckBoundedShutdownAsync),
             ("Steam watcher and background sync dispose idempotently", CheckShutdownDisposalIdempotenceAsync),
             ("View models and main window coordinate async shutdown", CheckShutdownWiringAsync),

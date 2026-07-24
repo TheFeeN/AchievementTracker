@@ -3957,6 +3957,37 @@ internal static partial class Program
         });
     }
 
+    // 0.46.12 (owner request, 25 July 2026): "just now" covered anything under 90 s,
+    // which read as too generic beside services the app polls every few seconds. Ages
+    // under a minute show real seconds on a one-second status clock, and the platform
+    // logos replaced the "S:"/"X:"/"P:" letters — so the age TextBlocks must carry
+    // automation names, or a screen reader loses which platform an age belongs to.
+    private static Task CheckSyncAgeTextAsync()
+    {
+        var now = new DateTimeOffset(2026, 7, 25, 12, 0, 0, TimeSpan.Zero);
+        Equal("never", TimeText.Ago(null, now));
+        Equal("0 s ago", TimeText.Ago(now, now));
+        Equal("0 s ago", TimeText.Ago(now.AddSeconds(5), now)); // future stamp clamps, never negative
+        Equal("42 s ago", TimeText.Ago(now.AddSeconds(-42), now));
+        Equal("59 s ago", TimeText.Ago(now.AddSeconds(-59), now));
+        Equal("1 min ago", TimeText.Ago(now.AddSeconds(-60), now));
+        Equal("1 min ago", TimeText.Ago(now.AddSeconds(-90), now)); // the old "just now" tail
+        Equal("59 min ago", TimeText.Ago(now.AddMinutes(-59), now));
+        Equal("1 h ago", TimeText.Ago(now.AddMinutes(-60), now));
+        Equal("23 h ago", TimeText.Ago(now.AddHours(-23), now));
+        Equal("1 d ago", TimeText.Ago(now.AddHours(-24), now));
+
+        var xaml = File.ReadAllText(Path.Combine(
+            FindRepositoryRoot(), "src", "AchievementTracker.App", "MainWindow.xaml"));
+        True(xaml.Contains(
+            "AutomationProperties.Name=\"Steam last checked\"", StringComparison.Ordinal));
+        True(xaml.Contains(
+            "AutomationProperties.Name=\"Xbox last checked\"", StringComparison.Ordinal));
+        True(xaml.Contains(
+            "AutomationProperties.Name=\"PlayStation last checked\"", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
     private static async Task CheckSteamProgressUiWiringAsync()
     {
         var root = FindRepositoryRoot();
