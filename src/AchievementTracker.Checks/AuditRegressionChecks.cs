@@ -3140,12 +3140,14 @@ internal static partial class Program
                     new SteamWebApiClient(new HttpClient(handler), "key"), cache, account);
                 // A generous re-read window: this proves the mechanism, not a specific duration.
                 var options = new UnlockWatcherOptions(
-                    TimeSpan.FromMilliseconds(5), TimeSpan.Zero, TimeSpan.FromHours(1),
+                    TimeSpan.FromSeconds(1), TimeSpan.Zero, TimeSpan.FromHours(1),
                     TimeSpan.FromHours(1), TimeSpan.FromSeconds(1), LocalReadAttempts: 200);
                 var paths = new LocalSteamPaths(localDir, libraryCache, statsLog);
+                using var clock = new DeterministicWatcherClock();
                 await using var watcher = new UnlockWatcher(
                     provider, () => 3600, account, runningAppId: () => appId,
-                    options: options, locateLocalFiles: _ => paths);
+                    options: options, locateLocalFiles: _ => paths,
+                    utcNow: clock.UtcNow, delay: clock.DelayAsync);
 
                 // Local detection raises the provisional ("detected locally — syncing") event;
                 // AchievementUnlocked comes from the API path, which never sees it here.
@@ -3154,20 +3156,23 @@ internal static partial class Program
                 watcher.AchievementProvisionallyUnlocked += u => unlocked.TrySetResult(u);
                 watcher.Start();
 
-                // Let the first snapshot seed the baseline and the local file stamps.
-                await WaitUntilAsync(() => Volatile.Read(ref handler.PlayerRequestCount) >= 1);
-                await Task.Delay(150);
+                // Iteration 1: the first snapshot seeds the baseline and the file stamps.
+                await clock.WaitParkedAsync();
 
                 // Steam bumps the write time, but the achievement row is not readable yet.
+                // The trigger tick's first read must come back empty — provably, since
+                // events fire inside the iteration and the loop is parked again.
                 var bumped = File.GetLastWriteTimeUtc(appCache).AddSeconds(5);
                 File.SetLastWriteTimeUtc(appCache, bumped);
+                await clock.PumpAsync();
+                True(!unlocked.Task.IsCompleted);
 
-                // The unlock lands a moment later. Pin the write time back to the value the
+                // The unlock lands one tick later. Pin the write time back to the value the
                 // watcher already consumed, so nothing but the re-read window can find it.
-                await Task.Delay(30);
                 File.WriteAllText(appCache,
                     """{"a":[{"strID":"one","bAchieved":true,"rtUnlocked":1700000000,"strName":"One"}]}""");
                 File.SetLastWriteTimeUtc(appCache, bumped);
+                await clock.PumpAsync();
 
                 var raised = await unlocked.Task.WaitAsync(TimeSpan.FromSeconds(3));
                 Equal("one", raised.Def.ApiName);
@@ -3208,26 +3213,28 @@ internal static partial class Program
                     new SteamWebApiClient(new HttpClient(handler), "key"), cache, account);
                 // Zero attempts must still yield one read, not none.
                 var options = new UnlockWatcherOptions(
-                    TimeSpan.FromMilliseconds(5), TimeSpan.Zero, TimeSpan.FromHours(1),
+                    TimeSpan.FromSeconds(1), TimeSpan.Zero, TimeSpan.FromHours(1),
                     TimeSpan.FromHours(1), TimeSpan.FromSeconds(1), LocalReadAttempts: 0);
                 var paths = new LocalSteamPaths(localDir, libraryCache, statsLog);
+                using var clock = new DeterministicWatcherClock();
                 await using var watcher = new UnlockWatcher(
                     provider, () => 3600, account, runningAppId: () => appId,
-                    options: options, locateLocalFiles: _ => paths);
+                    options: options, locateLocalFiles: _ => paths,
+                    utcNow: clock.UtcNow, delay: clock.DelayAsync);
 
                 var unlocked = new TaskCompletionSource<UnlockedAchievement>(
                     TaskCreationOptions.RunContinuationsAsynchronously);
                 watcher.AchievementProvisionallyUnlocked += u => unlocked.TrySetResult(u);
                 watcher.Start();
 
-                await WaitUntilAsync(() => Volatile.Read(ref handler.PlayerRequestCount) >= 1);
-                await Task.Delay(150);
-
-                // The unlock is already readable when the write time advances, so the
-                // single floored read is enough to see it.
+                // Iteration 1 seeds the stamps; the unlock is already readable when the
+                // write time advances, so the single floored read on the trigger tick
+                // is enough to see it.
+                await clock.WaitParkedAsync();
                 File.WriteAllText(appCache,
                     """{"a":[{"strID":"one","bAchieved":true,"rtUnlocked":1700000000,"strName":"One"}]}""");
                 File.SetLastWriteTimeUtc(appCache, DateTime.UtcNow.AddSeconds(5));
+                await clock.PumpAsync();
 
                 var raised = await unlocked.Task.WaitAsync(TimeSpan.FromSeconds(3));
                 Equal("one", raised.Def.ApiName);
@@ -3327,12 +3334,14 @@ internal static partial class Program
                 var provider = new SteamAchievementProvider(
                     new SteamWebApiClient(new HttpClient(handler), "key"), cache, account);
                 var options = new UnlockWatcherOptions(
-                    TimeSpan.FromMilliseconds(5), TimeSpan.Zero, TimeSpan.FromHours(1),
+                    TimeSpan.FromSeconds(1), TimeSpan.Zero, TimeSpan.FromHours(1),
                     TimeSpan.FromHours(1), TimeSpan.FromSeconds(1), LocalReadAttempts: 200);
                 var paths = new LocalSteamPaths(localDir, libraryCache, statsLog);
+                using var clock = new DeterministicWatcherClock();
                 await using var watcher = new UnlockWatcher(
                     provider, () => 3600, account, runningAppId: () => appId,
-                    options: options, locateLocalFiles: _ => paths);
+                    options: options, locateLocalFiles: _ => paths,
+                    utcNow: clock.UtcNow, delay: clock.DelayAsync);
 
                 var raisedEvents = new System.Collections.Concurrent.ConcurrentQueue<UnlockedAchievement>();
                 var unlocked = new TaskCompletionSource<UnlockedAchievement>(
@@ -3344,26 +3353,29 @@ internal static partial class Program
                 };
                 watcher.Start();
 
-                // Let the first snapshot seed the write-time stamps and the schema map.
-                await WaitUntilAsync(() => Volatile.Read(ref handler.PlayerRequestCount) >= 1);
-                await Task.Delay(150);
+                // Iteration 1 seeds the write-time stamps and the schema map.
+                await clock.WaitParkedAsync();
 
                 // Steam stores the unlock in the binary stat store on time; nothing
                 // else moves (the librarycache rewrite is minutes away).
                 File.WriteAllBytes(statsBin, UserGameStatsFixture(thirtyAchieved: true));
                 File.SetLastWriteTimeUtc(statsBin, DateTime.UtcNow.AddSeconds(5));
+                await clock.PumpAsync();
 
                 var raised = await unlocked.Task.WaitAsync(TimeSpan.FromSeconds(3));
                 Equal(appId, raised.AppId);
                 // Backdated to the stored unlock time, not the detection time.
                 Equal(DateTimeOffset.FromUnixTimeSeconds(1_700_000_000), raised.UnlockTime);
 
-                // The re-read window keeps parsing the same achieved bits; the
-                // provisional set must swallow every repeat, so each achievement in
-                // the file raises exactly once. "zero_bit" was achieved before the
-                // watch began and unknown to the API — surfacing it mirrors how the
-                // librarycache trigger surfaces unlocks missed while the app was off.
-                await Task.Delay(300);
+                // The re-read window keeps parsing the same achieved bits on every
+                // further tick; the provisional set must swallow every repeat, so each
+                // achievement in the file raises exactly once. "zero_bit" was achieved
+                // before the watch began and unknown to the API — surfacing it mirrors
+                // how the librarycache trigger surfaces unlocks missed while the app
+                // was off.
+                await clock.PumpAsync();
+                await clock.PumpAsync();
+                await clock.PumpAsync();
                 var names = raisedEvents.Select(u => u.Def.ApiName).OrderBy(n => n).ToList();
                 Equal(2, names.Count);
                 Equal("one", names[0]);
@@ -3412,12 +3424,14 @@ internal static partial class Program
                 var provider = new SteamAchievementProvider(
                     new SteamWebApiClient(new HttpClient(handler), "key"), cache, account);
                 var options = new UnlockWatcherOptions(
-                    TimeSpan.FromMilliseconds(5), TimeSpan.Zero, TimeSpan.FromHours(1),
+                    TimeSpan.FromSeconds(1), TimeSpan.Zero, TimeSpan.FromHours(1),
                     TimeSpan.FromHours(1), TimeSpan.FromSeconds(1), LocalReadAttempts: 200);
                 var paths = new LocalSteamPaths(localDir, libraryCache, statsLog);
+                using var clock = new DeterministicWatcherClock();
                 await using var watcher = new UnlockWatcher(
                     provider, () => 3600, account, runningAppId: () => appId,
-                    options: options, locateLocalFiles: _ => paths);
+                    options: options, locateLocalFiles: _ => paths,
+                    utcNow: clock.UtcNow, delay: clock.DelayAsync);
 
                 var confirmedCount = 0;
                 var toastCount = 0;
@@ -3433,27 +3447,31 @@ internal static partial class Program
                     confirmed.TrySetResult(u);
                 };
                 watcher.Start();
+                await clock.WaitParkedAsync();
 
-                await WaitUntilAsync(() => Volatile.Read(ref handler.PlayerRequestCount) >= 1);
-                await Task.Delay(150);
-
-                // The unlock pops locally while the API still says locked.
+                // The unlock pops locally while the API still says locked: the trigger
+                // tick raises the provisional and its forced poll confirms nothing.
                 File.WriteAllText(appCache,
                     """{"a":[{"strID":"one","bAchieved":true,"rtUnlocked":1700000000,"strName":"One"}]}""");
                 File.SetLastWriteTimeUtc(appCache, DateTime.UtcNow.AddSeconds(5));
+                await clock.PumpAsync();
                 var provisional = await provisionalRaised.Task.WaitAsync(TimeSpan.FromSeconds(3));
                 Equal("one", provisional.Def.ApiName);
+                Equal(0, Volatile.Read(ref confirmedCount));
 
                 // Steam's servers accept it; the next forced poll must confirm quietly.
                 handler.PlayerUnlocked = true;
                 File.SetLastWriteTimeUtc(appCache, DateTime.UtcNow.AddSeconds(10));
+                await clock.PumpAsync();
 
                 var result = await confirmed.Task.WaitAsync(TimeSpan.FromSeconds(3));
                 Equal("one", result.Def.ApiName);
                 Equal(appId, result.AppId);
 
-                // Confirmation retires the wording exactly once and never re-toasts.
-                await Task.Delay(300);
+                // Confirmation retires the wording exactly once and never re-toasts,
+                // no matter how many further ticks re-read the same local state.
+                await clock.PumpAsync();
+                await clock.PumpAsync();
                 Equal(1, Volatile.Read(ref confirmedCount));
                 Equal(0, Volatile.Read(ref toastCount));
             });
@@ -3832,39 +3850,66 @@ internal static partial class Program
                 var handler = new SteamProgressSequenceHandler((1, 5), (2, 6), (2, 6));
                 var provider = new SteamAchievementProvider(
                     new SteamWebApiClient(new HttpClient(handler), "key"), cache, account);
+                // Realistic spacing is affordable now: the clock is virtual, so the
+                // cooldown maths run against advanced time, never a wall-clock race.
                 var options = new UnlockWatcherOptions(
-                    TimeSpan.FromMilliseconds(5), TimeSpan.Zero, TimeSpan.FromMilliseconds(80),
+                    TimeSpan.FromSeconds(1), TimeSpan.Zero, TimeSpan.FromSeconds(10),
                     TimeSpan.FromHours(1), TimeSpan.FromSeconds(1));
                 var paths = new LocalSteamPaths(localDir, libraryCache, statsLog);
+                using var clock = new DeterministicWatcherClock();
                 await using var watcher = new UnlockWatcher(
                     provider, () => 3600, account, runningAppId: () => appId,
-                    options: options, locateLocalFiles: _ => paths);
+                    options: options, locateLocalFiles: _ => paths,
+                    utcNow: clock.UtcNow, delay: clock.DelayAsync);
 
                 var refreshed = new TaskCompletionSource<IReadOnlyList<AchievementProgress>>(
                     TaskCreationOptions.RunContinuationsAsynchronously);
                 watcher.ProgressRefreshed += (_, progress) => refreshed.TrySetResult(progress);
                 watcher.Start();
 
-                await WaitUntilAsync(() => Volatile.Read(ref handler.CommunityRequestCount) == 1);
-                // Let the first-snapshot loop seed file offsets and the progress cooldown.
-                await Task.Delay(100);
+                // Iteration 1: the initial snapshot scrapes the Community page once and
+                // seeds the file offsets and the progress cooldown.
+                await clock.WaitParkedAsync();
+                Equal(1, Volatile.Read(ref handler.CommunityRequestCount));
+
                 File.AppendAllText(statsLog, $"{Environment.NewLine}[AppID {appId}] StoreStats");
+                clock.Advance(TimeSpan.FromSeconds(11)); // clear of the 10 s cooldown
+                await clock.PumpAsync();
 
                 var changed = await refreshed.Task.WaitAsync(TimeSpan.FromSeconds(2));
                 Equal(2, changed.Count); // every counter present on the Community page is published
                 Equal(2d, changed.Single(p => p.ApiName == "one").Current);
                 Equal(6d, changed.Single(p => p.ApiName == "two").Current);
+                Equal(2, Volatile.Read(ref handler.CommunityRequestCount));
 
                 var cached = cache.TryLoadSnapshot(account, appId)!;
                 Equal(2d, cached.PlayerState["one"].ProgressCurrent);
                 Equal(6d, cached.PlayerState["two"].ProgressCurrent);
 
-                // A burst of local activity is coalesced into one rate-limited Community request.
+                // A burst of local activity is coalesced into one rate-limited Community
+                // request. The whole burst lands while the loop is parked, so it is seen
+                // by exactly one tick — the coalescing claim is now deterministic.
                 for (var i = 0; i < 5; i++)
                     File.AppendAllText(statsLog, $"{Environment.NewLine}[AppID {appId}] StoreStats burst {i}");
-                await WaitUntilAsync(() => Volatile.Read(ref handler.CommunityRequestCount) == 3);
-                await Task.Delay(100);
+                clock.Advance(TimeSpan.FromSeconds(11));
+                await clock.PumpAsync();
                 Equal(3, Volatile.Read(ref handler.CommunityRequestCount));
+
+                // Activity INSIDE the cooldown must be held back by the spacing gate…
+                File.AppendAllText(statsLog, $"{Environment.NewLine}[AppID {appId}] StoreStats late");
+                await clock.PumpAsync();
+                Equal(3, Volatile.Read(ref handler.CommunityRequestCount));
+
+                // …and the deferred refresh drains once the cooldown elapses.
+                clock.Advance(TimeSpan.FromSeconds(11));
+                await clock.PumpAsync();
+                Equal(4, Volatile.Read(ref handler.CommunityRequestCount));
+
+                // Idle ticks — with and without elapsed time — stay quiet.
+                clock.Advance(TimeSpan.FromSeconds(11));
+                await clock.PumpAsync();
+                await clock.PumpAsync();
+                Equal(4, Volatile.Read(ref handler.CommunityRequestCount));
             });
         }
         finally
@@ -3884,22 +3929,31 @@ internal static partial class Program
             var provider = new SteamAchievementProvider(
                 new SteamWebApiClient(new HttpClient(handler), "key"), cache, account);
             var options = new UnlockWatcherOptions(
-                TimeSpan.FromMilliseconds(5), TimeSpan.Zero, TimeSpan.Zero,
-                TimeSpan.FromMilliseconds(30), TimeSpan.FromSeconds(1));
+                TimeSpan.FromSeconds(1), TimeSpan.Zero, TimeSpan.Zero,
+                TimeSpan.FromMinutes(1), TimeSpan.FromSeconds(1));
+            using var clock = new DeterministicWatcherClock();
             await using var watcher = new UnlockWatcher(
                 provider, () => 3600, account, runningAppId: () => appId,
-                options: options, locateLocalFiles: _ => null);
+                options: options, locateLocalFiles: _ => null,
+                utcNow: clock.UtcNow, delay: clock.DelayAsync);
 
             var refreshed = new TaskCompletionSource<IReadOnlyList<AchievementProgress>>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
             watcher.ProgressRefreshed += (_, progress) => refreshed.TrySetResult(progress);
             watcher.Start();
 
+            // Iteration 1 scrapes once for the snapshot; with no local files at all,
+            // only the elapsed fallback interval may drive the second refresh.
+            await clock.WaitParkedAsync();
+            Equal(1, Volatile.Read(ref handler.CommunityRequestCount));
+            clock.Advance(TimeSpan.FromSeconds(61));
+            await clock.PumpAsync();
+
             var changed = await refreshed.Task.WaitAsync(TimeSpan.FromSeconds(2));
             Equal(2, changed.Count);
             Equal(11d, changed.Single(p => p.ApiName == "one").Current);
             Equal(21d, changed.Single(p => p.ApiName == "two").Current);
-            True(Volatile.Read(ref handler.CommunityRequestCount) >= 2);
+            Equal(2, Volatile.Read(ref handler.CommunityRequestCount));
         });
     }
 
@@ -5304,6 +5358,56 @@ internal sealed class BlockingPsnSource(DateTimeOffset updated) : IPsnDataSource
         Interlocked.Increment(ref SnapshotCalls);
         await Task.Delay(Timeout.InfiniteTimeSpan, ct);
         return Program.PsnSnapshotWith(secondEarned: true);
+    }
+}
+
+// M-13 timing seam: deterministic time for watcher checks. The watcher's
+// utcNow/delay constructor seams route here, so a check single-steps the loop —
+// one PumpAsync is exactly one iteration — and time moves only when the check
+// advances it. File writes made while the loop is parked can never straddle a
+// tick, which is what made the wall-clock versions of these checks intermittent
+// (the 'expected 3, got 4' Steam-counter flake). Declare the clock BEFORE the
+// `await using` watcher so the watcher's disposal (which unblocks the parked
+// delay via cancellation) runs before the semaphores are disposed.
+internal sealed class DeterministicWatcherClock : IDisposable
+{
+    private long _utcTicks = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero).UtcTicks;
+    private readonly SemaphoreSlim _tickGate = new(0);
+    private readonly SemaphoreSlim _parked = new(0);
+
+    public DateTimeOffset UtcNow() => new(Volatile.Read(ref _utcTicks), TimeSpan.Zero);
+
+    public void Advance(TimeSpan by) => Interlocked.Add(ref _utcTicks, by.Ticks);
+
+    // The watcher's delay seam: report the iteration finished (the loop is now
+    // parked), then hold until the check releases the next tick.
+    public async Task DelayAsync(TimeSpan duration, CancellationToken ct)
+    {
+        _parked.Release();
+        await _tickGate.WaitAsync(ct);
+    }
+
+    // Bounded so a dead loop fails the check loudly instead of hanging the runner.
+    public async Task WaitParkedAsync()
+    {
+        if (!await _parked.WaitAsync(TimeSpan.FromSeconds(5)))
+            throw new InvalidOperationException("The watcher loop never parked on the tick gate.");
+    }
+
+    /// <summary>Releases a tick without waiting — for loops expected to have exited.</summary>
+    public void ReleaseTick() => _tickGate.Release();
+
+    /// <summary>Runs exactly one loop iteration and waits for it to finish.</summary>
+    public async Task PumpAsync()
+    {
+        ReleaseTick();
+        await WaitParkedAsync();
+    }
+
+    public void Dispose()
+    {
+        _tickGate.Dispose();
+        _parked.Dispose();
     }
 }
 

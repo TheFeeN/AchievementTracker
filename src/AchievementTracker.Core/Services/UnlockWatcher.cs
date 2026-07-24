@@ -55,6 +55,8 @@ public sealed class UnlockWatcher : IAsyncDisposable
     private readonly UnlockWatcherOptions _options;
     private readonly Func<string, LocalSteamPaths?> _locateLocalFiles;
     private readonly DiagnosticLog _diagnostics;
+    private readonly Func<DateTimeOffset> _utcNow;
+    private readonly Func<TimeSpan, CancellationToken, Task> _delay;
     private CancellationTokenSource? _cts;
     private Task? _loop;
 
@@ -66,7 +68,9 @@ public sealed class UnlockWatcher : IAsyncDisposable
         Func<uint?>? runningAppId = null,
         UnlockWatcherOptions? options = null,
         Func<string, LocalSteamPaths?>? locateLocalFiles = null,
-        DiagnosticLog? diagnostics = null)
+        DiagnosticLog? diagnostics = null,
+        Func<DateTimeOffset>? utcNow = null,
+        Func<TimeSpan, CancellationToken, Task>? delay = null)
     {
         _provider = provider;
         _pollIntervalSeconds = pollIntervalSeconds;
@@ -78,6 +82,12 @@ public sealed class UnlockWatcher : IAsyncDisposable
         _options = options ?? UnlockWatcherOptions.Default;
         _locateLocalFiles = locateLocalFiles ?? LocalSteamFiles.TryLocate;
         _diagnostics = diagnostics ?? DiagnosticLog.Current;
+        // Test seams (M-13): the loop's scheduling clock and tick/backoff delays are
+        // injectable so checks can single-step iterations against a virtual clock
+        // instead of racing real short intervals. Unlock timestamps deliberately stay
+        // on real time — they are user-visible data, not scheduling.
+        _utcNow = utcNow ?? (static () => DateTimeOffset.UtcNow);
+        _delay = delay ?? (static (duration, ct) => Task.Delay(duration, ct));
     }
 
     /// <summary>Fires with the new App ID when a game starts, or null when it stops.</summary>
@@ -207,7 +217,7 @@ public sealed class UnlockWatcher : IAsyncDisposable
                             if (a.ProgressCurrent is { } current && a.ProgressTarget is { } target)
                                 knownProgress[a.ApiName] = (current, target);
                         }
-                        lastPoll = DateTimeOffset.UtcNow;
+                        lastPoll = _utcNow();
                         // The full snapshot just attempted the same Community page scrape, so the
                         // automatic progress loop can start from its normal cooldown.
                         lastProgressRefresh = lastPoll;
@@ -302,7 +312,7 @@ public sealed class UnlockWatcher : IAsyncDisposable
                         }
 
                         // --- Web API poll (interval, or immediately on trigger) ---
-                        var now = DateTimeOffset.UtcNow;
+                        var now = _utcNow();
                         var due = now - lastPoll >= PollInterval();
                         var triggered = forcePoll && now - lastPoll >= _options.MinTriggerPollSpacing;
                         if (due || triggered)
@@ -374,7 +384,7 @@ public sealed class UnlockWatcher : IAsyncDisposable
                 }
 
                 backoff = TimeSpan.Zero;
-                await Task.Delay(_options.TickInterval, ct).ConfigureAwait(false);
+                await _delay(_options.TickInterval, ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -392,7 +402,7 @@ public sealed class UnlockWatcher : IAsyncDisposable
                     ? TimeSpan.FromTicks(Math.Min(
                         TimeSpan.FromSeconds(10).Ticks, _options.MaxBackoff.Ticks))
                     : TimeSpan.FromTicks(Math.Min(backoff.Ticks * 2, _options.MaxBackoff.Ticks));
-                try { await Task.Delay(backoff, ct).ConfigureAwait(false); }
+                try { await _delay(backoff, ct).ConfigureAwait(false); }
                 catch (OperationCanceledException) { break; }
             }
         }
