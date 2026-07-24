@@ -235,6 +235,10 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty]
     private GameItemViewModel? selectedGame;
 
+    // M-07: keyboard users reveal the selected row with Enter; the click path is unchanged.
+    [ObservableProperty]
+    private AchievementItemViewModel? selectedAchievement;
+
     [ObservableProperty]
     private string filterMode = "All";
 

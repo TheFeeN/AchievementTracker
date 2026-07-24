@@ -140,6 +140,10 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty]
     private XboxGameItemViewModel? selectedGame;
 
+    // M-07: keyboard users reveal the selected row with Enter; the click path is unchanged.
+    [ObservableProperty]
+    private AchievementItemViewModel? selectedAchievement;
+
     [ObservableProperty]
     private string filterMode = "All";
 

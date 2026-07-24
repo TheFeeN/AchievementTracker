@@ -99,6 +99,7 @@ internal static partial class Program
             ("External image redirects are revalidated and byte-bounded", CheckSafeImageRedirectsAsync),
             ("Icon disk cache serves validated bytes and evicts oldest first", CheckIconDiskCacheAsync),
             ("Non-square icons decode sharp and centre-crop to square tiles", CheckIconTileDecodeAsync),
+            ("Keyboard Enter activates game and achievement rows on all platforms", CheckKeyboardRowActivationAsync),
             ("Settings window applies the UI scale maximum before its minimum", CheckSettingsWindowScaleRangeAsync),
             ("Presence preserves simultaneous PC and console titles", CheckMultiplePresenceAsync),
             ("Xbox and PlayStation reconfigure clear stale presence", CheckPresenceClearsOnReconfigureAsync),

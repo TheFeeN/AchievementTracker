@@ -179,7 +179,14 @@
                                      ItemTemplate="{StaticResource GameRowTemplate}"
                                      HorizontalContentAlignment="Stretch"
                                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                     VirtualizingPanel.ScrollUnit="Pixel" />
+                                     VirtualizingPanel.ScrollUnit="Pixel">
+                                <!-- M-07: Enter mirrors the row click for keyboard users. -->
+                                <ListBox.InputBindings>
+                                    <KeyBinding Key="Enter"
+                                                Command="{Binding DataContext.MarkGameReadCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                CommandParameter="{Binding SelectedGame}" />
+                                </ListBox.InputBindings>
+                            </ListBox>
                         </Grid>
                     </Border>
 
@@ -256,11 +263,17 @@
 
                                 <ListBox Grid.Row="3" Background="Transparent" BorderThickness="0"
                                          ItemsSource="{Binding AchievementsView}"
+                                         SelectedItem="{Binding SelectedAchievement}"
                                          ItemTemplate="{StaticResource AchievementRowTemplate}"
                                          ItemContainerStyle="{StaticResource PlainListItem}"
                                          HorizontalContentAlignment="Stretch"
                                          ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                         VirtualizingPanel.ScrollUnit="Pixel" />
+                                         VirtualizingPanel.ScrollUnit="Pixel">
+                                    <!-- M-07: Enter reveals the selected row for keyboard users. -->
+                                    <ListBox.InputBindings>
+                                        <KeyBinding Key="Enter" Command="{Binding SelectedAchievement.RevealCommand}" />
+                                    </ListBox.InputBindings>
+                                </ListBox>
                             </Grid>
                         </Grid>
                     </Border>
@@ -369,7 +382,14 @@
                                          ItemTemplate="{StaticResource GameRowTemplate}"
                                          HorizontalContentAlignment="Stretch"
                                          ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                         VirtualizingPanel.ScrollUnit="Pixel" />
+                                         VirtualizingPanel.ScrollUnit="Pixel">
+                                    <!-- M-07: Enter mirrors the row click for keyboard users. -->
+                                    <ListBox.InputBindings>
+                                        <KeyBinding Key="Enter"
+                                                    Command="{Binding DataContext.MarkGameReadCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                    CommandParameter="{Binding SelectedGame}" />
+                                    </ListBox.InputBindings>
+                                </ListBox>
                             </Grid>
                         </Border>
 
@@ -446,11 +466,17 @@
 
                                     <ListBox Grid.Row="3" Background="Transparent" BorderThickness="0"
                                              ItemsSource="{Binding AchievementsView}"
+                                             SelectedItem="{Binding SelectedAchievement}"
                                              ItemTemplate="{StaticResource AchievementRowTemplate}"
                                              ItemContainerStyle="{StaticResource PlainListItem}"
                                              HorizontalContentAlignment="Stretch"
                                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                             VirtualizingPanel.ScrollUnit="Pixel" />
+                                             VirtualizingPanel.ScrollUnit="Pixel">
+                                        <!-- M-07: Enter reveals the selected row for keyboard users. -->
+                                        <ListBox.InputBindings>
+                                            <KeyBinding Key="Enter" Command="{Binding SelectedAchievement.RevealCommand}" />
+                                        </ListBox.InputBindings>
+                                    </ListBox>
                                 </Grid>
                             </Grid>
                         </Border>
@@ -574,7 +600,14 @@
                                      ItemTemplate="{StaticResource GameRowTemplate}"
                                      HorizontalContentAlignment="Stretch"
                                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                     VirtualizingPanel.ScrollUnit="Pixel" />
+                                     VirtualizingPanel.ScrollUnit="Pixel">
+                                <!-- M-07: Enter mirrors the row click for keyboard users. -->
+                                <ListBox.InputBindings>
+                                    <KeyBinding Key="Enter"
+                                                Command="{Binding DataContext.MarkGameReadCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                CommandParameter="{Binding SelectedGame}" />
+                                </ListBox.InputBindings>
+                            </ListBox>
                         </Grid>
                     </Border>
 
@@ -651,11 +684,17 @@
 
                                 <ListBox Grid.Row="3" Background="Transparent" BorderThickness="0"
                                          ItemsSource="{Binding AchievementsView}"
+                                         SelectedItem="{Binding SelectedAchievement}"
                                          ItemTemplate="{StaticResource AchievementRowTemplate}"
                                          ItemContainerStyle="{StaticResource PlainListItem}"
                                          HorizontalContentAlignment="Stretch"
                                          ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                         VirtualizingPanel.ScrollUnit="Pixel" />
+                                         VirtualizingPanel.ScrollUnit="Pixel">
+                                    <!-- M-07: Enter reveals the selected row for keyboard users. -->
+                                    <ListBox.InputBindings>
+                                        <KeyBinding Key="Enter" Command="{Binding SelectedAchievement.RevealCommand}" />
+                                    </ListBox.InputBindings>
+                                </ListBox>
                             </Grid>
                         </Grid>
                     </Border>

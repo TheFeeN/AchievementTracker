@@ -150,6 +150,10 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty]
     private PsnGameItemViewModel? selectedGame;
 
+    // M-07: keyboard users reveal the selected row with Enter; the click path is unchanged.
+    [ObservableProperty]
+    private AchievementItemViewModel? selectedAchievement;
+
     [ObservableProperty]
     private string filterMode = "All";
 

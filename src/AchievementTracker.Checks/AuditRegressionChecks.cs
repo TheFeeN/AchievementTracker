@@ -901,6 +901,42 @@ internal static partial class Program
             pixels[(y * stride) + (x * 4) + 2]);
     }
 
+    // M-07 C1 (24 July 2026): the two mouse-only row actions gained keyboard equivalents.
+    // Every platform's game list binds Enter to the shared mark-read command with the selected
+    // game, and every achievement list tracks its selection and binds Enter to the selected
+    // row's reveal command. The click paths are untouched — losing any of the six bindings
+    // silently locks keyboard users out of unread-clearing or hidden-description reveal again.
+    private static Task CheckKeyboardRowActivationAsync()
+    {
+        var mainWindow = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
+            "src", "AchievementTracker.App", "MainWindow.xaml"));
+        Equal(3, CountOf(mainWindow,
+            "Command=\"{Binding DataContext.MarkGameReadCommand, RelativeSource={RelativeSource AncestorType=Window}}\""));
+        Equal(3, CountOf(mainWindow, "CommandParameter=\"{Binding SelectedGame}\""));
+        Equal(3, CountOf(mainWindow, "SelectedItem=\"{Binding SelectedAchievement}\""));
+        Equal(3, CountOf(mainWindow,
+            "<KeyBinding Key=\"Enter\" Command=\"{Binding SelectedAchievement.RevealCommand}\" />"));
+
+        foreach (var vm in new[] { typeof(MainViewModel), typeof(XboxViewModel), typeof(PsnViewModel) })
+        {
+            var property = vm.GetProperty("SelectedAchievement");
+            True(property is not null && property.PropertyType == typeof(AchievementItemViewModel));
+        }
+        return Task.CompletedTask;
+    }
+
+    private static int CountOf(string text, string token)
+    {
+        var count = 0;
+        var index = 0;
+        while ((index = text.IndexOf(token, index, StringComparison.Ordinal)) >= 0)
+        {
+            count++;
+            index += token.Length;
+        }
+        return count;
+    }
+
     // CR-L01: reconfiguration is also the pause/account-switch boundary. Presence must clear
     // synchronously and locally, before watcher disposal or any configured-platform branch can
     // await or issue traffic. These settings intentionally omit credentials, making the behavioral
