@@ -1013,6 +1013,21 @@ internal static partial class Program
         });
     }
 
+    // M-07 C4 (24 July 2026): the leftover-names sweep. The unlock banner button hosts a
+    // TextBlock, so no automation name derives from its content — it now mirrors the banner
+    // text — and the Stats platform filter ComboBox carries the name its visible "Show:"
+    // label implies. Everything else in MainWindow already self-names from visible text.
+    private static Task CheckRemainingAutomationNamesAsync()
+    {
+        var mainXaml = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
+            "src", "AchievementTracker.App", "MainWindow.xaml"));
+        True(mainXaml.Contains(
+            "AutomationProperties.Name=\"{Binding UnlockBannerText}\"", StringComparison.Ordinal));
+        True(mainXaml.Contains(
+            "AutomationProperties.Name=\"Show platform filter\"", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
     private static int CountOf(string text, string token)
     {
         var count = 0;

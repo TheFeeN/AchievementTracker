@@ -82,6 +82,7 @@
                             Background="{DynamicResource BgControl}" BorderBrush="{DynamicResource Accent}"
                             BorderThickness="2" Cursor="Hand"
                             Visibility="{Binding IsUnlockBannerVisible, Converter={StaticResource BoolToVis}}"
+                            AutomationProperties.Name="{Binding UnlockBannerText}"
                             ToolTip="Click to view the unlock history">
                         <TextBlock Text="{Binding UnlockBannerText}" Foreground="{DynamicResource Accent}"
                                    FontWeight="Bold" FontSize="13" TextTrimming="CharacterEllipsis"
@@ -745,6 +746,7 @@
                             <TextBlock Text="Show:" Foreground="{StaticResource TextMuted}"
                                        VerticalAlignment="Center" Margin="0,0,8,0" />
                             <ComboBox Width="150" ItemsSource="{Binding Stats.PlatformFilters}"
+                                      AutomationProperties.Name="Show platform filter"
                                       SelectedItem="{Binding Stats.SelectedPlatformFilter}" />
                         </StackPanel>
 

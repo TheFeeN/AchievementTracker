@@ -102,6 +102,7 @@ internal static partial class Program
             ("Keyboard Enter activates game and achievement rows on all platforms", CheckKeyboardRowActivationAsync),
             ("Settings inputs expose automation names mirroring their labels", CheckSettingsAutomationNamesAsync),
             ("Unlock toast and status bar announce as live regions", CheckLiveRegionAnnouncementsAsync),
+            ("Unlock banner and stats filter expose accessible names", CheckRemainingAutomationNamesAsync),
             ("Settings window applies the UI scale maximum before its minimum", CheckSettingsWindowScaleRangeAsync),
             ("Presence preserves simultaneous PC and console titles", CheckMultiplePresenceAsync),
             ("Xbox and PlayStation reconfigure clear stale presence", CheckPresenceClearsOnReconfigureAsync),
