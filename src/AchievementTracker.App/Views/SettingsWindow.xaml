@@ -40,6 +40,7 @@
                                     AutomationProperties.Name="Accent colour Gold" Click="Swatch_Click" />
                             <TextBox x:Name="AccentBox" Width="90" Padding="6,4" VerticalAlignment="Center"
                                      AutomationProperties.Name="Accent colour hex value"
+                                     TextChanged="ThemeBox_TextChanged"
                                      Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
                                      BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}"
                                      ToolTip="Any hex colour, e.g. #F28C28" />
@@ -74,6 +75,7 @@
                                     Click="BackgroundSwatch_Click" />
                             <TextBox x:Name="BackgroundBox" Width="90" Padding="6,4" VerticalAlignment="Center"
                                      AutomationProperties.Name="Background colour hex value"
+                                     TextChanged="ThemeBox_TextChanged"
                                      Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
                                      BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}"
                                      ToolTip="Any dark hex colour, e.g. #121214" />

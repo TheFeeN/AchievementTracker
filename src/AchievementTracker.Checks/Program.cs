@@ -104,6 +104,7 @@ internal static partial class Program
             ("Unlock toast and status bar announce as live regions", CheckLiveRegionAnnouncementsAsync),
             ("Unlock banner and stats filter expose accessible names", CheckRemainingAutomationNamesAsync),
             ("Theme colours pass a WCAG contrast gate before applying", CheckThemeContrastGateAsync),
+            ("Theme previews live and reverts to the saved palette on cancel", CheckThemePreviewRevertAsync),
             ("Settings window applies the UI scale maximum before its minimum", CheckSettingsWindowScaleRangeAsync),
             ("Presence preserves simultaneous PC and console titles", CheckMultiplePresenceAsync),
             ("Xbox and PlayStation reconfigure clear stale presence", CheckPresenceClearsOnReconfigureAsync),

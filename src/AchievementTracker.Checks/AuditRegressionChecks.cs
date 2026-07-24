@@ -1091,6 +1091,29 @@ internal static partial class Program
         return Task.CompletedTask;
     }
 
+    // M-08 B2 / L-04 (24 July 2026): theme application is no longer a validation side
+    // effect. A readable pair previews live as it is picked, closing Settings without a
+    // save reverts to the persisted theme, and every successful save moves the revert
+    // baseline. The apply calls exist ONLY in the preview and revert helpers — a TryApply
+    // creeping back into a Save path reintroduces the exact L-04 leak.
+    private static Task CheckThemePreviewRevertAsync()
+    {
+        var settingsXaml = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
+            "src", "AchievementTracker.App", "Views", "SettingsWindow.xaml"));
+        Equal(2, CountOf(settingsXaml, "TextChanged=\"ThemeBox_TextChanged\""));
+
+        var code = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
+            "src", "AchievementTracker.App", "Views", "SettingsWindow.xaml.cs"));
+        True(code.Contains(
+            "if (ThemeContrast.Validate(BackgroundBox.Text, AccentBox.Text) is not null) return;",
+            StringComparison.Ordinal));
+        True(code.Contains("Closed += (_, _) => RevertThemeToSaved();", StringComparison.Ordinal));
+        Equal(2, CountOf(code, "ThemeManager.TryApplyAccent"));      // PreviewTheme + Revert only
+        Equal(2, CountOf(code, "ThemeManager.TryApplyBackground"));
+        Equal(2, CountOf(code, "_savedAccent = _settings.AccentColor ?? ThemeManager.DefaultAccent;"));
+        return Task.CompletedTask;
+    }
+
     private static int CountOf(string text, string token)
     {
         var count = 0;

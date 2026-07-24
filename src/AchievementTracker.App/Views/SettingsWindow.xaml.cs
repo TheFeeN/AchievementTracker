@@ -17,6 +17,11 @@ public partial class SettingsWindow : Window
     private readonly (System.Windows.Controls.RadioButton Radio, string Key)[] _toastPositionOptions;
     public bool HasSaved { get; private set; }
 
+    // The theme the app returns to when Settings closes without a save (L-04). Every
+    // successful save moves this baseline to the just-persisted colours.
+    private string _savedAccent = ThemeManager.DefaultAccent;
+    private string _savedBackground = ThemeManager.DefaultBackground;
+
     public SettingsWindow(
         AppSettings settings,
         Func<IReadOnlyList<SteamUnresolvedGame>>? listUnresolvedSteamGames = null,
@@ -47,8 +52,13 @@ public partial class SettingsWindow : Window
         foreach (var (radio, key) in _toastPositionOptions)
             radio.IsChecked = key == toastPosition;
         UiScaleSlider.Value = AppSettings.ClampUiScalePercent(settings.UiScalePercent);
-        AccentBox.Text = settings.AccentColor ?? ThemeManager.DefaultAccent;
-        BackgroundBox.Text = settings.BackgroundColor ?? ThemeManager.DefaultBackground;
+        _savedAccent = settings.AccentColor ?? ThemeManager.DefaultAccent;
+        _savedBackground = settings.BackgroundColor ?? ThemeManager.DefaultBackground;
+        AccentBox.Text = _savedAccent;
+        BackgroundBox.Text = _savedBackground;
+        // L-04: closing Settings always leaves the persisted theme active — after a save
+        // the baseline equals the preview, so the revert is visually a no-op.
+        Closed += (_, _) => RevertThemeToSaved();
         if (SettingsStore.TryGetApiKey(settings) is { } existingKey)
             ApiKeyBox.Password = existingKey;
         SteamOnlyAchievementsBox.IsChecked = settings.SteamShowOnlyAchievementGames;
@@ -146,6 +156,25 @@ public partial class SettingsWindow : Window
 
     private void BackgroundSwatch_Click(object sender, RoutedEventArgs e) =>
         BackgroundBox.Text = ((System.Windows.Controls.Button)sender).Tag?.ToString() ?? ThemeManager.DefaultBackground;
+
+    // M-08/L-04 live preview (owner decision, 24 July 2026): a readable colour pair
+    // applies the moment it is picked or typed; an unreadable or unparseable pair simply
+    // doesn't preview — the contrast gate's message appears if a save is attempted.
+    private void ThemeBox_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e) =>
+        PreviewTheme();
+
+    private void PreviewTheme()
+    {
+        if (ThemeContrast.Validate(BackgroundBox.Text, AccentBox.Text) is not null) return;
+        ThemeManager.TryApplyAccent(AccentBox.Text);
+        ThemeManager.TryApplyBackground(BackgroundBox.Text);
+    }
+
+    private void RevertThemeToSaved()
+    {
+        ThemeManager.TryApplyAccent(_savedAccent);
+        ThemeManager.TryApplyBackground(_savedBackground);
+    }
 
     [SuppressMessage("Design", "CA1031", Justification =
         "This user-facing support boundary must correlate and explain any local report failure.")]
@@ -337,6 +366,8 @@ public partial class SettingsWindow : Window
         CommitLocalFields();
         SettingsStore.Save(_settings);
         HasSaved = true;
+        _savedAccent = _settings.AccentColor ?? ThemeManager.DefaultAccent;
+        _savedBackground = _settings.BackgroundColor ?? ThemeManager.DefaultBackground;
         ErrorText.Foreground = (System.Windows.Media.Brush)FindResource("UnlockGreen");
         ErrorText.Text = "Settings saved. You can continue making changes or close this window.";
     }
@@ -360,16 +391,6 @@ public partial class SettingsWindow : Window
         if (ThemeContrast.Validate(BackgroundBox.Text, AccentBox.Text) is { } themeProblem)
         {
             ErrorText.Text = themeProblem;
-            return;
-        }
-        if (!ThemeManager.TryApplyAccent(AccentBox.Text))
-        {
-            ErrorText.Text = "That accent colour isn't a valid hex colour (e.g. #F28C28).";
-            return;
-        }
-        if (!ThemeManager.TryApplyBackground(BackgroundBox.Text))
-        {
-            ErrorText.Text = "That background colour isn't a valid hex colour (e.g. #121214).";
             return;
         }
 
@@ -411,6 +432,8 @@ public partial class SettingsWindow : Window
 
             CommitLocalFields();
             SettingsStore.Save(_settings);
+            _savedAccent = _settings.AccentColor ?? ThemeManager.DefaultAccent;
+            _savedBackground = _settings.BackgroundColor ?? ThemeManager.DefaultBackground;
             DialogResult = true;
         }
         catch (SteamApiException ex)
@@ -551,20 +574,11 @@ public partial class SettingsWindow : Window
             ErrorText.Text = "To connect Steam, enter both its API key and SteamID/profile URL. Leave both empty to use Xbox only.";
             return false;
         }
-        // M-08: same contrast gate as Test & Save, ahead of any application.
+        // M-08: same contrast gate as Test & Save. Application happens only through the
+        // live preview and the close-time revert — never as a validation side effect (L-04).
         if (ThemeContrast.Validate(BackgroundBox.Text, AccentBox.Text) is { } themeProblem)
         {
             ErrorText.Text = themeProblem;
-            return false;
-        }
-        if (!ThemeManager.TryApplyAccent(AccentBox.Text))
-        {
-            ErrorText.Text = "That accent colour isn't a valid hex colour (e.g. #F28C28).";
-            return false;
-        }
-        if (!ThemeManager.TryApplyBackground(BackgroundBox.Text))
-        {
-            ErrorText.Text = "That background colour isn't a valid hex colour (e.g. #121214).";
             return false;
         }
         return true;
