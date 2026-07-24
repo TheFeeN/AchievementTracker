@@ -925,6 +925,49 @@ internal static partial class Program
         return Task.CompletedTask;
     }
 
+    // M-07 C2 (24 July 2026): Settings inputs are programmatically labelled. The adjacent
+    // TextBlocks are not associated for a screen reader, and the colour swatches have no text
+    // at all (a ToolTip surfaces as HelpText, not the name), so every input carries an
+    // AutomationProperties.Name mirroring its visible label. The rules are structural over the
+    // parsed XAML, so any future Settings input must be named before the suite passes again.
+    private static Task CheckSettingsAutomationNamesAsync()
+    {
+        var doc = XDocument.Parse(File.ReadAllText(Path.Combine(FindRepositoryRoot(),
+            "src", "AchievementTracker.App", "Views", "SettingsWindow.xaml")));
+        XNamespace ns = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
+        var automationName = XName.Get("AutomationProperties.Name");
+
+        var textBoxes = doc.Descendants(ns + "TextBox").ToList();
+        var passwordBoxes = doc.Descendants(ns + "PasswordBox").ToList();
+        var sliders = doc.Descendants(ns + "Slider").ToList();
+        True(textBoxes.Count >= 8);      // anti-vacuous: the parse actually found the inputs
+        True(passwordBoxes.Count >= 3);
+        True(sliders.Count >= 1);
+        foreach (var input in textBoxes.Concat(passwordBoxes).Concat(sliders))
+            True(!string.IsNullOrWhiteSpace((string?)input.Attribute(automationName)));
+
+        var buttons = doc.Descendants(ns + "Button").ToList();
+        True(buttons.Count >= 19);
+        foreach (var button in buttons)
+        {
+            True(button.Attribute("Content") is not null
+                || !string.IsNullOrWhiteSpace((string?)button.Attribute(automationName)));
+        }
+        foreach (var radio in doc.Descendants(ns + "RadioButton"))
+            True(radio.Attribute("Content") is not null);
+
+        // Platform terminology holds in accessible names too: nothing inside the
+        // PlayStation tab may be named with "achievement".
+        var psnTab = doc.Descendants(ns + "TabItem")
+            .Single(tab => (string?)tab.Attribute("Header") == "PlayStation");
+        foreach (var element in psnTab.Descendants())
+        {
+            var name = (string?)element.Attribute(automationName);
+            True(name is null || !name.Contains("achievement", StringComparison.OrdinalIgnoreCase));
+        }
+        return Task.CompletedTask;
+    }
+
     private static int CountOf(string text, string token)
     {
         var count = 0;

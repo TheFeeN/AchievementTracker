@@ -21,18 +21,25 @@
                         <TextBlock Text="Accent colour" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,4" />
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,16">
                             <Button Tag="#F28C28" Background="#F28C28" Width="26" Height="26" Margin="0,0,6,0"
-                                    BorderThickness="0" Cursor="Hand" ToolTip="Orange (default)" Click="Swatch_Click" />
+                                    BorderThickness="0" Cursor="Hand" ToolTip="Orange (default)"
+                                    AutomationProperties.Name="Accent colour Orange (default)" Click="Swatch_Click" />
                             <Button Tag="#66C0F4" Background="#66C0F4" Width="26" Height="26" Margin="0,0,6,0"
-                                    BorderThickness="0" Cursor="Hand" ToolTip="Steam blue" Click="Swatch_Click" />
+                                    BorderThickness="0" Cursor="Hand" ToolTip="Steam blue"
+                                    AutomationProperties.Name="Accent colour Steam blue" Click="Swatch_Click" />
                             <Button Tag="#A4D007" Background="#A4D007" Width="26" Height="26" Margin="0,0,6,0"
-                                    BorderThickness="0" Cursor="Hand" ToolTip="Green" Click="Swatch_Click" />
+                                    BorderThickness="0" Cursor="Hand" ToolTip="Green"
+                                    AutomationProperties.Name="Accent colour Green" Click="Swatch_Click" />
                             <Button Tag="#B57EDC" Background="#B57EDC" Width="26" Height="26" Margin="0,0,6,0"
-                                    BorderThickness="0" Cursor="Hand" ToolTip="Purple" Click="Swatch_Click" />
+                                    BorderThickness="0" Cursor="Hand" ToolTip="Purple"
+                                    AutomationProperties.Name="Accent colour Purple" Click="Swatch_Click" />
                             <Button Tag="#FF5C5C" Background="#FF5C5C" Width="26" Height="26" Margin="0,0,6,0"
-                                    BorderThickness="0" Cursor="Hand" ToolTip="Red" Click="Swatch_Click" />
+                                    BorderThickness="0" Cursor="Hand" ToolTip="Red"
+                                    AutomationProperties.Name="Accent colour Red" Click="Swatch_Click" />
                             <Button Tag="#FFD700" Background="#FFD700" Width="26" Height="26" Margin="0,0,10,0"
-                                    BorderThickness="0" Cursor="Hand" ToolTip="Gold" Click="Swatch_Click" />
+                                    BorderThickness="0" Cursor="Hand" ToolTip="Gold"
+                                    AutomationProperties.Name="Accent colour Gold" Click="Swatch_Click" />
                             <TextBox x:Name="AccentBox" Width="90" Padding="6,4" VerticalAlignment="Center"
+                                     AutomationProperties.Name="Accent colour hex value"
                                      Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
                                      BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}"
                                      ToolTip="Any hex colour, e.g. #F28C28" />
@@ -42,20 +49,31 @@
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
                             <Button Tag="#121214" Background="#121214" Width="26" Height="26" Margin="0,0,6,0"
                                     BorderThickness="1" BorderBrush="{DynamicResource BorderMuted}" Cursor="Hand"
-                                    ToolTip="Dark grey (default)" Click="BackgroundSwatch_Click" />
+                                    ToolTip="Dark grey (default)"
+                                    AutomationProperties.Name="Background colour Dark grey (default)"
+                                    Click="BackgroundSwatch_Click" />
                             <Button Tag="#0A0A0B" Background="#0A0A0B" Width="26" Height="26" Margin="0,0,6,0"
                                     BorderThickness="1" BorderBrush="{DynamicResource BorderMuted}" Cursor="Hand"
-                                    ToolTip="Black" Click="BackgroundSwatch_Click" />
+                                    ToolTip="Black"
+                                    AutomationProperties.Name="Background colour Black"
+                                    Click="BackgroundSwatch_Click" />
                             <Button Tag="#1E1E22" Background="#1E1E22" Width="26" Height="26" Margin="0,0,6,0"
                                     BorderThickness="1" BorderBrush="{DynamicResource BorderMuted}" Cursor="Hand"
-                                    ToolTip="Charcoal" Click="BackgroundSwatch_Click" />
+                                    ToolTip="Charcoal"
+                                    AutomationProperties.Name="Background colour Charcoal"
+                                    Click="BackgroundSwatch_Click" />
                             <Button Tag="#171A21" Background="#171A21" Width="26" Height="26" Margin="0,0,6,0"
                                     BorderThickness="1" BorderBrush="{DynamicResource BorderMuted}" Cursor="Hand"
-                                    ToolTip="Steam navy (original)" Click="BackgroundSwatch_Click" />
+                                    ToolTip="Steam navy (original)"
+                                    AutomationProperties.Name="Background colour Steam navy (original)"
+                                    Click="BackgroundSwatch_Click" />
                             <Button Tag="#14181A" Background="#14181A" Width="26" Height="26" Margin="0,0,10,0"
                                     BorderThickness="1" BorderBrush="{DynamicResource BorderMuted}" Cursor="Hand"
-                                    ToolTip="Dark slate" Click="BackgroundSwatch_Click" />
+                                    ToolTip="Dark slate"
+                                    AutomationProperties.Name="Background colour Dark slate"
+                                    Click="BackgroundSwatch_Click" />
                             <TextBox x:Name="BackgroundBox" Width="90" Padding="6,4" VerticalAlignment="Center"
+                                     AutomationProperties.Name="Background colour hex value"
                                      Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
                                      BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}"
                                      ToolTip="Any dark hex colour, e.g. #121214" />
@@ -68,6 +86,7 @@
                             <TextBlock Text="Show the in-app unlock banner for" Foreground="{StaticResource TextPrimary}"
                                        VerticalAlignment="Center" />
                             <TextBox x:Name="BannerSecondsBox" Width="50" Padding="6,4" Margin="8,0"
+                                     AutomationProperties.Name="Unlock banner duration in seconds"
                                      Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
                                      BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}" Text="10" />
                             <TextBlock Text="seconds (3–60)." Foreground="{StaticResource TextMuted}"
@@ -125,6 +144,7 @@
                         <TextBlock Text="UI scale" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,4" />
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
                             <Slider x:Name="UiScaleSlider" Width="260"
+                                    AutomationProperties.Name="UI scale percentage"
                                     TickFrequency="5" IsSnapToTickEnabled="True" VerticalAlignment="Center" />
                             <TextBlock Text="{Binding ElementName=UiScaleSlider, Path=Value, StringFormat={}{0:0}%}"
                                        Foreground="{StaticResource TextPrimary}" FontWeight="SemiBold"
@@ -158,6 +178,7 @@
                                    Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,8" />
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
                             <TextBox x:Name="BackupFolderBox" Width="300" IsReadOnly="True"
+                                     AutomationProperties.Name="Backup folder"
                                      Padding="6,4" VerticalAlignment="Center"
                                      Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
                                      BorderBrush="{DynamicResource BorderMuted}"
@@ -202,11 +223,13 @@
 
                         <TextBlock Text="Steam Web API key" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,4" />
                         <PasswordBox x:Name="ApiKeyBox" Padding="6,4" Background="{DynamicResource BgItem}"
+                                     AutomationProperties.Name="Steam Web API key"
                                      Foreground="{StaticResource TextPrimary}" BorderBrush="{DynamicResource BorderMuted}"
                                      CaretBrush="{StaticResource TextPrimary}" Margin="0,0,0,12" />
 
                         <TextBlock Text="SteamID64 or profile URL" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,4" />
                         <TextBox x:Name="SteamIdBox" Padding="6,4" Background="{DynamicResource BgItem}"
+                                 AutomationProperties.Name="SteamID64 or profile URL"
                                  Foreground="{StaticResource TextPrimary}" BorderBrush="{DynamicResource BorderMuted}"
                                  CaretBrush="{StaticResource TextPrimary}" Margin="0,0,0,12"
                                  ToolTip="e.g. https://steamcommunity.com/id/yourname or 7656119…" />
@@ -215,6 +238,7 @@
                             <TextBlock Text="Check for new unlocks every" Foreground="{StaticResource TextPrimary}"
                                        VerticalAlignment="Center" />
                             <TextBox x:Name="PollBox" Width="50" Padding="6,4" Margin="8,0"
+                                     AutomationProperties.Name="Steam unlock check interval in seconds"
                                      Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
                                      BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}" Text="20" />
                             <TextBlock Text="seconds while a game is running (minimum 15)."
@@ -304,6 +328,7 @@
                         <TextBlock Text="OpenXBL API key (leave empty to disconnect Xbox)"
                                    Foreground="{StaticResource TextPrimary}" Margin="0,6,0,4" />
                         <PasswordBox x:Name="XboxKeyBox" Padding="6,4" Background="{DynamicResource BgItem}"
+                                     AutomationProperties.Name="OpenXBL API key"
                                      Foreground="{StaticResource TextPrimary}" BorderBrush="{DynamicResource BorderMuted}"
                                      CaretBrush="{StaticResource TextPrimary}" Margin="0,0,0,12" />
 
@@ -311,6 +336,7 @@
                             <TextBlock Text="Check Xbox achievements every" Foreground="{StaticResource TextPrimary}"
                                        VerticalAlignment="Center" />
                             <TextBox x:Name="XboxPollBox" Width="50" Padding="6,4" Margin="8,0"
+                                     AutomationProperties.Name="Xbox achievement check interval in seconds"
                                      Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
                                      BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}" Text="60" />
                             <TextBlock Text="seconds while playing (minimum 60 — OpenXBL free-tier limit)."
@@ -393,6 +419,7 @@
                         <TextBlock Text="NPSSO token (leave empty to disconnect PlayStation)"
                                    Foreground="{StaticResource TextPrimary}" Margin="0,6,0,4" />
                         <PasswordBox x:Name="PsnNpssoBox" Padding="6,4" Background="{DynamicResource BgItem}"
+                                     AutomationProperties.Name="PlayStation NPSSO token"
                                      Foreground="{StaticResource TextPrimary}" BorderBrush="{DynamicResource BorderMuted}"
                                      CaretBrush="{StaticResource TextPrimary}" Margin="0,0,0,12" />
 
@@ -400,6 +427,7 @@
                             <TextBlock Text="Check for trophy activity every" Foreground="{StaticResource TextPrimary}"
                                        VerticalAlignment="Center" />
                             <TextBox x:Name="PsnPollBox" Width="50" Padding="6,4" Margin="8,0"
+                                     AutomationProperties.Name="Trophy activity check interval in seconds"
                                      Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
                                      BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}" Text="60" />
                             <TextBlock Text="seconds (minimum 60 — Sony rate-limits this API)."
