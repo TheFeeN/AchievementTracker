@@ -999,23 +999,37 @@ internal static partial class Program
         {
             cache.UpsertXboxGames("account", [new XboxGame("title", "Game", null, null, 0, 1, 0, 10)]);
             var source = new FakeXboxSource { CurrentSnapshot = Snapshot("title", false) };
+            // Production-scale intervals are affordable: the clock is virtual, so pause
+            // coverage no longer depends on real 30/60 ms settle windows.
             var options = new XboxWatcherOptions(
-                TimeSpan.FromMilliseconds(5), TimeSpan.FromMilliseconds(10),
-                TimeSpan.FromMilliseconds(10), TimeSpan.FromMilliseconds(10), TimeSpan.FromSeconds(1));
-            await using var watcher = new XboxWatcher(source, cache, "account", () => 0, options);
+                TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(60),
+                TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(45), TimeSpan.FromSeconds(1));
+            using var clock = new DeterministicWatcherClock();
+            await using var watcher = new XboxWatcher(source, cache, "account", () => 0, options,
+                utcNow: clock.UtcNow, delay: clock.DelayAsync);
             watcher.Start();
 
-            await WaitUntilAsync(() => source.PresenceCalls > 0 && source.AchievementCalls > 0);
-            watcher.SetPaused(true);
-            await Task.Delay(30); // let an already-started request finish
+            // Iteration 1 makes both call kinds (presence and the title's first poll
+            // are due immediately from their MinValue stamps).
+            await clock.WaitParkedAsync();
             var presenceCalls = Volatile.Read(ref source.PresenceCalls);
             var achievementCalls = Volatile.Read(ref source.AchievementCalls);
-            await Task.Delay(60);
+            True(presenceCalls > 0 && achievementCalls > 0);
+
+            // Paused iterations must make no calls even when every interval has
+            // elapsed — pause beats "due", deterministically per tick.
+            watcher.SetPaused(true);
+            clock.Advance(TimeSpan.FromMinutes(2));
+            await clock.PumpAsync();
+            clock.Advance(TimeSpan.FromMinutes(2));
+            await clock.PumpAsync();
             Equal(presenceCalls, Volatile.Read(ref source.PresenceCalls));
             Equal(achievementCalls, Volatile.Read(ref source.AchievementCalls));
 
+            // Resuming drains the elapsed presence interval on the next tick.
             watcher.SetPaused(false);
-            await WaitUntilAsync(() => Volatile.Read(ref source.PresenceCalls) > presenceCalls);
+            await clock.PumpAsync();
+            True(Volatile.Read(ref source.PresenceCalls) > presenceCalls);
         });
     }
 

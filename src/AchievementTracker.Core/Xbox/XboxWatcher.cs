@@ -16,6 +16,8 @@ public sealed class XboxWatcher : IAsyncDisposable
     private readonly Func<int> _pollIntervalSeconds;
     private readonly XboxWatcherOptions _options;
     private readonly DiagnosticLog _diagnostics;
+    private readonly Func<DateTimeOffset> _utcNow;
+    private readonly Func<TimeSpan, CancellationToken, Task> _delay;
     private CancellationTokenSource? _cts;
     private Task? _loop;
     private int _isPaused;
@@ -29,7 +31,9 @@ public sealed class XboxWatcher : IAsyncDisposable
 
     public XboxWatcher(IXboxDataSource source, CacheDb cache, string xuid,
         Func<int> pollIntervalSeconds, XboxWatcherOptions? options = null,
-        DiagnosticLog? diagnostics = null)
+        DiagnosticLog? diagnostics = null,
+        Func<DateTimeOffset>? utcNow = null,
+        Func<TimeSpan, CancellationToken, Task>? delay = null)
     {
         _source = source;
         _cache = cache;
@@ -37,6 +41,12 @@ public sealed class XboxWatcher : IAsyncDisposable
         _pollIntervalSeconds = pollIntervalSeconds;
         _options = options ?? XboxWatcherOptions.Default;
         _diagnostics = diagnostics ?? DiagnosticLog.Current;
+        // Test seams (M-13, mirrors UnlockWatcher): the loop's scheduling clock and
+        // tick/backoff delays are injectable so checks can single-step iterations
+        // against a virtual clock instead of racing real short intervals. Unlock
+        // timestamps deliberately stay on real time — user-visible data, not scheduling.
+        _utcNow = utcNow ?? (static () => DateTimeOffset.UtcNow);
+        _delay = delay ?? (static (duration, ct) => Task.Delay(duration, ct));
     }
 
     public event Action<XboxPresence>? PresenceChanged;
@@ -89,11 +99,11 @@ public sealed class XboxWatcher : IAsyncDisposable
             {
                 if (IsPaused)
                 {
-                    await Task.Delay(_options.TickInterval, ct).ConfigureAwait(false);
+                    await _delay(_options.TickInterval, ct).ConfigureAwait(false);
                     continue;
                 }
 
-                var now = DateTimeOffset.UtcNow;
+                var now = _utcNow();
                 if (now - lastPresence >= _options.PresenceInterval)
                 {
                     lastPresence = now;
@@ -129,8 +139,8 @@ public sealed class XboxWatcher : IAsyncDisposable
                 foreach (var (titleId, watch) in activeTitles.ToList())
                 {
                     if (IsPaused) break;
-                    if (DateTimeOffset.UtcNow - watch.LastPoll < perTitleInterval) continue;
-                    watch.LastPoll = DateTimeOffset.UtcNow;
+                    if (_utcNow() - watch.LastPoll < perTitleInterval) continue;
+                    watch.LastPoll = _utcNow();
                     if (await RefreshTitleAsync(titleId, watch.KnownUnlocked,
                             watch.BaselineEstablished, ct).ConfigureAwait(false))
                     {
@@ -139,7 +149,7 @@ public sealed class XboxWatcher : IAsyncDisposable
                 }
 
                 foreach (var (endedTitle, due) in finalRefreshes
-                             .Where(pair => DateTimeOffset.UtcNow >= pair.Value).ToList())
+                             .Where(pair => _utcNow() >= pair.Value).ToList())
                 {
                     if (IsPaused) break;
                     finalRefreshes.Remove(endedTitle);
@@ -149,7 +159,7 @@ public sealed class XboxWatcher : IAsyncDisposable
                 }
 
                 backoff = TimeSpan.Zero;
-                await Task.Delay(_options.TickInterval, ct).ConfigureAwait(false);
+                await _delay(_options.TickInterval, ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -182,7 +192,7 @@ public sealed class XboxWatcher : IAsyncDisposable
                             : TimeSpan.FromTicks(Math.Min(backoff.Ticks * 2, _options.MaxBackoff.Ticks)),
                         _options.JitterSource());
                 StatusChanged?.Invoke($"Xbox sync: {ex.Message}");
-                try { await Task.Delay(wait, ct).ConfigureAwait(false); }
+                try { await _delay(wait, ct).ConfigureAwait(false); }
                 catch (OperationCanceledException) { break; }
             }
         }

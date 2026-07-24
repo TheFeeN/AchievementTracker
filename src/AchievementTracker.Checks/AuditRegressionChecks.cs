@@ -4214,6 +4214,12 @@ internal static partial class Program
 
             var text = await prompt.Task.WaitAsync(TimeSpan.FromSeconds(2));
             True(text.Contains("stopped", StringComparison.OrdinalIgnoreCase));
+            // Deliberately real time (M-13 classification): on a correct build the
+            // loop has already exited, so nothing can change these counts and this
+            // can never false-fail — the settle is purely a detection window for a
+            // regressed still-running loop. The unauthorized catch exits without
+            // parking on the delay seam, so a deterministic tick-pump has no
+            // synchronization point here; do not convert this to the virtual clock.
             await Task.Delay(200); // the loop must exit, not keep polling at backoff
             True(watcher.AuthFailed);
             Equal(1, source.PresenceCalls);
