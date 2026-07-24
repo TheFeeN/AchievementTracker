@@ -103,6 +103,14 @@
                             </TextBlock>
                         </CheckBox>
 
+                        <CheckBox x:Name="RaiseOnUnlockBox" Margin="0,0,0,12"
+                                  Foreground="{StaticResource TextPrimary}">
+                            <TextBlock TextWrapping="Wrap">
+                                <Run Text="Bring the app forward on unlock" FontWeight="SemiBold" />
+                                <Run Text=" — raises this window above others on its monitor when an achievement or trophy notification appears, without taking focus from your game. A minimized window stays minimized." />
+                            </TextBlock>
+                        </CheckBox>
+
                         <TextBlock Foreground="{StaticResource TextPrimary}" Margin="0,0,0,6"
                                    Text="Unlock popup position — on whichever monitor the app window is on:" />
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,12">

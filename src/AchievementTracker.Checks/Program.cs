@@ -91,6 +91,7 @@ internal static partial class Program
             ("Inactive titles grey out and hide behind per-platform filters", CheckInactiveTitleUiAsync),
             ("App windows and taskbar expose the intended icon identity", CheckWindowIconWiringAsync),
             ("Unlock ping is a valid asset and plays once per burst", CheckUnlockSoundAsync),
+            ("Raise-on-unlock lifts the window without ever taking focus", CheckUnlockWindowRaiseAsync),
             ("Unlock toast placement honors all eight positions and wiring", CheckUnlockToastPlacementAsync),
             ("Action buttons keep themed chrome while disabled", CheckActionButtonDisabledStyleAsync),
             ("Outbound clients send the version-derived User-Agent", CheckUserAgentPolicyAsync),
@@ -840,6 +841,52 @@ internal static partial class Program
         True(settingsCode.Contains(
             "_settings.UnlockSoundEnabled = UnlockSoundBox.IsChecked == true",
             StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
+    // 0.46.13 (owner request, 25 July 2026): raise the app above other windows when an
+    // unlock notification appears — WITHOUT taking focus from the running game. The
+    // raise must be a pure z-order move: any Activate/Focus/SetForegroundWindow in the
+    // raise path would steal input mid-game, which is exactly what the owner asked to
+    // avoid; a minimized window stays minimized (owner decision).
+    private static Task CheckUnlockWindowRaiseAsync()
+    {
+        // Default off, and it survives a settings round trip when switched on.
+        True(JsonSerializer.Deserialize<AppSettings>("{}")?.RaiseWindowOnUnlock == false);
+        var restored = JsonSerializer.Deserialize<AppSettings>(
+            JsonSerializer.Serialize(new AppSettings { RaiseWindowOnUnlock = true }));
+        True(restored?.RaiseWindowOnUnlock == true);
+
+        // Wiring: one hook at the shared notification funnel, applied from settings,
+        // and a Settings control that loads and persists the preference.
+        var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var notification = File.ReadAllText(
+            Path.Combine(appRoot, "Views", "NotificationWindow.xaml.cs"));
+        True(notification.Contains("UnlockWindowRaise.Raise();", StringComparison.Ordinal));
+        var mainViewModel = File.ReadAllText(
+            Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"));
+        True(mainViewModel.Contains(
+            "UnlockWindowRaise.SetEnabled(_settings.RaiseWindowOnUnlock)", StringComparison.Ordinal));
+        var settingsXaml = File.ReadAllText(Path.Combine(appRoot, "Views", "SettingsWindow.xaml"));
+        True(settingsXaml.Contains(@"x:Name=""RaiseOnUnlockBox""", StringComparison.Ordinal));
+        var settingsCode = File.ReadAllText(
+            Path.Combine(appRoot, "Views", "SettingsWindow.xaml.cs"));
+        True(settingsCode.Contains(
+            "RaiseOnUnlockBox.IsChecked = settings.RaiseWindowOnUnlock", StringComparison.Ordinal));
+        True(settingsCode.Contains(
+            "_settings.RaiseWindowOnUnlock = RaiseOnUnlockBox.IsChecked == true",
+            StringComparison.Ordinal));
+
+        // The no-focus guarantee: the raise is gated on the setting, skips a minimized
+        // window, toggles Topmost only, and never activates anything.
+        var raise = File.ReadAllText(Path.Combine(appRoot, "UnlockWindowRaise.cs"));
+        True(raise.Contains("WindowState.Minimized", StringComparison.Ordinal));
+        True(raise.Contains("window.Topmost = true;", StringComparison.Ordinal));
+        True(raise.Contains("window.Topmost = false;", StringComparison.Ordinal));
+        True(raise.Contains("catch (Exception ex)", StringComparison.Ordinal));
+        True(!raise.Contains("Activate(", StringComparison.Ordinal));
+        True(!raise.Contains("Focus(", StringComparison.Ordinal));
+        True(!raise.Contains("SetForegroundWindow", StringComparison.Ordinal));
         return Task.CompletedTask;
     }
 

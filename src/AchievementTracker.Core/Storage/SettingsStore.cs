@@ -40,6 +40,13 @@ public sealed class AppSettings
     /// <summary>Play a short ping when an achievement/trophy unlock notification appears.</summary>
     public bool UnlockSoundEnabled { get; set; } = true;
 
+    /// <summary>
+    /// Bring the app above other windows — never taking focus — when an unlock
+    /// notification appears (owner request, 25 July 2026). Default off; a minimized
+    /// window stays minimized (owner decision).
+    /// </summary>
+    public bool RaiseWindowOnUnlock { get; set; }
+
     /// <summary>Where the unlock toast appears on the monitor the app window is on
     /// (one of <see cref="UnlockToastPositions"/>).</summary>
     public string UnlockToastPosition { get; set; } = DefaultUnlockToastPosition;

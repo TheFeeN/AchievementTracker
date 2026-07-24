@@ -142,6 +142,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         _unlockBannerTimer.Interval =
             TimeSpan.FromSeconds(AppSettings.ClampUnlockBannerSeconds(_settings.UnlockBannerSeconds));
         UnlockSound.SetEnabled(_settings.UnlockSoundEnabled);
+        UnlockWindowRaise.SetEnabled(_settings.RaiseWindowOnUnlock);
         Views.NotificationWindow.SetPosition(_settings.UnlockToastPosition);
     }
 

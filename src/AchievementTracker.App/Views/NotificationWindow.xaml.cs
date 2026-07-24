@@ -30,10 +30,12 @@ public partial class NotificationWindow : Window
     public static void ShowUnlock(UnlockedAchievement unlock, bool provisional = false,
         string celebration = "")
     {
-        // Every platform's unlock notification funnels through here, so the ping is hooked once
-        // and inherits the existing exactly-once notification guarantee. A celebration restyles
-        // the toast only (owner design, 22 July 2026): same sound, same duration.
+        // Every platform's unlock notification funnels through here, so the ping and the
+        // no-focus window raise are hooked once and inherit the existing exactly-once
+        // notification guarantee. A celebration restyles the toast only (owner design,
+        // 22 July 2026): same sound, same duration.
         UnlockSound.Play();
+        UnlockWindowRaise.Raise();
         new NotificationWindow(unlock, provisional, _position, celebration).Show();
     }
 
