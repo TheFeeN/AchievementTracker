@@ -725,6 +725,97 @@ internal static partial class Program
         }
     }
 
+    // Disk icon cache (0.46.2, extends CR-M02): the invisible cache may only ever hold bytes the
+    // controlled download path produced, corruption must read as a miss, the size cap must evict
+    // the oldest entries first (a hit refreshes age), and a miss must change nothing.
+    private static async Task CheckIconDiskCacheAsync()
+    {
+        // Production wiring: the default directory derives from AppPaths.DataDir (here: the
+        // runner quarantine), so no check or session can cache into the wrong data folder,
+        // and CreateDefault attaches that cache.
+        True(IconDiskCacheOptions.CreateDefault().Directory.StartsWith(
+            AppPaths.DataDir, StringComparison.OrdinalIgnoreCase));
+        var downloaderSource = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
+            "src", "AchievementTracker.Core", "Services", "SafeImageDownloader.cs"));
+        True(downloaderSource.Contains(
+            "new IconDiskCache(IconDiskCacheOptions.CreateDefault())", StringComparison.Ordinal));
+
+        var dir = Path.Combine(AppPaths.DataDir, "icon-cache-check-" + Guid.NewGuid().ToString("N"));
+        var handler = new ScriptedImageHandler((_, _) => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new ByteArrayContent([1, 2, 3]),
+        });
+        using var cache = new IconDiskCache(new IconDiskCacheOptions(dir, MaxTotalBytes: 1024));
+        using var http = new HttpClient(handler);
+        using var downloader = new SafeImageDownloader(
+            http, new SafeImageDownloadOptions(MaxRedirects: 2, MaxResponseBytes: 16), cache);
+
+        // First view downloads exactly as before and persists; repeats serve from disk with
+        // zero requests — including through a fresh downloader and cache (a new app session).
+        True(await downloader.DownloadAsync("https://media.steampowered.com/a.png") is [1, 2, 3]);
+        Equal(1, handler.Requests.Count);
+        True(await downloader.DownloadAsync("https://media.steampowered.com/a.png") is [1, 2, 3]);
+        Equal(1, handler.Requests.Count);
+        using (var freshCache = new IconDiskCache(new IconDiskCacheOptions(dir, 1024)))
+        using (var freshHttp = new HttpClient(new ScriptedImageHandler((_, _) =>
+            throw new InvalidOperationException("A cached icon must not be re-requested."))))
+        using (var fresh = new SafeImageDownloader(freshHttp, cache: freshCache))
+        {
+            True(await fresh.DownloadAsync("https://media.steampowered.com/a.png") is [1, 2, 3]);
+        }
+
+        // A rejected URL touches neither the network nor the cache; a failed download and an
+        // empty payload store nothing.
+        True(await downloader.DownloadAsync("https://evil.example.com/icon.png") is null);
+        Equal(1, handler.Requests.Count);
+        Equal(1, Directory.GetFiles(dir, "*.bin").Length);
+        var failingHandler = new ScriptedImageHandler((_, _) =>
+            new HttpResponseMessage(HttpStatusCode.NotFound));
+        using (var failHttp = new HttpClient(failingHandler))
+        using (var failDownloader = new SafeImageDownloader(failHttp, cache: cache))
+        {
+            True(await failDownloader.DownloadAsync("https://media.steampowered.com/missing.png") is null);
+        }
+        Equal(1, Directory.GetFiles(dir, "*.bin").Length);
+        var another = IconUrlPolicy.TryCreateDisplayUri("https://media.steampowered.com/b.png")!;
+        await cache.StoreAsync(another, []);
+        True(!File.Exists(cache.EntryPath(another)));
+
+        // Corruption reads as a miss: the flipped entry is dropped, re-downloaded, and heals;
+        // a truncated entry is deleted outright.
+        var validated = IconUrlPolicy.TryCreateDisplayUri("https://media.steampowered.com/a.png")!;
+        var entryPath = cache.EntryPath(validated);
+        var storedBytes = File.ReadAllBytes(entryPath);
+        storedBytes[^1] ^= 0xFF;
+        File.WriteAllBytes(entryPath, storedBytes);
+        True(await downloader.DownloadAsync("https://media.steampowered.com/a.png") is [1, 2, 3]);
+        Equal(2, handler.Requests.Count);
+        True(await downloader.DownloadAsync("https://media.steampowered.com/a.png") is [1, 2, 3]);
+        Equal(2, handler.Requests.Count);
+        File.WriteAllBytes(entryPath, File.ReadAllBytes(entryPath)[..10]);
+        True(await cache.TryReadAsync(validated) is null);
+        True(!File.Exists(entryPath));
+
+        // Size cap: the oldest last-write evicts first, and a read refreshes an entry's age
+        // so the icons actually being shown outlive colder ones.
+        var evictionDir = dir + "-eviction";
+        using (var small = new IconDiskCache(new IconDiskCacheOptions(evictionDir, MaxTotalBytes: 200)))
+        {
+            var a = IconUrlPolicy.TryCreateDisplayUri("https://media.steampowered.com/1.png")!;
+            var b = IconUrlPolicy.TryCreateDisplayUri("https://media.steampowered.com/2.png")!;
+            var c = IconUrlPolicy.TryCreateDisplayUri("https://media.steampowered.com/3.png")!;
+            await small.StoreAsync(a, Enumerable.Repeat((byte)1, 60).ToArray());
+            await small.StoreAsync(b, Enumerable.Repeat((byte)2, 60).ToArray());
+            File.SetLastWriteTimeUtc(small.EntryPath(a), DateTime.UtcNow.AddHours(-2));
+            File.SetLastWriteTimeUtc(small.EntryPath(b), DateTime.UtcNow.AddHours(-1));
+            True(await small.TryReadAsync(a) is not null);
+            await small.StoreAsync(c, Enumerable.Repeat((byte)3, 60).ToArray());
+            True(File.Exists(small.EntryPath(a)));
+            True(!File.Exists(small.EntryPath(b)));
+            True(File.Exists(small.EntryPath(c)));
+        }
+    }
+
     // CR-L01: reconfiguration is also the pause/account-switch boundary. Presence must clear
     // synchronously and locally, before watcher disposal or any configured-platform branch can
     // await or issue traffic. These settings intentionally omit credentials, making the behavioral

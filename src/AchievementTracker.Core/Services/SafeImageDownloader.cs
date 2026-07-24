@@ -12,19 +12,25 @@ public sealed record SafeImageDownloadOptions(int MaxRedirects, int MaxResponseB
 /// <summary>
 /// Downloads an allow-listed service image without automatic redirects. Every redirect destination
 /// is normalized and revalidated through <see cref="IconUrlPolicy"/> before another request is made.
+/// An optional <see cref="IconDiskCache"/> short-circuits repeat downloads: only bytes this
+/// controlled path produced are ever cached, and a miss behaves exactly as if no cache existed.
 /// </summary>
 public sealed class SafeImageDownloader : IDisposable
 {
     private readonly HttpClient _http;
     private readonly SafeImageDownloadOptions _options;
     private readonly bool _ownsHttp;
+    private readonly IconDiskCache? _cache;
+    private readonly bool _ownsCache;
 
-    public SafeImageDownloader(HttpClient http, SafeImageDownloadOptions? options = null)
-        : this(http, options ?? SafeImageDownloadOptions.Default, ownsHttp: false)
+    public SafeImageDownloader(HttpClient http, SafeImageDownloadOptions? options = null,
+        IconDiskCache? cache = null)
+        : this(http, options ?? SafeImageDownloadOptions.Default, ownsHttp: false, cache, ownsCache: false)
     {
     }
 
-    private SafeImageDownloader(HttpClient http, SafeImageDownloadOptions options, bool ownsHttp)
+    private SafeImageDownloader(HttpClient http, SafeImageDownloadOptions options, bool ownsHttp,
+        IconDiskCache? cache, bool ownsCache)
     {
         ArgumentNullException.ThrowIfNull(http);
         if (options.MaxRedirects < 0)
@@ -35,6 +41,8 @@ public sealed class SafeImageDownloader : IDisposable
         _http = http;
         _options = options;
         _ownsHttp = ownsHttp;
+        _cache = cache;
+        _ownsCache = ownsCache;
     }
 
     /// <summary>Creates the production client. Redirects must remain disabled at the handler.</summary>
@@ -50,7 +58,8 @@ public sealed class SafeImageDownloader : IDisposable
         };
         var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(20) };
         http.DefaultRequestHeaders.UserAgent.ParseAdd(AppUserAgent.Value);
-        return new SafeImageDownloader(http, SafeImageDownloadOptions.Default, ownsHttp: true);
+        return new SafeImageDownloader(http, SafeImageDownloadOptions.Default, ownsHttp: true,
+            new IconDiskCache(IconDiskCacheOptions.CreateDefault()), ownsCache: true);
     }
 
     /// <summary>Returns bounded image bytes, or null for any rejected/failed response.</summary>
@@ -60,6 +69,15 @@ public sealed class SafeImageDownloader : IDisposable
     {
         var current = IconUrlPolicy.TryCreateDisplayUri(url);
         if (current is null) return null;
+
+        // Cache key is the validated pre-redirect URI: a URL the policy rejects can never
+        // reach the cache, and a hash-verified hit costs zero requests.
+        var requested = current;
+        if (_cache is not null)
+        {
+            var cached = await _cache.TryReadAsync(requested, cancellationToken).ConfigureAwait(false);
+            if (cached is not null) return cached;
+        }
 
         try
         {
@@ -114,7 +132,11 @@ public sealed class SafeImageDownloader : IDisposable
                         .ConfigureAwait(false);
                 }
 
-                return total == 0 ? null : destination.ToArray();
+                if (total == 0) return null;
+                var bytes = destination.ToArray();
+                if (_cache is not null)
+                    await _cache.StoreAsync(requested, bytes).ConfigureAwait(false);
+                return bytes;
             }
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -134,6 +156,7 @@ public sealed class SafeImageDownloader : IDisposable
     public void Dispose()
     {
         if (_ownsHttp) _http.Dispose();
+        if (_ownsCache) _cache?.Dispose();
     }
 
     private static bool IsRedirect(HttpStatusCode statusCode) => statusCode is

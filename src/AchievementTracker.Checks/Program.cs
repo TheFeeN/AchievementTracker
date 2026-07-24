@@ -97,6 +97,7 @@ internal static partial class Program
             ("Platform HTTP handlers enable certificate revocation checking", CheckCertificateRevocationWiringAsync),
             ("External image locations are validated and decode-bounded", CheckIconUrlPolicyAsync),
             ("External image redirects are revalidated and byte-bounded", CheckSafeImageRedirectsAsync),
+            ("Icon disk cache serves validated bytes and evicts oldest first", CheckIconDiskCacheAsync),
             ("Settings window applies the UI scale maximum before its minimum", CheckSettingsWindowScaleRangeAsync),
             ("Presence preserves simultaneous PC and console titles", CheckMultiplePresenceAsync),
             ("Xbox and PlayStation reconfigure clear stale presence", CheckPresenceClearsOnReconfigureAsync),
