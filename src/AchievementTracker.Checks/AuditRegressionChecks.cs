@@ -816,6 +816,91 @@ internal static partial class Program
         }
     }
 
+    // Owner-reported (24 July 2026): PS3-era PlayStation game icons rendered blurry and showed
+    // the banner's left edge. Sony ships every PS3/PS4/Vita trophyTitleIconUrl as a 320×176
+    // widescreen banner (live probe: 383 of the owner's 452 titles; only PS5 gets 512×512
+    // squares), and two presentation defects compounded: a fixed DecodePixelWidth=32 decoded
+    // banners to 32×18 which the square tile upscaled blurry, and Image.Stretch=UniformToFill
+    // anchors top-left so the crop showed the left slice, never the middle. Tile sources now
+    // decode the limiting dimension to the tile size and centre-crop to square.
+    private static async Task CheckIconTileDecodeAsync()
+    {
+        await RunOnStaAsync(() =>
+        {
+            // A 320×176 banner in thirds: red | green | blue. The centred window must keep
+            // green at the centre and blue at the right edge — the old left-edge square
+            // (source x 0-176 of 320) contained no blue at all, and the old decode produced
+            // only 18 rows of height instead of the tile's 32.
+            var banner = EncodePng(320, 176, x =>
+                x < 107 ? ((byte)0, (byte)0, (byte)255)
+                : x < 214 ? ((byte)0, (byte)255, (byte)0)
+                : ((byte)255, (byte)0, (byte)0));
+            var tile = SafeRemoteImage.CreateTileSource(banner, 32);
+            Equal(32, tile.PixelWidth);
+            Equal(32, tile.PixelHeight);
+            var read = ReadBgra(tile);
+            True(read(16, 16).G > 200);
+            True(read(0, 16).R > 200);
+            True(read(31, 16).B > 200);
+
+            // A square source behaves exactly as before: decoded to the tile size, uncropped.
+            var square = EncodePng(64, 64, _ => ((byte)10, (byte)200, (byte)30));
+            var squareTile = SafeRemoteImage.CreateTileSource(square, 32);
+            Equal(32, squareTile.PixelWidth);
+            Equal(32, squareTile.PixelHeight);
+            True(ReadBgra(squareTile)(16, 16).G > 150);
+
+            // A portrait source crops vertically to its middle band.
+            var tall = EncodePng(100, 300, _ => ((byte)200, (byte)10, (byte)10));
+            var tallTile = SafeRemoteImage.CreateTileSource(tall, 32);
+            Equal(32, tallTile.PixelWidth);
+            Equal(32, tallTile.PixelHeight);
+
+            // Wiring: the download path presents through the tile decoder.
+            var source = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
+                "src", "AchievementTracker.App", "SafeRemoteImage.cs"));
+            True(source.Contains("CreateTileSource(bytes, DecodePixelWidth)", StringComparison.Ordinal));
+        });
+    }
+
+    private static byte[] EncodePng(int width, int height, Func<int, (byte B, byte G, byte R)> columnColour)
+    {
+        var stride = width * 4;
+        var pixels = new byte[stride * height];
+        for (var y = 0; y < height; y++)
+        {
+            for (var x = 0; x < width; x++)
+            {
+                var (b, g, r) = columnColour(x);
+                var i = (y * stride) + (x * 4);
+                pixels[i] = b;
+                pixels[i + 1] = g;
+                pixels[i + 2] = r;
+                pixels[i + 3] = 255;
+            }
+        }
+        var source = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32, null, pixels, stride);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(source));
+        using var stream = new MemoryStream();
+        encoder.Save(stream);
+        return stream.ToArray();
+    }
+
+    private static Func<int, int, (byte B, byte G, byte R)> ReadBgra(BitmapSource source)
+    {
+        var bgra = source.Format == PixelFormats.Bgra32
+            ? source
+            : new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
+        var stride = bgra.PixelWidth * 4;
+        var pixels = new byte[stride * bgra.PixelHeight];
+        bgra.CopyPixels(pixels, stride, 0);
+        return (x, y) => (
+            pixels[(y * stride) + (x * 4)],
+            pixels[(y * stride) + (x * 4) + 1],
+            pixels[(y * stride) + (x * 4) + 2]);
+    }
+
     // CR-L01: reconfiguration is also the pause/account-switch boundary. Presence must clear
     // synchronously and locally, before watcher disposal or any configured-platform branch can
     // await or issue traffic. These settings intentionally omit credentials, making the behavioral

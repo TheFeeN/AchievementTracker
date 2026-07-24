@@ -108,14 +108,7 @@ public sealed class SafeRemoteImage : Image
             var bytes = await App.Images.DownloadAsync(Url, cancellation.Token);
             if (bytes is null || !ReferenceEquals(_loadCancellation, cancellation)) return;
 
-            using var stream = new MemoryStream(bytes, writable: false);
-            var image = new BitmapImage();
-            image.BeginInit();
-            image.CacheOption = BitmapCacheOption.OnLoad;
-            image.DecodePixelWidth = DecodePixelWidth;
-            image.StreamSource = stream;
-            image.EndInit();
-            image.Freeze();
+            var image = CreateTileSource(bytes, DecodePixelWidth);
             if (ReferenceEquals(_loadCancellation, cancellation))
             {
                 _colourSource = image;
@@ -158,6 +151,43 @@ public sealed class SafeRemoteImage : Image
             Source = _colourSource;
             Opacity = 1.0;
         }
+    }
+
+    /// <summary>
+    /// Decodes downloaded image bytes for a square tile. The limiting dimension is decoded to
+    /// the tile size so a non-square source keeps its full sharpness — a fixed decode width
+    /// left the PS3/PS4-era 320×176 PlayStation banners 18 px tall, which the 32×32 tile then
+    /// upscaled blurry — and a non-square result is centre-cropped to square, because
+    /// Image.Stretch=UniformToFill clips the right/bottom, so the visible square used to be
+    /// the banner's left edge rather than its middle (owner-reported 24 July 2026).
+    /// </summary>
+    public static BitmapSource CreateTileSource(byte[] bytes, int tilePixels)
+    {
+        ArgumentNullException.ThrowIfNull(bytes);
+        bool wide;
+        using (var headerStream = new MemoryStream(bytes, writable: false))
+        {
+            var header = BitmapDecoder.Create(
+                headerStream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None).Frames[0];
+            wide = header.PixelWidth >= header.PixelHeight;
+        }
+
+        using var stream = new MemoryStream(bytes, writable: false);
+        var image = new BitmapImage();
+        image.BeginInit();
+        image.CacheOption = BitmapCacheOption.OnLoad;
+        if (wide) image.DecodePixelHeight = tilePixels;
+        else image.DecodePixelWidth = tilePixels;
+        image.StreamSource = stream;
+        image.EndInit();
+        image.Freeze();
+        if (image.PixelWidth == image.PixelHeight) return image;
+
+        var side = Math.Min(image.PixelWidth, image.PixelHeight);
+        var crop = new CroppedBitmap(image, new Int32Rect(
+            (image.PixelWidth - side) / 2, (image.PixelHeight - side) / 2, side, side));
+        crop.Freeze();
+        return crop;
     }
 
     /// <summary>
