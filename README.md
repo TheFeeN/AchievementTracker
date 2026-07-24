@@ -63,7 +63,7 @@ decrypt them, and each credential is sent only to its corresponding service.
 - `src/AchievementTracker.App` — WPF desktop UI (.NET 10).
 - `src/AchievementTracker.Checks` — offline fixture checks for all platforms.
 
-Current source is v0.46.9; the latest owner-confirmed milestone is v0.46.0
+Current source is v0.46.13; the latest owner-confirmed milestone is v0.46.0
 (23 July 2026): a full cross-platform unlock history feed in the unlock centre, a new
 Stats tab (totals/completion, account summaries, rarest unlocks, stacked per-platform
 monthly chart, platform filter), owner-provided platform logo badges throughout, a
@@ -78,14 +78,18 @@ picker/unlock-detection re-read/auto-resume; v0.42.0 the search-box clear button
 list, and themed disabled buttons; v0.41.0 the unlock ping; v0.40.0 the Xbox
 PlayStation-session filter; v0.39.0 the Codex-review remediation. Confirmed and riding
 to the next milestone: rarity-last unlock details (`0.46.1`) and the sharp centre-cropped
-PlayStation banner icons (`0.46.3`). In Testing: contrast-safe theming with live
+PlayStation banner icons (`0.46.3`). In Testing: the raise-on-unlock toggle
+(`0.46.13`), seconds-level sync ages beside platform logos (`0.46.12`),
+contrast-safe theming with live
 preview (`0.46.8`/`0.46.9`), keyboard and screen-reader access (`0.46.4`–`0.46.7`),
 the disk icon cache (`0.46.2`), the binary stat-store trigger (`0.45.6`), the
 synced-status wording (`0.45.7`), the PSN in-session re-sort (`0.43.1`), plus the
 event-dependent retry-banner counter, PSN expiry reminder, and cache-interference
-message. The deterministic suite is 126/126
+message. The deterministic suite is 128/128
 with clean Debug and Release warnings-as-errors builds, run as one command via
-`tools/validate.ps1`.
+`tools/validate.ps1`; the check-suite convention (including the deterministic
+watcher-clock harness) is documented in
+[`docs/CHECKS-CONVENTION.md`](docs/CHECKS-CONVENTION.md).
 
 Audit Phase 2 completed coordinated shutdown (M-01), cross-platform freshness/error normalization
 (M-02/M-03), atomic settings recovery (M-04), numbered/recoverable SQLite migrations (M-05),
@@ -99,7 +103,10 @@ advance, embedded symbols, unsigned-by-policy), Packages D (M-09) and E's Part 2
 are owner-accepted, and Packages C (M-07 accessibility,
 [`docs/PHASE3-M07-DESIGN.md`](docs/PHASE3-M07-DESIGN.md)) and B (M-08 contrast-safe
 theming + L-04, [`docs/PHASE3-M08-DESIGN.md`](docs/PHASE3-M08-DESIGN.md)) are implemented
-and awaiting owner acceptance (L-05 closed by owner decision); only the M-13 tail remains
-to build, on owner direction. There is no published build: root
+and awaiting owner acceptance (L-05 closed by owner decision). **Phase 3 completed
+25 July 2026** with the M-13 tail (injectable watcher clocks, `0.46.10`/`0.46.11`) and
+the owner's keep-the-runner decision
+([`docs/CHECKS-CONVENTION.md`](docs/CHECKS-CONVENTION.md)) — the audit has no unbuilt
+work remaining. There is no published build: root
 `publish/` is empty, and `publish-test/` contains only the owner-test milestone artifact at
 0.46.0.0, which opens the current v6 cache.
