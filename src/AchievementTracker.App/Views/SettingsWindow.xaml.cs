@@ -355,6 +355,13 @@ public partial class SettingsWindow : Window
             return;
         }
 
+        // M-08: an unreadable pairing is rejected with the measured contrast before
+        // anything is applied — the fixed light text palette is never derived.
+        if (ThemeContrast.Validate(BackgroundBox.Text, AccentBox.Text) is { } themeProblem)
+        {
+            ErrorText.Text = themeProblem;
+            return;
+        }
         if (!ThemeManager.TryApplyAccent(AccentBox.Text))
         {
             ErrorText.Text = "That accent colour isn't a valid hex colour (e.g. #F28C28).";
@@ -542,6 +549,12 @@ public partial class SettingsWindow : Window
         if ((apiKey.Length == 0) != (idInput.Length == 0))
         {
             ErrorText.Text = "To connect Steam, enter both its API key and SteamID/profile URL. Leave both empty to use Xbox only.";
+            return false;
+        }
+        // M-08: same contrast gate as Test & Save, ahead of any application.
+        if (ThemeContrast.Validate(BackgroundBox.Text, AccentBox.Text) is { } themeProblem)
+        {
+            ErrorText.Text = themeProblem;
             return false;
         }
         if (!ThemeManager.TryApplyAccent(AccentBox.Text))

@@ -1028,6 +1028,69 @@ internal static partial class Program
         return Task.CompletedTask;
     }
 
+    // M-08 B1 (24 July 2026): owner-chosen theme colours pass a WCAG contrast gate before
+    // anything applies — the fixed light text palette is never derived, so a light
+    // background erases text and a dark accent vanishes as link text. Owner decision:
+    // reject with the measured explanation, never auto-adjust. Every shipped swatch is
+    // discovered from the Settings XAML and must validate against the default counterpart,
+    // so a future swatch cannot ship unreadable.
+    private static Task CheckThemeContrastGateAsync()
+    {
+        // WCAG maths anchors: black-on-white is ~21:1, identical colours are 1:1, symmetric.
+        var white = System.Windows.Media.Color.FromRgb(255, 255, 255);
+        var black = System.Windows.Media.Color.FromRgb(0, 0, 0);
+        True(Math.Abs(ThemeContrast.ContrastRatio(white, black) - 21.0) < 0.05);
+        True(Math.Abs(ThemeContrast.ContrastRatio(white, white) - 1.0) < 0.001);
+        True(Math.Abs(ThemeContrast.ContrastRatio(white, black)
+            - ThemeContrast.ContrastRatio(black, white)) < 0.0001);
+
+        // The constant must mirror App.xaml's TextPrimary, or the gate validates a
+        // palette the app no longer renders.
+        var appXaml = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
+            "src", "AchievementTracker.App", "App.xaml"));
+        True(appXaml.Contains("x:Key=\"TextPrimary\" Color=\"#E9F0F4\"", StringComparison.Ordinal));
+        Equal("#FFE9F0F4", ThemeContrast.TextPrimary.ToString());
+
+        // Defaults validate; every shipped swatch validates against the default counterpart.
+        True(ThemeContrast.Validate(null, null) is null);
+        True(ThemeContrast.Validate(ThemeManager.DefaultBackground, ThemeManager.DefaultAccent) is null);
+        var settingsXaml = XDocument.Parse(File.ReadAllText(Path.Combine(FindRepositoryRoot(),
+            "src", "AchievementTracker.App", "Views", "SettingsWindow.xaml")));
+        XNamespace presentation = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
+        var swatches = settingsXaml.Descendants(presentation + "Button")
+            .Where(button => (string?)button.Attribute("Click")
+                is "Swatch_Click" or "BackgroundSwatch_Click")
+            .Select(button => (Click: (string)button.Attribute("Click")!,
+                Hex: (string)button.Attribute("Tag")!))
+            .ToList();
+        Equal(11, swatches.Count);
+        foreach (var (click, hex) in swatches)
+        {
+            var problem = click == "Swatch_Click"
+                ? ThemeContrast.Validate(ThemeManager.DefaultBackground, hex)
+                : ThemeContrast.Validate(hex, ThemeManager.DefaultAccent);
+            True(problem is null);
+        }
+
+        // Unreadable pairings are rejected with the measured explanation; unparseable
+        // values return the parse message so the Save paths have one gate.
+        True(ThemeContrast.Validate("#FFFFFF", ThemeManager.DefaultAccent) is { } lightBackground
+            && lightBackground.Contains(":1", StringComparison.Ordinal)
+            && lightBackground.Contains("darker", StringComparison.Ordinal));
+        True(ThemeContrast.Validate(ThemeManager.DefaultBackground, "#101010") is { } darkAccent
+            && darkAccent.Contains("accent", StringComparison.OrdinalIgnoreCase)
+            && darkAccent.Contains(":1", StringComparison.Ordinal));
+        True(ThemeContrast.Validate("not a colour", null) is { } parseError
+            && parseError.Contains("valid hex", StringComparison.Ordinal));
+
+        // Wiring: both Save paths gate on Validate before any TryApply call.
+        var settingsCode = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
+            "src", "AchievementTracker.App", "Views", "SettingsWindow.xaml.cs"));
+        Equal(2, CountOf(settingsCode,
+            "ThemeContrast.Validate(BackgroundBox.Text, AccentBox.Text) is { } themeProblem"));
+        return Task.CompletedTask;
+    }
+
     private static int CountOf(string text, string token)
     {
         var count = 0;

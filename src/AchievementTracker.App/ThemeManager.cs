@@ -9,6 +9,14 @@ public static class ThemeManager
     public const string DefaultAccent = "#F28C28";
     public const string DefaultBackground = "#121214";
 
+    // The lightening steps the background palette derives from its base colour.
+    // ThemeContrast validates text readability against the same derivation, so the
+    // two must never drift apart.
+    public const byte PanelLighten = 9;
+    public const byte ItemLighten = 19;
+    public const byte ControlLighten = 30;
+    public const byte BorderLighten = 48;
+
     /// <summary>Swaps the app-wide UiScaleTransform; 100 = standard size.</summary>
     public static void ApplyUiScale(int percent)
     {
@@ -44,10 +52,10 @@ public static class ThemeManager
         {
             var baseColor = ParseColor(hex, DefaultBackground);
             SetBrush("BgDark", baseColor);
-            SetBrush("BgPanel", Lighten(baseColor, 9));
-            SetBrush("BgItem", Lighten(baseColor, 19));
-            SetBrush("BgControl", Lighten(baseColor, 30));
-            SetBrush("BorderMuted", Lighten(baseColor, 48));
+            SetBrush("BgPanel", Lighten(baseColor, PanelLighten));
+            SetBrush("BgItem", Lighten(baseColor, ItemLighten));
+            SetBrush("BgControl", Lighten(baseColor, ControlLighten));
+            SetBrush("BorderMuted", Lighten(baseColor, BorderLighten));
             NativeTitleBar.ApplyToOpenWindows();
             return true;
         }
@@ -60,6 +68,28 @@ public static class ThemeManager
     private static Color ParseColor(string? hex, string fallback) =>
         (Color)ColorConverter.ConvertFromString(string.IsNullOrWhiteSpace(hex) ? fallback : hex.Trim());
 
+    /// <summary>The colour a hex value will actually theme with, or null when unparseable.
+    /// Empty input falls back to the given default, matching the apply methods.</summary>
+    public static Color? TryParseThemeColor(string? hex, string fallback)
+    {
+        try
+        {
+            return ParseColor(hex, fallback);
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
+        catch (InvalidCastException)
+        {
+            return null;
+        }
+        catch (NotSupportedException)
+        {
+            return null;
+        }
+    }
+
     private static void SetBrush(string key, Color color)
     {
         var brush = new SolidColorBrush(color);
@@ -67,7 +97,7 @@ public static class ThemeManager
         Application.Current.Resources[key] = brush;
     }
 
-    private static Color Lighten(Color c, byte amount) => Color.FromRgb(
+    public static Color Lighten(Color c, byte amount) => Color.FromRgb(
         (byte)Math.Min(255, c.R + amount),
         (byte)Math.Min(255, c.G + amount),
         (byte)Math.Min(255, c.B + amount));
