@@ -1,4 +1,8 @@
+using System.ComponentModel;
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Controls;
 using AchievementTracker.App.ViewModels;
 using AchievementTracker.Core.Services;
 
@@ -10,6 +14,19 @@ public partial class MainWindow : Window
     private bool _cleanupStarted;
     private bool _cleanupFinished;
 
+    private static void HookStatusAnnouncement(TextBlock status) =>
+        DependencyPropertyDescriptor.FromProperty(TextBlock.TextProperty, typeof(TextBlock))
+            .AddValueChanged(status, (_, _) =>
+            {
+                if (!status.IsVisible ||
+                    !AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged))
+                {
+                    return;
+                }
+                UIElementAutomationPeer.CreatePeerForElement(status)
+                    ?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+            });
+
     public MainWindow()
     {
         InitializeComponent();
@@ -20,6 +37,13 @@ public partial class MainWindow : Window
         AppTitleText.Text = $"🏆 Achievement Tracker {versionText}";
         var viewModel = new MainViewModel();
         DataContext = viewModel;
+
+        // M-07: the status bar is a polite live region. WPF never raises LiveRegionChanged
+        // by itself, so each platform's status TextBlock announces its own text changes —
+        // only while it is the visible one, so a background tab's sync chatter stays silent.
+        HookStatusAnnouncement(SteamStatusBarText);
+        HookStatusAnnouncement(XboxStatusBarText);
+        HookStatusAnnouncement(PsnStatusBarText);
 
         // The Stats tab recomputes its cache-only aggregates each time it is
         // selected. SelectionChanged bubbles from child selectors (lists, combos),

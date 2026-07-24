@@ -1103,7 +1103,10 @@
                     </ProgressBar>
                 </Grid>
                 <Grid>
-                    <TextBlock Text="{Binding StatusMessage}" Foreground="{StaticResource TextMuted}"
+                    <TextBlock x:Name="SteamStatusBarText" Text="{Binding StatusMessage}"
+                               Foreground="{StaticResource TextMuted}"
+                               AutomationProperties.Name="Steam status"
+                               AutomationProperties.LiveSetting="Polite"
                                TextTrimming="CharacterEllipsis" VerticalAlignment="Center">
                         <TextBlock.Style>
                             <Style TargetType="TextBlock">
@@ -1116,7 +1119,10 @@
                             </Style>
                         </TextBlock.Style>
                     </TextBlock>
-                    <TextBlock Text="{Binding Xbox.StatusMessage}" Foreground="{StaticResource TextMuted}"
+                    <TextBlock x:Name="XboxStatusBarText" Text="{Binding Xbox.StatusMessage}"
+                               Foreground="{StaticResource TextMuted}"
+                               AutomationProperties.Name="Xbox status"
+                               AutomationProperties.LiveSetting="Polite"
                                TextTrimming="CharacterEllipsis" VerticalAlignment="Center">
                         <TextBlock.Style>
                             <Style TargetType="TextBlock">
@@ -1129,7 +1135,10 @@
                             </Style>
                         </TextBlock.Style>
                     </TextBlock>
-                    <TextBlock Text="{Binding Psn.StatusMessage}" Foreground="{StaticResource TextMuted}"
+                    <TextBlock x:Name="PsnStatusBarText" Text="{Binding Psn.StatusMessage}"
+                               Foreground="{StaticResource TextMuted}"
+                               AutomationProperties.Name="PlayStation status"
+                               AutomationProperties.LiveSetting="Polite"
                                TextTrimming="CharacterEllipsis" VerticalAlignment="Center">
                         <TextBlock.Style>
                             <Style TargetType="TextBlock">

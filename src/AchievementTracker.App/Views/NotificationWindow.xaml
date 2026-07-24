@@ -4,7 +4,8 @@
         xmlns:app="clr-namespace:AchievementTracker.App"
         Width="390" Height="112"
         WindowStyle="None" AllowsTransparency="True" Background="Transparent"
-        Topmost="True" ShowInTaskbar="False" ShowActivated="False" ResizeMode="NoResize">
+        Topmost="True" ShowInTaskbar="False" ShowActivated="False" ResizeMode="NoResize"
+        AutomationProperties.LiveSetting="Assertive">
     <Border x:Name="ToastBorder" Background="{DynamicResource BgPanel}" CornerRadius="10" BorderBrush="{DynamicResource Accent}" BorderThickness="1"
             MouseLeftButtonDown="Border_MouseLeftButtonDown" Cursor="Hand"
             ToolTip="Click to dismiss">

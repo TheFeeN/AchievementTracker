@@ -17,6 +17,7 @@ using System.Windows.Media.Imaging;
 using System.Xml.Linq;
 using AchievementTracker.App;
 using AchievementTracker.App.ViewModels;
+using AchievementTracker.App.Views;
 using AchievementTracker.Core.Models;
 using AchievementTracker.Core.Providers;
 using AchievementTracker.Core.Psn;
@@ -966,6 +967,50 @@ internal static partial class Program
             True(name is null || !name.Contains("achievement", StringComparison.OrdinalIgnoreCase));
         }
         return Task.CompletedTask;
+    }
+
+    // M-07 C3 (24 July 2026): the unlock toast is announce-only by owner decision — it stays
+    // non-activating (never steals focus from a game) and instead carries its full visible text
+    // as the automation name of an assertive live region, raised once on show; the per-platform
+    // status TextBlocks are polite live regions announcing their own text changes only while
+    // visible. WPF never raises LiveRegionChanged by itself, so losing a RaiseAutomationEvent
+    // call silently ends all screen-reader announcements.
+    private static async Task CheckLiveRegionAnnouncementsAsync()
+    {
+        Equal("ACHIEVEMENT UNLOCKED: Ten Chest Hunts. Open ten chests.",
+            NotificationWindow.ComposeAnnouncement(
+                "ACHIEVEMENT UNLOCKED", "Ten Chest Hunts", "Open ten chests."));
+        Equal("🏆 100% COMPLETED!: Final Trophy",
+            NotificationWindow.ComposeAnnouncement("🏆 100% COMPLETED!", "Final Trophy", ""));
+
+        var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var toastXaml = File.ReadAllText(Path.Combine(appRoot, "Views", "NotificationWindow.xaml"));
+        var toastCode = File.ReadAllText(Path.Combine(appRoot, "Views", "NotificationWindow.xaml.cs"));
+        var mainXaml = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml"));
+        var mainCode = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml.cs"));
+        True(toastXaml.Contains("AutomationProperties.LiveSetting=\"Assertive\"", StringComparison.Ordinal));
+        True(toastXaml.Contains("ShowActivated=\"False\"", StringComparison.Ordinal));
+        True(toastCode.Contains(
+            "ComposeAnnouncement(HeaderText.Text, NameText.Text, DescText.Text)", StringComparison.Ordinal));
+        True(toastCode.Contains(
+            "RaiseAutomationEvent(AutomationEvents.LiveRegionChanged)", StringComparison.Ordinal));
+        foreach (var status in new[] { "SteamStatusBarText", "XboxStatusBarText", "PsnStatusBarText" })
+        {
+            True(mainXaml.Contains($"x:Name=\"{status}\"", StringComparison.Ordinal));
+            True(mainCode.Contains($"HookStatusAnnouncement({status})", StringComparison.Ordinal));
+        }
+        Equal(3, CountOf(mainXaml, "AutomationProperties.LiveSetting=\"Polite\""));
+        True(mainCode.Contains("status.IsVisible", StringComparison.Ordinal));
+
+        // The mechanism the announcements rely on: WPF surfaces the attached LiveSetting
+        // through the element's automation peer.
+        await RunOnStaAsync(() =>
+        {
+            var status = new TextBlock();
+            AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
+            var peer = UIElementAutomationPeer.CreatePeerForElement(status);
+            Equal((int)AutomationLiveSetting.Polite, (int)peer.GetLiveSetting());
+        });
     }
 
     private static int CountOf(string text, string token)

@@ -1,4 +1,6 @@
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Input;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
@@ -76,9 +78,21 @@ public partial class NotificationWindow : Window
         }
         IconImage.Url = unlock.Def.IconUrl;
 
+        // M-07: the toast is deliberately non-activating (it must never steal focus from a
+        // game), so screen-reader users get it as an assertive live region instead — the
+        // window carries the full announcement as its automation name and raises
+        // LiveRegionChanged once placed. Announce-only was the owner's chosen model.
+        AutomationProperties.SetName(this,
+            ComposeAnnouncement(HeaderText.Text, NameText.Text, DescText.Text));
+
         Loaded += (_, _) =>
         {
             OpenToasts.Add(this);
+            if (AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged))
+            {
+                UIElementAutomationPeer.CreatePeerForElement(this)
+                    ?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+            }
             // Follow the app across monitors; fall back to the primary work area (the
             // pre-0.42.1 behavior) if the main window's monitor cannot be resolved.
             var workArea = MonitorWorkArea.ForWindow(Application.Current?.MainWindow)
@@ -105,6 +119,13 @@ public partial class NotificationWindow : Window
 
         Closed += (_, _) => OpenToasts.Remove(this);
     }
+
+    /// <summary>
+    /// The screen-reader announcement mirrors exactly what the toast shows: header line,
+    /// achievement/trophy name, then the description when one exists.
+    /// </summary>
+    public static string ComposeAnnouncement(string header, string name, string description) =>
+        description.Length > 0 ? $"{header}: {name}. {description}" : $"{header}: {name}";
 
     private void FadeOutAndClose()
     {
