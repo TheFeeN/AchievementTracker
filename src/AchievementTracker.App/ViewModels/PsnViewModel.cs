@@ -31,6 +31,9 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
         new(StringComparer.OrdinalIgnoreCase);
     private bool _disposed;
 
+    /// <summary>Test seam: the presence-activity timestamp source (deterministic in checks).</summary>
+    internal Func<DateTimeOffset> PresenceNow { get; set; } = static () => DateTimeOffset.UtcNow;
+
     /// <summary>
     /// Stops the presence/trophy watcher and cancels any in-flight foreground
     /// load. Idempotent; part of coordinated window shutdown (M-01).
@@ -581,6 +584,13 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
             _activePresenceTitleId = presence.TitleId;
             _activePresenceGameName = presence.GameName;
             _activePresencePlatform = presence.Platform;
+            // The playing game moves to the top of the list in-session (owner rework
+            // of 0.43.1, 25 July 2026): trophy-activity alone cannot re-sort a game
+            // that is merely being played, because Sony's lastUpdated advances only
+            // on trophy earns. Monotonic and session-only — Sony's activity value
+            // stays authoritative in the cache, and presence re-bumps within a poll
+            // after a restart while the game is still running.
+            FindActivePresenceGame()?.AdvanceActivity(PresenceNow().ToUnixTimeSeconds());
             var platform = !string.IsNullOrWhiteSpace(presence.Platform)
                 ? $" on {presence.Platform}"
                 : "";

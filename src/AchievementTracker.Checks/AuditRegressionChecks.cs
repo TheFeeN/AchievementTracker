@@ -1239,6 +1239,57 @@ internal static partial class Program
         });
     }
 
+    // Owner rework of 0.43.1 (25 July 2026, failed testing): playing TimeSplitters:
+    // Future Perfect on PS5 left the game mid-list because the activity re-sort is
+    // trophy-driven — Sony's lastUpdated advances only on trophy earns, never on play.
+    // Presence must bump the playing game's row like Xbox/Steam do: resolved through
+    // FindActivePresenceGame (Sony presence reports CUSA/PPSA title ids that never
+    // match NPWR library ids, so name+platform matching does the work — the owner's
+    // library holds same-name PS5 and PS4 rows of the same game), monotonic, and
+    // session-only (Sony's activity value stays authoritative in the cache).
+    private static async Task CheckPsnPresenceResortAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            static PsnGame Title(string id, string name, string platform, long updatedUnix) => new(
+                id, "trophy2", name, null, platform,
+                DateTimeOffset.FromUnixTimeSeconds(updatedUnix), 10,
+                new PsnTrophyCounts(1, 0, 0, 0), new PsnTrophyCounts(10, 0, 0, 0));
+
+            await using var psn = new PsnViewModel();
+            await psn.InitializeAsync(new AppSettings { PsnAccountId = "account-a" }, cache);
+            psn.OnTitlesRefreshed([
+                Title("NPWR00001_00", "TimeSplitters: Future Perfect", "PS5", 1_000_000),
+                Title("NPWR00002_00", "TimeSplitters: Future Perfect", "PS4", 1_500_000),
+                Title("NPWR00003_00", "Other Game", "PS5", 2_000_000),
+            ]);
+            var ps5Row = psn.Games.First(g => g.NpCommunicationId == "NPWR00001_00");
+            var ps4Row = psn.Games.First(g => g.NpCommunicationId == "NPWR00002_00");
+
+            // Playing the PS5 version: its row rises past everything; the same-name
+            // PS4 row must not move (platform disambiguation).
+            psn.PresenceNow = static () => DateTimeOffset.FromUnixTimeSeconds(3_000_000);
+            psn.OnPresenceChanged(new PsnPresence(
+                true, "PS5", "PPSA01234_00", "TimeSplitters: Future Perfect", null));
+            Equal(3_000_000, ps5Row.LastPlayedUnix);
+            Equal(1_500_000, ps4Row.LastPlayedUnix);
+            psn.GamesView.Refresh();
+            Equal("NPWR00001_00",
+                psn.GamesView.Cast<PsnGameItemViewModel>().First().NpCommunicationId);
+
+            // A stale presence report must never move the row backwards.
+            psn.PresenceNow = static () => DateTimeOffset.FromUnixTimeSeconds(500_000);
+            psn.OnPresenceChanged(new PsnPresence(
+                true, "PS5", "PPSA01234_00", "TimeSplitters: Future Perfect", null));
+            Equal(3_000_000, ps5Row.LastPlayedUnix);
+
+            // Session-only by design: the cached activity value stays Sony's own.
+            Equal(1_000_000, cache.GetPsnGames("account-a")
+                .First(g => g.NpCommunicationId == "NPWR00001_00")
+                .LastUpdated?.ToUnixTimeSeconds() ?? 0);
+        });
+    }
+
     // Owner request (25 July 2026): any game being played moves to the top of its
     // platform's list automatically. For Xbox that means every presence report advances
     // the active title's row timestamp (monotonically — a stale observation must never
