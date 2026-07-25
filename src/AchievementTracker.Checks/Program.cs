@@ -668,6 +668,12 @@ internal static partial class Program
             Row("NPWR_AMB1", "Twin Name", "PS4"),
             Row("NPWR_AMB2", "Twin Name", "PS4"),
             Row("NPWR_GOWR", "God of War Ragnarök", "PSPC"),
+            Row("NPWR_MC5", "Minecraft: PlayStation®5 Edition", "PS5"),
+            Row("NPWR_MC4", "Minecraft: PlayStation®4 Edition", "PS4"),
+            Row("NPWR_MCD", "Minecraft Dungeons", "PS5"),
+            Row("NPWR_EQR", "Epic Quest Remastered", "PS5"),
+            Row("NPWR_EQD", "Epic Quest Definitive", "PS5"),
+            Row("NPWR_SOLO", "Solo Game", "PS4"),
         };
         var played = new List<PsnPlayedTitle>
         {
@@ -685,18 +691,33 @@ internal static partial class Program
             // Zero minutes and unmatched names contribute nothing.
             Entry("Dead by Daylight", "ps4_game", 0),
             Entry("Never In Library", "ps4_game", 777),
+            // Pass 2 (owner-reported): the game-list name is a prefix of the
+            // trophy-set name; the platform gate picks the PS5 edition and the
+            // Dungeons sibling is consumed by its own exact entry first.
+            Entry("Minecraft", "ps5_native_game", 317),
+            Entry("Minecraft Dungeons", "ps5_native_game", 200),
+            // Two uncredited rows both contain the entry name: still ambiguous.
+            Entry("Epic Quest", "ps5_native_game", 77),
+            // Reverse direction must never credit: "Game 2" is not "Game".
+            Entry("Solo Game 2", "ps4_game", 50),
         };
 
         var minutes = PsnPlaytimeMatcher.Match(library, played);
 
-        Equal(4, minutes.Count);
+        Equal(6, minutes.Count);
         Equal(360, minutes["NPWR_DBD4"]);
         Equal(8111, minutes["NPWR_DBD5"]);
         Equal(125, minutes["NPWR_DUAL"]); // both generations sum onto the dual row
         Equal(493, minutes["NPWR_GOWR"]);
+        Equal(317, minutes["NPWR_MC5"]); // containment match, PS4 edition gated away
+        Equal(200, minutes["NPWR_MCD"]); // exact match consumed the sibling row
+        True(!minutes.ContainsKey("NPWR_MC4"));
         True(!minutes.ContainsKey("NPWR_AMB1"));
         True(!minutes.ContainsKey("NPWR_AMB2"));
         True(!minutes.ContainsKey("NPWR_PS3"));
+        True(!minutes.ContainsKey("NPWR_EQR"));
+        True(!minutes.ContainsKey("NPWR_EQD"));
+        True(!minutes.ContainsKey("NPWR_SOLO"));
         return Task.CompletedTask;
     }
 
