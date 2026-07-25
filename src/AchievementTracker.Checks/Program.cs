@@ -68,6 +68,7 @@ internal static partial class Program
             ("OpenXBL MinutesPlayed stats parse tolerantly", CheckXboxPlaytimeStatsParseAsync),
             ("Xbox playtime cache updates are monotonic and account-scoped", CheckXboxPlaytimeCacheAsync),
             ("Playtime tooltip wording matches the pinned table", CheckPlaytimeTextWordingAsync),
+            ("Service game names collapse control characters and stray whitespace", CheckDisplayNameCleanAsync),
             ("PSN auth extracts the code and parses tokens", CheckPsnAuthAsync),
             ("PSN basic presence parses current game", CheckPsnPresenceAsync),
             ("PSN account summary parses earned trophy tiers", CheckPsnAccountSummaryAsync),
@@ -607,6 +608,24 @@ internal static partial class Program
         return Task.CompletedTask;
     }
 
+    private static Task CheckDisplayNameCleanAsync()
+    {
+        // Live-observed junk from the real services (25 July 2026): Sony ships
+        // trailing "\n" on several trophy titles (rendered as an empty second
+        // line — the owner-reported taller Overcooked rows) and an embedded
+        // no-break space; Xbox and Steam ship leading/trailing spaces.
+        Equal("Overcooked", DisplayName.Clean("Overcooked\n"));
+        Equal("Overcooked! All You Can Eat", DisplayName.Clean("Overcooked! All You Can Eat\n"));
+        Equal("Killzone™ Mercenary", DisplayName.Clean("Killzone™ Mercenary"));
+        Equal("Medal of Honor Airborne", DisplayName.Clean(" Medal of Honor Airborne"));
+        Equal("Saints Row®: The Third™", DisplayName.Clean("Saints Row®: The Third™ "));
+        Equal("A B", DisplayName.Clean("A \r\n\t B"));
+        Equal("Untouched Name 3", DisplayName.Clean("Untouched Name 3"));
+        Equal("", DisplayName.Clean(null));
+        Equal("", DisplayName.Clean("   "));
+        return Task.CompletedTask;
+    }
+
     private static async Task CheckPsnPlayedTitlesParseAsync()
     {
         // A full 200-entry first page forces the pagination walk; the second
@@ -620,7 +639,8 @@ internal static partial class Program
               {"titleId":"CUSA00568_00","name":"Destiny","category":"ps4_game",
                "playDuration":"PT31H51M55S","playCount":35,"lastPlayedDateTime":"2026-07-25T14:09:27.430000Z"},
               {"titleId":"PPSA17597_00","name":"Sub Minute","category":"ps5_native_game","playDuration":"PT12S"},
-              {"titleId":"PPSA99999_00","name":"Odd Duck","category":"pspc_game","playDuration":"banana"}
+              {"titleId":"PPSA99999_00","name":"Odd Duck","category":"pspc_game","playDuration":"banana"},
+              {"titleId":"PPSA88888_00","name":"Trailing Newline\n","category":"ps5_native_game","playDuration":"PT1H"}
             ]}
             """;
         var handler = new SequencedJsonHandler(page1, page2);
@@ -634,7 +654,10 @@ internal static partial class Program
             "/gamelist/v2/users/me/titles?limit=200&offset=0", StringComparison.OrdinalIgnoreCase));
         True(handler.RequestedPaths[1].Contains("offset=200", StringComparison.OrdinalIgnoreCase));
 
-        Equal(203, played.Count);
+        Equal(204, played.Count);
+        // Sony ships names with trailing newlines (owner-reported taller rows);
+        // the parse cleans them before anything downstream sees the name.
+        Equal("Trailing Newline", played.Single(t => t.TitleId == "PPSA88888_00").Name);
         var destiny = played.Single(t => t.TitleId == "CUSA00568_00");
         Equal(1911, destiny.PlaytimeMinutes); // PT31H51M55S floors to whole minutes
         Equal("ps4_game", destiny.Category);

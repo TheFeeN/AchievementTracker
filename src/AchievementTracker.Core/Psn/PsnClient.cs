@@ -136,7 +136,9 @@ public sealed class PsnClient : IPsnDataSource, IDisposable
         {
             var title = titles[0];
             titleId = FlexString(title, "npTitleId");
-            gameName = FlexString(title, "titleName");
+            gameName = FlexString(title, "titleName") is { } rawName
+                ? DisplayName.Clean(rawName)
+                : null;
             iconUrl = FlexString(title, "conceptIconUrl") ?? FlexString(title, "npTitleIconUrl");
             platform = FlexString(title, "launchPlatform") ?? platform;
         }
@@ -165,7 +167,7 @@ public sealed class PsnClient : IPsnDataSource, IDisposable
                 {
                     pageCount++;
                     var npCommId = FlexString(title, "npCommunicationId");
-                    var name = FlexString(title, "trophyTitleName") ?? "";
+                    var name = DisplayName.Clean(FlexString(title, "trophyTitleName"));
                     if (npCommId is null || name.Length == 0) continue;
 
                     DateTimeOffset? lastUpdated = null;
@@ -218,7 +220,7 @@ public sealed class PsnClient : IPsnDataSource, IDisposable
                 {
                     pageCount++;
                     var titleId = FlexString(entry, "titleId");
-                    var name = FlexString(entry, "name") ?? "";
+                    var name = DisplayName.Clean(FlexString(entry, "name"));
                     if (titleId is null || name.Length == 0) continue;
 
                     DateTimeOffset? lastPlayed = null;

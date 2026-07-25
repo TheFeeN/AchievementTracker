@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using AchievementTracker.Core.Models;
+using AchievementTracker.Core.Services;
 
 namespace AchievementTracker.Core.Steam;
 
@@ -60,9 +61,12 @@ public sealed class SteamWebApiClient
         {
             foreach (var g in arr.EnumerateArray())
             {
+                var appId = g.GetProperty("appid").GetUInt32();
+                var name = DisplayName.Clean(
+                    g.TryGetProperty("name", out var n) ? n.GetString() : null);
                 games.Add(new OwnedGame(
-                    g.GetProperty("appid").GetUInt32(),
-                    g.TryGetProperty("name", out var n) ? n.GetString() ?? "" : $"App {g.GetProperty("appid").GetUInt32()}",
+                    appId,
+                    name.Length > 0 ? name : $"App {appId}",
                     g.TryGetProperty("playtime_forever", out var p) ? p.GetInt32() : 0,
                     g.TryGetProperty("img_icon_url", out var i) ? i.GetString() : null,
                     g.TryGetProperty("rtime_last_played", out var lp) ? lp.GetInt64() : 0));

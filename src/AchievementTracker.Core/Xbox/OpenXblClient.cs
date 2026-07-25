@@ -209,7 +209,7 @@ public sealed class OpenXblClient : IXboxDataSource
         foreach (var title in titles.EnumerateArray())
         {
             var titleId = FlexString(title, "titleId");
-            var name = FlexString(title, "name") ?? "";
+            var name = DisplayName.Clean(FlexString(title, "name"));
             if (titleId is null || name.Length == 0) continue;
 
             // Skip non-game entries (apps etc.) when the type field is present.
@@ -285,7 +285,7 @@ public sealed class OpenXblClient : IXboxDataSource
                     // excluded by name (see SystemShellTitleNames).
                     var state = FlexString(title, "state");
                     var placement = FlexString(title, "placement");
-                    var titleName = FlexString(title, "name") ?? "";
+                    var titleName = DisplayName.Clean(FlexString(title, "name"));
                     if (state?.Equals("Active", StringComparison.OrdinalIgnoreCase) == true &&
                         placement?.Equals("Full", StringComparison.OrdinalIgnoreCase) != false &&
                         !SystemShellTitleNames.Contains(titleName) &&
