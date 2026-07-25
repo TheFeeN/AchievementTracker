@@ -77,6 +77,10 @@ public sealed class PsnClient : IPsnDataSource, IDisposable
                 "PlayStation's trophy summary did not include an account id.",
                 kind: ApiFailureKind.MalformedResponse);
         var earnedTrophies = ParseCounts(doc.RootElement, "earnedTrophies");
+        // Account trophy level and % progress through it (owner request, 25 July
+        // 2026). Levels start at 1, so 0 reads as "not reported" -> null.
+        var trophyLevel = FlexInt(doc.RootElement, "trophyLevel");
+        var levelProgress = FlexInt(doc.RootElement, "progress");
 
         // The online id (display name) lives on a different service; treat it
         // as a nice-to-have so a profile-API change can't break connecting.
@@ -92,7 +96,9 @@ public sealed class PsnClient : IPsnDataSource, IDisposable
         {
         }
 
-        return new PsnAccount(accountId, onlineId, earnedTrophies);
+        return new PsnAccount(accountId, onlineId, earnedTrophies,
+            trophyLevel > 0 ? trophyLevel : null,
+            trophyLevel > 0 ? levelProgress : null);
     }
 
     public Task<PsnPresence> GetPresenceAsync(string accountId, CancellationToken ct = default) =>

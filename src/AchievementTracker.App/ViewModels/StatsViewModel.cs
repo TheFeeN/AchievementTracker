@@ -166,11 +166,17 @@ public sealed partial class StatsViewModel : ObservableObject
             if (psn is { Length: > 0 } && names.Psn is { Length: > 0 })
             {
                 var p = stats[2];
+                // Account level + % through it sit on this line by owner choice
+                // (25 July 2026); absent until the trophy summary first reports one.
+                var level = _settings.PsnTrophyLevel is { } lvl
+                    ? $" · Level {lvl:N0}" + (_settings.PsnTrophyLevelProgress is { } pct
+                        ? $" ({pct}%)" : "")
+                    : "";
                 AccountSummaries.Add(new AccountLineViewModel("/Assets/platform-psn.png",
                     $"{names.Psn} — trophies: {_settings.PsnPlatinumTrophies ?? p.Platinum ?? 0:N0} Platinum · " +
                     $"{_settings.PsnGoldTrophies ?? p.Gold ?? 0:N0} Gold · " +
                     $"{_settings.PsnSilverTrophies ?? p.Silver ?? 0:N0} Silver · " +
-                    $"{_settings.PsnBronzeTrophies ?? p.Bronze ?? 0:N0} Bronze"));
+                    $"{_settings.PsnBronzeTrophies ?? p.Bronze ?? 0:N0} Bronze{level}"));
             }
 
             HasData = TotalRows.Count > 0;

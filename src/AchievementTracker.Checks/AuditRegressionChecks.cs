@@ -1241,6 +1241,48 @@ internal static partial class Program
         });
     }
 
+    // Owner request (25 July 2026): the PlayStation top-bar hover shows the account
+    // trophy level and platinum count only (the full tier counts live in Stats), and
+    // the Stats account line carries "Level N (P%)". Level comes from the trophy
+    // summary the app already fetches; it refreshes once per library Sync (the Xbox
+    // account-summary precedent) and persists so a restart shows it immediately.
+    private static async Task CheckPsnTrophyLevelDisplayAsync()
+    {
+        // Hover composition: all four level/count states.
+        await using (var psn = new PsnViewModel())
+        {
+            Equal("Trophies earned: Sync to update", psn.AccountSummaryText);
+            psn.EarnedTrophies = new PsnTrophyCounts(5207, 1534, 878, 133);
+            Equal("P 133 · G 878 · S 1,534 · B 5,207", psn.AccountSummaryText);
+            psn.TrophyLevel = 468;
+            Equal("Level 468 · P 133", psn.AccountSummaryText);
+            psn.EarnedTrophies = null;
+            Equal("Level 468", psn.AccountSummaryText);
+        }
+
+        // The two settings fields round-trip.
+        var json = JsonSerializer.Serialize(new AppSettings
+        {
+            PsnTrophyLevel = 468,
+            PsnTrophyLevelProgress = 96,
+        });
+        var restored = JsonSerializer.Deserialize<AppSettings>(json)!;
+        Equal(468, restored.PsnTrophyLevel);
+        Equal(96, restored.PsnTrophyLevelProgress);
+
+        // Wiring: the library load refreshes the summary, Test & Save persists the
+        // level, and the Stats PSN account line composes "Level N (P%)".
+        var root = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var psnVm = File.ReadAllText(Path.Combine(root, "ViewModels", "PsnViewModel.cs"));
+        True(psnVm.Contains("await RefreshAccountSummaryAsync(operation.Token);", StringComparison.Ordinal));
+        var settingsView = File.ReadAllText(Path.Combine(root, "Views", "SettingsWindow.xaml.cs"));
+        True(settingsView.Contains("_settings.PsnTrophyLevel = account?.TrophyLevel;", StringComparison.Ordinal));
+        var statsVm = File.ReadAllText(Path.Combine(root, "ViewModels", "StatsViewModel.cs"));
+        True(statsVm.Contains("$\" · Level {lvl:N0}\"", StringComparison.Ordinal));
+        True(statsVm.Contains("($pct}%)", StringComparison.Ordinal) ||
+             statsVm.Contains("({pct}%)", StringComparison.Ordinal));
+    }
+
     // Owner request (25 July 2026): a toast when a game is registered as playing —
     // on ANY detection including the first after app launch (owner decision), silent
     // (the unlock ping stays an unlock-only signal), once per play session (presence

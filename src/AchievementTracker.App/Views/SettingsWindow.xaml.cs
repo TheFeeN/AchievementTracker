@@ -547,6 +547,8 @@ public partial class SettingsWindow : Window
             _settings.PsnAccountId = account?.AccountId;
             _settings.PsnOnlineId = account?.OnlineId;
             SetPsnTrophyCounts(account?.EarnedTrophies);
+            _settings.PsnTrophyLevel = account?.TrophyLevel;
+            _settings.PsnTrophyLevelProgress = account?.TrophyLevelProgress;
         }
         else if (npsso != existingNpsso)
         {
@@ -563,6 +565,11 @@ public partial class SettingsWindow : Window
         _settings.PsnSilverTrophies = counts?.Silver;
         _settings.PsnGoldTrophies = counts?.Gold;
         _settings.PsnPlatinumTrophies = counts?.Platinum;
+        if (counts is null)
+        {
+            _settings.PsnTrophyLevel = null;
+            _settings.PsnTrophyLevelProgress = null;
+        }
     }
 
     private void ClearPsnTrophyCounts() => SetPsnTrophyCounts(null);

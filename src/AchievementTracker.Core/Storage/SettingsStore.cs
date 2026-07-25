@@ -128,6 +128,11 @@ public sealed class AppSettings
     public int? PsnGoldTrophies { get; set; }
     public int? PsnPlatinumTrophies { get; set; }
 
+    /// <summary>Account trophy level and % progress through it, from the trophy
+    /// summary (owner request, 25 July 2026); refreshed on Sync and Test &amp; Save.</summary>
+    public int? PsnTrophyLevel { get; set; }
+    public int? PsnTrophyLevelProgress { get; set; }
+
     /// <summary>PSN activity poll interval (min 60 — Sony's unofficial API is rate-limited).</summary>
     public int PsnPollIntervalSeconds { get; set; } = 60;
 

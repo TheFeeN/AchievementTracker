@@ -113,6 +113,7 @@ internal static partial class Program
             ("PSN activity poll re-sorts and persists refreshed titles", CheckPsnActivityRefreshAsync),
             ("PSN presence re-sorts the playing game to the top", CheckPsnPresenceResortAsync),
             ("Now-playing toast fires once per session and opens the game", CheckNowPlayingToastAsync),
+            ("PSN trophy level shows in the hover and stats line", CheckPsnTrophyLevelDisplayAsync),
             ("Xbox presence re-sorts the playing title to the top", CheckXboxPresenceResortAsync),
             ("Steam running game re-sorts to the top of the list", CheckSteamRunningGameResortAsync),
             ("Xbox presence maps API device identifiers to friendly labels", CheckFriendlyXboxPresenceLabelsAsync),
@@ -1239,7 +1240,7 @@ internal static partial class Program
     private static async Task CheckPsnAccountSummaryAsync()
     {
         const string summaryJson = """
-            {"accountId":"acct-123","earnedTrophies":{"bronze":1200,"silver":"200","gold":40,"platinum":10}}
+            {"accountId":"acct-123","trophyLevel":468,"progress":96,"earnedTrophies":{"bronze":1200,"silver":"200","gold":40,"platinum":10}}
             """;
         const string profileJson = """{"onlineId":"TrophyPlayer"}""";
         var auth = new AchievementTracker.Core.Psn.PsnAuthenticator("fake", new HttpClient(PsnAuthResponses()));
@@ -1254,6 +1255,20 @@ internal static partial class Program
         Equal(200, account.EarnedTrophies?.Silver);
         Equal(40, account.EarnedTrophies?.Gold);
         Equal(10, account.EarnedTrophies?.Platinum);
+        Equal(468, account.TrophyLevel);
+        Equal(96, account.TrophyLevelProgress);
+
+        // A summary without the level fields reads as "not reported", never level 0.
+        const string levelless = """
+            {"accountId":"acct-123","earnedTrophies":{"bronze":1,"silver":0,"gold":0,"platinum":0}}
+            """;
+        var auth2 = new AchievementTracker.Core.Psn.PsnAuthenticator("fake", new HttpClient(PsnAuthResponses()));
+        var api2 = new PsnResponseHandler(
+            PsnResponseHandler.Json(levelless),
+            PsnResponseHandler.Json(profileJson));
+        var bare = await new AchievementTracker.Core.Psn.PsnClient(new HttpClient(api2), auth2).GetAccountAsync();
+        Equal(null, bare.TrophyLevel);
+        Equal(null, bare.TrophyLevelProgress);
     }
 
     private static Task CheckPsnCacheScopingAsync()

@@ -137,9 +137,24 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
     [ObservableProperty]
     private PsnTrophyCounts? earnedTrophies;
 
-    public string AccountSummaryText => EarnedTrophies is { } earned
-        ? $"P {earned.Platinum:N0} · G {earned.Gold:N0} · S {earned.Silver:N0} · B {earned.Bronze:N0}"
-        : "Trophies earned: Sync to update";
+    /// <summary>Account trophy level; null until the trophy summary reports one.</summary>
+    [ObservableProperty]
+    private int? trophyLevel;
+
+    /// <summary>
+    /// Top-bar hover text. With a known level it reads "Level 468 · P 133" — the
+    /// owner's choice (25 July 2026): the full tier counts live in Stats, the hover
+    /// keeps only the level and the platinum count. Tier-only and empty states keep
+    /// the previous wording.
+    /// </summary>
+    public string AccountSummaryText => (TrophyLevel, EarnedTrophies) switch
+    {
+        ({ } level, { } earned) => $"Level {level:N0} · P {earned.Platinum:N0}",
+        ({ } level, null) => $"Level {level:N0}",
+        (null, { } earned) =>
+            $"P {earned.Platinum:N0} · G {earned.Gold:N0} · S {earned.Silver:N0} · B {earned.Bronze:N0}",
+        _ => "Trophies earned: Sync to update",
+    };
 
     [ObservableProperty]
     private string statusMessage = "";
@@ -296,6 +311,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
         _client = new PsnClient(App.Http, new PsnAuthenticator(npsso));
         OnlineId = _settings.PsnOnlineId ?? "";
         EarnedTrophies = LoadStoredTrophyCounts();
+        TrophyLevel = _settings.PsnTrophyLevel;
         IsConfigured = true;
 
         _watcher = new PsnWatcher(_client, _cache!, _settings.PsnAccountId!,
@@ -375,6 +391,8 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
             if (!operation.IsCurrent) return;
             ReplaceGames(_cache.GetPsnGames(_settings.PsnAccountId!));
             UpdateTrophyCounts(SumTrophyCounts(live.Select(title => title.Earned)));
+            await RefreshAccountSummaryAsync(operation.Token);
+            if (!operation.IsCurrent) return;
             MarkAccountRefreshed();
             // Mirrors the Xbox rule: the count states what the list shows, and names
             // how many rows the owner's filters hide. Counted against the backing
@@ -775,6 +793,37 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
             total.Silver + next.Silver,
             total.Gold + next.Gold,
             total.Platinum + next.Platinum));
+
+    /// <summary>
+    /// Refreshes the account trophy level/% from the trophy summary once per library
+    /// load — the Xbox account-summary precedent: one cheap authenticated call on the
+    /// user-driven Sync path, fail-soft so a rate limit cannot break the sync. The
+    /// tier-count pipeline is deliberately untouched (library sums own those).
+    /// </summary>
+    private async Task RefreshAccountSummaryAsync(CancellationToken ct = default)
+    {
+        if (_client is null) return;
+        try
+        {
+            var account = await _client.GetAccountAsync(ct);
+            if (account.TrophyLevel is { } level)
+            {
+                TrophyLevel = level;
+                _settings.PsnTrophyLevel = level;
+                _settings.PsnTrophyLevelProgress = account.TrophyLevelProgress;
+                SettingsStore.Save(_settings);
+            }
+        }
+        catch (PsnApiException ex)
+        {
+            // Keep the successful title sync if this optional call is rate-limited.
+            DiagnosticLog.Current.WriteException(
+                "PlayStation", "AccountSummary.Refresh", ex, severity: "Warning");
+        }
+    }
+
+    partial void OnTrophyLevelChanged(int? value) =>
+        OnPropertyChanged(nameof(AccountSummaryText));
 
     private void UpdateTrophyCounts(PsnTrophyCounts counts)
     {

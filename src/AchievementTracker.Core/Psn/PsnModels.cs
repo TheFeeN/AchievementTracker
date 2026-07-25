@@ -6,7 +6,9 @@ namespace AchievementTracker.Core.Psn;
 public sealed record PsnAccount(
     string AccountId,
     string OnlineId,
-    PsnTrophyCounts? EarnedTrophies = null)
+    PsnTrophyCounts? EarnedTrophies = null,
+    int? TrophyLevel = null,
+    int? TrophyLevelProgress = null)
 {
     public int TrophyTotal => EarnedTrophies?.Total ?? 0;
 }
