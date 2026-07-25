@@ -10,7 +10,7 @@ public partial class GameItemViewModel : ObservableObject
         AppId = game.AppId;
         Name = game.Name;
         IconUrl = game.IconUrl;
-        LastPlayedUnix = game.LastPlayedUnix;
+        lastPlayedUnix = game.LastPlayedUnix;
         PlaytimeText = game.PlaytimeMinutes switch
         {
             0 => "Never played",
@@ -24,8 +24,10 @@ public partial class GameItemViewModel : ObservableObject
     public string? IconUrl { get; }
     public string PlaytimeText { get; }
 
-    /// <summary>Unix time the game was last played (0 = unknown). Drives list order.</summary>
-    public long LastPlayedUnix { get; }
+    /// <summary>Unix time the game was last played (0 = unknown). Drives list order;
+    /// observable so a running-game advance can re-sort the list in-session.</summary>
+    [ObservableProperty]
+    private long lastPlayedUnix;
 
     public string ToolTipText
     {
@@ -91,9 +93,17 @@ public partial class GameItemViewModel : ObservableObject
         AchievementTotal = total;
     }
 
+    /// <summary>Monotonic: a stale observation must never move a row backwards.</summary>
+    public void AdvanceActivity(long unix)
+    {
+        if (unix > LastPlayedUnix) LastPlayedUnix = unix;
+    }
+
     public void AddUnreadUnlock() => UnreadUnlockCount++;
 
     public void ClearUnreadUnlocks() => UnreadUnlockCount = 0;
+
+    partial void OnLastPlayedUnixChanged(long value) => OnPropertyChanged(nameof(ToolTipText));
 
     partial void OnIsInactiveChanged(bool value) => OnPropertyChanged(nameof(ToolTipText));
 

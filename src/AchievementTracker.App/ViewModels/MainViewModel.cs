@@ -43,6 +43,10 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         if (GamesView is ICollectionViewLiveShaping liveGames)
         {
             liveGames.LiveSortingProperties.Add(nameof(GameItemViewModel.HasNoAchievements));
+            // A running game advances LastPlayedUnix in-session (owner request,
+            // 25 July 2026); without live sorting the playing title cannot move
+            // up the list until a full library reload.
+            liveGames.LiveSortingProperties.Add(nameof(GameItemViewModel.LastPlayedUnix));
             liveGames.IsLiveSorting = true;
             // With the achievements-only filter on, games appear/disappear live
             // as the background sync confirms or rules out achievement support.
@@ -786,14 +790,23 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         CompletionPercent = TotalCount > 0 ? UnlockedCount * 100.0 / TotalCount : 0;
     }
 
+    /// <summary>Test seam: the running-game activity timestamp source (deterministic in checks).</summary>
+    internal Func<DateTimeOffset> RunningNow { get; set; } = static () => DateTimeOffset.UtcNow;
+
     private void OnRunningGameChanged(uint? appId)
     {
         _runningAppId = appId;
         IsGameRunning = appId.HasValue;
         if (appId is { } id)
         {
-            var name = Games.FirstOrDefault(g => g.AppId == id)?.Name ?? $"App {id}";
-            CurrentlyPlayingText = $"Now playing: {name}";
+            var row = Games.FirstOrDefault(g => g.AppId == id);
+            // The playing game moves to the top of the list in-session (owner request,
+            // 25 July 2026). The advance is monotonic and session-only: the next
+            // owned-games refresh carries Steam's authoritative rtime_last_played,
+            // which the cache upsert deliberately overwrites with, so a local stamp
+            // is never persisted to fight it.
+            row?.AdvanceActivity(RunningNow().ToUnixTimeSeconds());
+            CurrentlyPlayingText = $"Now playing: {row?.Name ?? $"App {id}"}";
         }
         else
         {

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
@@ -1301,6 +1302,68 @@ internal static partial class Program
                 "LiveSortingProperties.Add(nameof(XboxGameItemViewModel.LastPlayedUnix))",
                 StringComparison.Ordinal));
         });
+    }
+
+    // Owner request (25 July 2026), Steam half: the locally running game moves to the
+    // top of the Steam list in-session. The row advance is monotonic and session-only —
+    // the next owned-games refresh carries Steam's authoritative rtime_last_played, so
+    // no local stamp is persisted to fight the deliberately overwriting upsert.
+    private static async Task CheckSteamRunningGameResortAsync()
+    {
+        await RunOnStaAsync(() =>
+        {
+            static GameItemViewModel Game(uint appId, string name, long played)
+            {
+                var row = new GameItemViewModel(new OwnedGame(appId, name, 30, null, played));
+                row.SetCounts(1, 10);
+                return row;
+            }
+
+            var rowA = Game(1, "Game A", 1_000_000);
+            var rowB = Game(2, "Game B", 2_000_000);
+            var view = new ListCollectionView(new List<GameItemViewModel> { rowA, rowB });
+            // The exact MainViewModel games-view configuration under test.
+            view.SortDescriptions.Add(new SortDescription(
+                nameof(GameItemViewModel.HasNoAchievements), ListSortDirection.Ascending));
+            view.SortDescriptions.Add(new SortDescription(
+                nameof(GameItemViewModel.LastPlayedUnix), ListSortDirection.Descending));
+            view.LiveSortingProperties.Add(nameof(GameItemViewModel.LastPlayedUnix));
+            view.IsLiveSorting = true;
+            Equal("Game B", view.Cast<GameItemViewModel>().First().Name);
+
+            // Starting A must re-order the live view with no explicit Refresh —
+            // a SortDescription alone only orders at refresh time, which is
+            // exactly the reported defect. Live shaping queues on the dispatcher,
+            // so drain it the way the running app's message loop would.
+            rowA.AdvanceActivity(3_000_000);
+            Equal(3_000_000, rowA.LastPlayedUnix);
+            DrainDispatcherQueue();
+            Equal("Game A", view.Cast<GameItemViewModel>().First().Name);
+
+            // A stale observation must never move the row backwards.
+            rowA.AdvanceActivity(500_000);
+            Equal(3_000_000, rowA.LastPlayedUnix);
+
+            static void DrainDispatcherQueue()
+            {
+                var frame = new System.Windows.Threading.DispatcherFrame();
+                System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(
+                    System.Windows.Threading.DispatcherPriority.ContextIdle,
+                    new Action(() => frame.Continue = false));
+                System.Windows.Threading.Dispatcher.PushFrame(frame);
+            }
+        });
+
+        // Wiring: the view model registers the live sort and the running-game
+        // transition advances the playing row through the deterministic seam.
+        var source = await File.ReadAllTextAsync(Path.Combine(
+            FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
+        True(source.Contains(
+            "LiveSortingProperties.Add(nameof(GameItemViewModel.LastPlayedUnix))",
+            StringComparison.Ordinal));
+        True(source.Contains(
+            "row?.AdvanceActivity(RunningNow().ToUnixTimeSeconds());",
+            StringComparison.Ordinal));
     }
 
     // Owner request (19 July 2026): a green dot beside a platform tab name while a game is being
