@@ -616,8 +616,10 @@ internal static partial class Program
         Equal("WindowsOneCore", pc.DeviceType);
         Equal("Scarlett", console.DeviceType);
         Equal("PC", XboxPresenceDeviceLabel.Format(pc.DeviceType));
-        Equal("Console", XboxPresenceDeviceLabel.Format(console.DeviceType));
-        Equal("Console", XboxPresenceDeviceLabel.Format("scarlet"));
+        // Owner decision (25 July 2026): the Scarlett codename reads as the concrete
+        // "Xbox Series X" rather than the earlier generic "Console".
+        Equal("Xbox Series X", XboxPresenceDeviceLabel.Format(console.DeviceType));
+        Equal("Xbox Series X", XboxPresenceDeviceLabel.Format("scarlet"));
         Equal("XboxSeries", XboxPresenceDeviceLabel.Format(unknown.DeviceType));
         Equal(null, XboxPresenceDeviceLabel.Format("  "));
     }
