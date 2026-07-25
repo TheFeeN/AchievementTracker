@@ -4,6 +4,33 @@
         Title="Settings" Icon="/Assets/app.ico" Width="650" Height="640"
         WindowStartupLocation="CenterOwner" ResizeMode="NoResize" ShowInTaskbar="False"
         Background="{DynamicResource BgPanel}">
+    <Window.Resources>
+        <!-- Owner request (25 July 2026): setting explanations live behind a "?"
+             glyph so the tabs show only short names. A long ShowDuration keeps
+             slow reads from being cut off mid-sentence. -->
+        <Style x:Key="HelpGlyph" TargetType="TextBlock">
+            <Setter Property="Text" Value="?" />
+            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="Foreground" Value="{StaticResource TextMuted}" />
+            <Setter Property="Margin" Value="7,0,0,0" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Cursor" Value="Help" />
+            <Setter Property="ToolTipService.InitialShowDelay" Value="200" />
+            <Setter Property="ToolTipService.ShowDuration" Value="120000" />
+        </Style>
+        <!-- Explanations can be long: wrap every tooltip in this window at a
+             readable width instead of one enormous line. -->
+        <Style TargetType="ToolTip">
+            <Setter Property="MaxWidth" Value="440" />
+            <Setter Property="ContentTemplate">
+                <Setter.Value>
+                    <DataTemplate>
+                        <TextBlock Text="{Binding}" TextWrapping="Wrap" MaxWidth="420" />
+                    </DataTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
     <Grid Margin="14" LayoutTransform="{DynamicResource UiScaleTransform}">
         <Grid.RowDefinitions>
             <RowDefinition Height="*" />
@@ -91,36 +118,47 @@
                                      AutomationProperties.Name="Unlock banner duration in seconds"
                                      Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
                                      BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}" Text="10" />
-                            <TextBlock Text="seconds (3–60)." Foreground="{StaticResource TextMuted}"
+                            <TextBlock Text="seconds" Foreground="{StaticResource TextMuted}"
                                        VerticalAlignment="Center" />
+                            <TextBlock Style="{StaticResource HelpGlyph}"
+                                       ToolTip="Between 3 and 60 seconds." />
                         </StackPanel>
 
                         <CheckBox x:Name="UnlockSoundBox" Margin="0,0,0,12"
-                                  Foreground="{StaticResource TextPrimary}">
-                            <TextBlock TextWrapping="Wrap">
-                                <Run Text="Play a sound on unlock" FontWeight="SemiBold" />
-                                <Run Text=" — a short ping when an achievement or trophy notification appears, so it is noticeable without watching the app." />
-                            </TextBlock>
+                                  Foreground="{StaticResource TextPrimary}"
+                                  AutomationProperties.Name="Play a sound on unlock">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Play a sound on unlock" />
+                                <TextBlock Style="{StaticResource HelpGlyph}"
+                                           ToolTip="A short ping when an achievement or trophy notification appears, so it is noticeable without watching the app." />
+                            </StackPanel>
                         </CheckBox>
 
                         <CheckBox x:Name="RaiseOnUnlockBox" Margin="0,0,0,12"
-                                  Foreground="{StaticResource TextPrimary}">
-                            <TextBlock TextWrapping="Wrap">
-                                <Run Text="Bring the app forward on unlock" FontWeight="SemiBold" />
-                                <Run Text=" — raises this window above others on its monitor when an achievement or trophy notification appears, without taking focus from your game. A minimized window stays minimized." />
-                            </TextBlock>
+                                  Foreground="{StaticResource TextPrimary}"
+                                  AutomationProperties.Name="Bring the app forward on unlock">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Bring the app forward on unlock" />
+                                <TextBlock Style="{StaticResource HelpGlyph}"
+                                           ToolTip="Raises this window above others on its monitor when an achievement or trophy notification appears, without taking focus from your game. A minimized window stays minimized." />
+                            </StackPanel>
                         </CheckBox>
 
                         <CheckBox x:Name="NowPlayingToastBox" Margin="0,0,0,12"
-                                  Foreground="{StaticResource TextPrimary}">
-                            <TextBlock TextWrapping="Wrap">
-                                <Run Text="Show a popup when a game starts" FontWeight="SemiBold" />
-                                <Run Text=" — a quiet notification when a game is first detected as playing on any platform; clicking it opens the app and jumps to that game." />
-                            </TextBlock>
+                                  Foreground="{StaticResource TextPrimary}"
+                                  AutomationProperties.Name="Show a popup when a game starts">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Show a popup when a game starts" />
+                                <TextBlock Style="{StaticResource HelpGlyph}"
+                                           ToolTip="A quiet notification when a game is first detected as playing on any platform; clicking it opens the app and jumps to that game." />
+                            </StackPanel>
                         </CheckBox>
 
-                        <TextBlock Foreground="{StaticResource TextPrimary}" Margin="0,0,0,6"
-                                   Text="Unlock popup position — on whichever monitor the app window is on:" />
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                            <TextBlock Text="Unlock popup position" Foreground="{StaticResource TextPrimary}" />
+                            <TextBlock Style="{StaticResource HelpGlyph}"
+                                       ToolTip="Popups appear at the chosen spot on whichever monitor the app window is on." />
+                        </StackPanel>
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
                             <Grid VerticalAlignment="Center">
                                 <Grid.ColumnDefinitions>
@@ -159,8 +197,12 @@
                         <TextBlock Text="Interface" FontSize="18" FontWeight="Bold"
                                    Foreground="{StaticResource TextPrimary}" Margin="0,12,0,16" />
 
-                        <TextBlock Text="UI scale" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,4" />
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                            <TextBlock Text="UI scale" Foreground="{StaticResource TextPrimary}" />
+                            <TextBlock Style="{StaticResource HelpGlyph}"
+                                       ToolTip="100% is the standard size; larger values enlarge text and controls. Applies when settings are saved." />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
                             <Slider x:Name="UiScaleSlider" Width="260"
                                     AutomationProperties.Name="UI scale percentage"
                                     TickFrequency="5" IsSnapToTickEnabled="True" VerticalAlignment="Center" />
@@ -168,15 +210,13 @@
                                        Foreground="{StaticResource TextPrimary}" FontWeight="SemiBold"
                                        MinWidth="44" Margin="10,0,0,0" VerticalAlignment="Center" />
                         </StackPanel>
-                        <TextBlock Text="100% is the standard size; larger values enlarge text and controls. Applies when settings are saved."
-                                   Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,12" />
 
-                        <TextBlock Text="Diagnostics &amp; bug reports" FontSize="18" FontWeight="Bold"
-                                   Foreground="{StaticResource TextPrimary}" Margin="0,12,0,12" />
-                        <TextBlock Text="Create a bounded report you can attach when something goes wrong. It includes app/runtime versions, safe configuration and storage health, recent redacted errors with correlation references and source lines, and value-free response shapes."
-                                   Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,8" />
-                        <TextBlock Text="Credentials, account names/IDs, game or title values, raw service responses, and Windows user/machine identity are excluded. Creating a report makes no network requests."
-                                   Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,10" />
+                        <StackPanel Orientation="Horizontal" Margin="0,12,0,12">
+                            <TextBlock Text="Diagnostics &amp; bug reports" FontSize="18" FontWeight="Bold"
+                                       Foreground="{StaticResource TextPrimary}" />
+                            <TextBlock Style="{StaticResource HelpGlyph}"
+                                       ToolTip="Create a bounded report you can attach when something goes wrong: app/runtime versions, safe configuration and storage health, recent redacted errors with correlation references and source lines, and value-free response shapes. Credentials, account names/IDs, game or title values, raw service responses, and Windows user/machine identity are excluded; creating a report makes no network requests." />
+                        </StackPanel>
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
                             <Button x:Name="CreateBugReportButton" Content="Create bug report"
                                     Style="{StaticResource ActionButton}" Padding="14,7"
@@ -190,10 +230,12 @@
                         <TextBlock x:Name="BugReportStatusText" Foreground="{DynamicResource UnlockGreen}"
                                    TextWrapping="Wrap" Margin="0,3,0,12" />
 
-                        <TextBlock Text="Data backup" FontSize="18" FontWeight="Bold"
-                                   Foreground="{StaticResource TextPrimary}" Margin="0,12,0,12" />
-                        <TextBlock Text="Backs up your settings and cached data (settings.json and cache.db with their .bak siblings, roughly 8–16 MB) into the folder below as a timestamped zip; the newest 5 are kept and older ones are pruned. Once a folder is chosen, a backup also runs automatically on the first launch of each week. A folder on a different drive gives the best protection."
-                                   Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,8" />
+                        <StackPanel Orientation="Horizontal" Margin="0,12,0,12">
+                            <TextBlock Text="Data backup" FontSize="18" FontWeight="Bold"
+                                       Foreground="{StaticResource TextPrimary}" />
+                            <TextBlock Style="{StaticResource HelpGlyph}"
+                                       ToolTip="Backs up your settings and cached data (settings.json and cache.db with their .bak siblings, roughly 8–16 MB) into the folder below as a timestamped zip; the newest 5 are kept and older ones are pruned. Once a folder is chosen, a backup also runs automatically on the first launch of each week. A folder on a different drive gives the best protection." />
+                        </StackPanel>
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
                             <TextBox x:Name="BackupFolderBox" Width="300" IsReadOnly="True"
                                      AutomationProperties.Name="Backup folder"
@@ -222,22 +264,19 @@
                         <TextBlock Text="Connect your Steam account" FontSize="18" FontWeight="Bold"
                                    Foreground="{StaticResource TextPrimary}" Margin="0,0,0,12" />
 
-                        <TextBlock Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,4">
-                            <Run Text="1." FontWeight="Bold" />
-                            <Run Text="Get a free Steam Web API key (any domain name works — e.g. &quot;localhost&quot;):" />
-                            <Hyperlink NavigateUri="https://steamcommunity.com/dev/apikey"
-                                       RequestNavigate="Hyperlink_RequestNavigate" Foreground="{StaticResource Accent}">steamcommunity.com/dev/apikey</Hyperlink>
-                        </TextBlock>
-                        <TextBlock Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,4">
-                            <Run Text="2." FontWeight="Bold" />
-                            <Run Text="Set your profile privacy so achievements are readable — &quot;Game details&quot; must be Public:" />
-                            <Hyperlink NavigateUri="https://steamcommunity.com/my/edit/settings"
-                                       RequestNavigate="Hyperlink_RequestNavigate" Foreground="{StaticResource Accent}">privacy settings</Hyperlink>
-                        </TextBlock>
-                        <TextBlock Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,16">
-                            <Run Text="3." FontWeight="Bold" />
-                            <Run Text="Paste both below. Your key is stored encrypted on this PC (Windows DPAPI) and is only sent to Steam." />
-                        </TextBlock>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,16">
+                            <TextBlock Foreground="{StaticResource TextMuted}">
+                                <Run Text="Get a free " />
+                                <Hyperlink NavigateUri="https://steamcommunity.com/dev/apikey"
+                                           RequestNavigate="Hyperlink_RequestNavigate" Foreground="{StaticResource Accent}">Steam Web API key</Hyperlink>
+                                <Run Text=" and make your " />
+                                <Hyperlink NavigateUri="https://steamcommunity.com/my/edit/settings"
+                                           RequestNavigate="Hyperlink_RequestNavigate" Foreground="{StaticResource Accent}">Game details privacy</Hyperlink>
+                                <Run Text=" Public." />
+                            </TextBlock>
+                            <TextBlock Style="{StaticResource HelpGlyph}"
+                                       ToolTip="Any domain name works for the key request — e.g. &quot;localhost&quot;. The &quot;Game details&quot; privacy setting must be Public or achievements are not readable. Paste both below; your key is stored encrypted on this PC (Windows DPAPI) and is only sent to Steam." />
+                        </StackPanel>
 
                         <TextBlock Text="Steam Web API key" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,4" />
                         <PasswordBox x:Name="ApiKeyBox" Padding="6,4" Background="{DynamicResource BgItem}"
@@ -259,32 +298,40 @@
                                      AutomationProperties.Name="Steam unlock check interval in seconds"
                                      Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
                                      BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}" Text="20" />
-                            <TextBlock Text="seconds while a game is running (minimum 15)."
-                                       Foreground="{StaticResource TextMuted}" VerticalAlignment="Center" />
+                            <TextBlock Text="seconds while playing" Foreground="{StaticResource TextMuted}"
+                                       VerticalAlignment="Center" />
+                            <TextBlock Style="{StaticResource HelpGlyph}"
+                                       ToolTip="Minimum 15 seconds." />
                         </StackPanel>
 
                         <CheckBox x:Name="SteamOnlyAchievementsBox" Margin="0,0,0,14"
-                                  Foreground="{StaticResource TextPrimary}">
-                            <TextBlock TextWrapping="Wrap">
-                                <Run Text="Only show games with achievements" FontWeight="SemiBold" />
-                                <Run Text=" — hides library games with no achievements, or whose achievement support hasn't been confirmed by the background check yet." />
-                            </TextBlock>
+                                  Foreground="{StaticResource TextPrimary}"
+                                  AutomationProperties.Name="Only show games with achievements">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Only show games with achievements" />
+                                <TextBlock Style="{StaticResource HelpGlyph}"
+                                           ToolTip="Hides library games with no achievements, or whose achievement support hasn't been confirmed by the background check yet." />
+                            </StackPanel>
                         </CheckBox>
 
                         <CheckBox x:Name="SteamHideInactiveBox" Margin="0,0,0,14"
-                                  Foreground="{StaticResource TextPrimary}">
-                            <TextBlock TextWrapping="Wrap">
-                                <Run Text="Hide games no longer in your Steam library" FontWeight="SemiBold" />
-                                <Run Text=" — hides games a full library check no longer returns (removed, refunded, or delisted). They are otherwise shown greyed out; cached achievements stay browsable either way." />
-                            </TextBlock>
+                                  Foreground="{StaticResource TextPrimary}"
+                                  AutomationProperties.Name="Hide games no longer in your Steam library">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Hide games no longer in your Steam library" />
+                                <TextBlock Style="{StaticResource HelpGlyph}"
+                                           ToolTip="Hides games a full library check no longer returns (removed, refunded, or delisted). They are otherwise shown greyed out; cached achievements stay browsable either way." />
+                            </StackPanel>
                         </CheckBox>
 
                         <CheckBox x:Name="SteamShowHiddenNamesBox" Margin="0,0,0,14"
-                                  Foreground="{StaticResource TextPrimary}">
-                            <TextBlock TextWrapping="Wrap">
-                                <Run Text="Show hidden achievements' names" FontWeight="SemiBold" />
-                                <Run Text=" — hidden achievements show their real name in the list, like Steam's own Global Achievements page. Their description stays hidden until you click the row to reveal it." />
-                            </TextBlock>
+                                  Foreground="{StaticResource TextPrimary}"
+                                  AutomationProperties.Name="Show hidden achievements' names">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Show hidden achievements' names" />
+                                <TextBlock Style="{StaticResource HelpGlyph}"
+                                           ToolTip="Hidden achievements show their real name in the list, like Steam's own Global Achievements page. Their description stays hidden until you click the row to reveal it." />
+                            </StackPanel>
                         </CheckBox>
 
                         <!-- OWNER LAYOUT RULE (20 July 2026): this problem-games section stays
@@ -336,15 +383,22 @@
                                        VerticalAlignment="Center" Margin="10,2,0,0" />
                         </StackPanel>
 
-                        <TextBlock Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,8">
-                            <Run Text="Xbox data is provided by " />
-                            <Hyperlink NavigateUri="https://xbl.io" RequestNavigate="Hyperlink_RequestNavigate"
-                                       Foreground="{DynamicResource Accent}">OpenXBL (xbl.io)</Hyperlink>
-                            <Run Text=", an independent third-party service. Create a free account there, sign in with your Xbox profile, then create an API key under Profile → API. This app never sees your Microsoft password." />
-                        </TextBlock>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                            <TextBlock Foreground="{StaticResource TextMuted}">
+                                <Run Text="Xbox data is provided by " />
+                                <Hyperlink NavigateUri="https://xbl.io" RequestNavigate="Hyperlink_RequestNavigate"
+                                           Foreground="{DynamicResource Accent}">OpenXBL (xbl.io)</Hyperlink>
+                                <Run Text="." />
+                            </TextBlock>
+                            <TextBlock Style="{StaticResource HelpGlyph}"
+                                       ToolTip="OpenXBL is an independent third-party service. Create a free account there, sign in with your Xbox profile, then create an API key under Profile → API. This app never sees your Microsoft password." />
+                        </StackPanel>
 
-                        <TextBlock Text="OpenXBL API key (leave empty to disconnect Xbox)"
-                                   Foreground="{StaticResource TextPrimary}" Margin="0,6,0,4" />
+                        <StackPanel Orientation="Horizontal" Margin="0,6,0,4">
+                            <TextBlock Text="OpenXBL API key" Foreground="{StaticResource TextPrimary}" />
+                            <TextBlock Style="{StaticResource HelpGlyph}"
+                                       ToolTip="Leave empty to disconnect Xbox." />
+                        </StackPanel>
                         <PasswordBox x:Name="XboxKeyBox" Padding="6,4" Background="{DynamicResource BgItem}"
                                      AutomationProperties.Name="OpenXBL API key"
                                      Foreground="{StaticResource TextPrimary}" BorderBrush="{DynamicResource BorderMuted}"
@@ -362,48 +416,60 @@
                                      AutomationProperties.Name="Xbox achievement check interval in seconds"
                                      Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
                                      BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}" Text="60" />
-                            <TextBlock Text="seconds while playing (minimum 60 — OpenXBL free-tier limit)."
-                                       Foreground="{StaticResource TextMuted}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                            <TextBlock Text="seconds while playing" Foreground="{StaticResource TextMuted}"
+                                       VerticalAlignment="Center" />
+                            <TextBlock Style="{StaticResource HelpGlyph}"
+                                       ToolTip="Minimum 60 seconds — the OpenXBL free tier allows 150 requests per hour." />
                         </StackPanel>
 
                         <CheckBox x:Name="XboxAutoSyncPausedBox" Margin="0,0,0,14"
-                                  Foreground="{StaticResource TextPrimary}">
-                            <TextBlock TextWrapping="Wrap">
-                                <Run Text="Pause automatic Xbox syncing" FontWeight="SemiBold" />
-                                <Run Text=" — stops automatic presence and achievement checks. Manual Sync and Refresh remain available." />
-                            </TextBlock>
+                                  Foreground="{StaticResource TextPrimary}"
+                                  AutomationProperties.Name="Pause automatic Xbox syncing">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Pause automatic Xbox syncing" />
+                                <TextBlock Style="{StaticResource HelpGlyph}"
+                                           ToolTip="Stops automatic presence and achievement checks. Manual Sync and Refresh remain available." />
+                            </StackPanel>
                         </CheckBox>
 
                         <CheckBox x:Name="XboxOnlyAchievementsBox" Margin="0,0,0,14"
-                                  Foreground="{StaticResource TextPrimary}">
-                            <TextBlock TextWrapping="Wrap">
-                                <Run Text="Only show titles with achievements" FontWeight="SemiBold" />
-                                <Run Text=" — hides titles reporting no achievements and no Gamerscore, typically apps, demos/betas, or games played on another platform." />
-                            </TextBlock>
+                                  Foreground="{StaticResource TextPrimary}"
+                                  AutomationProperties.Name="Only show titles with achievements">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Only show titles with achievements" />
+                                <TextBlock Style="{StaticResource HelpGlyph}"
+                                           ToolTip="Hides titles reporting no achievements and no Gamerscore, typically apps, demos/betas, or games played on another platform." />
+                            </StackPanel>
                         </CheckBox>
 
                         <CheckBox x:Name="XboxHideInactiveBox" Margin="0,0,0,14"
-                                  Foreground="{StaticResource TextPrimary}">
-                            <TextBlock TextWrapping="Wrap">
-                                <Run Text="Hide titles no longer in your Xbox history" FontWeight="SemiBold" />
-                                <Run Text=" — hides titles a full title-history sync no longer returns. They are otherwise shown greyed out; cached achievements stay browsable either way." />
-                            </TextBlock>
+                                  Foreground="{StaticResource TextPrimary}"
+                                  AutomationProperties.Name="Hide titles no longer in your Xbox history">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Hide titles no longer in your Xbox history" />
+                                <TextBlock Style="{StaticResource HelpGlyph}"
+                                           ToolTip="Hides titles a full title-history sync no longer returns. They are otherwise shown greyed out; cached achievements stay browsable either way." />
+                            </StackPanel>
                         </CheckBox>
 
                         <CheckBox x:Name="XboxShowHiddenNamesBox" Margin="0,0,0,14"
-                                  Foreground="{StaticResource TextPrimary}">
-                            <TextBlock TextWrapping="Wrap">
-                                <Run Text="Show secret achievements' names" FontWeight="SemiBold" />
-                                <Run Text=" — secret achievements show their real name in the list. Their description stays hidden until you click the row to reveal it." />
-                            </TextBlock>
+                                  Foreground="{StaticResource TextPrimary}"
+                                  AutomationProperties.Name="Show secret achievements' names">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Show secret achievements' names" />
+                                <TextBlock Style="{StaticResource HelpGlyph}"
+                                           ToolTip="Secret achievements show their real name in the list. Their description stays hidden until you click the row to reveal it." />
+                            </StackPanel>
                         </CheckBox>
 
                         <CheckBox x:Name="XboxHidePlayStationBox" Margin="0,0,0,14"
-                                  Foreground="{StaticResource TextPrimary}">
-                            <TextBlock TextWrapping="Wrap">
-                                <Run Text="Hide PlayStation sessions" FontWeight="SemiBold" />
-                                <Run Text=" — cross-platform games signed into a Microsoft account on PlayStation (for example the PS5 version of Minecraft) appear in Xbox Live presence but earn trophies there, not Xbox achievements. Hiding them keeps Xbox now-playing tracking and achievement checks for real Xbox sessions." />
-                            </TextBlock>
+                                  Foreground="{StaticResource TextPrimary}"
+                                  AutomationProperties.Name="Hide PlayStation sessions">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Hide PlayStation sessions" />
+                                <TextBlock Style="{StaticResource HelpGlyph}"
+                                           ToolTip="Cross-platform games signed into a Microsoft account on PlayStation (for example the PS5 version of Minecraft) appear in Xbox Live presence but earn trophies there, not Xbox achievements. Hiding them keeps Xbox now-playing tracking and achievement checks for real Xbox sessions." />
+                            </StackPanel>
                         </CheckBox>
                     </StackPanel>
                 </ScrollViewer>
@@ -419,28 +485,26 @@
                                        VerticalAlignment="Center" Margin="10,2,0,0" />
                         </StackPanel>
 
-                        <TextBlock Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,4">
-                            <Run Text="1." FontWeight="Bold" />
-                            <Run Text="Sign in to " />
-                            <Hyperlink NavigateUri="https://www.playstation.com" RequestNavigate="Hyperlink_RequestNavigate"
-                                       Foreground="{DynamicResource Accent}">playstation.com</Hyperlink>
-                            <Run Text=" in your browser." />
-                        </TextBlock>
-                        <TextBlock Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,4">
-                            <Run Text="2." FontWeight="Bold" />
-                            <Run Text="In the same browser, open " />
-                            <Hyperlink NavigateUri="https://ca.account.sony.com/api/v1/ssocookie"
-                                       RequestNavigate="Hyperlink_RequestNavigate"
-                                       Foreground="{DynamicResource Accent}">ca.account.sony.com/api/v1/ssocookie</Hyperlink>
-                            <Run Text=" and copy the 64-character npsso value (without quotes)." />
-                        </TextBlock>
-                        <TextBlock Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,8">
-                            <Run Text="3." FontWeight="Bold" />
-                            <Run Text="Paste it below. The token is stored encrypted (Windows DPAPI), only sent to Sony, and needs re-pasting roughly every two months when it expires. This uses Sony's unofficial mobile-app API." />
-                        </TextBlock>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                            <TextBlock Foreground="{StaticResource TextMuted}">
+                                <Run Text="Sign in at " />
+                                <Hyperlink NavigateUri="https://www.playstation.com" RequestNavigate="Hyperlink_RequestNavigate"
+                                           Foreground="{DynamicResource Accent}">playstation.com</Hyperlink>
+                                <Run Text=", then copy your token from " />
+                                <Hyperlink NavigateUri="https://ca.account.sony.com/api/v1/ssocookie"
+                                           RequestNavigate="Hyperlink_RequestNavigate"
+                                           Foreground="{DynamicResource Accent}">ssocookie</Hyperlink>
+                                <Run Text="." />
+                            </TextBlock>
+                            <TextBlock Style="{StaticResource HelpGlyph}"
+                                       ToolTip="Open the second link in the same browser you signed in with and copy the 64-character npsso value (without quotes). The token is stored encrypted (Windows DPAPI), only sent to Sony, and needs re-pasting roughly every two months when it expires. This uses Sony's unofficial mobile-app API." />
+                        </StackPanel>
 
-                        <TextBlock Text="NPSSO token (leave empty to disconnect PlayStation)"
-                                   Foreground="{StaticResource TextPrimary}" Margin="0,6,0,4" />
+                        <StackPanel Orientation="Horizontal" Margin="0,6,0,4">
+                            <TextBlock Text="NPSSO token" Foreground="{StaticResource TextPrimary}" />
+                            <TextBlock Style="{StaticResource HelpGlyph}"
+                                       ToolTip="Leave empty to disconnect PlayStation." />
+                        </StackPanel>
                         <PasswordBox x:Name="PsnNpssoBox" Padding="6,4" Background="{DynamicResource BgItem}"
                                      AutomationProperties.Name="PlayStation NPSSO token"
                                      Foreground="{StaticResource TextPrimary}" BorderBrush="{DynamicResource BorderMuted}"
@@ -453,40 +517,50 @@
                                      AutomationProperties.Name="Trophy activity check interval in seconds"
                                      Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
                                      BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}" Text="60" />
-                            <TextBlock Text="seconds (minimum 60 — Sony rate-limits this API)."
-                                       Foreground="{StaticResource TextMuted}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                            <TextBlock Text="seconds" Foreground="{StaticResource TextMuted}"
+                                       VerticalAlignment="Center" />
+                            <TextBlock Style="{StaticResource HelpGlyph}"
+                                       ToolTip="Minimum 60 seconds — Sony rate-limits this API." />
                         </StackPanel>
 
                         <CheckBox x:Name="PsnAutoSyncPausedBox" Margin="0,0,0,14"
-                                  Foreground="{StaticResource TextPrimary}">
-                            <TextBlock TextWrapping="Wrap">
-                                <Run Text="Pause automatic PlayStation syncing" FontWeight="SemiBold" />
-                                <Run Text=" — stops automatic presence and trophy-activity checks. Manual Sync and Refresh remain available." />
-                            </TextBlock>
+                                  Foreground="{StaticResource TextPrimary}"
+                                  AutomationProperties.Name="Pause automatic PlayStation syncing">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Pause automatic PlayStation syncing" />
+                                <TextBlock Style="{StaticResource HelpGlyph}"
+                                           ToolTip="Stops automatic presence and trophy-activity checks. Manual Sync and Refresh remain available." />
+                            </StackPanel>
                         </CheckBox>
 
                         <CheckBox x:Name="PsnOnlyTrophiesBox" Margin="0,0,0,14"
-                                  Foreground="{StaticResource TextPrimary}">
-                            <TextBlock TextWrapping="Wrap">
-                                <Run Text="Only show games with trophies" FontWeight="SemiBold" />
-                                <Run Text=" — hides titles reporting no trophies at all." />
-                            </TextBlock>
+                                  Foreground="{StaticResource TextPrimary}"
+                                  AutomationProperties.Name="Only show games with trophies">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Only show games with trophies" />
+                                <TextBlock Style="{StaticResource HelpGlyph}"
+                                           ToolTip="Hides titles reporting no trophies at all." />
+                            </StackPanel>
                         </CheckBox>
 
                         <CheckBox x:Name="PsnHideInactiveBox" Margin="0,0,0,14"
-                                  Foreground="{StaticResource TextPrimary}">
-                            <TextBlock TextWrapping="Wrap">
-                                <Run Text="Hide games no longer in your trophy list" FontWeight="SemiBold" />
-                                <Run Text=" — hides games a full trophy-library sync no longer returns. They are otherwise shown greyed out; cached trophies stay browsable either way." />
-                            </TextBlock>
+                                  Foreground="{StaticResource TextPrimary}"
+                                  AutomationProperties.Name="Hide games no longer in your trophy list">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Hide games no longer in your trophy list" />
+                                <TextBlock Style="{StaticResource HelpGlyph}"
+                                           ToolTip="Hides games a full trophy-library sync no longer returns. They are otherwise shown greyed out; cached trophies stay browsable either way." />
+                            </StackPanel>
                         </CheckBox>
 
                         <CheckBox x:Name="PsnShowHiddenNamesBox" Margin="0,0,0,14"
-                                  Foreground="{StaticResource TextPrimary}">
-                            <TextBlock TextWrapping="Wrap">
-                                <Run Text="Show hidden trophies' names" FontWeight="SemiBold" />
-                                <Run Text=" — hidden trophies show their real name in the list. Their details stay hidden until you click the row to reveal them." />
-                            </TextBlock>
+                                  Foreground="{StaticResource TextPrimary}"
+                                  AutomationProperties.Name="Show hidden trophies' names">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Show hidden trophies' names" />
+                                <TextBlock Style="{StaticResource HelpGlyph}"
+                                           ToolTip="Hidden trophies show their real name in the list. Their details stay hidden until you click the row to reveal them." />
+                            </StackPanel>
                         </CheckBox>
                     </StackPanel>
                 </ScrollViewer>

@@ -1241,6 +1241,40 @@ internal static partial class Program
         });
     }
 
+    // Owner request (25 July 2026): the Settings tabs show only short setting names —
+    // every explanation lives behind a "?" help glyph's tooltip (owner-chosen over
+    // label-hover), tab intros are one line that KEEPS the clickable connection links
+    // (links cannot live inside a tooltip), and the trim applies across all four tabs.
+    private static Task CheckSettingsHelpGlyphsAsync()
+    {
+        var xaml = File.ReadAllText(Path.Combine(
+            FindRepositoryRoot(), "src", "AchievementTracker.App", "Views", "SettingsWindow.xaml"));
+
+        // The glyph style exists, tooltips wrap, and the glyphs are used throughout.
+        True(xaml.Contains("x:Key=\"HelpGlyph\"", StringComparison.Ordinal));
+        True(xaml.Contains("<Style TargetType=\"ToolTip\">", StringComparison.Ordinal));
+        var glyphUses = xaml.Split("Style=\"{StaticResource HelpGlyph}\"").Length - 1;
+        True(glyphUses >= 18);
+
+        // The old always-visible explanation pattern is gone: no checkbox carries an
+        // em-dash prose Run any more (the exact clutter the owner asked to remove).
+        True(!xaml.Contains("<Run Text=\" — ", StringComparison.Ordinal));
+
+        // The connection links survived the intro trim on every platform tab.
+        foreach (var link in new[]
+        {
+            "steamcommunity.com/dev/apikey",
+            "steamcommunity.com/my/edit/settings",
+            "https://xbl.io",
+            "https://www.playstation.com",
+            "ca.account.sony.com/api/v1/ssocookie",
+        })
+        {
+            True(xaml.Contains(link, StringComparison.Ordinal));
+        }
+        return Task.CompletedTask;
+    }
+
     /// <summary>Fixture returning fixed JSON with an optional X-RateLimit-Remaining header.</summary>
     private sealed class RateLimitJsonHandler(string json, string? remaining,
         HttpStatusCode status = HttpStatusCode.OK) : HttpMessageHandler
