@@ -5547,6 +5547,10 @@ internal sealed class TimeoutOnceXboxSource : IXboxDataSource
     public Task<IReadOnlyList<XboxGame>> GetTitleHistoryAsync(CancellationToken ct = default) =>
         Task.FromResult<IReadOnlyList<XboxGame>>([]);
 
+    public Task<IReadOnlyDictionary<string, int>> GetPlaytimeMinutesAsync(
+        string xuid, IReadOnlyCollection<string> titleIds, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyDictionary<string, int>>(new Dictionary<string, int>());
+
     public Task<XboxPresence> GetPresenceAsync(string xuid, CancellationToken ct = default)
     {
         if (Interlocked.Increment(ref PresenceCalls) == 1)
@@ -5935,6 +5939,10 @@ internal sealed class AuthFailingXboxSource : IXboxDataSource
 
     public Task<IReadOnlyList<XboxGame>> GetTitleHistoryAsync(CancellationToken ct = default) =>
         Task.FromResult<IReadOnlyList<XboxGame>>([]);
+
+    public Task<IReadOnlyDictionary<string, int>> GetPlaytimeMinutesAsync(
+        string xuid, IReadOnlyCollection<string> titleIds, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyDictionary<string, int>>(new Dictionary<string, int>());
 
     public Task<XboxPresence> GetPresenceAsync(string xuid, CancellationToken ct = default)
     {

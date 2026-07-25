@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Text;
 using System.Text.Json;
 using System.Collections.Concurrent;
 using AchievementTracker.Core.Models;
@@ -147,6 +148,56 @@ public sealed class OpenXblClient : IXboxDataSource
 
     public Task<IReadOnlyList<XboxGame>> GetTitleHistoryAsync(CancellationToken ct = default) =>
         ParseGuardAsync("TitleHistory", () => GetTitleHistoryCoreAsync(ct));
+
+    public Task<IReadOnlyDictionary<string, int>> GetPlaytimeMinutesAsync(
+        string xuid, IReadOnlyCollection<string> titleIds, CancellationToken ct = default) =>
+        ParseGuardAsync("PlayerStats", () => GetPlaytimeMinutesCoreAsync(xuid, titleIds, ct));
+
+    private async Task<IReadOnlyDictionary<string, int>> GetPlaytimeMinutesCoreAsync(
+        string xuid, IReadOnlyCollection<string> titleIds, CancellationToken ct)
+    {
+        var minutes = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        // One request accepted the owner's full 995-title library (proved by an
+        // exact-count split test, 25 July 2026); the chunk size is a defensive
+        // bound only, not an observed service limit.
+        foreach (var chunk in titleIds.Where(t => !string.IsNullOrWhiteSpace(t)).Chunk(1000))
+        {
+            var body = JsonSerializer.Serialize(new
+            {
+                xuids = new[] { xuid },
+                stats = chunk.Select(id => new { name = "MinutesPlayed", titleId = id }).ToArray(),
+            });
+            using var doc = await PostAsync("player/stats", body, ct).ConfigureAwait(false);
+            if (!doc.RootElement.TryGetProperty("statlistscollection", out var collections) ||
+                collections.ValueKind != JsonValueKind.Array)
+            {
+                continue;
+            }
+
+            foreach (var collection in collections.EnumerateArray())
+            {
+                if (!collection.TryGetProperty("stats", out var stats) ||
+                    stats.ValueKind != JsonValueKind.Array)
+                {
+                    continue;
+                }
+
+                foreach (var stat in stats.EnumerateArray())
+                {
+                    // A stat without a "value" property means "no playtime
+                    // recorded"; titles the stats service does not know are
+                    // omitted from the response entirely (both live-observed).
+                    var titleId = FlexString(stat, "titleid");
+                    if (string.IsNullOrWhiteSpace(titleId)) continue;
+                    if (!stat.TryGetProperty("value", out _)) continue;
+                    var value = FlexInt(stat, "value");
+                    if (value > 0) minutes[titleId] = value;
+                }
+            }
+        }
+
+        return minutes;
+    }
 
     private async Task<IReadOnlyList<XboxGame>> GetTitleHistoryCoreAsync(CancellationToken ct)
     {
@@ -499,12 +550,23 @@ public sealed class OpenXblClient : IXboxDataSource
         return new XboxSnapshot(titleId, defs, state, DateTimeOffset.UtcNow);
     }
 
-    private async Task<JsonDocument> GetAsync(string path, CancellationToken ct)
+    private Task<JsonDocument> GetAsync(string path, CancellationToken ct) =>
+        RequestAsync(HttpMethod.Get, path, jsonBody: null, ct);
+
+    /// <summary>POST with a JSON body through the same scheduler, rate-limit capture,
+    /// envelope unwrap, and error classification as every GET.</summary>
+    private Task<JsonDocument> PostAsync(string path, string jsonBody, CancellationToken ct) =>
+        RequestAsync(HttpMethod.Post, path, jsonBody, ct);
+
+    private async Task<JsonDocument> RequestAsync(
+        HttpMethod method, string path, string? jsonBody, CancellationToken ct)
     {
         await _requests.WaitAsync(ct).ConfigureAwait(false);
-        using var request = new HttpRequestMessage(HttpMethod.Get, $"{BaseUrl}/{path}");
+        using var request = new HttpRequestMessage(method, $"{BaseUrl}/{path}");
         request.Headers.Add("X-Authorization", _apiKey);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        if (jsonBody is not null)
+            request.Content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
 
         HttpResponseMessage response;
         string body;

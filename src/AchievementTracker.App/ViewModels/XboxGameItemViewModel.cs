@@ -1,3 +1,4 @@
+using AchievementTracker.Core.Services;
 using AchievementTracker.Core.Xbox;
 using CommunityToolkit.Mvvm.ComponentModel;
 
@@ -19,7 +20,13 @@ public partial class XboxGameItemViewModel : ObservableObject
         achievementTotal = game.AchTotal;
         scoreEarned = game.ScoreEarned;
         scoreTotal = game.ScoreTotal;
+        playtimeMinutes = game.PlaytimeMinutes;
     }
+
+    /// <summary>Minutes played per the stats service; null = never reported
+    /// (Xbox 360-era titles) and the tooltip shows no playtime line.</summary>
+    [ObservableProperty]
+    private int? playtimeMinutes;
 
     public string TitleId { get; }
     public string Name { get; }
@@ -86,6 +93,10 @@ public partial class XboxGameItemViewModel : ObservableObject
             var text = LastPlayedUnix > 0
                 ? $"Last played {DateTimeOffset.FromUnixTimeSeconds(LastPlayedUnix).LocalDateTime:d MMM yyyy}"
                 : Name;
+            // Playtime leads, matching the Steam row's tooltip order; when the
+            // fallback is the bare name, the hours read better underneath it.
+            if (PlaytimeText.Line(PlaytimeMinutes) is { } played)
+                text = LastPlayedUnix > 0 ? $"{played}\n{text}" : $"{text}\n{played}";
             return IsInactive ? $"{text}\nNo longer in your Xbox title history" : text;
         }
     }
@@ -128,6 +139,8 @@ public partial class XboxGameItemViewModel : ObservableObject
     partial void OnLastPlayedUnixChanged(long value) => OnPropertyChanged(nameof(ToolTipText));
 
     partial void OnIsInactiveChanged(bool value) => OnPropertyChanged(nameof(ToolTipText));
+
+    partial void OnPlaytimeMinutesChanged(int? value) => OnPropertyChanged(nameof(ToolTipText));
 
     partial void OnAchievementUnlockedChanged(int value) => RaiseDerived();
 

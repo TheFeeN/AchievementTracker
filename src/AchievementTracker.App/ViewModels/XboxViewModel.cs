@@ -382,6 +382,8 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
                 _cache.MarkXboxLibraryMembership(_settings.XboxXuid!, live.Select(g => g.TitleId));
             });
             if (!operation.IsCurrent) return;
+            await FetchPlaytimesAsync(live, operation.Token);
+            if (!operation.IsCurrent) return;
             ReplaceGames(_cache.GetXboxGames(_settings.XboxXuid!));
             await RefreshAccountSummaryAsync(operation.Token);
             if (!operation.IsCurrent) return;
@@ -410,6 +412,29 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
         finally
         {
             if (operation.IsCurrent) IsBusy = false;
+        }
+    }
+
+    /// <summary>
+    /// Bulk MinutesPlayed fetch after a successful title-history sync (owner
+    /// request, 25 July 2026). One stats request covers the whole library.
+    /// Playtime is optional garnish: any failure logs a warning and the sync
+    /// stays successful — cached hours simply keep their last values.
+    /// </summary>
+    private async Task FetchPlaytimesAsync(IReadOnlyList<XboxGame> live, CancellationToken ct)
+    {
+        if (_client is null || _cache is null) return;
+        try
+        {
+            var minutes = await _client.GetPlaytimeMinutesAsync(
+                _settings.XboxXuid!, live.Select(g => g.TitleId).ToList(), ct);
+            if (minutes.Count > 0)
+                await Task.Run(() => _cache.UpdateXboxPlaytimes(_settings.XboxXuid!, minutes));
+        }
+        catch (XboxApiException ex)
+        {
+            DiagnosticLog.Current.WriteException(
+                "Xbox", "Playtime.Fetch", ex, severity: "Warning");
         }
     }
 

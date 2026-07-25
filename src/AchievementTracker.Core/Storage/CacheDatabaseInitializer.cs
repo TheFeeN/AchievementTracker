@@ -29,7 +29,7 @@ internal sealed record CacheDatabaseInitialization(
 /// </summary>
 internal static class CacheDatabaseInitializer
 {
-    internal const int CurrentSchemaVersion = 6;
+    internal const int CurrentSchemaVersion = 7;
     internal const int BusyTimeoutMilliseconds = 5_000;
 
     private static readonly string[] RequiredTables =
@@ -218,6 +218,9 @@ internal static class CacheDatabaseInitializer
                     case 6:
                         AddLibraryMembership(connection, transaction);
                         break;
+                    case 7:
+                        AddXboxPlaytime(connection, transaction);
+                        break;
                     default:
                         throw new CacheDatabaseException(
                             $"No cache migration is registered for schema version {targetVersion}.");
@@ -233,6 +236,7 @@ internal static class CacheDatabaseInitializer
                     4 => "PRAGMA user_version = 4;",
                     5 => "PRAGMA user_version = 5;",
                     6 => "PRAGMA user_version = 6;",
+                    7 => "PRAGMA user_version = 7;",
                     _ => throw new CacheDatabaseException(
                         $"No cache version pragma is registered for schema version {targetVersion}."),
                 };
@@ -530,6 +534,19 @@ internal static class CacheDatabaseInitializer
             AddColumnIfMissing(connection, transaction, table, "last_seen", "INTEGER");
             AddColumnIfMissing(connection, transaction, table, "inactive_since", "INTEGER");
         }
+    }
+
+    private static void AddXboxPlaytime(
+        SqliteConnection connection,
+        SqliteTransaction transaction)
+    {
+        // Hours played (owner request, 25 July 2026): total minutes from the bulk
+        // MinutesPlayed stats fetch. Deliberately nullable and not backfilled:
+        // NULL means the stats service has never reported the title (Xbox 360-era
+        // titles are omitted from its responses) and the UI shows no playtime
+        // line. Title-history upserts never touch this column; the dedicated
+        // update is monotonic so a service hiccup can never shrink stored hours.
+        AddColumnIfMissing(connection, transaction, "xbox_games_v2", "playtime_minutes", "INTEGER");
     }
 
     private static void AddPlatformStateSynced(

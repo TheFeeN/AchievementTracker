@@ -950,7 +950,7 @@ public sealed class CacheDb
         using var conn = Open();
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
-            SELECT title_id, name, icon_url, last_played, ach_unlocked, ach_total, score_earned, score_total
+            SELECT title_id, name, icon_url, last_played, ach_unlocked, ach_total, score_earned, score_total, playtime_minutes
             FROM xbox_games_v2 WHERE account_id = $account ORDER BY last_played DESC
             """;
         cmd.Parameters.AddWithValue("$account", accountId);
@@ -965,9 +965,44 @@ public sealed class CacheDb
                 reader.GetInt32(4),
                 reader.GetInt32(5),
                 reader.GetInt32(6),
-                reader.GetInt32(7)));
+                reader.GetInt32(7))
+            {
+                PlaytimeMinutes = reader.IsDBNull(8) ? null : reader.GetInt32(8),
+            });
         }
         return games;
+    }
+
+    /// <summary>
+    /// Stores bulk MinutesPlayed values. Monotonic like every Xbox library column:
+    /// the stats service reports lifetime totals that only grow, so a smaller
+    /// value is a service hiccup and must never shrink a stored one (NULL rows
+    /// take any positive value). Titles absent from the map are left untouched.
+    /// </summary>
+    /// <returns>The number of rows actually changed.</returns>
+    public int UpdateXboxPlaytimes(string accountId, IReadOnlyDictionary<string, int> minutesByTitleId)
+    {
+        var changed = 0;
+        using var conn = Open();
+        using var tx = conn.BeginTransaction();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            UPDATE xbox_games_v2 SET playtime_minutes = $minutes
+            WHERE account_id = $account AND title_id = $title
+              AND (playtime_minutes IS NULL OR playtime_minutes < $minutes)
+            """;
+        var pTitle = cmd.Parameters.Add("$title", SqliteType.Text);
+        var pMinutes = cmd.Parameters.Add("$minutes", SqliteType.Integer);
+        cmd.Parameters.AddWithValue("$account", accountId);
+        foreach (var (titleId, minutes) in minutesByTitleId)
+        {
+            if (minutes <= 0) continue;
+            pTitle.Value = titleId;
+            pMinutes.Value = minutes;
+            changed += cmd.ExecuteNonQuery();
+        }
+        tx.Commit();
+        return changed;
     }
 
     public void SetXboxPinned(string accountId, string titleId, string stateKey, bool pinned)

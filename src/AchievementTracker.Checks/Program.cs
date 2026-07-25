@@ -64,6 +64,9 @@ internal static partial class Program
             ("Known Xbox 360 title uses one physical poll request", CheckXbox360PhysicalRequestCostAsync),
             ("Xbox physical scheduler stays below the hourly allowance", CheckXboxHourlyBudgetAsync),
             ("OpenXBL title and achievement pagination is complete", CheckXboxPaginationAsync),
+            ("OpenXBL MinutesPlayed stats parse tolerantly", CheckXboxPlaytimeStatsParseAsync),
+            ("Xbox playtime cache updates are monotonic and account-scoped", CheckXboxPlaytimeCacheAsync),
+            ("Playtime tooltip wording matches the pinned table", CheckPlaytimeTextWordingAsync),
             ("PSN auth extracts the code and parses tokens", CheckPsnAuthAsync),
             ("PSN basic presence parses current game", CheckPsnPresenceAsync),
             ("PSN account summary parses earned trophy tiers", CheckPsnAccountSummaryAsync),
@@ -501,6 +504,103 @@ internal static partial class Program
         var client = new OpenXblClient(new HttpClient(handler), "not-a-real-key");
         await client.GetAccountAsync();
         Equal("xbl.io", handler.LastRequestUri?.Host);
+    }
+
+    private static async Task CheckXboxPlaytimeStatsParseAsync()
+    {
+        // Live-observed response shape (25 July 2026): values arrive as string
+        // integers, some entries carry no "value" property at all, and titles
+        // unknown to the stats service are omitted from the response entirely.
+        const string statsJson = """
+            {"content":{"groups":[],"statlistscollection":[{"arrangebyfield":"xuid","arrangebyfieldid":"9999",
+              "stats":[
+                {"xuid":"9999","scid":"s1","titleid":"111","name":"MinutesPlayed","type":"Integer","value":"2053","properties":{}},
+                {"xuid":"9999","scid":"s2","titleid":"222","name":"MinutesPlayed","type":"Integer","properties":{}},
+                {"xuid":"9999","scid":"s3","titleid":"333","name":"MinutesPlayed","type":"Integer","value":142,"properties":{}},
+                {"xuid":"9999","scid":"s4","titleid":"444","name":"MinutesPlayed","type":"Integer","value":"0","properties":{}}
+              ]}]},"code":200}
+            """;
+        var handler = new StaticJsonHandler(statsJson);
+        var client = new OpenXblClient(new HttpClient(handler), "not-a-real-key");
+
+        var minutes = await client.GetPlaytimeMinutesAsync(
+            "9999", ["111", "222", "333", "444", "555"]);
+
+        // One POST to the stats endpoint carrying the xuid and every requested title.
+        Equal(HttpMethod.Post, handler.LastRequestMethod);
+        True(handler.LastRequestUri!.AbsolutePath.EndsWith(
+            "/player/stats", StringComparison.OrdinalIgnoreCase));
+        True(handler.LastRequestBody!.Contains("\"9999\"", StringComparison.Ordinal));
+        True(handler.LastRequestBody.Contains("\"555\"", StringComparison.Ordinal));
+        True(handler.LastRequestBody.Contains("MinutesPlayed", StringComparison.Ordinal));
+
+        // Only titles with a positive value are reported: string and numeric
+        // values both parse; value-less entries, zeros, and omitted titles all
+        // mean "no playtime available" and stay absent (no tooltip line).
+        Equal(2, minutes.Count);
+        Equal(2053, minutes["111"]);
+        Equal(142, minutes["333"]);
+        True(!minutes.ContainsKey("222"));
+        True(!minutes.ContainsKey("444"));
+        True(!minutes.ContainsKey("555"));
+    }
+
+    private static Task CheckXboxPlaytimeCacheAsync()
+    {
+        WithCache(cache =>
+        {
+            cache.UpsertXboxGames("acct", [
+                new XboxGame("modern", "Modern Game", null,
+                    DateTimeOffset.FromUnixTimeSeconds(1000), 1, 2, 10, 20),
+                new XboxGame("legacy", "Legacy 360 Game", null,
+                    DateTimeOffset.FromUnixTimeSeconds(500), 3, 4, 30, 40)]);
+            cache.UpsertXboxGames("other", [
+                new XboxGame("modern", "Other account", null, null, 0, 0, 0, 0)]);
+
+            // First fetch stores minutes; unreported titles stay NULL (no line).
+            Equal(1, cache.UpdateXboxPlaytimes("acct",
+                new Dictionary<string, int> { ["modern"] = 120 }));
+            var games = cache.GetXboxGames("acct");
+            Equal(120, games.Single(g => g.TitleId == "modern").PlaytimeMinutes);
+            True(games.Single(g => g.TitleId == "legacy").PlaytimeMinutes is null);
+
+            // Monotonic: smaller or non-positive values never shrink stored hours.
+            Equal(0, cache.UpdateXboxPlaytimes("acct",
+                new Dictionary<string, int> { ["modern"] = 60 }));
+            Equal(0, cache.UpdateXboxPlaytimes("acct",
+                new Dictionary<string, int> { ["modern"] = 0 }));
+            Equal(120, cache.GetXboxGames("acct")
+                .Single(g => g.TitleId == "modern").PlaytimeMinutes);
+
+            // Growth applies; other accounts are never touched.
+            Equal(1, cache.UpdateXboxPlaytimes("acct",
+                new Dictionary<string, int> { ["modern"] = 180 }));
+            True(cache.GetXboxGames("other").Single().PlaytimeMinutes is null);
+
+            // A later title-history upsert must not wipe stored playtime.
+            cache.UpsertXboxGames("acct", [
+                new XboxGame("modern", "Modern Game", null,
+                    DateTimeOffset.FromUnixTimeSeconds(2000), 2, 2, 20, 20)]);
+            Equal(180, cache.GetXboxGames("acct")
+                .Single(g => g.TitleId == "modern").PlaytimeMinutes);
+        });
+        return Task.CompletedTask;
+    }
+
+    private static Task CheckPlaytimeTextWordingAsync()
+    {
+        // Pinned wording table (mirrors the Steam row's rules). Null, zero, and
+        // negative all mean "no playtime available": no line at all, no "N/A"
+        // (owner decision, 25 July 2026).
+        True(PlaytimeText.Line(null) is null);
+        True(PlaytimeText.Line(0) is null);
+        True(PlaytimeText.Line(-5) is null);
+        Equal("1 min played", PlaytimeText.Line(1));
+        Equal("59 min played", PlaytimeText.Line(59));
+        Equal("1 h played", PlaytimeText.Line(60));
+        Equal("1.5 h played", PlaytimeText.Line(90));
+        Equal("34.2 h played", PlaytimeText.Line(2053));
+        return Task.CompletedTask;
     }
 
     private static Task CheckAccountScopedCacheAsync()
@@ -1663,15 +1763,21 @@ internal static partial class Program
 internal sealed class StaticJsonHandler(string json) : HttpMessageHandler
 {
     public Uri? LastRequestUri { get; private set; }
+    public HttpMethod? LastRequestMethod { get; private set; }
+    public string? LastRequestBody { get; private set; }
 
-    protected override Task<HttpResponseMessage> SendAsync(
+    protected override async Task<HttpResponseMessage> SendAsync(
         HttpRequestMessage request, CancellationToken cancellationToken)
     {
         LastRequestUri = request.RequestUri;
-        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        LastRequestMethod = request.Method;
+        LastRequestBody = request.Content is null
+            ? null
+            : await request.Content.ReadAsStringAsync(cancellationToken);
+        return new HttpResponseMessage(HttpStatusCode.OK)
         {
             Content = new StringContent(json, Encoding.UTF8, "application/json"),
-        });
+        };
     }
 }
 
@@ -1794,6 +1900,10 @@ internal sealed class FakeXboxSource : IXboxDataSource
 
     public Task<IReadOnlyList<XboxGame>> GetTitleHistoryAsync(CancellationToken ct = default) =>
         Task.FromResult<IReadOnlyList<XboxGame>>([]);
+
+    public Task<IReadOnlyDictionary<string, int>> GetPlaytimeMinutesAsync(
+        string xuid, IReadOnlyCollection<string> titleIds, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyDictionary<string, int>>(new Dictionary<string, int>());
 
     public Task<XboxPresence> GetPresenceAsync(string xuid, CancellationToken ct = default)
     {

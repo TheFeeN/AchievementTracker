@@ -14,7 +14,16 @@ public sealed record XboxGame(
     int AchUnlocked,
     int AchTotal,          // 0 = unknown until the achievement list is fetched
     int ScoreEarned,
-    int ScoreTotal);
+    int ScoreTotal)
+{
+    /// <summary>
+    /// Total minutes played, from the separate per-title stats fetch. Null means
+    /// the stats service has never reported this title (Xbox 360-era titles are
+    /// silently omitted from its responses) — the UI shows no playtime line.
+    /// Title-history upserts never touch the stored value.
+    /// </summary>
+    public int? PlaytimeMinutes { get; init; }
+}
 
 public sealed record XboxAchievementDef(
     string Id,
@@ -102,6 +111,15 @@ public interface IXboxDataSource
     /// shorter than the expected total triggers the legacy x360 fallback.
     /// </summary>
     Task<XboxSnapshot> GetAchievementsAsync(string xuid, string titleId, int expectedTotal = 0, CancellationToken ct = default);
+
+    /// <summary>
+    /// Fetches the MinutesPlayed stat for the given titles in bulk. Returns only
+    /// titles the stats service actually reported a value for — omitted titles
+    /// and entries without a value (both live-observed, 25 July 2026) mean "no
+    /// playtime available" and are simply absent from the result.
+    /// </summary>
+    Task<IReadOnlyDictionary<string, int>> GetPlaytimeMinutesAsync(
+        string xuid, IReadOnlyCollection<string> titleIds, CancellationToken ct = default);
 }
 
 public sealed class XboxApiException : Exception
