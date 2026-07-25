@@ -1238,6 +1238,71 @@ internal static partial class Program
         });
     }
 
+    // Owner request (25 July 2026): any game being played moves to the top of its
+    // platform's list automatically. For Xbox that means every presence report advances
+    // the active title's row timestamp (monotonically — a stale observation must never
+    // move a row backwards), live sorting re-orders the library in-session, and a newly
+    // active title touches the cached row once so the order survives a restart before
+    // the next title-history sync.
+    private static async Task CheckXboxPresenceResortAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            static XboxGame Game(string id, string name, long playedUnix) => new(
+                id, name, null, DateTimeOffset.FromUnixTimeSeconds(playedUnix),
+                AchUnlocked: 1, AchTotal: 10, ScoreEarned: 15, ScoreTotal: 1000);
+
+            var gameA = Game("TITLE-A", "Game A", 1_000_000);
+            var gameB = Game("TITLE-B", "Game B", 2_000_000);
+            cache.UpsertXboxGames("xuid-a", [gameA, gameB]);
+
+            // XboxXuid alone leaves the VM unconfigured (no key -> no client/watcher),
+            // which is exactly what a deterministic check needs.
+            await using var xbox = new XboxViewModel();
+            await xbox.InitializeAsync(new AppSettings { XboxXuid = "xuid-a" }, cache);
+            xbox.Games.Add(new XboxGameItemViewModel(gameA));
+            xbox.Games.Add(new XboxGameItemViewModel(gameB));
+            var rowA = xbox.Games.First(g => g.TitleId == "TITLE-A");
+
+            // Playing A must advance its row past B and touch the cached row.
+            xbox.PresenceNow = static () => DateTimeOffset.FromUnixTimeSeconds(3_000_000);
+            xbox.OnPresenceChanged(new XboxPresence(true,
+                [new XboxActiveTitle("TITLE-A", "Game A", "Xbox360")]));
+            Equal(3_000_000, rowA.LastPlayedUnix);
+            xbox.GamesView.Refresh();
+            Equal("TITLE-A",
+                xbox.GamesView.Cast<XboxGameItemViewModel>().First().TitleId);
+            Equal(3_000_000, cache.GetXboxGames("xuid-a")
+                .First(g => g.TitleId == "TITLE-A").LastPlayed?.ToUnixTimeSeconds() ?? 0);
+
+            // A stale observation must never move the row or the cache backwards.
+            xbox.PresenceNow = static () => DateTimeOffset.FromUnixTimeSeconds(500_000);
+            xbox.OnPresenceChanged(new XboxPresence(true,
+                [new XboxActiveTitle("TITLE-A", "Game A", "Xbox360")]));
+            Equal(3_000_000, rowA.LastPlayedUnix);
+            True(!cache.TouchXboxLastPlayed("xuid-a", "TITLE-A", 500_000));
+            Equal(3_000_000, cache.GetXboxGames("xuid-a")
+                .First(g => g.TitleId == "TITLE-A").LastPlayed?.ToUnixTimeSeconds() ?? 0);
+
+            // Session end then a new session: the transition touches the cache again.
+            xbox.OnPresenceChanged(new XboxPresence(true, []));
+            xbox.PresenceNow = static () => DateTimeOffset.FromUnixTimeSeconds(4_000_000);
+            xbox.OnPresenceChanged(new XboxPresence(true,
+                [new XboxActiveTitle("TITLE-A", "Game A", "Xbox360")]));
+            Equal(4_000_000, rowA.LastPlayedUnix);
+            Equal(4_000_000, cache.GetXboxGames("xuid-a")
+                .First(g => g.TitleId == "TITLE-A").LastPlayed?.ToUnixTimeSeconds() ?? 0);
+
+            // Wiring: the timestamp must be a live-sorting property — a SortDescription
+            // alone only orders at refresh time, which is exactly the reported defect.
+            var source = File.ReadAllText(Path.Combine(
+                FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels", "XboxViewModel.cs"));
+            True(source.Contains(
+                "LiveSortingProperties.Add(nameof(XboxGameItemViewModel.LastPlayedUnix))",
+                StringComparison.Ordinal));
+        });
+    }
+
     // Owner request (19 July 2026): a green dot beside a platform tab name while a game is being
     // tracked there. Presentation only — it must reuse the presence state each platform already
     // maintains for its Now playing banner, never introduce a new poll (Xbox's free-tier request

@@ -14,7 +14,7 @@ public partial class XboxGameItemViewModel : ObservableObject
         TitleId = game.TitleId;
         Name = game.Name;
         IconUrl = game.IconUrl;
-        LastPlayedUnix = game.LastPlayed?.ToUnixTimeSeconds() ?? 0;
+        lastPlayedUnix = game.LastPlayed?.ToUnixTimeSeconds() ?? 0;
         achievementUnlocked = game.AchUnlocked;
         achievementTotal = game.AchTotal;
         scoreEarned = game.ScoreEarned;
@@ -24,7 +24,11 @@ public partial class XboxGameItemViewModel : ObservableObject
     public string TitleId { get; }
     public string Name { get; }
     public string? IconUrl { get; }
-    public long LastPlayedUnix { get; }
+
+    /// <summary>Unix time the title was last played (0 = unknown). Drives list order;
+    /// observable so a presence-driven advance can re-sort the list in-session.</summary>
+    [ObservableProperty]
+    private long lastPlayedUnix;
 
     [ObservableProperty]
     private int achievementUnlocked;
@@ -111,9 +115,17 @@ public partial class XboxGameItemViewModel : ObservableObject
         return changed;
     }
 
+    /// <summary>Monotonic: a stale presence report must never move a row backwards.</summary>
+    public void AdvanceActivity(long unix)
+    {
+        if (unix > LastPlayedUnix) LastPlayedUnix = unix;
+    }
+
     public void AddUnreadUnlock() => UnreadUnlockCount++;
 
     public void ClearUnreadUnlocks() => UnreadUnlockCount = 0;
+
+    partial void OnLastPlayedUnixChanged(long value) => OnPropertyChanged(nameof(ToolTipText));
 
     partial void OnIsInactiveChanged(bool value) => OnPropertyChanged(nameof(ToolTipText));
 

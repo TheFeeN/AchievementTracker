@@ -875,6 +875,28 @@ public sealed class CacheDb
     }
 
     /// <summary>
+    /// Advances a library row's last-played time from a live presence observation.
+    /// Monotonic like the upsert's merge: it only ever moves forward, so a stale
+    /// caller can never push a row down the recency-ordered list.
+    /// </summary>
+    /// <returns>True when the stored value was actually advanced.</returns>
+    public bool TouchXboxLastPlayed(string accountId, string titleId, long lastPlayedUnix)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            UPDATE xbox_games_v2
+               SET last_played = $played
+             WHERE account_id = $account AND title_id = $title
+               AND (last_played IS NULL OR last_played < $played);
+            """;
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$title", titleId);
+        cmd.Parameters.AddWithValue("$played", lastPlayedUnix);
+        return cmd.ExecuteNonQuery() > 0;
+    }
+
+    /// <summary>
     /// Repairs a library row's Gamerscore from per-achievement data when the stored value
     /// is missing. Only ever raises a value: a truncated Xbox 360 achievement list would
     /// otherwise compute a total that is too low and overwrite a correct one.

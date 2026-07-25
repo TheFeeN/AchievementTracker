@@ -25,7 +25,11 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
     private XboxWatcher? _watcher;
     private readonly LatestOperationCoordinator _foregroundLoad = new();
     private string? _activeTitleId;
+    private readonly HashSet<string> _activeTitleIds = new(StringComparer.OrdinalIgnoreCase);
     private bool _disposed;
+
+    /// <summary>Test seam: the presence-activity timestamp source (deterministic in checks).</summary>
+    internal Func<DateTimeOffset> PresenceNow { get; set; } = static () => DateTimeOffset.UtcNow;
 
     /// <summary>
     /// Stops the presence/achievement watcher and cancels any in-flight
@@ -66,6 +70,10 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
         if (GamesView is ICollectionViewLiveShaping liveGames)
         {
             liveGames.LiveSortingProperties.Add(nameof(XboxGameItemViewModel.HasNoAchievements));
+            // The presence poll advances LastPlayedUnix in-session (owner request,
+            // 25 July 2026); without live sorting a playing title cannot move up
+            // the list until a full library reload.
+            liveGames.LiveSortingProperties.Add(nameof(XboxGameItemViewModel.LastPlayedUnix));
             liveGames.IsLiveSorting = true;
             // With the filter on, a title vanishes/appears live if a sync
             // changes whether it reports any achievements or Gamerscore.
@@ -649,6 +657,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
     internal void OnPresenceChanged(XboxPresence presence)
     {
         MarkAccountRefreshed();
+        AdvanceActiveTitleActivity(presence);
         IsGameRunning = presence.ActiveTitles.Count > 0;
         if (presence.ActiveTitles.Count > 0)
         {
@@ -671,9 +680,36 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// A title being played moves to the top of the list in-session (owner request,
+    /// 25 July 2026): every presence report advances its row's activity timestamp to
+    /// now — monotonically, so live sorting re-orders and nothing ever moves backwards.
+    /// A newly active title also touches the cached row once, so the new order survives
+    /// a restart before the next title-history sync (the upsert merge is monotonic and
+    /// will keep whichever of the local stamp and the service value is later).
+    /// </summary>
+    private void AdvanceActiveTitleActivity(XboxPresence presence)
+    {
+        var nowUnix = PresenceNow().ToUnixTimeSeconds();
+        foreach (var title in presence.ActiveTitles)
+        {
+            var row = Games.FirstOrDefault(g =>
+                g.TitleId.Equals(title.TitleId, StringComparison.OrdinalIgnoreCase));
+            row?.AdvanceActivity(nowUnix);
+            if (_activeTitleIds.Add(title.TitleId) && row is not null &&
+                _cache is not null && _settings.XboxXuid is { } xuid)
+            {
+                _cache.TouchXboxLastPlayed(xuid, row.TitleId, nowUnix);
+            }
+        }
+        _activeTitleIds.RemoveWhere(id =>
+            !presence.ActiveTitles.Any(t => t.TitleId.Equals(id, StringComparison.OrdinalIgnoreCase)));
+    }
+
     internal void ClearPresenceForReconfigure()
     {
         _activeTitleId = null;
+        _activeTitleIds.Clear();
         IsGameRunning = false;
         CurrentlyPlayingText = "";
     }
