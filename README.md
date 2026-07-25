@@ -63,29 +63,26 @@ decrypt them, and each credential is sent only to its corresponding service.
 - `src/AchievementTracker.App` — WPF desktop UI (.NET 10).
 - `src/AchievementTracker.Checks` — offline fixture checks for all platforms.
 
-Current source is v0.46.13; the latest owner-confirmed milestone is v0.46.0
-(23 July 2026): a full cross-platform unlock history feed in the unlock centre, a new
-Stats tab (totals/completion, account summaries, rarest unlocks, stacked per-platform
-monthly chart, platform filter), owner-provided platform logo badges throughout, a
-data-backup feature (weekly + on demand), the Steam binary stat-store unlock trigger
-plumbing, an Xbox library-icon no-shrink guard, honest filtered loaded-counts, the
-inactive-title grey-out/hide filters (M-11 Part 2), the background-threading work
-(Phase 3 Package D / M-09, now fully owner-accepted), and the celebration
-toasts/closest-to-100% sort/inflated-total correction/muted locked icons/deferred-close
-fixes confirmed earlier. Earlier milestones: v0.45.0 hidden-name toggles + hidden Steam
+Current source is v0.47.5; the latest owner-confirmed milestone is v0.47.0
+(25 July 2026): the playing game moves to the top of its list on all three platforms,
+a silent click-to-view "Now playing" toast, the Xbox 360 Dashboard hidden from
+presence, the "Xbox Series X" device label, the raise-on-unlock toggle, seconds-level
+sync ages beside platform logos, contrast-safe theming with live preview (M-08+L-04),
+keyboard/screen-reader access (M-07), the disk icon cache, the Steam binary
+stat-store unlock trigger, the synced-status wording, the deterministic watcher
+clocks (M-13), rarity-last unlock details, and the sharp centre-cropped PlayStation
+banner icons. Earlier milestones: v0.46.0 the unlock history feed, Stats tab,
+platform logos, data backup, and more; v0.45.0 hidden-name toggles + hidden Steam
 reveal; v0.44.0 the Steam cached-first game view; v0.43.0 the toast position
 picker/unlock-detection re-read/auto-resume; v0.42.0 the search-box clear buttons, skip
 list, and themed disabled buttons; v0.41.0 the unlock ping; v0.40.0 the Xbox
 PlayStation-session filter; v0.39.0 the Codex-review remediation. Confirmed and riding
-to the next milestone: rarity-last unlock details (`0.46.1`) and the sharp centre-cropped
-PlayStation banner icons (`0.46.3`). In Testing: the raise-on-unlock toggle
-(`0.46.13`), seconds-level sync ages beside platform logos (`0.46.12`),
-contrast-safe theming with live
-preview (`0.46.8`/`0.46.9`), keyboard and screen-reader access (`0.46.4`–`0.46.7`),
-the disk icon cache (`0.46.2`), the binary stat-store trigger (`0.45.6`), the
-synced-status wording (`0.45.7`), the PSN in-session re-sort (`0.43.1`), plus the
+to the next milestone: the PlayStation trophy level in hover/Stats (`0.47.1`), the
+OpenXBL remaining-calls display (`0.47.3`), and the settings-tab "?" help-glyph
+cleanup (`0.47.4`). In Testing: the Stats "Latest unlocks" block + full-width monthly
+chart (`0.47.2`/`0.47.5`), plus the
 event-dependent retry-banner counter, PSN expiry reminder, and cache-interference
-message. The deterministic suite is 128/128
+message. The deterministic suite is 137/137
 with clean Debug and Release warnings-as-errors builds, run as one command via
 `tools/validate.ps1`; the check-suite convention (including the deterministic
 watcher-clock harness) is documented in
@@ -102,11 +99,13 @@ done (SDK pin, version-derived User-Agent, revocation checking everywhere, SQLit
 advance, embedded symbols, unsigned-by-policy), Packages D (M-09) and E's Part 2 (M-11)
 are owner-accepted, and Packages C (M-07 accessibility,
 [`docs/PHASE3-M07-DESIGN.md`](docs/PHASE3-M07-DESIGN.md)) and B (M-08 contrast-safe
-theming + L-04, [`docs/PHASE3-M08-DESIGN.md`](docs/PHASE3-M08-DESIGN.md)) are implemented
-and awaiting owner acceptance (L-05 closed by owner decision). **Phase 3 completed
+theming + L-04, [`docs/PHASE3-M08-DESIGN.md`](docs/PHASE3-M08-DESIGN.md)) are
+owner-accepted as of the v0.47.0 milestone (L-05 closed by owner decision).
+**Phase 3 completed
 25 July 2026** with the M-13 tail (injectable watcher clocks, `0.46.10`/`0.46.11`) and
 the owner's keep-the-runner decision
 ([`docs/CHECKS-CONVENTION.md`](docs/CHECKS-CONVENTION.md)) — the audit has no unbuilt
-work remaining. There is no published build: root
+work remaining; every Phase 3 package is now fully owner-accepted. There is no
+published build: root
 `publish/` is empty, and `publish-test/` contains only the owner-test milestone artifact at
-0.46.0.0, which opens the current v6 cache.
+0.47.0.0, which opens the current v6 cache.
