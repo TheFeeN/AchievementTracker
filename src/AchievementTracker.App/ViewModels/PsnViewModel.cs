@@ -34,6 +34,17 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
     /// <summary>Test seam: the presence-activity timestamp source (deterministic in checks).</summary>
     internal Func<DateTimeOffset> PresenceNow { get; set; } = static () => DateTimeOffset.UtcNow;
 
+    /// <summary>Raised when the owner clicks a PlayStation now-playing toast; MainWindow
+    /// activates itself, selects the PlayStation tab, and shows the running game.</summary>
+    public event Action? NowPlayingViewRequested;
+
+    private readonly NowPlayingToastGate _nowPlayingGate = new();
+
+    /// <summary>Test seam: checks must never construct a real toast window
+    /// (game name, detail line, icon URL, click action).</summary>
+    internal Action<string, string, string?, Action> NowPlayingToastPresenter { get; set; }
+        = Views.NotificationWindow.ShowNowPlaying;
+
     /// <summary>
     /// Stops the presence/trophy watcher and cancels any in-flight foreground
     /// load. Idempotent; part of coordinated window shutdown (M-01).
@@ -590,16 +601,25 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
             // on trophy earns. Monotonic and session-only — Sony's activity value
             // stays authoritative in the cache, and presence re-bumps within a poll
             // after a restart while the game is still running.
-            FindActivePresenceGame()?.AdvanceActivity(PresenceNow().ToUnixTimeSeconds());
+            var row = FindActivePresenceGame();
+            row?.AdvanceActivity(PresenceNow().ToUnixTimeSeconds());
             var platform = !string.IsNullOrWhiteSpace(presence.Platform)
                 ? $" on {presence.Platform}"
                 : "";
             CurrentlyPlayingText = $"Now playing: {presence.GameName}{platform}";
             StatusMessage = $"PlayStation: {presence.GameName} active — checking trophies every " +
                             $"{Math.Max(60, _settings.PsnPollIntervalSeconds)} s.";
+            // Click-to-view toast on the first detection of a play session (owner
+            // request, 25 July 2026).
+            if (_nowPlayingGate.ShouldToast(presence.TitleId ?? presence.GameName))
+                NowPlayingToastPresenter(presence.GameName ?? "",
+                    !string.IsNullOrWhiteSpace(presence.Platform)
+                        ? $"PlayStation on {presence.Platform}" : "PlayStation",
+                    presence.IconUrl ?? row?.IconUrl, () => NowPlayingViewRequested?.Invoke());
         }
         else
         {
+            _nowPlayingGate.ShouldToast(null); // nothing playing: re-arm for the next session
             _activePresenceTitleId = null;
             _activePresenceGameName = null;
             _activePresencePlatform = null;
@@ -612,6 +632,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
         _activePresenceTitleId = null;
         _activePresenceGameName = null;
         _activePresencePlatform = null;
+        _nowPlayingGate.Reset();
         IsGameRunning = false;
         CurrentlyPlayingText = "";
     }

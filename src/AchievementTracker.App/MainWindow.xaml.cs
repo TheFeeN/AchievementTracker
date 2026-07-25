@@ -38,6 +38,16 @@ public partial class MainWindow : Window
         var viewModel = new MainViewModel();
         DataContext = viewModel;
 
+        // Clicking a "Now playing" toast opens the app at the running game (owner
+        // request, 25 July 2026). The click is user-initiated, so activating and
+        // taking focus here is correct — unlike the never-activating unlock raise.
+        viewModel.NowPlayingViewRequested += () =>
+            OpenRunningGame(0, viewModel.ViewRunningGameCommand);
+        viewModel.Xbox.NowPlayingViewRequested += () =>
+            OpenRunningGame(1, viewModel.Xbox.ViewRunningGameCommand);
+        viewModel.Psn.NowPlayingViewRequested += () =>
+            OpenRunningGame(2, viewModel.Psn.ViewRunningGameCommand);
+
         // M-07: the status bar is a polite live region. WPF never raises LiveRegionChanged
         // by itself, so each platform's status TextBlock announces its own text changes —
         // only while it is the visible one, so a background tab's sync chatter stays silent.
@@ -70,6 +80,22 @@ public partial class MainWindow : Window
         // Coordinated shutdown (M-01): the first close request is deferred while
         // watchers/services drain, bounded so a stalled disposal can never keep
         // the window open. Re-entrant close clicks during cleanup are ignored.
+        InstallClosingHandler(viewModel);
+    }
+
+    /// <summary>Now-playing toast click: restore from minimized, front and focus the
+    /// window, select the platform's tab, and show its running game.</summary>
+    private void OpenRunningGame(int platformTabIndex, System.Windows.Input.ICommand viewRunningGame)
+    {
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Show();
+        Activate();
+        PlatformTabs.SelectedIndex = platformTabIndex;
+        if (viewRunningGame.CanExecute(null)) viewRunningGame.Execute(null);
+    }
+
+    private void InstallClosingHandler(MainViewModel viewModel)
+    {
         Closing += async (_, e) =>
         {
             if (_cleanupFinished) return;

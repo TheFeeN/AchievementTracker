@@ -20,12 +20,30 @@ public partial class NotificationWindow : Window
     private static readonly List<NotificationWindow> OpenToasts = [];
     private static readonly TimeSpan DisplayTime = TimeSpan.FromSeconds(7);
     private static string _position = AppSettings.DefaultUnlockToastPosition;
+    private static bool _nowPlayingEnabled = true;
 
     private readonly string _toastPosition;
+    private readonly Action? _openGame;
 
     /// <summary>Applied from saved settings through the notification-preferences seam.</summary>
     public static void SetPosition(string? position) =>
         _position = AppSettings.NormalizeUnlockToastPosition(position);
+
+    /// <summary>Applied from saved settings through the notification-preferences seam.</summary>
+    public static void SetNowPlayingEnabled(bool enabled) => _nowPlayingEnabled = enabled;
+
+    /// <summary>
+    /// "Now playing" toast on the first detection of a play session (owner request,
+    /// 25 July 2026). Deliberately silent and non-raising — the ping and the optional
+    /// window raise stay unlock-only signals; clicking the toast opens the app at the
+    /// running game instead of just dismissing.
+    /// </summary>
+    public static void ShowNowPlaying(string gameName, string detailText, string? iconUrl,
+        Action openGame)
+    {
+        if (!_nowPlayingEnabled) return;
+        new NotificationWindow(gameName, detailText, iconUrl, _position, openGame).Show();
+    }
 
     public static void ShowUnlock(UnlockedAchievement unlock, bool provisional = false,
         string celebration = "")
@@ -87,6 +105,34 @@ public partial class NotificationWindow : Window
         AutomationProperties.SetName(this,
             ComposeAnnouncement(HeaderText.Text, NameText.Text, DescText.Text));
 
+        WireToastLifetime();
+    }
+
+    private NotificationWindow(string gameName, string detailText, string? iconUrl,
+        string position, Action openGame)
+    {
+        InitializeComponent();
+        _toastPosition = position;
+        _openGame = openGame;
+
+        HeaderText.Text = "NOW PLAYING";
+        // Presence colour convention: all now-playing indicators share PlayingGreen
+        // (a reward colour like the celebration gold would be wrong here).
+        HeaderText.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty,
+            "PlayingGreen");
+        NameText.Text = gameName;
+        DescText.Text = detailText;
+        IconImage.Url = iconUrl ?? "";
+        ToastBorder.ToolTip = "Click to view the game in Achievement Tracker";
+
+        AutomationProperties.SetName(this,
+            ComposeAnnouncement("Now playing", gameName, detailText));
+
+        WireToastLifetime();
+    }
+
+    private void WireToastLifetime()
+    {
         Loaded += (_, _) =>
         {
             OpenToasts.Add(this);
@@ -122,6 +168,16 @@ public partial class NotificationWindow : Window
         Closed += (_, _) => OpenToasts.Remove(this);
     }
 
+    private void Border_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        // A now-playing toast opens the app at the running game; the click is
+        // user-initiated, so taking focus (in the handler MainWindow wires) is
+        // correct here — unlike the never-activating unlock raise. Unlock toasts
+        // have no action and simply dismiss.
+        _openGame?.Invoke();
+        Close();
+    }
+
     /// <summary>
     /// The screen-reader announcement mirrors exactly what the toast shows: header line,
     /// achievement/trophy name, then the description when one exists.
@@ -135,6 +191,4 @@ public partial class NotificationWindow : Window
         fade.Completed += (_, _) => Close();
         BeginAnimation(OpacityProperty, fade);
     }
-
-    private void Border_MouseLeftButtonDown(object sender, MouseButtonEventArgs e) => Close();
 }

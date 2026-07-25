@@ -1135,6 +1135,7 @@ internal static partial class Program
     {
         await using (var xbox = new XboxViewModel())
         {
+            xbox.NowPlayingToastPresenter = static (_, _, _, _) => { };
             await xbox.ReconfigureAsync(new AppSettings { XboxXuid = "account-a" });
             xbox.OnPresenceChanged(new XboxPresence(
                 true, [new XboxActiveTitle("title-a", "Xbox Game", "Scarlett")]));
@@ -1152,6 +1153,7 @@ internal static partial class Program
 
         await using (var psn = new PsnViewModel())
         {
+            psn.NowPlayingToastPresenter = static (_, _, _, _) => { };
             await psn.ReconfigureAsync(new AppSettings { PsnAccountId = "account-a" });
             psn.OnPresenceChanged(new PsnPresence(
                 true, "PS5", "NPWR00001_00", "PlayStation Game", null));
@@ -1239,6 +1241,79 @@ internal static partial class Program
         });
     }
 
+    // Owner request (25 July 2026): a toast when a game is registered as playing —
+    // on ANY detection including the first after app launch (owner decision), silent
+    // (the unlock ping stays an unlock-only signal), once per play session (presence
+    // re-polls and library-reload re-announcements must not re-toast), and clicking
+    // it opens the app (even from minimized) at the running game on its platform tab.
+    private static async Task CheckNowPlayingToastAsync()
+    {
+        // The session gate that makes "once per session" true on every platform.
+        var gate = new NowPlayingToastGate();
+        True(gate.ShouldToast("game-a"));   // first detection (incl. at app launch)
+        True(!gate.ShouldToast("game-a"));  // same session re-poll stays silent
+        True(!gate.ShouldToast("GAME-A"));  // service casing change is the same session
+        True(gate.ShouldToast("game-b"));   // switching games toasts the new one
+        True(!gate.ShouldToast(null));      // nothing playing never toasts...
+        True(gate.ShouldToast("game-b"));   // ...and re-arms the same game's next session
+        gate.Reset();
+        True(gate.ShouldToast("game-b"));   // reconfigure counts as a fresh session
+        True(!gate.ShouldToast(" "));       // blank keys never toast
+
+        // The setting defaults on and round-trips off.
+        True(new AppSettings().ShowNowPlayingToast);
+        var json = JsonSerializer.Serialize(new AppSettings { ShowNowPlayingToast = false });
+        True(!JsonSerializer.Deserialize<AppSettings>(json)!.ShowNowPlayingToast);
+
+        // End-to-end through a real view model: presence drives the presenter seam
+        // exactly once per session, with the switch/gap/reconfigure transitions.
+        var toasts = new List<string>();
+        await using (var xbox = new XboxViewModel())
+        {
+            xbox.NowPlayingToastPresenter = (name, _, _, _) => toasts.Add(name);
+            XboxPresence Playing(string id, string name) =>
+                new(true, [new XboxActiveTitle(id, name, "Scarlett")]);
+
+            xbox.OnPresenceChanged(Playing("title-a", "Game A")); // first detection toasts
+            xbox.OnPresenceChanged(Playing("title-a", "Game A")); // re-poll stays silent
+            Equal(1, toasts.Count);
+            Equal("Game A", toasts[0]);
+            xbox.OnPresenceChanged(Playing("title-b", "Game B")); // switching toasts
+            Equal(2, toasts.Count);
+            xbox.OnPresenceChanged(new XboxPresence(true, []));   // gap re-arms
+            xbox.OnPresenceChanged(Playing("title-b", "Game B"));
+            Equal(3, toasts.Count);
+        }
+
+        // Wiring: all three platforms bind the seam to the real toast and gate it;
+        // the toast itself is silent (no ping, no unlock-style raise) and its click
+        // invokes the open action; MainWindow activates, selects the platform tab,
+        // and shows the running game; Settings persists the checkbox; the
+        // notification-preferences seam applies the enable flag.
+        var root = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        foreach (var vm in new[] { "MainViewModel.cs", "XboxViewModel.cs", "PsnViewModel.cs" })
+        {
+            var vmSource = File.ReadAllText(Path.Combine(root, "ViewModels", vm));
+            True(vmSource.Contains("_nowPlayingGate.ShouldToast(", StringComparison.Ordinal));
+            True(vmSource.Contains("= Views.NotificationWindow.ShowNowPlaying;", StringComparison.Ordinal));
+        }
+        var toast = File.ReadAllText(Path.Combine(root, "Views", "NotificationWindow.xaml.cs"));
+        var showNowPlaying = toast.IndexOf("public static void ShowNowPlaying", StringComparison.Ordinal);
+        var nextMember = toast.IndexOf("public static void", showNowPlaying + 1, StringComparison.Ordinal);
+        True(showNowPlaying >= 0 && nextMember > showNowPlaying);
+        var body = toast[showNowPlaying..nextMember];
+        True(!body.Contains("UnlockSound.Play", StringComparison.Ordinal));
+        True(!body.Contains("UnlockWindowRaise.Raise", StringComparison.Ordinal));
+        True(toast.Contains("_openGame?.Invoke();", StringComparison.Ordinal));
+        var mainWindow = File.ReadAllText(Path.Combine(root, "MainWindow.xaml.cs"));
+        True(mainWindow.Contains("PlatformTabs.SelectedIndex = platformTabIndex;", StringComparison.Ordinal));
+        True(mainWindow.Contains("Activate();", StringComparison.Ordinal));
+        var settingsView = File.ReadAllText(Path.Combine(root, "Views", "SettingsWindow.xaml.cs"));
+        True(settingsView.Contains("_settings.ShowNowPlayingToast = NowPlayingToastBox.IsChecked == true;", StringComparison.Ordinal));
+        var mainVm = File.ReadAllText(Path.Combine(root, "ViewModels", "MainViewModel.cs"));
+        True(mainVm.Contains("SetNowPlayingEnabled(_settings.ShowNowPlayingToast)", StringComparison.Ordinal));
+    }
+
     // Owner rework of 0.43.1 (25 July 2026, failed testing): playing TimeSplitters:
     // Future Perfect on PS5 left the game mid-list because the activity re-sort is
     // trophy-driven — Sony's lastUpdated advances only on trophy earns, never on play.
@@ -1257,6 +1332,7 @@ internal static partial class Program
                 new PsnTrophyCounts(1, 0, 0, 0), new PsnTrophyCounts(10, 0, 0, 0));
 
             await using var psn = new PsnViewModel();
+            psn.NowPlayingToastPresenter = static (_, _, _, _) => { };
             await psn.InitializeAsync(new AppSettings { PsnAccountId = "account-a" }, cache);
             psn.OnTitlesRefreshed([
                 Title("NPWR00001_00", "TimeSplitters: Future Perfect", "PS5", 1_000_000),
@@ -1311,6 +1387,7 @@ internal static partial class Program
             // XboxXuid alone leaves the VM unconfigured (no key -> no client/watcher),
             // which is exactly what a deterministic check needs.
             await using var xbox = new XboxViewModel();
+            xbox.NowPlayingToastPresenter = static (_, _, _, _) => { };
             await xbox.InitializeAsync(new AppSettings { XboxXuid = "xuid-a" }, cache);
             xbox.Games.Add(new XboxGameItemViewModel(gameA));
             xbox.Games.Add(new XboxGameItemViewModel(gameB));

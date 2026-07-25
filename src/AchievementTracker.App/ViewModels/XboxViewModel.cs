@@ -31,6 +31,17 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
     /// <summary>Test seam: the presence-activity timestamp source (deterministic in checks).</summary>
     internal Func<DateTimeOffset> PresenceNow { get; set; } = static () => DateTimeOffset.UtcNow;
 
+    /// <summary>Raised when the owner clicks an Xbox now-playing toast; MainWindow
+    /// activates itself, selects the Xbox tab, and shows the running game.</summary>
+    public event Action? NowPlayingViewRequested;
+
+    private readonly NowPlayingToastGate _nowPlayingGate = new();
+
+    /// <summary>Test seam: checks must never construct a real toast window
+    /// (game name, detail line, icon URL, click action).</summary>
+    internal Action<string, string, string?, Action> NowPlayingToastPresenter { get; set; }
+        = Views.NotificationWindow.ShowNowPlaying;
+
     /// <summary>
     /// Stops the presence/achievement watcher and cancels any in-flight
     /// foreground load. Idempotent; part of coordinated window shutdown (M-01).
@@ -664,17 +675,24 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
             var primary = presence.ActiveTitles[0];
             var titleId = primary.TitleId;
             _activeTitleId = titleId;
-            var name = primary.Name
-                       ?? Games.FirstOrDefault(g => g.TitleId == titleId)?.Name
-                       ?? $"Title {titleId}";
+            var row = Games.FirstOrDefault(g =>
+                g.TitleId.Equals(titleId, StringComparison.OrdinalIgnoreCase));
+            var name = primary.Name ?? row?.Name ?? $"Title {titleId}";
             var deviceLabel = XboxPresenceDeviceLabel.Format(primary.DeviceType);
             var device = deviceLabel is not null ? $" on {deviceLabel}" : "";
             CurrentlyPlayingText = $"Now playing: {name}{device}";
             StatusMessage = $"Xbox: {name} active — checking achievements every " +
                             $"{Math.Max(60, _settings.XboxPollIntervalSeconds)} s.";
+            // Click-to-view toast on the first detection of a play session (owner
+            // request, 25 July 2026). Primary title only, matching the banner.
+            if (_nowPlayingGate.ShouldToast(titleId))
+                NowPlayingToastPresenter(name,
+                    deviceLabel is not null ? $"Xbox on {deviceLabel}" : "Xbox",
+                    row?.IconUrl, () => NowPlayingViewRequested?.Invoke());
         }
         else
         {
+            _nowPlayingGate.ShouldToast(null); // nothing playing: re-arm for the next session
             _activeTitleId = null;
             CurrentlyPlayingText = "";
         }
@@ -710,6 +728,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
     {
         _activeTitleId = null;
         _activeTitleIds.Clear();
+        _nowPlayingGate.Reset();
         IsGameRunning = false;
         CurrentlyPlayingText = "";
     }

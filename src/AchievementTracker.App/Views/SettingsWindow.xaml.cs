@@ -42,6 +42,7 @@ public partial class SettingsWindow : Window
         BannerSecondsBox.Text = settings.UnlockBannerSeconds.ToString();
         UnlockSoundBox.IsChecked = settings.UnlockSoundEnabled;
         RaiseOnUnlockBox.IsChecked = settings.RaiseWindowOnUnlock;
+        NowPlayingToastBox.IsChecked = settings.ShowNowPlayingToast;
         _toastPositionOptions =
         [
             (ToastPosTopLeft, "TopLeft"), (ToastPosTopMiddle, "TopMiddle"),
@@ -593,6 +594,7 @@ public partial class SettingsWindow : Window
             _settings.UnlockBannerSeconds = AppSettings.ClampUnlockBannerSeconds(bannerSeconds);
         _settings.UnlockSoundEnabled = UnlockSoundBox.IsChecked == true;
         _settings.RaiseWindowOnUnlock = RaiseOnUnlockBox.IsChecked == true;
+        _settings.ShowNowPlayingToast = NowPlayingToastBox.IsChecked == true;
         _settings.UnlockToastPosition = SelectedToastPosition();
         _settings.SteamShowOnlyAchievementGames = SteamOnlyAchievementsBox.IsChecked == true;
         _settings.SteamHideInactiveGames = SteamHideInactiveBox.IsChecked == true;

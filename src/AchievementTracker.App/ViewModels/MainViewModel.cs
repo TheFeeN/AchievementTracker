@@ -148,6 +148,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         UnlockSound.SetEnabled(_settings.UnlockSoundEnabled);
         UnlockWindowRaise.SetEnabled(_settings.RaiseWindowOnUnlock);
         Views.NotificationWindow.SetPosition(_settings.UnlockToastPosition);
+        Views.NotificationWindow.SetNowPlayingEnabled(_settings.ShowNowPlayingToast);
     }
 
     public ObservableCollection<GameItemViewModel> Games { get; } = [];
@@ -793,6 +794,17 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     /// <summary>Test seam: the running-game activity timestamp source (deterministic in checks).</summary>
     internal Func<DateTimeOffset> RunningNow { get; set; } = static () => DateTimeOffset.UtcNow;
 
+    /// <summary>Raised when the owner clicks a Steam now-playing toast; MainWindow
+    /// activates itself, selects the Steam tab, and shows the running game.</summary>
+    public event Action? NowPlayingViewRequested;
+
+    private readonly NowPlayingToastGate _nowPlayingGate = new();
+
+    /// <summary>Test seam: checks must never construct a real toast window
+    /// (game name, detail line, icon URL, click action).</summary>
+    internal Action<string, string, string?, Action> NowPlayingToastPresenter { get; set; }
+        = Views.NotificationWindow.ShowNowPlaying;
+
     private void OnRunningGameChanged(uint? appId)
     {
         _runningAppId = appId;
@@ -807,9 +819,16 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
             // is never persisted to fight it.
             row?.AdvanceActivity(RunningNow().ToUnixTimeSeconds());
             CurrentlyPlayingText = $"Now playing: {row?.Name ?? $"App {id}"}";
+            // Click-to-view toast on the first detection of a play session (owner
+            // request, 25 July 2026); the gate keeps the post-library-load
+            // re-announcement of the same game silent.
+            if (_nowPlayingGate.ShouldToast(id.ToString(System.Globalization.CultureInfo.InvariantCulture)))
+                NowPlayingToastPresenter(row?.Name ?? $"App {id}", "Steam",
+                    row?.IconUrl, () => NowPlayingViewRequested?.Invoke());
         }
         else
         {
+            _nowPlayingGate.ShouldToast(null); // nothing playing: re-arm for the next session
             CurrentlyPlayingText = "";
         }
         ViewRunningGameCommand.NotifyCanExecuteChanged();

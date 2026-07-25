@@ -112,6 +112,7 @@ internal static partial class Program
             ("Xbox and PlayStation reconfigure clear stale presence", CheckPresenceClearsOnReconfigureAsync),
             ("PSN activity poll re-sorts and persists refreshed titles", CheckPsnActivityRefreshAsync),
             ("PSN presence re-sorts the playing game to the top", CheckPsnPresenceResortAsync),
+            ("Now-playing toast fires once per session and opens the game", CheckNowPlayingToastAsync),
             ("Xbox presence re-sorts the playing title to the top", CheckXboxPresenceResortAsync),
             ("Steam running game re-sorts to the top of the list", CheckSteamRunningGameResortAsync),
             ("Xbox presence maps API device identifiers to friendly labels", CheckFriendlyXboxPresenceLabelsAsync),

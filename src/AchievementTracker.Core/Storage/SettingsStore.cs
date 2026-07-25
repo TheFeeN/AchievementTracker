@@ -47,6 +47,10 @@ public sealed class AppSettings
     /// </summary>
     public bool RaiseWindowOnUnlock { get; set; }
 
+    /// <summary>Show a quiet click-to-view toast when a game is first detected as
+    /// playing on any platform (owner request, 25 July 2026; default on).</summary>
+    public bool ShowNowPlayingToast { get; set; } = true;
+
     /// <summary>Where the unlock toast appears on the monitor the app window is on
     /// (one of <see cref="UnlockToastPositions"/>).</summary>
     public string UnlockToastPosition { get; set; } = DefaultUnlockToastPosition;
