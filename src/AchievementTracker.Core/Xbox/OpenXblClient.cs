@@ -531,6 +531,17 @@ public sealed class OpenXblClient : IXboxDataSource
 
         using (response)
         {
+            // Every OpenXBL response carries the key's remaining hourly balance
+            // (their documented X-RateLimit-Remaining header). Capture before any
+            // status handling so successes, envelope errors, and 429s all count.
+            if (response.Headers.TryGetValues("X-RateLimit-Remaining", out var rateValues) &&
+                int.TryParse(rateValues.FirstOrDefault(), NumberStyles.Integer,
+                    CultureInfo.InvariantCulture, out var rateRemaining) &&
+                rateRemaining >= 0)
+            {
+                XboxRateLimit.Record(rateRemaining, DateTimeOffset.UtcNow);
+            }
+
             if (response.IsSuccessStatusCode)
             {
                 JsonDocument doc;

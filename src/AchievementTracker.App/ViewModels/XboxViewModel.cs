@@ -211,7 +211,12 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
     public void UpdateRefreshText()
     {
         LastRefreshText = TimeText.Ago(_syncActivity.Latest);
-        LastRefreshToolTip = TimeText.SyncToolTip(_syncActivity);
+        var tooltip = TimeText.SyncToolTip(_syncActivity);
+        // Owner request (25 July 2026): the key's real remaining hourly balance,
+        // read from headers on responses the app already makes — never fetched.
+        if (XboxRateLimit.Latest is { } rate)
+            tooltip += $"\nOpenXBL API calls left this hour: {rate.Remaining:N0}";
+        LastRefreshToolTip = tooltip;
     }
 
     public async Task InitializeAsync(AppSettings settings, CacheDb cache)

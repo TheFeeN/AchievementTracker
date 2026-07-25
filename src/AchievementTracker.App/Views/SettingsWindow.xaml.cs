@@ -76,6 +76,9 @@ public partial class SettingsWindow : Window
         XboxHidePlayStationBox.IsChecked = settings.XboxHidePlayStationPresence;
         if (SettingsStore.TryGetXboxApiKey(settings) is { } existingXboxKey)
             XboxKeyBox.Password = existingXboxKey;
+        XboxRateLimitText.Text = Core.Xbox.XboxRateLimit.Latest is { } rate
+            ? $"OpenXBL API calls left this hour: {rate.Remaining:N0} (as of the app's last Xbox request)"
+            : "OpenXBL API calls left this hour: shown after the app's first Xbox request.";
         XboxStatusText.Text = settings.IsXboxConfigured
             ? $"connected as {settings.XboxGamertag}"
             : "";

@@ -1241,6 +1241,82 @@ internal static partial class Program
         });
     }
 
+    /// <summary>Fixture returning fixed JSON with an optional X-RateLimit-Remaining header.</summary>
+    private sealed class RateLimitJsonHandler(string json, string? remaining,
+        HttpStatusCode status = HttpStatusCode.OK) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var response = new HttpResponseMessage(status)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json"),
+            };
+            if (remaining is not null)
+                response.Headers.Add("X-RateLimit-Remaining", remaining);
+            return Task.FromResult(response);
+        }
+    }
+
+    // Owner request (25 July 2026): keep an eye on the OpenXBL hourly balance. Every
+    // response carries X-RateLimit-Remaining (their documented header), so the app
+    // records it with zero extra traffic and shows it in the Xbox sync-age tooltip
+    // plus a Settings fallback beside the API key. The client-side token bucket is
+    // untouched — this is observation, not pacing.
+    private static async Task CheckXboxRateLimitDisplayAsync()
+    {
+        XboxRateLimit.Reset();
+        try
+        {
+            const string profileJson =
+                """{"profileUsers":[{"id":"123","settings":[{"id":"Gamertag","value":"Player"},{"id":"Gamerscore","value":"100"}]}]}""";
+
+            // A successful response records the balance.
+            var client = new OpenXblClient(
+                new HttpClient(new RateLimitJsonHandler(profileJson, "87")), "not-a-real-key");
+            await client.GetAccountAsync();
+            Equal(87, XboxRateLimit.Latest?.Remaining);
+
+            // A response without the header keeps the previous observation.
+            var bare = new OpenXblClient(
+                new HttpClient(new RateLimitJsonHandler(profileJson, null)), "not-a-real-key");
+            await bare.GetAccountAsync();
+            Equal(87, XboxRateLimit.Latest?.Remaining);
+
+            // An exhausted key still records: the 429 itself says 0 remain.
+            var limited = new OpenXblClient(
+                new HttpClient(new RateLimitJsonHandler("""{"error":"limit"}""", "0",
+                    HttpStatusCode.TooManyRequests)), "not-a-real-key");
+            try { await limited.GetAccountAsync(); }
+            catch (XboxApiException) { }
+            Equal(0, XboxRateLimit.Latest?.Remaining);
+
+            // The Xbox sync tooltip carries the balance line only when one exists.
+            XboxRateLimit.Record(87, DateTimeOffset.FromUnixTimeSeconds(1_700_000_000));
+            await using (var xbox = new XboxViewModel())
+            {
+                xbox.UpdateRefreshText();
+                True(xbox.LastRefreshToolTip.Contains(
+                    "OpenXBL API calls left this hour: 87", StringComparison.Ordinal));
+                XboxRateLimit.Reset();
+                xbox.UpdateRefreshText();
+                True(!xbox.LastRefreshToolTip.Contains("OpenXBL", StringComparison.Ordinal));
+            }
+
+            // Settings fallback: the text sits beside the API key and names both states.
+            var root = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+            var xaml = File.ReadAllText(Path.Combine(root, "Views", "SettingsWindow.xaml"));
+            True(xaml.Contains("x:Name=\"XboxRateLimitText\"", StringComparison.Ordinal));
+            var code = File.ReadAllText(Path.Combine(root, "Views", "SettingsWindow.xaml.cs"));
+            True(code.Contains("OpenXBL API calls left this hour:", StringComparison.Ordinal));
+            True(code.Contains("shown after the app's first Xbox request", StringComparison.Ordinal));
+        }
+        finally
+        {
+            XboxRateLimit.Reset(); // never leak an observation into other checks
+        }
+    }
+
     // Owner request (25 July 2026): a "Latest unlocks" block on the Stats tab beside
     // Rarest unlocks — the newest 10 dated unlocks, merged newest-first across the
     // platforms in scope (single platform = that platform's newest 10) — and the

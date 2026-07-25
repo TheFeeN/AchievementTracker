@@ -348,7 +348,12 @@
                         <PasswordBox x:Name="XboxKeyBox" Padding="6,4" Background="{DynamicResource BgItem}"
                                      AutomationProperties.Name="OpenXBL API key"
                                      Foreground="{StaticResource TextPrimary}" BorderBrush="{DynamicResource BorderMuted}"
-                                     CaretBrush="{StaticResource TextPrimary}" Margin="0,0,0,12" />
+                                     CaretBrush="{StaticResource TextPrimary}" Margin="0,0,0,4" />
+
+                        <!-- The key's real remaining hourly balance, from the header on
+                             responses the app already makes (owner request, 25 July 2026). -->
+                        <TextBlock x:Name="XboxRateLimitText" Foreground="{StaticResource TextMuted}"
+                                   FontSize="11" Margin="0,0,0,12" />
 
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
                             <TextBlock Text="Check Xbox achievements every" Foreground="{StaticResource TextPrimary}"

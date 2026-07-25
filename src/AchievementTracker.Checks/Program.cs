@@ -115,6 +115,7 @@ internal static partial class Program
             ("Now-playing toast fires once per session and opens the game", CheckNowPlayingToastAsync),
             ("PSN trophy level shows in the hover and stats line", CheckPsnTrophyLevelDisplayAsync),
             ("Stats latest-unlocks block merges newest first and caps at ten", CheckStatsLatestUnlocksAsync),
+            ("OpenXBL rate-limit balance records and shows in tooltip and Settings", CheckXboxRateLimitDisplayAsync),
             ("Xbox presence re-sorts the playing title to the top", CheckXboxPresenceResortAsync),
             ("Steam running game re-sorts to the top of the list", CheckSteamRunningGameResortAsync),
             ("Xbox presence maps API device identifiers to friendly labels", CheckFriendlyXboxPresenceLabelsAsync),
