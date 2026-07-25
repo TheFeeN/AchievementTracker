@@ -5489,6 +5489,9 @@ internal sealed class FailOncePsnSource(DateTimeOffset updated, int failuresBefo
                 new PsnTrophyCounts(2, 0, 0, 0), new PsnTrophyCounts(3, 0, 0, 0)),
         ]);
 
+    public Task<IReadOnlyList<PsnPlayedTitle>> GetPlayedTitlesAsync(CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<PsnPlayedTitle>>([]);
+
     public Task<PsnSnapshot> GetTrophiesAsync(
         string npCommunicationId, string npServiceName, CancellationToken ct = default)
     {
@@ -5582,6 +5585,9 @@ internal sealed class TimeoutOncePsnSource : IPsnDataSource
             throw new TaskCanceledException("simulated un-normalized timeout");
         return Task.FromResult<IReadOnlyList<PsnGame>>([]);
     }
+
+    public Task<IReadOnlyList<PsnPlayedTitle>> GetPlayedTitlesAsync(CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<PsnPlayedTitle>>([]);
 
     public Task<PsnSnapshot> GetTrophiesAsync(
         string npCommunicationId, string npServiceName, CancellationToken ct = default) =>
@@ -5868,6 +5874,9 @@ internal sealed class BlockingPsnSource(DateTimeOffset updated) : IPsnDataSource
     public Task<IReadOnlyList<PsnGame>> GetTrophyTitlesAsync(
         int maxTitles = int.MaxValue, CancellationToken ct = default) =>
         Task.FromResult<IReadOnlyList<PsnGame>>([Program.PsnGameAt(updated, earnedBronze: 2)]);
+
+    public Task<IReadOnlyList<PsnPlayedTitle>> GetPlayedTitlesAsync(CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<PsnPlayedTitle>>([]);
 
     public async Task<PsnSnapshot> GetTrophiesAsync(
         string npCommunicationId, string npServiceName, CancellationToken ct = default)

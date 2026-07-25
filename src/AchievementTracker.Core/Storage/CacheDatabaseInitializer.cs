@@ -29,7 +29,7 @@ internal sealed record CacheDatabaseInitialization(
 /// </summary>
 internal static class CacheDatabaseInitializer
 {
-    internal const int CurrentSchemaVersion = 7;
+    internal const int CurrentSchemaVersion = 8;
     internal const int BusyTimeoutMilliseconds = 5_000;
 
     private static readonly string[] RequiredTables =
@@ -221,6 +221,9 @@ internal static class CacheDatabaseInitializer
                     case 7:
                         AddXboxPlaytime(connection, transaction);
                         break;
+                    case 8:
+                        AddPsnPlaytime(connection, transaction);
+                        break;
                     default:
                         throw new CacheDatabaseException(
                             $"No cache migration is registered for schema version {targetVersion}.");
@@ -237,6 +240,7 @@ internal static class CacheDatabaseInitializer
                     5 => "PRAGMA user_version = 5;",
                     6 => "PRAGMA user_version = 6;",
                     7 => "PRAGMA user_version = 7;",
+                    8 => "PRAGMA user_version = 8;",
                     _ => throw new CacheDatabaseException(
                         $"No cache version pragma is registered for schema version {targetVersion}."),
                 };
@@ -547,6 +551,19 @@ internal static class CacheDatabaseInitializer
         // line. Title-history upserts never touch this column; the dedicated
         // update is monotonic so a service hiccup can never shrink stored hours.
         AddColumnIfMissing(connection, transaction, "xbox_games_v2", "playtime_minutes", "INTEGER");
+    }
+
+    private static void AddPsnPlaytime(
+        SqliteConnection connection,
+        SqliteTransaction transaction)
+    {
+        // Hours played, PlayStation half (owner request, 25 July 2026): minutes
+        // matched from Sony's game-list feed by name+platform. Nullable and not
+        // backfilled: NULL = no unambiguous game-list match (Sony tracks playtime
+        // from the PS4 era onward, so PS3/Vita rows stay NULL) and the UI shows
+        // no playtime line. Trophy-library upserts never touch this column; the
+        // dedicated update is monotonic.
+        AddColumnIfMissing(connection, transaction, "psn_games", "playtime_minutes", "INTEGER");
     }
 
     private static void AddPlatformStateSynced(

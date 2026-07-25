@@ -4,6 +4,7 @@ using System.Net.Http;
 using System.Text;
 using System.Text.Json;
 using AchievementTracker.Core.Models;
+using AchievementTracker.Core.Psn;
 using AchievementTracker.Core.Services;
 using AchievementTracker.Core.Storage;
 using AchievementTracker.Core.Xbox;
@@ -71,6 +72,9 @@ internal static partial class Program
             ("PSN basic presence parses current game", CheckPsnPresenceAsync),
             ("PSN account summary parses earned trophy tiers", CheckPsnAccountSummaryAsync),
             ("PSN trophy defs and earned state merge with rarity", CheckPsnTrophyMergeAsync),
+            ("PSN game-list played titles parse and page tolerantly", CheckPsnPlayedTitlesParseAsync),
+            ("PSN playtime matches trophy rows conservatively", CheckPsnPlaytimeMatcherAsync),
+            ("PSN playtime cache updates are monotonic and account-scoped", CheckPsnPlaytimeCacheAsync),
             ("PSN cache is isolated by account and pins are scoped", CheckPsnCacheScopingAsync),
             ("PSN watcher suppresses history and detects new trophies", CheckPsnWatcherBaselineAsync),
             ("Expired PlayStation NPSSO stops sync and prompts renewal", CheckPsnExpiredCredentialAsync),
@@ -600,6 +604,139 @@ internal static partial class Program
         Equal("1 h played", PlaytimeText.Line(60));
         Equal("1.5 h played", PlaytimeText.Line(90));
         Equal("34.2 h played", PlaytimeText.Line(2053));
+        return Task.CompletedTask;
+    }
+
+    private static async Task CheckPsnPlayedTitlesParseAsync()
+    {
+        // A full 200-entry first page forces the pagination walk; the second
+        // page carries the live-observed oddities (sub-minute durations, a
+        // missing playDuration, an unparseable one).
+        var filler = string.Join(",", Enumerable.Range(0, 200).Select(i =>
+            $$"""{"titleId":"CUSA{{i:D5}}_00","name":"Filler {{i}}","category":"ps4_game","playDuration":"PT1H"}"""));
+        var page1 = $$"""{"totalItemCount":203,"titles":[{{filler}}]}""";
+        const string page2 = """
+            {"totalItemCount":203,"titles":[
+              {"titleId":"CUSA00568_00","name":"Destiny","category":"ps4_game",
+               "playDuration":"PT31H51M55S","playCount":35,"lastPlayedDateTime":"2026-07-25T14:09:27.430000Z"},
+              {"titleId":"PPSA17597_00","name":"Sub Minute","category":"ps5_native_game","playDuration":"PT12S"},
+              {"titleId":"PPSA99999_00","name":"Odd Duck","category":"pspc_game","playDuration":"banana"}
+            ]}
+            """;
+        var handler = new SequencedJsonHandler(page1, page2);
+        using var client = new PsnClient(new HttpClient(handler),
+            new PsnAuthenticator("fake", new HttpClient(PsnAuthResponses())));
+
+        var played = await client.GetPlayedTitlesAsync();
+
+        Equal(2, handler.RequestedPaths.Count);
+        True(handler.RequestedPaths[0].Contains(
+            "/gamelist/v2/users/me/titles?limit=200&offset=0", StringComparison.OrdinalIgnoreCase));
+        True(handler.RequestedPaths[1].Contains("offset=200", StringComparison.OrdinalIgnoreCase));
+
+        Equal(203, played.Count);
+        var destiny = played.Single(t => t.TitleId == "CUSA00568_00");
+        Equal(1911, destiny.PlaytimeMinutes); // PT31H51M55S floors to whole minutes
+        Equal("ps4_game", destiny.Category);
+        True(destiny.LastPlayed?.Year == 2026);
+        Equal(0, played.Single(t => t.TitleId == "PPSA17597_00").PlaytimeMinutes);
+        Equal(0, played.Single(t => t.TitleId == "PPSA99999_00").PlaytimeMinutes);
+
+        // The duration parser's pinned table (tolerant: junk is 0, never a throw).
+        Equal(0, PsnClient.PlayDurationToMinutes(null));
+        Equal(0, PsnClient.PlayDurationToMinutes(""));
+        Equal(0, PsnClient.PlayDurationToMinutes("PT59S"));
+        Equal(2, PsnClient.PlayDurationToMinutes("PT2M22S"));
+        Equal(8111, PsnClient.PlayDurationToMinutes("PT135H11M25S"));
+        Equal(0, PsnClient.PlayDurationToMinutes("not-a-duration"));
+    }
+
+    private static Task CheckPsnPlaytimeMatcherAsync()
+    {
+        static PsnGame Row(string id, string name, string platform) => new(
+            id, "trophy2", name, null, platform, null, 0,
+            PsnTrophyCounts.Zero, PsnTrophyCounts.Zero);
+        static PsnPlayedTitle Entry(string name, string category, int minutes) =>
+            new("CUSA00000_00", name, category, minutes, null);
+
+        var library = new List<PsnGame>
+        {
+            Row("NPWR_DBD4", "Dead by Daylight", "PS4"),
+            Row("NPWR_DBD5", "Dead by Daylight", "PS5"),
+            Row("NPWR_DUAL", "It Takes Two", "PS4,PS5"),
+            Row("NPWR_PS3", "Old PS3 Game", "PS3"),
+            Row("NPWR_AMB1", "Twin Name", "PS4"),
+            Row("NPWR_AMB2", "Twin Name", "PS4"),
+            Row("NPWR_GOWR", "God of War Ragnarök", "PSPC"),
+        };
+        var played = new List<PsnPlayedTitle>
+        {
+            // Same name on both generations: the platform gate routes each
+            // duration to its own trophy row (live-observed Dead by Daylight).
+            Entry("Dead by Daylight", "ps4_game", 360),
+            Entry("Dead by Daylight", "ps5_native_game", 8111),
+            // Generation tokens strip from the game-list name (live-observed).
+            Entry("It Takes Two  PS4™ & PS5™", "ps4_game", 95),
+            Entry("It Takes Two  PS4™ & PS5™", "ps5_native_game", 30),
+            // Two same-name same-platform rows: ambiguous, credit neither.
+            Entry("Twin Name", "ps4_game", 999),
+            // Unknown category still matches when the name is unambiguous.
+            Entry("God of War Ragnarök", "some_future_category", 493),
+            // Zero minutes and unmatched names contribute nothing.
+            Entry("Dead by Daylight", "ps4_game", 0),
+            Entry("Never In Library", "ps4_game", 777),
+        };
+
+        var minutes = PsnPlaytimeMatcher.Match(library, played);
+
+        Equal(4, minutes.Count);
+        Equal(360, minutes["NPWR_DBD4"]);
+        Equal(8111, minutes["NPWR_DBD5"]);
+        Equal(125, minutes["NPWR_DUAL"]); // both generations sum onto the dual row
+        Equal(493, minutes["NPWR_GOWR"]);
+        True(!minutes.ContainsKey("NPWR_AMB1"));
+        True(!minutes.ContainsKey("NPWR_AMB2"));
+        True(!minutes.ContainsKey("NPWR_PS3"));
+        return Task.CompletedTask;
+    }
+
+    private static Task CheckPsnPlaytimeCacheAsync()
+    {
+        WithCache(cache =>
+        {
+            static PsnGame Game(string id, string name) => new(
+                id, "trophy", name, null, "PS4",
+                DateTimeOffset.FromUnixTimeSeconds(1000), 0,
+                PsnTrophyCounts.Zero, PsnTrophyCounts.Zero);
+
+            cache.UpsertPsnGames("acct", [Game("NPWR1_00", "Matched"), Game("NPWR2_00", "PS3 era")]);
+            cache.UpsertPsnGames("other", [Game("NPWR1_00", "Other account")]);
+
+            // First match stores minutes; unmatched titles stay NULL (no line).
+            Equal(1, cache.UpdatePsnPlaytimes("acct",
+                new Dictionary<string, int> { ["NPWR1_00"] = 120 }));
+            var games = cache.GetPsnGames("acct");
+            Equal(120, games.Single(g => g.NpCommunicationId == "NPWR1_00").PlaytimeMinutes);
+            True(games.Single(g => g.NpCommunicationId == "NPWR2_00").PlaytimeMinutes is null);
+
+            // Monotonic: smaller or non-positive values never shrink stored hours.
+            Equal(0, cache.UpdatePsnPlaytimes("acct",
+                new Dictionary<string, int> { ["NPWR1_00"] = 60 }));
+            Equal(0, cache.UpdatePsnPlaytimes("acct",
+                new Dictionary<string, int> { ["NPWR1_00"] = 0 }));
+            Equal(120, cache.GetPsnGames("acct")
+                .Single(g => g.NpCommunicationId == "NPWR1_00").PlaytimeMinutes);
+
+            // Growth applies; other accounts are never touched.
+            Equal(1, cache.UpdatePsnPlaytimes("acct",
+                new Dictionary<string, int> { ["NPWR1_00"] = 180 }));
+            True(cache.GetPsnGames("other").Single().PlaytimeMinutes is null);
+
+            // A later trophy-library upsert must not wipe stored playtime.
+            cache.UpsertPsnGames("acct", [Game("NPWR1_00", "Matched")]);
+            Equal(180, cache.GetPsnGames("acct")
+                .Single(g => g.NpCommunicationId == "NPWR1_00").PlaytimeMinutes);
+        });
         return Task.CompletedTask;
     }
 
@@ -1862,6 +1999,10 @@ internal sealed class FakePsnSource : AchievementTracker.Core.Psn.IPsnDataSource
                 new AchievementTracker.Core.Psn.PsnTrophyCounts(_hasNewTrophy ? 2 : 1, 0, 0, 0),
                 new AchievementTracker.Core.Psn.PsnTrophyCounts(3, 0, 0, 0)),
         ]);
+
+    public Task<IReadOnlyList<AchievementTracker.Core.Psn.PsnPlayedTitle>> GetPlayedTitlesAsync(
+        CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<AchievementTracker.Core.Psn.PsnPlayedTitle>>([]);
 
     public Task<AchievementTracker.Core.Psn.PsnSnapshot> GetTrophiesAsync(
         string npCommunicationId, string npServiceName, CancellationToken ct = default)

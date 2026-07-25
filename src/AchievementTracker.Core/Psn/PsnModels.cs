@@ -30,7 +30,28 @@ public sealed record PsnGame(
     DateTimeOffset? LastUpdated,
     int ProgressPercent,
     PsnTrophyCounts Earned,
-    PsnTrophyCounts Defined);
+    PsnTrophyCounts Defined)
+{
+    /// <summary>
+    /// Minutes played, matched from Sony's game-list feed by name+platform. Null
+    /// means no game-list entry matched — Sony only tracks playtime from the PS4
+    /// era onward, so PS3/Vita titles stay null and show no playtime line.
+    /// Trophy-library upserts never touch the stored value.
+    /// </summary>
+    public int? PlaytimeMinutes { get; init; }
+}
+
+/// <summary>
+/// An entry from Sony's game-list feed (the PS App's "hours played" source).
+/// TitleId is a CUSA/PPSA store id that never matches trophy NPWR ids — rows
+/// are matched by name+platform instead (the presence-matching precedent).
+/// </summary>
+public sealed record PsnPlayedTitle(
+    string TitleId,
+    string Name,
+    string Category,          // observed: ps4_game | ps5_native_game | pspc_game
+    int PlaytimeMinutes,
+    DateTimeOffset? LastPlayed);
 
 /// <summary>Current primary PlayStation presence for the connected account.</summary>
 public sealed record PsnPresence(
@@ -73,6 +94,12 @@ public interface IPsnDataSource
     Task<PsnPresence> GetPresenceAsync(string accountId, CancellationToken ct = default);
     Task<IReadOnlyList<PsnGame>> GetTrophyTitlesAsync(int maxTitles = int.MaxValue, CancellationToken ct = default);
     Task<PsnSnapshot> GetTrophiesAsync(string npCommunicationId, string npServiceName, CancellationToken ct = default);
+
+    /// <summary>
+    /// Fetches the account's played-titles list (play durations, PS4 era onward)
+    /// from Sony's game-list feed. Titles Sony never tracked simply don't appear.
+    /// </summary>
+    Task<IReadOnlyList<PsnPlayedTitle>> GetPlayedTitlesAsync(CancellationToken ct = default);
 }
 
 public sealed class PsnApiException : Exception

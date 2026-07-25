@@ -1099,7 +1099,8 @@ public sealed class CacheDb
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
             SELECT np_comm_id, service, name, icon_url, platform, last_updated, progress,
-                   e_bronze, e_silver, e_gold, e_platinum, d_bronze, d_silver, d_gold, d_platinum
+                   e_bronze, e_silver, e_gold, e_platinum, d_bronze, d_silver, d_gold, d_platinum,
+                   playtime_minutes
             FROM psn_games WHERE account_id = $account ORDER BY last_updated DESC
             """;
         cmd.Parameters.AddWithValue("$account", accountId);
@@ -1115,9 +1116,44 @@ public sealed class CacheDb
                 reader.IsDBNull(5) ? null : DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(5)),
                 reader.GetInt32(6),
                 new Psn.PsnTrophyCounts(reader.GetInt32(7), reader.GetInt32(8), reader.GetInt32(9), reader.GetInt32(10)),
-                new Psn.PsnTrophyCounts(reader.GetInt32(11), reader.GetInt32(12), reader.GetInt32(13), reader.GetInt32(14))));
+                new Psn.PsnTrophyCounts(reader.GetInt32(11), reader.GetInt32(12), reader.GetInt32(13), reader.GetInt32(14)))
+            {
+                PlaytimeMinutes = reader.IsDBNull(15) ? null : reader.GetInt32(15),
+            });
         }
         return games;
+    }
+
+    /// <summary>
+    /// Stores matched play durations. Monotonic like the Xbox variant: Sony's
+    /// playDuration is a lifetime total that only grows, so a smaller value is
+    /// a service hiccup or a lost match and never shrinks a stored one (NULL
+    /// rows take any positive value). Unmatched rows are left untouched.
+    /// </summary>
+    /// <returns>The number of rows actually changed.</returns>
+    public int UpdatePsnPlaytimes(string accountId, IReadOnlyDictionary<string, int> minutesByNpCommId)
+    {
+        var changed = 0;
+        using var conn = Open();
+        using var tx = conn.BeginTransaction();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            UPDATE psn_games SET playtime_minutes = $minutes
+            WHERE account_id = $account AND np_comm_id = $id
+              AND (playtime_minutes IS NULL OR playtime_minutes < $minutes)
+            """;
+        var pId = cmd.Parameters.Add("$id", SqliteType.Text);
+        var pMinutes = cmd.Parameters.Add("$minutes", SqliteType.Integer);
+        cmd.Parameters.AddWithValue("$account", accountId);
+        foreach (var (npCommId, minutes) in minutesByNpCommId)
+        {
+            if (minutes <= 0) continue;
+            pId.Value = npCommId;
+            pMinutes.Value = minutes;
+            changed += cmd.ExecuteNonQuery();
+        }
+        tx.Commit();
+        return changed;
     }
 
     /// <summary>

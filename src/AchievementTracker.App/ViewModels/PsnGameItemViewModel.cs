@@ -1,4 +1,5 @@
 using AchievementTracker.Core.Psn;
+using AchievementTracker.Core.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace AchievementTracker.App.ViewModels;
@@ -22,7 +23,13 @@ public partial class PsnGameItemViewModel : ObservableObject
         definedTotal = game.Defined.Total;
         hasPlatinum = game.Earned.Platinum > 0;
         definesPlatinum = game.Defined.Platinum > 0;
+        playtimeMinutes = game.PlaytimeMinutes;
     }
+
+    /// <summary>Minutes played per Sony's game-list feed; null = no unambiguous
+    /// match (PS3/Vita titles) and the tooltip shows no playtime line.</summary>
+    [ObservableProperty]
+    private int? playtimeMinutes;
 
     public string NpCommunicationId { get; }
     public string NpServiceName { get; }
@@ -89,6 +96,10 @@ public partial class PsnGameItemViewModel : ObservableObject
             var text = LastPlayedUnix > 0
                 ? $"Last trophy activity {DateTimeOffset.FromUnixTimeSeconds(LastPlayedUnix).LocalDateTime:d MMM yyyy}"
                 : Name;
+            // Playtime leads, matching the Steam and Xbox rows; under a bare-name
+            // fallback the hours read better underneath it.
+            if (PlaytimeText.Line(PlaytimeMinutes) is { } played)
+                text = LastPlayedUnix > 0 ? $"{played}\n{text}" : $"{text}\n{played}";
             return IsInactive ? $"{text}\nNo longer in your PlayStation trophy list" : text;
         }
     }
@@ -123,6 +134,8 @@ public partial class PsnGameItemViewModel : ObservableObject
     partial void OnLastPlayedUnixChanged(long value) => OnPropertyChanged(nameof(ToolTipText));
 
     partial void OnIsInactiveChanged(bool value) => OnPropertyChanged(nameof(ToolTipText));
+
+    partial void OnPlaytimeMinutesChanged(int? value) => OnPropertyChanged(nameof(ToolTipText));
 
     partial void OnUnreadUnlockCountChanged(int value)
     {

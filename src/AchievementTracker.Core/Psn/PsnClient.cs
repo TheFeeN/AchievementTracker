@@ -16,7 +16,10 @@ public sealed class PsnClient : IPsnDataSource, IDisposable
 {
     private const string TrophyBaseUrl = "https://m.np.playstation.com/api/trophy";
     private const string UserBaseUrl = "https://m.np.playstation.com/api/userProfile";
+    private const string GameListBaseUrl = "https://m.np.playstation.com/api/gamelist";
     private const int PageLimit = 500; // service maximum is 800 for titles
+    // Server-enforced: limit=250 answers 400 "allowed limit=200" (live, 25 July 2026).
+    private const int GameListPageLimit = 200;
 
     private readonly HttpClient _http;
     private readonly PsnAuthenticator _auth;
@@ -192,6 +195,78 @@ public sealed class PsnClient : IPsnDataSource, IDisposable
                 break;
         }
         return games;
+    }
+
+    public Task<IReadOnlyList<PsnPlayedTitle>> GetPlayedTitlesAsync(CancellationToken ct = default) =>
+        ParseGuardAsync<IReadOnlyList<PsnPlayedTitle>>("PlayedTitles", () => GetPlayedTitlesCoreAsync(ct));
+
+    private async Task<IReadOnlyList<PsnPlayedTitle>> GetPlayedTitlesCoreAsync(CancellationToken ct)
+    {
+        var titles = new List<PsnPlayedTitle>();
+        var offset = 0;
+        while (true)
+        {
+            using var doc = await GetAsync(
+                $"{GameListBaseUrl}/v2/users/me/titles?limit={GameListPageLimit}&offset={offset}", ct)
+                .ConfigureAwait(false);
+
+            var pageCount = 0;
+            if (doc.RootElement.TryGetProperty("titles", out var entries) &&
+                entries.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var entry in entries.EnumerateArray())
+                {
+                    pageCount++;
+                    var titleId = FlexString(entry, "titleId");
+                    var name = FlexString(entry, "name") ?? "";
+                    if (titleId is null || name.Length == 0) continue;
+
+                    DateTimeOffset? lastPlayed = null;
+                    if (FlexString(entry, "lastPlayedDateTime") is { } played &&
+                        DateTimeOffset.TryParse(played, CultureInfo.InvariantCulture,
+                            DateTimeStyles.AdjustToUniversal, out var at))
+                    {
+                        lastPlayed = at;
+                    }
+
+                    titles.Add(new PsnPlayedTitle(
+                        titleId,
+                        name,
+                        FlexString(entry, "category") ?? "",
+                        PlayDurationToMinutes(FlexString(entry, "playDuration")),
+                        lastPlayed));
+                }
+            }
+
+            offset += pageCount;
+            var total = FlexInt(doc.RootElement, "totalItemCount");
+            // A short page also ends the walk: a missing totalItemCount must not
+            // loop a feed that keeps answering.
+            if (pageCount == 0 || pageCount < GameListPageLimit || (total > 0 && offset >= total))
+                break;
+        }
+        return titles;
+    }
+
+    /// <summary>
+    /// Sony's playDuration is an ISO-8601 duration (e.g. "PT135H11M25S").
+    /// Tolerant: null, empty, or unparseable values are 0 minutes (no line),
+    /// and sub-minute durations floor to 0.
+    /// </summary>
+    public static int PlayDurationToMinutes(string? isoDuration)
+    {
+        if (string.IsNullOrWhiteSpace(isoDuration)) return 0;
+        try
+        {
+            var duration = System.Xml.XmlConvert.ToTimeSpan(isoDuration);
+            if (duration <= TimeSpan.Zero) return 0;
+            var minutes = duration.TotalMinutes;
+            return minutes >= int.MaxValue ? int.MaxValue : (int)minutes;
+        }
+        catch (FormatException)
+        {
+            return 0;
+        }
     }
 
     public Task<PsnSnapshot> GetTrophiesAsync(string npCommunicationId, string npServiceName, CancellationToken ct = default) =>

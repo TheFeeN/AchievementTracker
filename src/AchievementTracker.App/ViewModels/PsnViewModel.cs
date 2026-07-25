@@ -389,6 +389,8 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
                     _settings.PsnAccountId!, live.Select(g => g.NpCommunicationId));
             });
             if (!operation.IsCurrent) return;
+            await FetchPlaytimesAsync(live, operation.Token);
+            if (!operation.IsCurrent) return;
             ReplaceGames(_cache.GetPsnGames(_settings.PsnAccountId!));
             UpdateTrophyCounts(SumTrophyCounts(live.Select(title => title.Earned)));
             await RefreshAccountSummaryAsync(operation.Token);
@@ -420,6 +422,30 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
         finally
         {
             if (operation.IsCurrent) IsBusy = false;
+        }
+    }
+
+    /// <summary>
+    /// Played-titles fetch after a successful library Sync (owner request,
+    /// 25 July 2026): three game-list pages cover the account, matched to trophy
+    /// rows by name+platform (<see cref="PsnPlaytimeMatcher"/> — CUSA/PPSA ids
+    /// never match NPWR ids) and persisted monotonically. Playtime is optional
+    /// garnish: any failure logs a warning and the Sync stays successful.
+    /// </summary>
+    private async Task FetchPlaytimesAsync(IReadOnlyList<PsnGame> live, CancellationToken ct)
+    {
+        if (_client is null || _cache is null) return;
+        try
+        {
+            var played = await _client.GetPlayedTitlesAsync(ct);
+            var minutes = PsnPlaytimeMatcher.Match(live, played);
+            if (minutes.Count > 0)
+                await Task.Run(() => _cache.UpdatePsnPlaytimes(_settings.PsnAccountId!, minutes));
+        }
+        catch (PsnApiException ex)
+        {
+            DiagnosticLog.Current.WriteException(
+                "PlayStation", "Playtime.Fetch", ex, severity: "Warning");
         }
     }
 
