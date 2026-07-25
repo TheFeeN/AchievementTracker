@@ -108,6 +108,7 @@ internal static partial class Program
             ("Theme previews live and reverts to the saved palette on cancel", CheckThemePreviewRevertAsync),
             ("Settings window applies the UI scale maximum before its minimum", CheckSettingsWindowScaleRangeAsync),
             ("Presence preserves simultaneous PC and console titles", CheckMultiplePresenceAsync),
+            ("Xbox system shells never surface as active titles", CheckXboxSystemShellFilterAsync),
             ("Xbox and PlayStation reconfigure clear stale presence", CheckPresenceClearsOnReconfigureAsync),
             ("PSN activity poll re-sorts and persists refreshed titles", CheckPsnActivityRefreshAsync),
             ("Xbox presence re-sorts the playing title to the top", CheckXboxPresenceResortAsync),
@@ -561,6 +562,39 @@ internal static partial class Program
         Equal(2, presence.ActiveTitles.Count);
         True(presence.ActiveTitles.Any(t => t.TitleId == "pc-title"));
         True(presence.ActiveTitles.Any(t => t.TitleId == "console-title"));
+    }
+
+    // Owner report (25 July 2026): an Xbox 360 sitting on its menu showed
+    // "Now playing: Xbox 360 Dashboard" with a dead View button — the 360's shell
+    // reports as an Active/Full title just like the modern "Home". System shells are
+    // not games: they must not surface as presence (no banner, no tab dot, no
+    // bump-to-top) and must not spend the request budget on achievement polls.
+    private static async Task CheckXboxSystemShellFilterAsync()
+    {
+        // A console idling on the dashboard: account online, nothing playing.
+        const string idleJson = """
+            {"state":"Online","devices":[
+              {"type":"Xbox360","titles":[{"id":"dash-360","name":"Xbox 360 Dashboard","state":"Active","placement":"Full"}]}
+            ]}
+            """;
+        var idle = await ClientFor(idleJson).GetPresenceAsync("123");
+        Equal(0, idle.ActiveTitles.Count);
+        True(idle.Online); // the shell filter never marks the account offline
+
+        // A real game alongside shells (360 dashboard, modern Home): only the game
+        // surfaces, and the name match is case-insensitive so a service casing
+        // change cannot silently defeat the filter.
+        const string mixedJson = """
+            {"state":"Online","devices":[
+              {"type":"Xbox360","titles":[
+                {"id":"dash-360","name":"XBOX 360 DASHBOARD","state":"Active","placement":"Full"},
+                {"id":"game-360","name":"Legendary","state":"Active","placement":"Full"}]},
+              {"type":"XboxOne","titles":[{"id":"home-modern","name":"Home","state":"Active","placement":"Full"}]}
+            ]}
+            """;
+        var mixed = await ClientFor(mixedJson).GetPresenceAsync("123");
+        Equal(1, mixed.ActiveTitles.Count);
+        Equal("game-360", mixed.ActiveTitles[0].TitleId);
     }
 
     private static async Task CheckFriendlyXboxPresenceLabelsAsync()

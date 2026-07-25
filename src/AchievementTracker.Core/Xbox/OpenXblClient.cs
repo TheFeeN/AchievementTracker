@@ -193,6 +193,15 @@ public sealed class OpenXblClient : IXboxDataSource
         return games;
     }
 
+    /// <summary>
+    /// System shells that Xbox Live reports as active titles but are not games: no
+    /// achievements to track, a dead View button, and no reason to spend the request
+    /// budget polling them. The modern UI reports "Home"/"Online"; an Xbox 360 console
+    /// idling on its menu reports "Xbox 360 Dashboard" (owner-observed 25 July 2026).
+    /// </summary>
+    private static readonly HashSet<string> SystemShellTitleNames =
+        new(StringComparer.OrdinalIgnoreCase) { "Home", "Online", "Xbox 360 Dashboard" };
+
     public Task<XboxPresence> GetPresenceAsync(string xuid, CancellationToken ct = default) =>
         ParseGuardAsync("Presence", () => GetPresenceCoreAsync(xuid, ct));
 
@@ -221,14 +230,14 @@ public sealed class OpenXblClient : IXboxDataSource
                 foreach (var title in titles.EnumerateArray())
                 {
                     // The dashboard/home screen also reports as a title; a real
-                    // game is Active with Full placement.
+                    // game is Active with Full placement, and system shells are
+                    // excluded by name (see SystemShellTitleNames).
                     var state = FlexString(title, "state");
                     var placement = FlexString(title, "placement");
                     var titleName = FlexString(title, "name") ?? "";
                     if (state?.Equals("Active", StringComparison.OrdinalIgnoreCase) == true &&
                         placement?.Equals("Full", StringComparison.OrdinalIgnoreCase) != false &&
-                        !titleName.Equals("Home", StringComparison.OrdinalIgnoreCase) &&
-                        !titleName.Equals("Online", StringComparison.OrdinalIgnoreCase) &&
+                        !SystemShellTitleNames.Contains(titleName) &&
                         FlexString(title, "id") is { } titleId)
                     {
                         if (!activeTitles.Any(t => t.TitleId.Equals(titleId, StringComparison.OrdinalIgnoreCase)))
