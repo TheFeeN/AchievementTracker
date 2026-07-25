@@ -1408,6 +1408,15 @@ internal static partial class Program
         True(xaml.Contains("{Binding Stats.LatestUnlocks}", StringComparison.Ordinal));
         var chart = xaml.IndexOf("Unlocks over time", StringComparison.Ordinal);
         True(chart >= 0 && xaml.IndexOf("Grid.ColumnSpan=\"2\"", chart, StringComparison.Ordinal) > 0);
+
+        // The legend appears only under "All platforms" (owner report, 25 July 2026:
+        // a single-platform chart showed the other platforms' colour swatches).
+        var legendStyle = xaml.IndexOf(
+            "<DataTrigger Binding=\"{Binding Stats.SelectedPlatformFilter}\" Value=\"All platforms\">",
+            StringComparison.Ordinal);
+        True(legendStyle >= 0);
+        True(xaml.LastIndexOf("<Setter Property=\"Visibility\" Value=\"Collapsed\" />",
+            legendStyle, StringComparison.Ordinal) >= 0);
     }
 
     // Owner request (25 July 2026): the PlayStation top-bar hover shows the account

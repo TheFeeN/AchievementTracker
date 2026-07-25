@@ -912,9 +912,22 @@
                                 <DockPanel Margin="0,0,0,10">
                                     <!-- Legend: Steam uses its brand sky-blue (owner found white too
                                          light, 0.45.17) — a cyan hue kept clearly apart from
-                                         PlayStation's deep royal blue; Xbox keeps its brand green. -->
+                                         PlayStation's deep royal blue; Xbox keeps its brand green.
+                                         Shown only under "All platforms" (owner request,
+                                         25 July 2026): a single-platform view has one colour, so
+                                         the other platforms' swatches are noise. -->
                                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal"
                                                 VerticalAlignment="Center">
+                                        <StackPanel.Style>
+                                            <Style TargetType="StackPanel">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Stats.SelectedPlatformFilter}" Value="All platforms">
+                                                        <Setter Property="Visibility" Value="Visible" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </StackPanel.Style>
                                         <Rectangle Width="9" Height="9" Fill="#66C0F4" RadiusX="2" RadiusY="2" />
                                         <TextBlock Text="Steam" Foreground="{StaticResource TextMuted}" FontSize="10"
                                                    Margin="4,0,10,0" VerticalAlignment="Center" />
