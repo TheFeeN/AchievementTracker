@@ -639,13 +639,17 @@ internal static partial class Program
         Equal(1911, destiny.PlaytimeMinutes); // PT31H51M55S floors to whole minutes
         Equal("ps4_game", destiny.Category);
         True(destiny.LastPlayed?.Year == 2026);
-        Equal(0, played.Single(t => t.TitleId == "PPSA17597_00").PlaytimeMinutes);
+        // A real sub-minute session rounds UP to 1 (owner decision: auto-pop
+        // sessions stay visible); only zero/absent/junk mean "no line".
+        Equal(1, played.Single(t => t.TitleId == "PPSA17597_00").PlaytimeMinutes);
         Equal(0, played.Single(t => t.TitleId == "PPSA99999_00").PlaytimeMinutes);
 
         // The duration parser's pinned table (tolerant: junk is 0, never a throw).
         Equal(0, PsnClient.PlayDurationToMinutes(null));
         Equal(0, PsnClient.PlayDurationToMinutes(""));
-        Equal(0, PsnClient.PlayDurationToMinutes("PT59S"));
+        Equal(0, PsnClient.PlayDurationToMinutes("PT0S"));
+        Equal(1, PsnClient.PlayDurationToMinutes("PT36S"));
+        Equal(1, PsnClient.PlayDurationToMinutes("PT59S"));
         Equal(2, PsnClient.PlayDurationToMinutes("PT2M22S"));
         Equal(8111, PsnClient.PlayDurationToMinutes("PT135H11M25S"));
         Equal(0, PsnClient.PlayDurationToMinutes("not-a-duration"));

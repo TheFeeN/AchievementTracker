@@ -250,8 +250,10 @@ public sealed class PsnClient : IPsnDataSource, IDisposable
 
     /// <summary>
     /// Sony's playDuration is an ISO-8601 duration (e.g. "PT135H11M25S").
-    /// Tolerant: null, empty, or unparseable values are 0 minutes (no line),
-    /// and sub-minute durations floor to 0.
+    /// Tolerant: null, empty, or unparseable values are 0 minutes (no line).
+    /// Positive sub-minute durations round UP to 1 so a real session stays
+    /// visible — owner decision 25 July 2026, from the Spider-Man Remastered
+    /// auto-pop (36 s of PS5 playtime is "1 min played", not a blank).
     /// </summary>
     public static int PlayDurationToMinutes(string? isoDuration)
     {
@@ -261,7 +263,7 @@ public sealed class PsnClient : IPsnDataSource, IDisposable
             var duration = System.Xml.XmlConvert.ToTimeSpan(isoDuration);
             if (duration <= TimeSpan.Zero) return 0;
             var minutes = duration.TotalMinutes;
-            return minutes >= int.MaxValue ? int.MaxValue : (int)minutes;
+            return minutes >= int.MaxValue ? int.MaxValue : Math.Max(1, (int)minutes);
         }
         catch (FormatException)
         {
