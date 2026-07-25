@@ -738,6 +738,7 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
                         <!-- Scope filter: every block narrows to the selected platform. -->
@@ -863,9 +864,50 @@
                             </StackPanel>
                         </Border>
 
-                        <!-- Unlocks over time -->
+                        <!-- Latest unlocks (owner request, 25 July 2026): the newest
+                             dated unlocks in scope, merged newest-first across the
+                             filtered platforms — the sibling of Rarest unlocks. -->
                         <Border Grid.Row="2" Grid.Column="1" Background="{DynamicResource BgPanel}"
                                 CornerRadius="8" Padding="14" Margin="8,0,0,0">
+                            <StackPanel>
+                                <TextBlock Text="Latest unlocks" Foreground="{DynamicResource Accent}"
+                                           FontSize="15" FontWeight="Bold" Margin="0,0,0,8" />
+                                <ItemsControl ItemsSource="{Binding Stats.LatestUnlocks}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Margin="0,3">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="150" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <Image Source="{Binding LogoSource}" Width="16" Height="16"
+                                                       Margin="0,0,8,0" VerticalAlignment="Center"
+                                                       RenderOptions.BitmapScalingMode="HighQuality" />
+                                                <TextBlock Grid.Column="1" Text="{Binding GameName}"
+                                                           Foreground="{StaticResource TextMuted}"
+                                                           TextTrimming="CharacterEllipsis" Margin="0,0,10,0"
+                                                           VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="2" Text="{Binding Name}"
+                                                           Foreground="{StaticResource TextPrimary}"
+                                                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                                           ToolTip="{Binding DetailText}" />
+                                                <TextBlock Grid.Column="3" Text="{Binding DateText}"
+                                                           Foreground="{StaticResource TextMuted}" Margin="12,0,0,0"
+                                                           VerticalAlignment="Center" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Unlocks over time: a full-width bottom row so the chart is
+                             large and easy to read (owner request, 25 July 2026). -->
+                        <Border Grid.Row="3" Grid.Column="0" Grid.ColumnSpan="2"
+                                Background="{DynamicResource BgPanel}"
+                                CornerRadius="8" Padding="14" Margin="0,8,0,0">
                             <StackPanel>
                                 <DockPanel Margin="0,0,0,10">
                                     <!-- Legend: Steam uses its brand sky-blue (owner found white too
@@ -894,13 +936,13 @@
                                     </ItemsControl.ItemsPanel>
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
-                                            <StackPanel Margin="3,0" Width="34" ToolTip="{Binding ToolTip}"
+                                            <StackPanel Margin="4,0" Width="80" ToolTip="{Binding ToolTip}"
                                                         Background="Transparent">
                                                 <TextBlock Text="{Binding CountText}" Foreground="{StaticResource TextMuted}"
                                                            FontSize="10" HorizontalAlignment="Center" />
-                                                <Border Height="112">
+                                                <Border Height="152">
                                                     <!-- Stacked: Steam at the bottom, Xbox, then PlayStation. -->
-                                                    <StackPanel VerticalAlignment="Bottom" Width="22"
+                                                    <StackPanel VerticalAlignment="Bottom" Width="48"
                                                                 HorizontalAlignment="Center">
                                                         <Rectangle Height="{Binding PsnHeight}" Fill="#0070D1" />
                                                         <Rectangle Height="{Binding XboxHeight}" Fill="#107C10" />

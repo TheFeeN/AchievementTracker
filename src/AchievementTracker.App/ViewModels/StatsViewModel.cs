@@ -33,7 +33,9 @@ public sealed record AccountLineViewModel(string LogoSource, string Text);
 /// </summary>
 public sealed partial class StatsViewModel : ObservableObject
 {
-    private const double MaxBarHeight = 110;
+    // Raised from 110 when the chart moved to its own full-width row (owner
+    // request, 25 July 2026: "large and easier to see").
+    private const double MaxBarHeight = 150;
 
     private CacheDb? _cache;
     private AppSettings _settings = new();
@@ -44,6 +46,7 @@ public sealed partial class StatsViewModel : ObservableObject
 
     public ObservableCollection<StatsRowViewModel> TotalRows { get; } = [];
     public ObservableCollection<UnlockFeedItemViewModel> RarestUnlocks { get; } = [];
+    public ObservableCollection<UnlockFeedItemViewModel> LatestUnlocks { get; } = [];
     public ObservableCollection<MonthBarViewModel> Months { get; } = [];
     public ObservableCollection<AccountLineViewModel> AccountSummaries { get; } = [];
 
@@ -92,6 +95,11 @@ public sealed partial class StatsViewModel : ObservableObject
                 : (IReadOnlyList<UnlockHistoryEntry>)cache.GetRarestUnlocks(
                     steam, xbox, psn, StatsOverview.RarestCount));
             var monthly = await Task.Run(() => cache.GetMonthlyUnlockCounts(steam, xbox, psn));
+            // Latest unlocks (owner request, 25 July 2026): the unlock-history feed
+            // already merges the in-scope platforms newest-first, so the first page
+            // IS the answer — single platform and "All platforms" alike.
+            var latest = await Task.Run(() => cache.GetUnlockHistoryFeed(
+                steam, xbox, psn, StatsOverview.LatestCount, 0));
 
             var included = new[]
             {
@@ -131,6 +139,10 @@ public sealed partial class StatsViewModel : ObservableObject
             RarestUnlocks.Clear();
             foreach (var entry in rarest)
                 RarestUnlocks.Add(new UnlockFeedItemViewModel(entry));
+
+            LatestUnlocks.Clear();
+            foreach (var entry in latest)
+                LatestUnlocks.Add(new UnlockFeedItemViewModel(entry));
 
             Months.Clear();
             var filled = StatsOverview.FillMonths(

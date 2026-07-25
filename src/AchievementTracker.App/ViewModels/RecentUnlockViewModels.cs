@@ -24,6 +24,9 @@ public sealed class UnlockFeedItemViewModel(UnlockHistoryEntry entry)
     public string GameName { get; } = entry.GameName;
     public string Name { get; } = entry.Name;
     public string TimeText { get; } = entry.UnlockedAt.LocalDateTime.ToString("HH:mm");
+
+    /// <summary>Calendar date for rows shown outside a day group (the Stats latest-unlocks block).</summary>
+    public string DateText { get; } = entry.UnlockedAt.LocalDateTime.ToString("d MMM yyyy");
     public string DetailText { get; } = UnlockHistoryFeed.DetailText(entry);
     public DateTimeOffset UnlockedAt { get; } = entry.UnlockedAt;
 

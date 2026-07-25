@@ -1241,6 +1241,65 @@ internal static partial class Program
         });
     }
 
+    // Owner request (25 July 2026): a "Latest unlocks" block on the Stats tab beside
+    // Rarest unlocks — the newest 10 dated unlocks, merged newest-first across the
+    // platforms in scope (single platform = that platform's newest 10) — and the
+    // monthly chart moved to its own full-width bottom row so it reads larger.
+    private static async Task CheckStatsLatestUnlocksAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            var t0 = DateTimeOffset.FromUnixTimeSeconds(1_700_000_000);
+
+            // Steam: 12 dated unlocks (minutes apart) to prove the 10-row cap.
+            cache.UpsertOwnedGames("steam-acct", [new OwnedGame(42, "Steam Game", 0, null)]);
+            var defs = new List<AchievementDef>();
+            var state = new Dictionary<string, PlayerAchievement>(StringComparer.OrdinalIgnoreCase);
+            for (var i = 0; i < 12; i++)
+            {
+                defs.Add(new($"a{i}", $"Ach {i}", "", false, "", ""));
+                state[$"a{i}"] = new($"a{i}", true, t0.AddMinutes(i), null, null);
+            }
+            cache.SaveSnapshot("steam-acct", new GameAchievementSnapshot(42, defs, state,
+                new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase), t0));
+
+            // Xbox: one unlock newer than every Steam one.
+            cache.UpsertXboxGames("xuid", [new XboxGame("title1", "Xbox Game", null, null, 1, 10, 100, 1000)]);
+            var xstate = new XboxAchievementState("1", "scid", "achieved", t0.AddHours(5), null, null);
+            cache.SaveXboxSnapshot("xuid", new XboxSnapshot("title1",
+                [new XboxAchievementDef("1", "scid", "Xbox Newest", "", "", false, "", 100, 2.5)],
+                new Dictionary<string, XboxAchievementState> { [xstate.Key] = xstate }, t0));
+
+            // "All platforms": one merged newest-first list, capped at LatestCount.
+            var stats = new StatsViewModel();
+            stats.Configure(new AppSettings { SteamId64 = "steam-acct", XboxXuid = "xuid" }, cache);
+            await stats.RefreshAsync();
+            Equal(StatsOverview.LatestCount, stats.LatestUnlocks.Count);
+            Equal("Xbox Newest", stats.LatestUnlocks[0].Name);
+            Equal("Ach 11", stats.LatestUnlocks[1].Name);
+            True(stats.LatestUnlocks.Zip(stats.LatestUnlocks.Skip(1))
+                .All(pair => pair.First.UnlockedAt >= pair.Second.UnlockedAt));
+
+            // A single-platform filter narrows the list to that platform. The filter
+            // is set before Configure so its fire-and-forget refresh no-ops and the
+            // awaited refresh below is the only one that runs (determinism).
+            var xboxOnly = new StatsViewModel { SelectedPlatformFilter = "Xbox" };
+            xboxOnly.Configure(new AppSettings { SteamId64 = "steam-acct", XboxXuid = "xuid" }, cache);
+            await xboxOnly.RefreshAsync();
+            Equal(1, xboxOnly.LatestUnlocks.Count);
+            Equal("Xbox Newest", xboxOnly.LatestUnlocks[0].Name);
+        });
+
+        // Wiring: the block binds the new collection, and the chart spans both
+        // columns on its own full-width row.
+        var xaml = File.ReadAllText(Path.Combine(
+            FindRepositoryRoot(), "src", "AchievementTracker.App", "MainWindow.xaml"));
+        True(xaml.Contains("Text=\"Latest unlocks\"", StringComparison.Ordinal));
+        True(xaml.Contains("{Binding Stats.LatestUnlocks}", StringComparison.Ordinal));
+        var chart = xaml.IndexOf("Unlocks over time", StringComparison.Ordinal);
+        True(chart >= 0 && xaml.IndexOf("Grid.ColumnSpan=\"2\"", chart, StringComparison.Ordinal) > 0);
+    }
+
     // Owner request (25 July 2026): the PlayStation top-bar hover shows the account
     // trophy level and platinum count only (the full tier counts live in Stats), and
     // the Stats account line carries "Level N (P%)". Level comes from the trophy

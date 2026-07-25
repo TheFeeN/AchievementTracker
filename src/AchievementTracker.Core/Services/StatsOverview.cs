@@ -42,6 +42,10 @@ public static class StatsOverview
     /// <summary>Rows in the rarest-unlocks showcase for a single-platform view.</summary>
     public const int RarestCount = 10;
 
+    /// <summary>Rows in the latest-unlocks block (owner request, 25 July 2026):
+    /// the newest dated unlocks, merged across the platforms in scope.</summary>
+    public const int LatestCount = 10;
+
     /// <summary>
     /// Rows contributed per platform in the "All platforms" rarest showcase. A single
     /// merged top-10 tends to be monopolised by one platform's rarity scale
