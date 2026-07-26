@@ -93,6 +93,9 @@ internal static partial class Program
             ("Xbox RTA tooltip status wording matches the pinned table", CheckXboxRtaStatusLineAsync),
             ("Xbox RTA enabled toggle defaults on and round-trips", CheckXboxRtaSettingsAsync),
             ("Xbox RTA app wiring feeds presence, funnel, and teardown", CheckXboxRtaAppWiringAsync),
+            ("RTA-covered titles stretch the safety poll and snap back", CheckXboxWatcherRtaPollReliefAsync),
+            ("RTA per-title coverage follows subscribe and disconnect", CheckRtaWatcherIsSubscribedAsync),
+            ("Xbox poll status wording matches the pinned table", CheckXboxPollStatusLineAsync),
             ("PSN auth extracts the code and parses tokens", CheckPsnAuthAsync),
             ("PSN basic presence parses current game", CheckPsnPresenceAsync),
             ("PSN account summary parses earned trophy tiers", CheckPsnAccountSummaryAsync),
@@ -1434,6 +1437,84 @@ internal static partial class Program
         });
     }
 
+    private static async Task CheckXboxWatcherRtaPollReliefAsync()
+    {
+        // Candidate 5 (owner-set cadence 26 July 2026): a title the RTA push channel
+        // covers polls at the stretched safety cadence; losing coverage restores the
+        // base cadence on the very next tick; a covered floor below the base interval
+        // must never SHORTEN a poll (max semantics, not replacement).
+        await WithCacheAsync(async cache =>
+        {
+            cache.UpsertXboxGames("account", [new XboxGame("title", "Game", null, null, 0, 1, 0, 10)]);
+            var source = new FakeXboxSource { CurrentSnapshot = Snapshot("title", false) };
+            var options = new XboxWatcherOptions(
+                TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(60),
+                TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(45), TimeSpan.FromSeconds(1))
+            { RtaCoveredAchievementInterval = TimeSpan.FromMinutes(5) };
+            var covered = false;
+            using var clock = new DeterministicWatcherClock();
+            await using var watcher = new XboxWatcher(source, cache, "account", () => 0, options,
+                utcNow: clock.UtcNow, delay: clock.DelayAsync,
+                rtaCovered: _ => covered);
+            watcher.Start();
+
+            // Iteration 1: the title's first poll is due from its MinValue stamp.
+            await clock.WaitParkedAsync();
+            var baseline = Volatile.Read(ref source.AchievementCalls);
+            True(baseline > 0);
+
+            // Covered: the elapsed 60 s base interval is no longer enough…
+            covered = true;
+            clock.Advance(TimeSpan.FromSeconds(90));
+            await clock.PumpAsync();
+            Equal(baseline, Volatile.Read(ref source.AchievementCalls));
+
+            // …but the 5 min covered floor elapsing is (90 s + 4 min ≥ 5 min).
+            clock.Advance(TimeSpan.FromMinutes(4));
+            await clock.PumpAsync();
+            Equal(baseline + 1, Volatile.Read(ref source.AchievementCalls));
+
+            // Coverage lost (socket drop): the next due check is back on the base
+            // cadence — 90 s ≥ 60 s fires immediately, no stretched wait.
+            covered = false;
+            clock.Advance(TimeSpan.FromSeconds(90));
+            await clock.PumpAsync();
+            Equal(baseline + 2, Volatile.Read(ref source.AchievementCalls));
+
+            // Presence polling is untouched by coverage throughout (candidate 5 scope).
+            True(Volatile.Read(ref source.PresenceCalls) >= 3);
+        });
+
+        await WithCacheAsync(async cache =>
+        {
+            // Never-shortens: a covered floor of 30 s under a 60 s base interval must
+            // leave the base cadence in charge for a covered title.
+            cache.UpsertXboxGames("account", [new XboxGame("title", "Game", null, null, 0, 1, 0, 10)]);
+            var source = new FakeXboxSource { CurrentSnapshot = Snapshot("title", false) };
+            var options = new XboxWatcherOptions(
+                TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(60),
+                TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(45), TimeSpan.FromSeconds(1))
+            { RtaCoveredAchievementInterval = TimeSpan.FromSeconds(30) };
+            using var clock = new DeterministicWatcherClock();
+            await using var watcher = new XboxWatcher(source, cache, "account", () => 0, options,
+                utcNow: clock.UtcNow, delay: clock.DelayAsync,
+                rtaCovered: _ => true);
+            watcher.Start();
+
+            await clock.WaitParkedAsync();
+            var baseline = Volatile.Read(ref source.AchievementCalls);
+            True(baseline > 0);
+
+            clock.Advance(TimeSpan.FromSeconds(45));
+            await clock.PumpAsync();
+            Equal(baseline, Volatile.Read(ref source.AchievementCalls)); // 45 s < 60 s base
+
+            clock.Advance(TimeSpan.FromSeconds(20));
+            await clock.PumpAsync();
+            Equal(baseline + 1, Volatile.Read(ref source.AchievementCalls)); // 65 s ≥ base
+        });
+    }
+
     private static OpenXblClient ClientFor(string json) =>
         new(new HttpClient(new StaticJsonHandler(json)), "not-a-real-key");
 
@@ -2038,6 +2119,40 @@ internal static partial class Program
         });
     }
 
+    private static async Task CheckRtaWatcherIsSubscribedAsync()
+    {
+        // Candidate 5's coverage seam: IsSubscribed must be true only while the title
+        // holds a live subscription on the CURRENT socket — "tracked" is not enough,
+        // and a disconnect must read as uncovered immediately (ids die with the socket).
+        await WithCacheAsync(async cache =>
+        {
+            var subscriber = new FakeRtaSubscriber();
+            var source = new FakeXboxSource();
+            var watcher = new XboxRtaWatcher(subscriber, source, cache, "u");
+
+            True(!watcher.IsSubscribed("222"));
+            await watcher.NotifyPresenceAsync(new XboxPresence(true, [
+                new XboxActiveTitle("222", "Game", "PC")]));
+            True(watcher.IsSubscribed("222"));
+            True(!watcher.IsSubscribed("999")); // untracked stays uncovered
+
+            watcher.HandleDisconnected();
+            True(!watcher.IsSubscribed("222"));
+
+            await watcher.HandleConnectedAsync();
+            True(watcher.IsSubscribed("222"));
+
+            // A failed subscribe (socket refused) leaves the new title tracked but
+            // uncovered — its poll must keep the normal cadence until a retry lands.
+            subscriber.IsConnected = false;
+            await watcher.NotifyPresenceAsync(new XboxPresence(true, [
+                new XboxActiveTitle("222", "Game", "PC"),
+                new XboxActiveTitle("333", "Other", "PC")]));
+            True(watcher.IsSubscribed("222"));
+            True(!watcher.IsSubscribed("333"));
+        });
+    }
+
     private static async Task CheckRtaWatcherProgressCaptureAsync()
     {
         var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks",
@@ -2336,6 +2451,30 @@ internal static partial class Program
         return Task.CompletedTask;
     }
 
+    private static Task CheckXboxPollStatusLineAsync()
+    {
+        // The pinned wording table for the Xbox active-title status line (the 0.46.12
+        // precedent). The uncovered wording must stay byte-identical to the
+        // pre-candidate-5 line — including the 60 s floor on the configured value.
+        Equal("Xbox: Halo active — checking achievements every 60 s.",
+            XboxPollStatus.Line("Halo", 0, rtaCovered: false, TimeSpan.FromMinutes(5)));
+        Equal("Xbox: Halo active — checking achievements every 90 s.",
+            XboxPollStatus.Line("Halo", 90, rtaCovered: false, TimeSpan.FromMinutes(5)));
+
+        // Covered: the honest line names the push channel and the stretched cadence,
+        // whole minutes as "N min", anything else in seconds.
+        Equal("Xbox: Halo active — real-time unlocks connected; safety poll every 5 min.",
+            XboxPollStatus.Line("Halo", 0, rtaCovered: true, TimeSpan.FromMinutes(5)));
+        Equal("Xbox: Halo active — real-time unlocks connected; safety poll every 90 s.",
+            XboxPollStatus.Line("Halo", 0, rtaCovered: true, TimeSpan.FromSeconds(90)));
+
+        // A configured cadence at or above the covered floor means relief adds
+        // nothing — the normal wording with the configured value is the truth.
+        Equal("Xbox: Halo active — checking achievements every 600 s.",
+            XboxPollStatus.Line("Halo", 600, rtaCovered: true, TimeSpan.FromMinutes(5)));
+        return Task.CompletedTask;
+    }
+
     private static Task CheckXboxRtaSettingsAsync()
     {
         // Default on: connecting expresses intent (plan decision), and an absent field in
@@ -2369,6 +2508,10 @@ internal static partial class Program
         True(xboxVm.Contains("_rtaConnection.AuthRequired", StringComparison.Ordinal));
         True(xboxVm.Contains("XboxRtaStatus.Line", StringComparison.Ordinal));
         True(xboxVm.Contains("_settings.XboxRtaEnabled", StringComparison.Ordinal));
+        // Candidate 5: the poll-relief seam reaches the watcher, and the active-title
+        // status line goes through the Core wording table (honest stretched cadence).
+        True(xboxVm.Contains("rtaCovered: IsRtaCovering", StringComparison.Ordinal));
+        True(xboxVm.Contains("XboxPollStatus.Line", StringComparison.Ordinal));
         var teardowns = xboxVm.Split("await DisposeRtaAsync();").Length - 1;
         Equal(2, teardowns); // ReconfigureAsync + DisposeAsync
 

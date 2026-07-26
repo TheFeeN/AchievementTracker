@@ -88,6 +88,21 @@ public sealed class XboxRtaWatcher
         }
     }
 
+    /// <summary>
+    /// True while this title holds a live subscription on the current socket. Inherently
+    /// connection-aware: subscription ids are cleared on every disconnect and reissued on
+    /// reconnect, so a dropped socket reads as uncovered immediately. The polling
+    /// watcher's candidate-5 poll relief keys off this.
+    /// </summary>
+    public bool IsSubscribed(string titleId)
+    {
+        lock (_titles)
+        {
+            return _titles.TryGetValue(titleId, out var tracked)
+                && tracked.SubscriptionId is not null;
+        }
+    }
+
     /// <summary>Where non-Achieved progression frames are captured for the V2 design.</summary>
     public string ProgressCapturePath => Path.Combine(
         _diagnostics.DirectoryPath, ProgressCaptureFileName);

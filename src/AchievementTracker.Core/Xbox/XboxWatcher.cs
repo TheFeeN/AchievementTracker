@@ -18,6 +18,7 @@ public sealed class XboxWatcher : IAsyncDisposable
     private readonly DiagnosticLog _diagnostics;
     private readonly Func<DateTimeOffset> _utcNow;
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
+    private readonly Func<string, bool> _rtaCovered;
     private CancellationTokenSource? _cts;
     private Task? _loop;
     private int _isPaused;
@@ -33,7 +34,8 @@ public sealed class XboxWatcher : IAsyncDisposable
         Func<int> pollIntervalSeconds, XboxWatcherOptions? options = null,
         DiagnosticLog? diagnostics = null,
         Func<DateTimeOffset>? utcNow = null,
-        Func<TimeSpan, CancellationToken, Task>? delay = null)
+        Func<TimeSpan, CancellationToken, Task>? delay = null,
+        Func<string, bool>? rtaCovered = null)
     {
         _source = source;
         _cache = cache;
@@ -47,6 +49,10 @@ public sealed class XboxWatcher : IAsyncDisposable
         // timestamps deliberately stay on real time — user-visible data, not scheduling.
         _utcNow = utcNow ?? (static () => DateTimeOffset.UtcNow);
         _delay = delay ?? (static (duration, ct) => Task.Delay(duration, ct));
+        // Candidate 5 poll relief: reports whether the RTA push channel currently holds a
+        // live subscription for a title (the runningAppId Func idiom). Default: never —
+        // without RTA the poll cadence is exactly the pre-candidate-5 behavior.
+        _rtaCovered = rtaCovered ?? (static _ => false);
     }
 
     public event Action<XboxPresence>? PresenceChanged;
@@ -139,7 +145,7 @@ public sealed class XboxWatcher : IAsyncDisposable
                 foreach (var (titleId, watch) in activeTitles.ToList())
                 {
                     if (IsPaused) break;
-                    if (_utcNow() - watch.LastPoll < perTitleInterval) continue;
+                    if (_utcNow() - watch.LastPoll < EffectiveInterval(titleId, perTitleInterval)) continue;
                     watch.LastPoll = _utcNow();
                     if (await RefreshTitleAsync(titleId, watch.KnownUnlocked,
                             watch.BaselineEstablished, ct).ConfigureAwait(false))
@@ -268,4 +274,13 @@ public sealed class XboxWatcher : IAsyncDisposable
             ? requested
             : _options.MinimumAchievementInterval;
     }
+
+    // Candidate 5 poll relief: while RTA covers a title its poll is only the safety net,
+    // so the interval stretches to the covered floor — max(), never a replacement, so a
+    // longer configured cadence always wins. The seam is re-read every tick, which is
+    // what snaps the cadence back within one TickInterval of a socket drop.
+    private TimeSpan EffectiveInterval(string titleId, TimeSpan baseInterval) =>
+        baseInterval < _options.RtaCoveredAchievementInterval && _rtaCovered(titleId)
+            ? _options.RtaCoveredAchievementInterval
+            : baseInterval;
 }

@@ -24,6 +24,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
     private CacheDb? _cache;
     private OpenXblClient? _client;
     private XboxWatcher? _watcher;
+    private XboxWatcherOptions _watcherOptions = XboxWatcherOptions.Default;
     private XboxLiveAuth? _rtaAuth;
     private RtaConnection? _rtaConnection;
     private XboxRtaWatcher? _rtaWatcher;
@@ -318,8 +319,10 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
         var watcherOptions = _settings.XboxHidePlayStationPresence
             ? XboxWatcherOptions.Default with { HiddenPresenceDeviceTypes = ["PlayStation"] }
             : XboxWatcherOptions.Default;
+        _watcherOptions = watcherOptions;
         _watcher = new XboxWatcher(_client, _cache!, _settings.XboxXuid!,
-            () => _settings.XboxPollIntervalSeconds, watcherOptions);
+            () => _settings.XboxPollIntervalSeconds, watcherOptions,
+            rtaCovered: IsRtaCovering);
         _watcher.PresenceChanged += p => RunOnUi(() => OnPresenceChanged(p));
         _watcher.AchievementUnlocked += (titleId, def, at) => RunOnUi(() => OnAchievementUnlocked(titleId, def, at));
         _watcher.StateRefreshed += s => RunOnUi(() => OnStateRefreshed(s));
@@ -329,6 +332,17 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
         ConfigureRta();
         _watcher.Start();
     }
+
+    /// <summary>
+    /// Candidate-5 poll relief seam: a title counts as RTA-covered only while the socket
+    /// is up, the auth chain is healthy, and the title holds a live subscription. Every
+    /// degraded state reads false, returning that title's poll to its normal cadence on
+    /// the watcher's next tick. Called from the watcher loop thread — field reads plus
+    /// the RTA watcher's own lock, no UI state.
+    /// </summary>
+    private bool IsRtaCovering(string titleId) =>
+        _rtaConnection is { IsConnected: true, AuthFailed: false }
+        && _rtaWatcher?.IsSubscribed(titleId) == true;
 
     /// <summary>
     /// Starts the RTA push channel when a persisted Xbox Live sign-in exists and the
@@ -842,8 +856,11 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
             var deviceLabel = XboxPresenceDeviceLabel.Format(primary.DeviceType);
             var device = deviceLabel is not null ? $" on {deviceLabel}" : "";
             CurrentlyPlayingText = $"Now playing: {name}{device}";
-            StatusMessage = $"Xbox: {name} active — checking achievements every " +
-                            $"{Math.Max(60, _settings.XboxPollIntervalSeconds)} s.";
+            // Honest cadence (candidate 5): while RTA covers this title the poll runs at
+            // the stretched safety cadence, and the status line must say so. Coverage is
+            // re-read each presence tick, so the line follows connect/drop within a tick.
+            StatusMessage = XboxPollStatus.Line(name, _settings.XboxPollIntervalSeconds,
+                IsRtaCovering(titleId), _watcherOptions.RtaCoveredAchievementInterval);
             // Click-to-view toast on the first detection of a play session (owner
             // request, 25 July 2026). Primary title only, matching the banner.
             if (_nowPlayingGate.ShouldToast(titleId))

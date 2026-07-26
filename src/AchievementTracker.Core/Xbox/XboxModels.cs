@@ -78,6 +78,14 @@ public sealed record XboxWatcherOptions(
     public Func<double> JitterSource { get; init; } = Random.Shared.NextDouble;
 
     /// <summary>
+    /// Per-title achievement poll interval while the RTA push channel covers that title
+    /// (candidate 5 poll relief, owner-set cadence 26 July 2026: 5 minutes). Applied as a
+    /// floor via max() — it can only stretch a poll, never shorten one — and only for
+    /// titles the coverage seam reports as subscribed on a healthy connection.
+    /// </summary>
+    public TimeSpan RtaCoveredAchievementInterval { get; init; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>
     /// Presence device types whose sessions are ignored entirely — they contribute no presence
     /// state and receive no achievement polling. Case-insensitive; empty tracks every reported
     /// device. Used to hide cross-platform Microsoft-account sessions: the PS5 version of
