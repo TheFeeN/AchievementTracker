@@ -7,6 +7,7 @@ using AchievementTracker.Core.Models;
 using AchievementTracker.Core.Services;
 using AchievementTracker.Core.Storage;
 using AchievementTracker.Core.Xbox;
+using AchievementTracker.Core.XboxLive;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
@@ -23,6 +24,9 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
     private CacheDb? _cache;
     private OpenXblClient? _client;
     private XboxWatcher? _watcher;
+    private XboxLiveAuth? _rtaAuth;
+    private RtaConnection? _rtaConnection;
+    private XboxRtaWatcher? _rtaWatcher;
     private readonly LatestOperationCoordinator _foregroundLoad = new();
     private string? _activeTitleId;
     private readonly HashSet<string> _activeTitleIds = new(StringComparer.OrdinalIgnoreCase);
@@ -56,6 +60,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
             await _watcher.DisposeAsync();
             _watcher = null;
         }
+        await DisposeRtaAsync();
     }
 
     /// <summary>
@@ -216,6 +221,15 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
         // read from headers on responses the app already makes — never fetched.
         if (XboxRateLimit.Latest is { } rate)
             tooltip += $"\nOpenXBL API calls left this hour: {rate.Remaining:N0}";
+        // RTA connection health at a glance (plan decision 5); wording lives in Core.
+        if (XboxRtaStatus.Line(
+                configured: _settings.XboxLiveRefreshTokenProtected is not null,
+                enabled: _settings.XboxRtaEnabled,
+                connected: _rtaConnection?.IsConnected == true,
+                authFailed: _rtaConnection?.AuthFailed == true) is { } rtaLine)
+        {
+            tooltip += $"\n{rtaLine}";
+        }
         LastRefreshToolTip = tooltip;
     }
 
@@ -255,6 +269,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
             // the synchronous reset above. Clear again before a paused/new watcher is installed.
             ClearPresenceForReconfigure();
         }
+        await DisposeRtaAsync();
 
         var apiKey = SettingsStore.TryGetXboxApiKey(settings);
         if (settings.IsXboxConfigured && apiKey is not null)
@@ -310,8 +325,70 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
         _watcher.StatusChanged += s => RunOnUi(() => StatusMessage = s);
         _watcher.AuthRequired += text => RunOnUi(() => ConnectionAlert = text);
         _watcher.SetPaused(IsAutoSyncPaused);
+        ConfigureRta();
         _watcher.Start();
     }
+
+    /// <summary>
+    /// Starts the RTA push channel when a persisted Xbox Live sign-in exists and the
+    /// toggle is on. Purely additive (plan decision 2): the polling watcher above is
+    /// untouched, and RecordXboxUnlock dedupe guarantees one toast per unlock whichever
+    /// path sees it first. The existing presence poll feeds the subscription set — RTA
+    /// adds no presence traffic.
+    /// </summary>
+    private void ConfigureRta()
+    {
+        var refreshToken = SettingsStore.TryGetXboxLiveRefreshToken(_settings);
+        if (refreshToken is null || !_settings.XboxRtaEnabled) return;
+
+        _rtaAuth = new XboxLiveAuth(refreshToken, expectedXuid: _settings.XboxXuid);
+        _rtaAuth.RefreshTokenUpdated += token => RunOnUi(() =>
+        {
+            // Microsoft rotates refresh tokens; the newest one must be the saved one or
+            // the next silent resume fails and nags for a reconnect.
+            SettingsStore.SetXboxLiveRefreshToken(_settings, token);
+            SettingsStore.Save(_settings);
+        });
+        _rtaConnection = new RtaConnection(
+            _rtaAuth.GetAuthHeaderAsync, invalidateAuth: _rtaAuth.InvalidateAuthHeader);
+        _rtaWatcher = new XboxRtaWatcher(_rtaConnection, _client!, _cache!, _settings.XboxXuid!);
+
+        // Same funnel as the polling watcher: toasts, history, rows.
+        _rtaWatcher.AchievementUnlocked += (titleId, def, at) =>
+            RunOnUi(() => OnAchievementUnlocked(titleId, def, at));
+        _rtaWatcher.StateRefreshed += s => RunOnUi(() => OnStateRefreshed(s));
+
+        var watcher = _rtaWatcher;
+        _rtaConnection.Connected += () => ObserveRta(watcher.HandleConnectedAsync());
+        _rtaConnection.Disconnected += _ => watcher.HandleDisconnected();
+        _rtaConnection.EventReceived += (subId, payload) =>
+            ObserveRta(watcher.HandleEventAsync(subId, payload));
+        // The amber reconnect reminder (plan decision 4) reuses the Xbox connection
+        // banner the OpenXBL auth path already shows; polling continues untouched.
+        _rtaConnection.AuthRequired += message => RunOnUi(() => ConnectionAlert = message);
+        // The existing 1/min presence poll drives the subscription set (decision 1).
+        _watcher!.PresenceChanged += p => ObserveRta(watcher.NotifyPresenceAsync(p));
+        _rtaConnection.Start();
+    }
+
+    private async Task DisposeRtaAsync()
+    {
+        if (_rtaConnection is not null)
+        {
+            await _rtaConnection.DisposeAsync();
+            _rtaConnection = null;
+        }
+        _rtaAuth?.Dispose();
+        _rtaAuth = null;
+        _rtaWatcher = null;
+    }
+
+    /// <summary>Fire-and-forget guard for RTA handlers: a faulted dispatch lands in
+    /// diagnostics instead of crashing the process from an event thread.</summary>
+    private static void ObserveRta(Task task) => _ = task.ContinueWith(
+        static t => DiagnosticLog.Current.WriteException(
+            "Xbox", "Rta.Dispatch", t.Exception!, severity: "Warning"),
+        CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
 
     [RelayCommand]
     private Task RefreshLibrary() => LoadLibraryAsync();

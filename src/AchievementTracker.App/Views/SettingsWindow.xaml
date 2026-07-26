@@ -471,6 +471,32 @@
                                            ToolTip="Cross-platform games signed into a Microsoft account on PlayStation (for example the PS5 version of Minecraft) appear in Xbox Live presence but earn trophies there, not Xbox achievements. Hiding them keeps Xbox now-playing tracking and achievement checks for real Xbox sessions." />
                             </StackPanel>
                         </CheckBox>
+
+                        <StackPanel Orientation="Horizontal" Margin="0,10,0,4">
+                            <TextBlock Text="Real-time unlocks (Xbox Live)" FontSize="14" FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center" />
+                            <TextBlock Style="{StaticResource HelpGlyph}"
+                                       ToolTip="Optional: a direct Xbox Live sign-in lets the app receive achievement unlocks pushed by Xbox within seconds, on PC and console, instead of waiting for the next check. Sign-in happens on Microsoft's own device-code page — the app never sees your password and stores only a sign-in token, encrypted for this Windows account. The OpenXBL connection above stays the library source and fallback." />
+                        </StackPanel>
+                        <TextBlock x:Name="XboxRtaStatusText" Foreground="{StaticResource TextMuted}"
+                                   FontSize="12" Margin="0,0,0,6" />
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                            <Button x:Name="XboxRtaConnectButton" Content="Connect" Padding="14,4"
+                                    Click="XboxRtaConnectButton_Click"
+                                    AutomationProperties.Name="Connect Xbox Live real-time unlocks" />
+                            <Button x:Name="XboxRtaDisconnectButton" Content="Disconnect" Padding="14,4" Margin="8,0,0,0"
+                                    Click="XboxRtaDisconnectButton_Click"
+                                    AutomationProperties.Name="Disconnect Xbox Live real-time unlocks" />
+                        </StackPanel>
+                        <CheckBox x:Name="XboxRtaEnabledBox" Margin="0,0,0,14"
+                                  Foreground="{StaticResource TextPrimary}"
+                                  AutomationProperties.Name="Show unlocks in real time">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Show unlocks in real time" />
+                                <TextBlock Style="{StaticResource HelpGlyph}"
+                                           ToolTip="Turn off to keep the sign-in but stop the live connection — useful for troubleshooting. Unlocks then arrive through the normal checks only." />
+                            </StackPanel>
+                        </CheckBox>
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>

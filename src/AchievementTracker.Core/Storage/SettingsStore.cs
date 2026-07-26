@@ -120,6 +120,13 @@ public sealed class AppSettings
     /// </summary>
     public string? XboxLiveRefreshTokenProtected { get; set; }
 
+    /// <summary>
+    /// Keep the RTA connection running while a refresh token exists. Default on —
+    /// connecting expresses intent; the toggle exists for troubleshooting without
+    /// discarding the sign-in.
+    /// </summary>
+    public bool XboxRtaEnabled { get; set; } = true;
+
     /// <summary>Sony NPSSO token, DPAPI-encrypted (current user), base64. Null = PlayStation not connected.</summary>
     public string? PsnNpssoProtected { get; set; }
 

@@ -85,6 +85,9 @@ internal static partial class Program
             ("RTA reconnect resubscribes and reconciles missed unlocks", CheckRtaWatcherReconnectReconcileAsync),
             ("RTA non-Achieved frames capture verbatim without toasting", CheckRtaWatcherProgressCaptureAsync),
             ("RTA subscribe failures stay fail-soft and retry later", CheckRtaWatcherSubscribeFailSoftAsync),
+            ("Xbox RTA tooltip status wording matches the pinned table", CheckXboxRtaStatusLineAsync),
+            ("Xbox RTA enabled toggle defaults on and round-trips", CheckXboxRtaSettingsAsync),
+            ("Xbox RTA app wiring feeds presence, funnel, and teardown", CheckXboxRtaAppWiringAsync),
             ("PSN auth extracts the code and parses tokens", CheckPsnAuthAsync),
             ("PSN basic presence parses current game", CheckPsnPresenceAsync),
             ("PSN account summary parses earned trophy tiers", CheckPsnAccountSummaryAsync),
@@ -2120,6 +2123,81 @@ internal static partial class Program
             await watcher.NotifyPresenceAsync(presence);
             Equal(1, subscriber.Subscriptions.Count);
         });
+    }
+
+    private static Task CheckXboxRtaStatusLineAsync()
+    {
+        // The tooltip wording lives in Core (the 0.46.12 precedent) and is pinned here.
+        True(XboxRtaStatus.Line(configured: false, enabled: true, connected: true,
+            authFailed: false) is null); // not connected → no line at all
+        Equal("Real-time unlocks: off",
+            XboxRtaStatus.Line(configured: true, enabled: false, connected: false, authFailed: false));
+        Equal("Real-time unlocks: reconnect needed (see Settings > Xbox)",
+            XboxRtaStatus.Line(configured: true, enabled: true, connected: false, authFailed: true));
+        Equal("Real-time unlocks: connected",
+            XboxRtaStatus.Line(configured: true, enabled: true, connected: true, authFailed: false));
+        Equal("Real-time unlocks: connecting…",
+            XboxRtaStatus.Line(configured: true, enabled: true, connected: false, authFailed: false));
+        // Precedence: a dead auth chain outranks a transiently open socket, and the
+        // troubleshooting off-switch outranks everything but unconfigured.
+        Equal("Real-time unlocks: reconnect needed (see Settings > Xbox)",
+            XboxRtaStatus.Line(configured: true, enabled: true, connected: true, authFailed: true));
+        Equal("Real-time unlocks: off",
+            XboxRtaStatus.Line(configured: true, enabled: false, connected: true, authFailed: true));
+        return Task.CompletedTask;
+    }
+
+    private static Task CheckXboxRtaSettingsAsync()
+    {
+        // Default on: connecting expresses intent (plan decision), and an absent field in
+        // an existing settings.json must read as enabled.
+        True(new AppSettings().XboxRtaEnabled);
+        True(JsonSerializer.Deserialize<AppSettings>("{}")!.XboxRtaEnabled);
+
+        var settings = new AppSettings { XboxRtaEnabled = false };
+        var restored = JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(settings))!;
+        True(!restored.XboxRtaEnabled);
+        return Task.CompletedTask;
+    }
+
+    private static Task CheckXboxRtaAppWiringAsync()
+    {
+        // Source-pinned wiring (the L-02/L-06 scan precedent): the RTA path is additive
+        // and event-fed, so a lost hookup fails silently at runtime — pin each one.
+        var root = FindRepositoryRoot();
+        var xboxVm = File.ReadAllText(Path.Combine(
+            root, "src", "AchievementTracker.App", "ViewModels", "XboxViewModel.cs"));
+        // The presence poll feeds the subscription set; both RTA events reuse the poll
+        // watcher's handlers; teardown runs on reconfigure AND dispose; the tooltip line
+        // comes from the Core wording table; the toggle gates startup.
+        True(xboxVm.Contains("watcher.NotifyPresenceAsync(p)", StringComparison.Ordinal));
+        True(xboxVm.Contains("HandleConnectedAsync()", StringComparison.Ordinal));
+        True(xboxVm.Contains("HandleEventAsync(subId, payload)", StringComparison.Ordinal));
+        True(xboxVm.Contains("_rtaWatcher.AchievementUnlocked", StringComparison.Ordinal));
+        True(xboxVm.Contains("_rtaWatcher.StateRefreshed", StringComparison.Ordinal));
+        True(xboxVm.Contains("_rtaConnection.AuthRequired", StringComparison.Ordinal));
+        True(xboxVm.Contains("XboxRtaStatus.Line", StringComparison.Ordinal));
+        True(xboxVm.Contains("_settings.XboxRtaEnabled", StringComparison.Ordinal));
+        var teardowns = xboxVm.Split("await DisposeRtaAsync();").Length - 1;
+        Equal(2, teardowns); // ReconfigureAsync + DisposeAsync
+
+        var settingsWindow = File.ReadAllText(Path.Combine(
+            root, "src", "AchievementTracker.App", "Views", "SettingsWindow.xaml.cs"));
+        // The completed sign-in persists immediately (the 0.45.5 rule) and triggers the
+        // main-window reconfigure via HasSaved; disconnect is symmetric.
+        True(settingsWindow.Contains("SetXboxLiveRefreshToken(_settings, dialog.RefreshToken)",
+            StringComparison.Ordinal));
+        True(settingsWindow.Contains("XboxLiveConnectWindow(_settings.XboxXuid)", StringComparison.Ordinal));
+        var connectRegion = settingsWindow[settingsWindow.IndexOf(
+            "XboxRtaConnectButton_Click", StringComparison.Ordinal)..];
+        True(connectRegion.Contains("HasSaved = true", StringComparison.Ordinal));
+
+        var connectWindow = File.ReadAllText(Path.Combine(
+            root, "src", "AchievementTracker.App", "Views", "XboxLiveConnectWindow.xaml.cs"));
+        // The identity guard only works when the dialog constructs auth with the
+        // connected account's XUID.
+        True(connectWindow.Contains("new XboxLiveAuth(expectedXuid: expectedXuid)", StringComparison.Ordinal));
+        return Task.CompletedTask;
     }
 
     private static async Task CheckPsnAuthAsync()

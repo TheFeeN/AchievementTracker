@@ -79,6 +79,8 @@ public partial class SettingsWindow : Window
         XboxRateLimitText.Text = Core.Xbox.XboxRateLimit.Latest is { } rate
             ? $"OpenXBL API calls left this hour: {rate.Remaining:N0} (as of the app's last Xbox request)"
             : "OpenXBL API calls left this hour: shown after the app's first Xbox request.";
+        XboxRtaEnabledBox.IsChecked = settings.XboxRtaEnabled;
+        UpdateXboxRtaStatus();
         XboxStatusText.Text = settings.IsXboxConfigured
             ? $"connected as {settings.XboxGamertag}"
             : "";
@@ -619,6 +621,7 @@ public partial class SettingsWindow : Window
         _settings.XboxHideInactiveTitles = XboxHideInactiveBox.IsChecked == true;
         _settings.XboxShowHiddenNames = XboxShowHiddenNamesBox.IsChecked == true;
         _settings.XboxHidePlayStationPresence = XboxHidePlayStationBox.IsChecked == true;
+        _settings.XboxRtaEnabled = XboxRtaEnabledBox.IsChecked == true;
         if (int.TryParse(PsnPollBox.Text.Trim(), out var psnPoll))
             _settings.PsnPollIntervalSeconds = Math.Max(60, psnPoll);
         _settings.PsnAutoSyncPaused = PsnAutoSyncPausedBox.IsChecked == true;
@@ -629,6 +632,54 @@ public partial class SettingsWindow : Window
         _settings.BackgroundColor = BackgroundBox.Text.Trim();
         _settings.UiScalePercent = AppSettings.ClampUiScalePercent((int)Math.Round(UiScaleSlider.Value));
         ThemeManager.ApplyUiScale(_settings.UiScalePercent);
+    }
+
+    private void UpdateXboxRtaStatus()
+    {
+        var connected = _settings.XboxLiveRefreshTokenProtected is not null;
+        XboxRtaStatusText.Text = connected
+            ? "Connected — Xbox pushes unlocks to the app within seconds."
+            : "Not connected — unlocks arrive via the normal checks.";
+        XboxRtaConnectButton.Content = connected ? "Reconnect" : "Connect";
+        XboxRtaDisconnectButton.IsEnabled = connected;
+    }
+
+    private void XboxRtaConnectButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(_settings.XboxXuid))
+        {
+            XboxRtaStatusText.Text =
+                "Connect the OpenXBL key above (Test & Save) first — the sign-in is " +
+                "checked against that account.";
+            return;
+        }
+
+        var dialog = new Views.XboxLiveConnectWindow(_settings.XboxXuid) { Owner = this };
+        if (dialog.ShowDialog() != true || dialog.RefreshToken is null)
+        {
+            UpdateXboxRtaStatus();
+            return;
+        }
+
+        // The 0.45.5 backup-folder rule: a completed sign-in persists the moment it
+        // succeeds — backing out of Settings without Save must not discard it. HasSaved
+        // makes the main window reconfigure on close so the connection starts now.
+        SettingsStore.SetXboxLiveRefreshToken(_settings, dialog.RefreshToken);
+        SettingsStore.Save(_settings);
+        HasSaved = true;
+        UpdateXboxRtaStatus();
+        XboxRtaStatusText.Text =
+            $"Connected as {dialog.Gamertag ?? _settings.XboxGamertag} — real-time " +
+            "unlocks start when Settings closes.";
+    }
+
+    private void XboxRtaDisconnectButton_Click(object sender, RoutedEventArgs e)
+    {
+        // Symmetric with connect: the removal persists immediately (only this field).
+        _settings.XboxLiveRefreshTokenProtected = null;
+        SettingsStore.Save(_settings);
+        HasSaved = true;
+        UpdateXboxRtaStatus();
     }
 
     private void SetBusy(bool busy)
