@@ -1,0 +1,372 @@
+using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
+using System.Net.WebSockets;
+using System.Text;
+using System.Text.Json;
+using AchievementTracker.Core.Services;
+
+namespace AchievementTracker.Core.XboxLive;
+
+/// <summary>
+/// The socket seam under <see cref="RtaConnection"/>, faked by the deterministic checks.
+/// <see cref="ReceiveAsync"/> deliberately takes NO CancellationToken: cancelling
+/// <c>ClientWebSocket.ReceiveAsync</c> ABORTS the socket (probe-verified trap,
+/// 25 July 2026) — termination happens via <see cref="Abort"/>, which the receive
+/// observes as a null message.
+/// </summary>
+public interface IRtaSocket : IDisposable
+{
+    Task ConnectAsync(Uri endpoint, string authorizationHeader, CancellationToken ct);
+    Task SendAsync(string message, CancellationToken ct);
+
+    /// <summary>The next complete text message, or null once the socket is closed/aborted.</summary>
+    Task<string?> ReceiveAsync();
+
+    void Abort();
+}
+
+/// <summary>Production <see cref="IRtaSocket"/> over one <see cref="ClientWebSocket"/>.</summary>
+public sealed class ClientWebSocketRtaSocket : IRtaSocket
+{
+    public const string SubProtocol = "rta.xboxlive.com.V2";
+
+    private readonly ClientWebSocket _ws = new();
+
+    public async Task ConnectAsync(Uri endpoint, string authorizationHeader, CancellationToken ct)
+    {
+        _ws.Options.AddSubProtocol(SubProtocol);
+        _ws.Options.SetRequestHeader("Authorization", authorizationHeader);
+        await _ws.ConnectAsync(endpoint, ct).ConfigureAwait(false);
+    }
+
+    public async Task SendAsync(string message, CancellationToken ct)
+    {
+        var bytes = Encoding.UTF8.GetBytes(message);
+        await _ws.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text,
+            endOfMessage: true, ct).ConfigureAwait(false);
+    }
+
+    public async Task<string?> ReceiveAsync()
+    {
+        // CancellationToken.None is deliberate — see the IRtaSocket contract.
+        var buffer = new byte[16 * 1024];
+        using var stream = new MemoryStream();
+        try
+        {
+            while (true)
+            {
+                var result = await _ws.ReceiveAsync(new ArraySegment<byte>(buffer),
+                    CancellationToken.None).ConfigureAwait(false);
+                if (result.MessageType == WebSocketMessageType.Close) return null;
+                stream.Write(buffer, 0, result.Count);
+                if (result.EndOfMessage)
+                    return Encoding.UTF8.GetString(stream.ToArray());
+            }
+        }
+        catch (Exception ex) when (ex is WebSocketException or ObjectDisposedException
+            or InvalidOperationException or OperationCanceledException or IOException)
+        {
+            return null; // aborted or torn down — the connection loop owns recovery
+        }
+    }
+
+    public void Abort()
+    {
+        try
+        {
+            _ws.Abort();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Already torn down — abort is idempotent for our purposes.
+        }
+    }
+
+    public void Dispose() => _ws.Dispose();
+}
+
+public sealed record RtaConnectionOptions(
+    TimeSpan ReconnectBaseDelay,
+    TimeSpan ReconnectMaxDelay,
+    TimeSpan AckTimeout)
+{
+    public static readonly RtaConnectionOptions Default = new(
+        ReconnectBaseDelay: TimeSpan.FromSeconds(5),
+        ReconnectMaxDelay: TimeSpan.FromMinutes(2),
+        AckTimeout: TimeSpan.FromSeconds(30));
+}
+
+/// <summary>
+/// One reconnecting RTA WebSocket: connects with the <see cref="XboxLiveAuth"/> header,
+/// correlates subscribe/unsubscribe acknowledgments by sequence number, dispatches event
+/// frames, and reconnects with jittered exponential backoff. RTA replays nothing across a
+/// drop (probe-proven), so subscribers MUST answer <see cref="Connected"/> — raised on
+/// every successful (re)connect — with resubscribe + REST reconciliation. An unauthorized
+/// auth failure stops the loop and raises <see cref="AuthRequired"/> once (the amber
+/// reconnect reminder path); transient failures retry forever.
+/// </summary>
+public sealed class RtaConnection : IAsyncDisposable
+{
+    public static readonly Uri Endpoint = new("wss://rta.xboxlive.com/connect");
+
+    private readonly Func<CancellationToken, Task<string>> _authHeader;
+    private readonly Action? _invalidateAuth;
+    private readonly Func<IRtaSocket> _socketFactory;
+    private readonly RtaConnectionOptions _options;
+    private readonly Func<TimeSpan, CancellationToken, Task> _delay;
+    private readonly Func<double> _jitterSample;
+    private readonly ConcurrentDictionary<int, TaskCompletionSource<RtaFrame>> _pending = new();
+
+    private CancellationTokenSource? _cts;
+    private Task? _loop;
+    private volatile IRtaSocket? _socket;
+    private volatile bool _isConnected;
+    private int _sequence;
+    private int _unparseableFrames;
+
+    /// <summary>
+    /// <paramref name="authHeader"/> mints the XBL3.0 header (normally
+    /// <see cref="XboxLiveAuth.GetAuthHeaderAsync"/>); <paramref name="invalidateAuth"/>
+    /// (normally <see cref="XboxLiveAuth.InvalidateAuthHeader"/>) is called after a failed
+    /// cycle so an expired token re-mints on the next attempt. The socket factory, delay,
+    /// and jitter sample are check seams with production defaults.
+    /// </summary>
+    public RtaConnection(Func<CancellationToken, Task<string>> authHeader,
+        Action? invalidateAuth = null,
+        Func<IRtaSocket>? socketFactory = null,
+        RtaConnectionOptions? options = null,
+        Func<TimeSpan, CancellationToken, Task>? delay = null,
+        Func<double>? jitterSample = null)
+    {
+        _authHeader = authHeader;
+        _invalidateAuth = invalidateAuth;
+        _socketFactory = socketFactory ?? (static () => new ClientWebSocketRtaSocket());
+        _options = options ?? RtaConnectionOptions.Default;
+        _delay = delay ?? (static (duration, ct) => Task.Delay(duration, ct));
+        _jitterSample = jitterSample ?? (static () => Random.Shared.NextDouble());
+    }
+
+    /// <summary>Raised on every successful (re)connect — resubscribe and reconcile now.</summary>
+    public event Action? Connected;
+
+    /// <summary>Raised when a connection attempt fails or an open connection drops.</summary>
+    public event Action<string>? Disconnected;
+
+    /// <summary>Raised per event frame with the subscription id and its detached payload.</summary>
+    public event Action<int, JsonElement>? EventReceived;
+
+    /// <summary>Raised once when only a fresh connect can fix the auth chain; the loop stops.</summary>
+    public event Action<string>? AuthRequired;
+
+    public bool IsConnected => _isConnected;
+
+    public bool AuthFailed { get; private set; }
+
+    /// <summary>Frames the parser could not read — a protocol-drift telltale for diagnostics.</summary>
+    public int UnparseableFrames => Volatile.Read(ref _unparseableFrames);
+
+    public void Start()
+    {
+        if (_loop is not null) return;
+        _cts = new CancellationTokenSource();
+        _loop = Task.Run(() => RunAsync(_cts.Token));
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_cts is null) return;
+        _cts.Cancel();
+        // The parked receive ignores cancellation by design; the abort is what unblocks it.
+        _socket?.Abort();
+        try
+        {
+            await (_loop ?? Task.CompletedTask).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // Normal shutdown path.
+        }
+        _cts.Dispose();
+        _cts = null;
+        _loop = null;
+    }
+
+    /// <summary>
+    /// Subscribes to an RTA resource and returns the subscription id from the ack. A
+    /// rejection or missing id throws <see cref="RtaException"/>; an ack that never
+    /// arrives within the timeout aborts the socket (a connection that eats acks is
+    /// broken — the reconnect path recovers it) and throws.
+    /// </summary>
+    public async Task<int> SubscribeAsync(string resourceUri, CancellationToken ct = default)
+    {
+        var frame = await SendCorrelatedAsync(
+            seq => RtaFrames.Subscribe(seq, resourceUri), ct).ConfigureAwait(false);
+        if (frame.Status != 0)
+        {
+            throw new RtaException(
+                $"The RTA subscribe was rejected ({frame.Status?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "no status"}): " +
+                $"{frame.ErrorMessage ?? "no detail"}.", frame.Status);
+        }
+        return frame.SubscriptionId
+            ?? throw new RtaException("The RTA subscribe ack carried no subscription id.");
+    }
+
+    /// <summary>
+    /// Best-effort unsubscribe. The [2,…] frame form was not probe-verified; a rejection
+    /// or timeout returns false and the caller falls back to a socket rebuild — never an
+    /// exception, because cleanup must not break the watcher.
+    /// </summary>
+    public async Task<bool> TryUnsubscribeAsync(int subscriptionId, CancellationToken ct = default)
+    {
+        try
+        {
+            var frame = await SendCorrelatedAsync(
+                seq => RtaFrames.Unsubscribe(seq, subscriptionId), ct,
+                abortOnTimeout: false).ConfigureAwait(false);
+            return frame.Status == 0;
+        }
+        catch (RtaException)
+        {
+            return false;
+        }
+    }
+
+    private async Task<RtaFrame> SendCorrelatedAsync(
+        Func<int, string> buildFrame, CancellationToken ct, bool abortOnTimeout = true)
+    {
+        var socket = _socket
+            ?? throw new RtaException("The real-time connection is not open.");
+        var seq = Interlocked.Increment(ref _sequence);
+        var tcs = new TaskCompletionSource<RtaFrame>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        _pending[seq] = tcs;
+        try
+        {
+            await socket.SendAsync(buildFrame(seq), ct).ConfigureAwait(false);
+            var timeout = _delay(_options.AckTimeout, ct);
+            var first = await Task.WhenAny(tcs.Task, timeout).ConfigureAwait(false);
+            if (first == tcs.Task)
+                return await tcs.Task.ConfigureAwait(false);
+
+            ct.ThrowIfCancellationRequested();
+            if (abortOnTimeout) socket.Abort();
+            throw new RtaException("The RTA request was never acknowledged.");
+        }
+        finally
+        {
+            _pending.TryRemove(seq, out _);
+        }
+    }
+
+    [SuppressMessage("Design", "CA1031", Justification =
+        "The reconnect loop is deliberately fail-soft: any connect/receive surprise " +
+        "becomes a Disconnected cycle with backoff, never a dead watcher. Unauthorized " +
+        "auth failures are handled specifically above the general catch.")]
+    private async Task RunAsync(CancellationToken ct)
+    {
+        var failures = 0;
+        while (!ct.IsCancellationRequested)
+        {
+            IRtaSocket? socket = null;
+            var reason = "The real-time connection closed.";
+            try
+            {
+                var header = await _authHeader(ct).ConfigureAwait(false);
+                socket = _socketFactory();
+                await socket.ConnectAsync(Endpoint, header, ct).ConfigureAwait(false);
+                _socket = socket;
+                failures = 0;
+                _isConnected = true;
+                Connected?.Invoke();
+                await ReceiveUntilClosedAsync(socket).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (XboxLiveAuthException ex) when (ex.Unauthorized)
+            {
+                AuthFailed = true;
+                AuthRequired?.Invoke(ex.Message);
+                return;
+            }
+            catch (Exception ex)
+            {
+                reason = ex.Message;
+                // An expired XSTS surfaces as a rejected connect; re-mint next cycle.
+                _invalidateAuth?.Invoke();
+            }
+            finally
+            {
+                _isConnected = false;
+                _socket = null;
+                socket?.Dispose();
+                FaultPending();
+            }
+
+            if (ct.IsCancellationRequested) return;
+            Disconnected?.Invoke(reason);
+            var backoff = ComputeBackoff(failures);
+            failures++;
+            try
+            {
+                await _delay(RetryTiming.ApplyJitter(backoff, _jitterSample()), ct)
+                    .ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+        }
+    }
+
+    private async Task ReceiveUntilClosedAsync(IRtaSocket socket)
+    {
+        while (true)
+        {
+            var text = await socket.ReceiveAsync().ConfigureAwait(false);
+            if (text is null) return;
+            DispatchFrame(text);
+        }
+    }
+
+    private void DispatchFrame(string text)
+    {
+        var frame = RtaFrames.TryParse(text);
+        if (frame is null)
+        {
+            Interlocked.Increment(ref _unparseableFrames);
+            return;
+        }
+
+        switch (frame.Type)
+        {
+            case RtaFrameType.SubscribeResponse or RtaFrameType.UnsubscribeResponse:
+                if (frame.Sequence is { } seq && _pending.TryRemove(seq, out var tcs))
+                    tcs.TrySetResult(frame);
+                break;
+            case RtaFrameType.Event:
+                if (frame.SubscriptionId is { } subId && frame.Payload is { } payload)
+                    EventReceived?.Invoke(subId, payload);
+                break;
+            default:
+                break; // unknown frame types are tolerated — protocol drift must not kill the loop
+        }
+    }
+
+    private void FaultPending()
+    {
+        foreach (var (seq, tcs) in _pending)
+        {
+            _pending.TryRemove(seq, out _);
+            tcs.TrySetException(new RtaException(
+                "The real-time connection dropped before the request was acknowledged."));
+        }
+    }
+
+    private TimeSpan ComputeBackoff(int failures)
+    {
+        var shifted = _options.ReconnectBaseDelay.Ticks << Math.Min(failures, 10);
+        return TimeSpan.FromTicks(Math.Min(_options.ReconnectMaxDelay.Ticks, shifted));
+    }
+}
