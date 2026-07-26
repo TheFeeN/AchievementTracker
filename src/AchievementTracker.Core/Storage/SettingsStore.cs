@@ -113,6 +113,13 @@ public sealed class AppSettings
     /// </summary>
     public bool XboxHidePlayStationPresence { get; set; } = true;
 
+    /// <summary>
+    /// Xbox Live (MSA) refresh token for the real-time unlock connection, DPAPI-encrypted
+    /// (current user), base64. Null = real-time not connected. The short-lived
+    /// access/user/XSTS tokens it mints are never persisted (the NPSSO precedent).
+    /// </summary>
+    public string? XboxLiveRefreshTokenProtected { get; set; }
+
     /// <summary>Sony NPSSO token, DPAPI-encrypted (current user), base64. Null = PlayStation not connected.</summary>
     public string? PsnNpssoProtected { get; set; }
 
@@ -290,6 +297,12 @@ public static class SettingsStore
 
     public static string? TryGetXboxApiKey(AppSettings settings) =>
         Unprotect(settings.XboxApiKeyProtected);
+
+    public static void SetXboxLiveRefreshToken(AppSettings settings, string refreshToken) =>
+        settings.XboxLiveRefreshTokenProtected = Protect(refreshToken);
+
+    public static string? TryGetXboxLiveRefreshToken(AppSettings settings) =>
+        Unprotect(settings.XboxLiveRefreshTokenProtected);
 
     public static void SetPsnNpsso(AppSettings settings, string npsso) =>
         settings.PsnNpssoProtected = Protect(npsso);

@@ -8,6 +8,7 @@ using AchievementTracker.Core.Psn;
 using AchievementTracker.Core.Services;
 using AchievementTracker.Core.Storage;
 using AchievementTracker.Core.Xbox;
+using AchievementTracker.Core.XboxLive;
 using Microsoft.Data.Sqlite;
 
 namespace AchievementTracker.Checks;
@@ -69,6 +70,11 @@ internal static partial class Program
             ("Xbox playtime cache updates are monotonic and account-scoped", CheckXboxPlaytimeCacheAsync),
             ("Playtime tooltip wording matches the pinned table", CheckPlaytimeTextWordingAsync),
             ("Service game names collapse control characters and stray whitespace", CheckDisplayNameCleanAsync),
+            ("Xbox Live device-code flow mints the full XSTS chain", CheckXboxLiveDeviceCodeFlowAsync),
+            ("Xbox Live refresh chain resumes silently and rotates the token", CheckXboxLiveRefreshChainAsync),
+            ("Xbox Live identity guard refuses a mismatched account", CheckXboxLiveIdentityGuardAsync),
+            ("Xbox Live refresh token persists DPAPI-protected only", CheckXboxLiveRefreshTokenDpapiAsync),
+            ("Xbox Live auth failures leak no token material to diagnostics", CheckXboxLiveAuthRedactionAsync),
             ("PSN auth extracts the code and parses tokens", CheckPsnAuthAsync),
             ("PSN basic presence parses current game", CheckPsnPresenceAsync),
             ("PSN account summary parses earned trophy tiers", CheckPsnAccountSummaryAsync),
@@ -1420,6 +1426,215 @@ internal static partial class Program
         PsnResponseHandler.Redirect("com.scee.psxandroid.scecompcall://redirect?code=v3.ABC123&cipher=x"),
         PsnResponseHandler.Json(PsnTokenJson));
 
+    private static async Task CheckXboxLiveDeviceCodeFlowAsync()
+    {
+        // The full first-connect chain (RTA candidate 1): device code → MSA tokens →
+        // user token → XSTS → "XBL3.0 x=<uhs>;<xsts>". The wire shapes are the ones the
+        // 25 July 2026 live probe verified (docs/RTA-RESEARCH.md) — this pins our side.
+        var notAfterUser = DateTimeOffset.UtcNow.AddDays(1).ToString("o");
+        var notAfterXsts = DateTimeOffset.UtcNow.AddHours(8).ToString("o");
+        var handler = new XboxLiveResponseHandler(
+            (HttpStatusCode.OK,
+                """{"user_code":"ABC123","device_code":"DEV1","verification_uri":"https://www.microsoft.com/link","interval":5,"expires_in":900}"""),
+            (HttpStatusCode.BadRequest, """{"error":"authorization_pending"}"""),
+            (HttpStatusCode.OK,
+                """{"token_type":"bearer","expires_in":86400,"access_token":"FAKE-ACCESS","refresh_token":"FAKE-REFRESH"}"""),
+            (HttpStatusCode.OK,
+                $$$"""{"NotAfter":"{{{notAfterUser}}}","Token":"FAKE-USER-TOKEN","DisplayClaims":{"xui":[{"uhs":"FAKEUHS"}]}}"""),
+            (HttpStatusCode.OK,
+                $$$"""{"NotAfter":"{{{notAfterXsts}}}","Token":"FAKE-XSTS","DisplayClaims":{"xui":[{"gtg":"Tester","xid":"12345","uhs":"FAKEUHS"}]}}"""));
+        var delays = 0;
+        using var auth = new XboxLiveAuth(
+            http: new HttpClient(handler),
+            delay: (_, _) => { delays++; return Task.CompletedTask; });
+        string? persisted = null;
+        auth.RefreshTokenUpdated += token => persisted = token;
+
+        var session = await auth.BeginDeviceCodeAsync();
+        Equal("ABC123", session.UserCode);
+        Equal("https://www.microsoft.com/link", session.VerificationUri);
+        True(!auth.IsConnected);
+
+        await auth.WaitForDeviceCodeAsync(session);
+        Equal(1, delays); // exactly one pending poll parked on the delay seam
+        Equal("FAKE-REFRESH", persisted); // the connect fired the persistence event
+        True(auth.IsConnected);
+
+        var header = await auth.GetAuthHeaderAsync();
+        Equal("XBL3.0 x=FAKEUHS;FAKE-XSTS", header);
+        Equal("12345", auth.Xuid);
+        Equal("Tester", auth.Gamertag);
+
+        Equal(5, handler.Requests.Count);
+        True(handler.Requests[0].Uri.Contains("oauth20_connect.srf", StringComparison.Ordinal));
+        True(handler.Requests[0].Body.Contains("client_id=000000004c12ae6f", StringComparison.Ordinal));
+        True(handler.Requests[0].Body.Contains("response_type=device_code", StringComparison.Ordinal));
+        True(handler.Requests[0].Body.Contains(
+            "scope=service%3A%3Auser.auth.xboxlive.com%3A%3AMBI_SSL", StringComparison.OrdinalIgnoreCase));
+        True(handler.Requests[1].Uri.Contains("oauth20_token.srf", StringComparison.Ordinal));
+        True(handler.Requests[2].Body.Contains("device_code=DEV1", StringComparison.Ordinal));
+        True(handler.Requests[2].Body.Contains(
+            "grant-type%3Adevice_code", StringComparison.OrdinalIgnoreCase));
+        True(handler.Requests[3].Uri.Contains("user.auth.xboxlive.com", StringComparison.Ordinal));
+        True(handler.Requests[3].Body.Contains("\"RpsTicket\":\"t=FAKE-ACCESS\"", StringComparison.Ordinal));
+        True(handler.Requests[4].Uri.Contains("xsts.auth.xboxlive.com", StringComparison.Ordinal));
+        True(handler.Requests[4].Body.Contains("\"RelyingParty\":\"http://xboxlive.com\"", StringComparison.Ordinal));
+        True(handler.Requests[4].Body.Contains("\"SandboxId\":\"RETAIL\"", StringComparison.Ordinal));
+        True(handler.Requests[4].Body.Contains("FAKE-USER-TOKEN", StringComparison.Ordinal));
+
+        // A second header request reuses the cached XSTS: no extra traffic.
+        await auth.GetAuthHeaderAsync();
+        Equal(5, handler.Requests.Count);
+    }
+
+    private static async Task CheckXboxLiveRefreshChainAsync()
+    {
+        // Silent resume from the persisted refresh token: no device-code endpoint is
+        // touched, and Microsoft's rotated refresh token fires the persistence event
+        // exactly once (newest-token-wins).
+        var notAfter = DateTimeOffset.UtcNow.AddHours(8).ToString("o");
+        var handler = new XboxLiveResponseHandler(
+            (HttpStatusCode.OK,
+                """{"expires_in":3600,"access_token":"FAKE-ACCESS","refresh_token":"NEW-REFRESH"}"""),
+            (HttpStatusCode.OK,
+                $$$"""{"NotAfter":"{{{notAfter}}}","Token":"FAKE-USER-TOKEN","DisplayClaims":{"xui":[{"uhs":"FAKEUHS"}]}}"""),
+            (HttpStatusCode.OK,
+                $$$"""{"NotAfter":"{{{notAfter}}}","Token":"FAKE-XSTS","DisplayClaims":{"xui":[{"xid":"12345","uhs":"FAKEUHS"}]}}"""));
+        using var auth = new XboxLiveAuth("OLD-REFRESH", http: new HttpClient(handler));
+        var updates = new List<string>();
+        auth.RefreshTokenUpdated += updates.Add;
+
+        Equal("XBL3.0 x=FAKEUHS;FAKE-XSTS", await auth.GetAuthHeaderAsync());
+        True(handler.Requests.TrueForAll(
+            r => !r.Uri.Contains("oauth20_connect.srf", StringComparison.Ordinal)));
+        True(handler.Requests[0].Body.Contains("grant_type=refresh_token", StringComparison.Ordinal));
+        True(handler.Requests[0].Body.Contains("refresh_token=OLD-REFRESH", StringComparison.Ordinal));
+        Equal(1, updates.Count);
+        Equal("NEW-REFRESH", updates[0]);
+
+        // A dead refresh token is the reconnect signal, with the canonical message the
+        // amber reminder shows (the NPSSO 0.33.6 pattern).
+        using var dead = new XboxLiveAuth("DEAD", http: new HttpClient(
+            new XboxLiveResponseHandler((HttpStatusCode.BadRequest, """{"error":"invalid_grant"}"""))));
+        try
+        {
+            await dead.GetAuthHeaderAsync();
+            throw new InvalidOperationException("Expected an unauthorized XboxLiveAuthException.");
+        }
+        catch (XboxLiveAuthException ex)
+        {
+            True(ex.Unauthorized);
+            Equal(XboxLiveAuthException.ReconnectMessage, ex.Message);
+        }
+
+        // Not connected at all (no refresh token) is also unauthorized, distinct message.
+        using var never = new XboxLiveAuth(http: new HttpClient(
+            new XboxLiveResponseHandler((HttpStatusCode.OK, "{}"))));
+        try
+        {
+            await never.GetAuthHeaderAsync();
+            throw new InvalidOperationException("Expected the not-connected refusal.");
+        }
+        catch (XboxLiveAuthException ex)
+        {
+            True(ex.Unauthorized);
+            Equal(XboxLiveAuthException.NotConnectedMessage, ex.Message);
+        }
+    }
+
+    private static async Task CheckXboxLiveIdentityGuardAsync()
+    {
+        // Wrong-Microsoft-account guard: an XSTS identity that does not match the app's
+        // connected XUID is refused, and no auth header is ever cached for it.
+        var notAfter = DateTimeOffset.UtcNow.AddHours(8).ToString("o");
+        var handler = new XboxLiveResponseHandler(
+            (HttpStatusCode.OK, """{"expires_in":3600,"access_token":"FAKE-ACCESS"}"""),
+            (HttpStatusCode.OK,
+                $$$"""{"NotAfter":"{{{notAfter}}}","Token":"FAKE-USER-TOKEN","DisplayClaims":{"xui":[{"uhs":"FAKEUHS"}]}}"""),
+            (HttpStatusCode.OK,
+                $$$"""{"NotAfter":"{{{notAfter}}}","Token":"FAKE-XSTS","DisplayClaims":{"xui":[{"gtg":"SomeoneElse","xid":"99999","uhs":"FAKEUHS"}]}}"""));
+        using var auth = new XboxLiveAuth("SAVED-REFRESH", expectedXuid: "12345",
+            http: new HttpClient(handler));
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            try
+            {
+                await auth.GetAuthHeaderAsync();
+                throw new InvalidOperationException("Expected the identity guard to refuse.");
+            }
+            catch (XboxLiveAuthException ex)
+            {
+                True(ex.Unauthorized);
+                Equal(XboxLiveAuthException.IdentityMismatchMessage, ex.Message);
+            }
+        }
+    }
+
+    private static Task CheckXboxLiveRefreshTokenDpapiAsync()
+    {
+        // The refresh token is the RTA path's only persisted secret and must follow the
+        // NPSSO rule exactly: DPAPI-protected in the settings file, never plaintext.
+        var settings = new AppSettings();
+        SettingsStore.SetXboxLiveRefreshToken(settings, "REFRESH-SECRET-123");
+        True(settings.XboxLiveRefreshTokenProtected is { Length: > 0 });
+        True(!settings.XboxLiveRefreshTokenProtected!.Contains(
+            "REFRESH-SECRET-123", StringComparison.Ordinal));
+        Equal("REFRESH-SECRET-123", SettingsStore.TryGetXboxLiveRefreshToken(settings));
+
+        var json = JsonSerializer.Serialize(settings);
+        True(!json.Contains("REFRESH-SECRET-123", StringComparison.Ordinal));
+        var restored = JsonSerializer.Deserialize<AppSettings>(json)!;
+        Equal("REFRESH-SECRET-123", SettingsStore.TryGetXboxLiveRefreshToken(restored));
+
+        // Disconnect wipes the field; a wiped field reads as not connected.
+        restored.XboxLiveRefreshTokenProtected = null;
+        True(SettingsStore.TryGetXboxLiveRefreshToken(restored) is null);
+        return Task.CompletedTask;
+    }
+
+    private static async Task CheckXboxLiveAuthRedactionAsync()
+    {
+        // Auth failures reach diagnostics via WriteException — the exception text is all
+        // that may land there, and it must never carry token material, even when the
+        // service echoes tokens back in an error body.
+        var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks",
+            "xbl-diag-" + Guid.NewGuid().ToString("N"));
+        var diagnostics = new DiagnosticLog(dir, "checks-xbl");
+        try
+        {
+            var notAfter = DateTimeOffset.UtcNow.AddHours(8).ToString("o");
+            var handler = new XboxLiveResponseHandler(
+                (HttpStatusCode.OK,
+                    """{"expires_in":3600,"access_token":"FAKE-ACCESS-TOKENSECRET","refresh_token":"FAKE-REFRESH-TOKENSECRET"}"""),
+                (HttpStatusCode.OK,
+                    $$$"""{"NotAfter":"{{{notAfter}}}","Token":"FAKE-USER-TOKENSECRET","DisplayClaims":{"xui":[{"uhs":"FAKEUHS"}]}}"""),
+                (HttpStatusCode.Unauthorized,
+                    """{"XErr":2148916233,"echo":"FAKE-USER-TOKENSECRET"}"""));
+            using var auth = new XboxLiveAuth("SAVED-TOKENSECRET", http: new HttpClient(handler));
+            try
+            {
+                await auth.GetAuthHeaderAsync();
+                throw new InvalidOperationException("Expected the XSTS rejection.");
+            }
+            catch (XboxLiveAuthException ex)
+            {
+                True(ex.Unauthorized); // XErr 2148916233 = no Xbox profile, user-actionable
+                True(!ex.ToString().Contains("TOKENSECRET", StringComparison.OrdinalIgnoreCase));
+                diagnostics.WriteException("Xbox", "RtaAuth", ex);
+            }
+
+            foreach (var file in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
+            {
+                True(!File.ReadAllText(file).Contains(
+                    "TOKENSECRET", StringComparison.OrdinalIgnoreCase));
+            }
+        }
+        finally
+        {
+            TryDeleteDirectory(dir);
+        }
+    }
+
     private static async Task CheckPsnAuthAsync()
     {
         var handler = new PsnResponseHandler(
@@ -1985,6 +2200,32 @@ internal sealed class SequencedJsonHandler(params string[] bodies) : HttpMessage
 }
 
 /// <summary>Serves a scripted sequence of HTTP responses (status + headers + body).</summary>
+/// <summary>
+/// Scripted responses for the Xbox Live auth chain, recording every request URI and body
+/// so checks can pin the exact wire shape. The last response repeats when exhausted.
+/// </summary>
+internal sealed class XboxLiveResponseHandler(
+    params (HttpStatusCode Status, string Json)[] responses) : HttpMessageHandler
+{
+    private int _index;
+
+    public List<(string Uri, string Body)> Requests { get; } = [];
+
+    protected override async Task<HttpResponseMessage> SendAsync(
+        HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        var body = request.Content is null
+            ? ""
+            : await request.Content.ReadAsStringAsync(cancellationToken);
+        Requests.Add((request.RequestUri!.ToString(), body));
+        var (status, json) = responses[Math.Min(_index++, responses.Length - 1)];
+        return new HttpResponseMessage(status)
+        {
+            Content = new StringContent(json, Encoding.UTF8, "application/json"),
+        };
+    }
+}
+
 internal sealed class PsnResponseHandler(params Func<HttpResponseMessage>[] responses) : HttpMessageHandler
 {
     private int _index;
