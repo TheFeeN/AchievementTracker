@@ -1461,6 +1461,74 @@ internal static partial class Program
              statsVm.Contains("({pct}%)", StringComparison.Ordinal));
     }
 
+    // Owner-reported bug (26 July 2026, 0.48.6): launching Idle Slayer produced a
+    // "NOW PLAYING / App 1353300" toast with a blank icon. Configure() starts each
+    // platform watcher BEFORE its LoadLibraryAsync, so a game already running at app
+    // start is announced while the in-memory library list is still empty. Steam
+    // presence is ONLY a numeric app id — Xbox and PlayStation presence payloads carry
+    // the title name — so Steam alone lost the name, and all three lost the icon. The
+    // post-load recompute repairs the banner but never the toast: the session gate
+    // correctly refuses to fire twice. The cure is a cache rung on the lookup.
+    private static Task CheckNowPlayingCacheFallbackAsync()
+    {
+        var dir = Path.Combine(
+            Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(dir, "cache.db");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var cache = new CacheDb(path);
+            cache.UpsertOwnedGames("steam-a", [
+                new OwnedGame(1353300, "Idle Slayer", 42, "icon-hash-a"),
+                new OwnedGame(400, "Portal", 7, null)]);
+            cache.UpsertOwnedGames("steam-b", [new OwnedGame(1353300, "Other account", 1, "hash-b")]);
+
+            // The rung the Steam toast needs: name AND icon for a game the list
+            // has not loaded yet. Without it the toast says "App 1353300".
+            var running = cache.GetOwnedGame("steam-a", 1353300);
+            True(running is not null);
+            Equal("Idle Slayer", running!.Name);
+            True(running.IconUrl is not null &&
+                 running.IconUrl.Contains("1353300/icon-hash-a.jpg", StringComparison.Ordinal));
+
+            // Account-scoped: another account's row must never answer for this one.
+            Equal("Other account", cache.GetOwnedGame("steam-b", 1353300)!.Name);
+            True(cache.GetOwnedGame("steam-c", 1353300) is null);
+
+            // A genuinely unknown app stays null so the caller keeps its "App {id}"
+            // last resort, and an artless row reports no icon rather than a broken URL.
+            True(cache.GetOwnedGame("steam-a", 999999) is null);
+            True(cache.GetOwnedGame("steam-a", 400)!.IconUrl is null);
+
+            // Xbox needs only the icon rung — its presence payload carries the name.
+            cache.UpsertXboxGames("xuid-a", [
+                new XboxGame("111", "Forza", "https://example.test/forza.png", null, 1, 2, 10, 20),
+                new XboxGame("222", "Artless", null, null, 0, 0, 0, 0)]);
+            Equal("https://example.test/forza.png", cache.GetXboxTitleIconUrl("xuid-a", "111"));
+            True(cache.GetXboxTitleIconUrl("xuid-a", "222") is null);   // no artwork stored
+            True(cache.GetXboxTitleIconUrl("xuid-a", "333") is null);   // unknown title
+            True(cache.GetXboxTitleIconUrl("xuid-b", "111") is null);   // account-scoped
+
+            // The wiring that makes the rungs reachable: both view models must consult
+            // the cache when the in-memory row is missing, and pass the resolved values
+            // to the toast rather than re-deriving them from the (absent) row.
+            var root = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+            var mainVm = File.ReadAllText(Path.Combine(root, "ViewModels", "MainViewModel.cs"));
+            True(mainVm.Contains("_cache.GetOwnedGame(account, id)", StringComparison.Ordinal));
+            True(mainVm.Contains("row?.Name ?? cached?.Name ?? $\"App {id}\"", StringComparison.Ordinal));
+            True(mainVm.Contains("row?.IconUrl ?? cached?.IconUrl", StringComparison.Ordinal));
+            True(mainVm.Contains("NowPlayingToastPresenter(name, \"Steam\",", StringComparison.Ordinal));
+            var xboxVm = File.ReadAllText(Path.Combine(root, "ViewModels", "XboxViewModel.cs"));
+            True(xboxVm.Contains("_cache.GetXboxTitleIconUrl(xuid, titleId)", StringComparison.Ordinal));
+            True(xboxVm.Contains("row?.IconUrl ?? (_cache is not null", StringComparison.Ordinal));
+        }
+        finally
+        {
+            DeleteCheckDirectory(dir);
+        }
+        return Task.CompletedTask;
+    }
+
     // Owner request (25 July 2026): a toast when a game is registered as playing —
     // on ANY detection including the first after app launch (owner decision), silent
     // (the unlock ping stays an unlock-only signal), once per play session (presence

@@ -864,9 +864,20 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
             // Click-to-view toast on the first detection of a play session (owner
             // request, 25 July 2026). Primary title only, matching the banner.
             if (_nowPlayingGate.ShouldToast(titleId))
+            {
+                // Cache rung for the icon (folded in with the Steam name fix,
+                // 26 July 2026): Configure() starts the presence watcher BEFORE
+                // LoadLibraryAsync, so a title already running at app start is announced
+                // while Games is still empty and the toast showed a blank tile. The NAME
+                // never needed this — Xbox presence carries it — so only the icon falls
+                // back to the cached tile, and only when a toast is actually firing.
+                var iconUrl = row?.IconUrl ?? (_cache is not null && _settings.XboxXuid is { } xuid
+                    ? _cache.GetXboxTitleIconUrl(xuid, titleId)
+                    : null);
                 NowPlayingToastPresenter(name,
                     deviceLabel is not null ? $"Xbox on {deviceLabel}" : "Xbox",
-                    row?.IconUrl, () => NowPlayingViewRequested?.Invoke());
+                    iconUrl, () => NowPlayingViewRequested?.Invoke());
+            }
         }
         else
         {

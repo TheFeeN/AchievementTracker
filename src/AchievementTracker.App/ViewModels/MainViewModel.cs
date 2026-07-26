@@ -852,13 +852,26 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
             // which the cache upsert deliberately overwrites with, so a local stamp
             // is never persisted to fight it.
             row?.AdvanceActivity(RunningNow().ToUnixTimeSeconds());
-            CurrentlyPlayingText = $"Now playing: {row?.Name ?? $"App {id}"}";
+            // Cache rung (owner-reported bug, 26 July 2026): Configure() starts the
+            // watcher BEFORE LoadLibraryAsync, and the watcher's first iteration reads
+            // the registry immediately, so a game already running at app start is
+            // announced while Games is still empty. Steam presence is only a number —
+            // unlike Xbox and PlayStation, whose presence payloads carry the title name —
+            // so the toast read "App 1353300" with no icon. The banner recomputes after
+            // the load (see LoadLibraryAsync); the toast cannot, because the session gate
+            // correctly refuses to fire twice for the same game.
+            var cached = row is null && _cache is not null && _settings.SteamId64 is { } account
+                ? _cache.GetOwnedGame(account, id)
+                : null;
+            var name = row?.Name ?? cached?.Name ?? $"App {id}";
+            var iconUrl = row?.IconUrl ?? cached?.IconUrl;
+            CurrentlyPlayingText = $"Now playing: {name}";
             // Click-to-view toast on the first detection of a play session (owner
             // request, 25 July 2026); the gate keeps the post-library-load
             // re-announcement of the same game silent.
             if (_nowPlayingGate.ShouldToast(id.ToString(System.Globalization.CultureInfo.InvariantCulture)))
-                NowPlayingToastPresenter(row?.Name ?? $"App {id}", "Steam",
-                    row?.IconUrl, () => NowPlayingViewRequested?.Invoke());
+                NowPlayingToastPresenter(name, "Steam",
+                    iconUrl, () => NowPlayingViewRequested?.Invoke());
         }
         else
         {

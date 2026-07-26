@@ -115,6 +115,32 @@ public sealed class CacheDb
         return games;
     }
 
+    /// <summary>
+    /// One cached library row, or null when the account has never synced that app.
+    /// The now-playing banner and toast use this while the in-memory library list is
+    /// still empty: the Steam watcher starts before the first library load finishes,
+    /// and Steam presence carries only a numeric app id — no name and no icon.
+    /// </summary>
+    public OwnedGame? GetOwnedGame(string accountId, uint appId)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT app_id, name, playtime_minutes, icon_hash, last_played
+            FROM steam_games_v2 WHERE account_id = $account AND app_id = $id
+            """;
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$id", (long)appId);
+        using var reader = cmd.ExecuteReader();
+        if (!reader.Read()) return null;
+        return new OwnedGame(
+            (uint)reader.GetInt64(0),
+            reader.GetString(1),
+            reader.GetInt32(2),
+            reader.IsDBNull(3) ? null : reader.GetString(3),
+            reader.IsDBNull(4) ? 0 : reader.GetInt64(4));
+    }
+
     public void SetPinned(string accountId, uint appId, string apiName, bool pinned)
     {
         using var conn = Open();
@@ -942,6 +968,27 @@ public sealed class CacheDb
         cmd.Parameters.AddWithValue("$title", titleId);
         cmd.Parameters.AddWithValue("$total", total);
         return cmd.ExecuteNonQuery() > 0;
+    }
+
+    /// <summary>
+    /// The cached tile for one title, or null when it is unknown or artless. The
+    /// now-playing toast uses this while the in-memory library list is still empty:
+    /// the presence watcher starts before the first library load finishes, so a
+    /// console game already running at app start otherwise toasts with no icon.
+    /// Xbox presence supplies the title NAME, so only the icon needs this rung.
+    /// </summary>
+    public string? GetXboxTitleIconUrl(string accountId, string titleId)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT icon_url FROM xbox_games_v2
+            WHERE account_id = $account AND title_id = $title COLLATE NOCASE
+            """;
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$title", titleId);
+        var value = cmd.ExecuteScalar();
+        return value is string icon && icon.Length > 0 ? icon : null;
     }
 
     public IReadOnlyList<Xbox.XboxGame> GetXboxGames(string accountId)

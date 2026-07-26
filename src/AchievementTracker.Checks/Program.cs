@@ -150,6 +150,7 @@ internal static partial class Program
             ("PSN activity poll re-sorts and persists refreshed titles", CheckPsnActivityRefreshAsync),
             ("PSN presence re-sorts the playing game to the top", CheckPsnPresenceResortAsync),
             ("Now-playing toast fires once per session and opens the game", CheckNowPlayingToastAsync),
+            ("Now-playing toast names and illustrates a game the library has not loaded", CheckNowPlayingCacheFallbackAsync),
             ("PSN trophy level shows in the hover and stats line", CheckPsnTrophyLevelDisplayAsync),
             ("Stats latest-unlocks block merges newest first and caps at ten", CheckStatsLatestUnlocksAsync),
             ("OpenXBL rate-limit balance records and shows in tooltip and Settings", CheckXboxRateLimitDisplayAsync),
