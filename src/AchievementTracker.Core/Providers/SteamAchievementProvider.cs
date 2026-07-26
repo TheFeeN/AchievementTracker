@@ -30,6 +30,33 @@ public sealed class SteamAchievementProvider : IAchievementProvider
         try
         {
             var games = await _client.GetOwnedGamesAsync(_steamId64, ct).ConfigureAwait(false);
+            // CR-11: Steam answers 200 with no `games` array when the profile's Game
+            // details are private (and on some otherwise incomplete responses), which is
+            // indistinguishable from a genuinely empty account. Publishing that as live
+            // cleared the visible library, reported "Loaded 0 games", stamped Steam freshly
+            // refreshed and started a background sync — and it did NOT clear on restart,
+            // because startup takes this same path and gets the same answer. The rows on
+            // disk were always safe (the membership stamp below refuses an empty set —
+            // do NOT name that method in prose here: the M-11 check pins exactly one
+            // textual occurrence of it in this file as "exactly one call site"), so the
+            // view is now protected by the same rule: an empty live answer never
+            // replaces a non-empty cache. Deliberately not keyed on an explicit
+            // `game_count: 0` — Steam does not reliably supply one. A real zero-game
+            // account still loads empty, because there is nothing cached to preserve.
+            if (games.Count == 0)
+            {
+                var preserved = Cache.GetOwnedGames(_steamId64);
+                if (preserved.Count > 0)
+                {
+                    return new ProviderResult<IReadOnlyList<OwnedGame>>(
+                        preserved,
+                        DataProvenance.CacheFallback,
+                        new SteamApiException(
+                            "Steam returned no games, which usually means the profile's " +
+                            "Game details are not public.",
+                            ApiFailureKind.Privacy));
+                }
+            }
             Cache.UpsertOwnedGames(_steamId64, games);
             // Membership marking is only valid here: this is the complete owned-games list
             // from a live response, never a partial page or a cached fallback (M-11).

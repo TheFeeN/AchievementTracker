@@ -2896,6 +2896,82 @@ internal static partial class Program
         return Task.CompletedTask;
     }
 
+    // Review item #5 (CR-11, 0.48.7). Steam answers 200 with no `games` array when the
+    // profile's Game details are private — indistinguishable from a genuinely empty
+    // account. That was published as LIVE: the visible library was cleared, "Loaded 0
+    // games" reported, freshness stamped and a background sync started, and it did not
+    // clear on restart because startup takes the same path. The rows on disk were always
+    // safe (MarkSteamLibraryMembership refuses an empty set); the view now gets the same
+    // rule — an empty live answer never replaces a non-empty cache.
+    private static async Task CheckSteamEmptyResponseKeepsLibraryAsync()
+    {
+        const string account = "76561198000000001";
+        const string emptyBody = """{"response":{}}""";
+
+        // A populated cache plus a successful-but-empty response: the cached library
+        // stays visible and is labelled as a fallback, so the view model's IsLive gate
+        // withholds the freshness stamp and the background sync.
+        await WithCacheAsync(async cache =>
+        {
+            cache.UpsertOwnedGames(account, [
+                new OwnedGame(42, "Cached Game", 0, null),
+                new OwnedGame(43, "Second Cached Game", 0, null)]);
+            var provider = new SteamAchievementProvider(
+                new SteamWebApiClient(
+                    new HttpClient(new StatusJsonHandler(HttpStatusCode.OK, emptyBody)), "key"),
+                cache, account);
+
+            var result = await provider.GetOwnedGamesAsync();
+            Equal(DataProvenance.CacheFallback, result.Provenance);
+            True(!result.IsLive);                                   // no freshness, no sync
+            Equal(ApiFailureKind.Privacy, result.Failure?.Kind);
+            Equal(2, result.Value.Count);                           // library stays visible
+            True(result.Value.Any(g => g.Name == "Cached Game"));
+        });
+
+        // A genuinely empty account must still load empty: with nothing cached there is
+        // nothing to preserve, so the guard must not invent a failure.
+        await WithCacheAsync(async cache =>
+        {
+            var provider = new SteamAchievementProvider(
+                new SteamWebApiClient(
+                    new HttpClient(new StatusJsonHandler(HttpStatusCode.OK, emptyBody)), "key"),
+                cache, account);
+
+            var result = await provider.GetOwnedGamesAsync();
+            Equal(DataProvenance.Live, result.Provenance);
+            Equal(0, result.Value.Count);
+            True(result.Failure is null);
+        });
+
+        // The normal path is untouched: a populated response is live and replaces the
+        // cached rows, so the guard cannot freeze a stale library.
+        await WithCacheAsync(async cache =>
+        {
+            cache.UpsertOwnedGames(account, [new OwnedGame(42, "Cached Game", 0, null)]);
+            var provider = new SteamAchievementProvider(
+                new SteamWebApiClient(
+                    new HttpClient(new StatusJsonHandler(HttpStatusCode.OK,
+                        """{"response":{"game_count":1,"games":[{"appid":7,"name":"Live Game","playtime_forever":5}]}}""")),
+                    "key"),
+                cache, account);
+
+            var result = await provider.GetOwnedGamesAsync();
+            Equal(DataProvenance.Live, result.Provenance);
+            Equal("Live Game", result.Value.Single().Name);
+        });
+
+        // The view model gate the fallback depends on: freshness and the background sync
+        // must both stay behind IsLive, or a preserved library would still be stamped.
+        var mainVm = File.ReadAllText(Path.Combine(
+            FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
+        True(mainVm.Contains("if (result.IsLive)\n            {\n                MarkSteamAccountRefreshed();",
+                 StringComparison.Ordinal) ||
+             mainVm.Contains("if (result.IsLive)\r\n            {\r\n                MarkSteamAccountRefreshed();",
+                 StringComparison.Ordinal));
+        True(mainVm.Contains("if (result.IsLive) StartLibrarySync();", StringComparison.Ordinal));
+    }
+
     private static async Task CheckSteamFallbackProvenanceAsync()
     {
         await WithCacheAsync(async cache =>

@@ -174,6 +174,7 @@ internal static partial class Program
             ("Steam repeated check failures auto-skip until a success revives", CheckSteamAutoSkipAsync),
             ("Steam checked-last-played migration backfills settled games", CheckCheckedLastPlayedMigrationAsync),
             ("Steam cache fallback retains failure provenance", CheckSteamFallbackProvenanceAsync),
+            ("Steam empty-but-successful response keeps the cached library visible", CheckSteamEmptyResponseKeepsLibraryAsync),
             ("Steam background sync opens its transient-failure circuit", CheckSteamSyncCircuitBreakerAsync),
             ("Steam background sync auto-resumes after Steam recovers", CheckSteamSyncAutoResumeAsync),
             ("Steam circuit resume waits out a long Retry-After", CheckSteamRetryAfterResumeAsync),
