@@ -14,6 +14,19 @@ public sealed record XboxLiveDeviceCodeSession(
     DateTimeOffset ExpiresAt);
 
 /// <summary>
+/// One live partial-progress push (RTA V2), already accepted by the cache: the owner's
+/// counter for a locked achievement moved to <see cref="Current"/> of <see cref="Target"/>
+/// (evidence: the 26 July 2026 Forza Horizon 6 capture — percent-style achievements
+/// carry target 100 with current equal to the visible percent).
+/// </summary>
+public sealed record XboxRtaProgressUpdate(
+    string TitleId,
+    string AchievementId,
+    string Scid,
+    double Current,
+    double Target);
+
+/// <summary>
 /// Failure from the Xbox Live auth chain (MSA device-code/refresh → user token → XSTS),
 /// classified with the shared <see cref="ApiFailureKind"/> taxonomy (audit M-03) exactly
 /// like <see cref="Xbox.XboxApiException"/> and <see cref="Psn.PsnApiException"/>.

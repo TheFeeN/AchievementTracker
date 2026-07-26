@@ -85,6 +85,7 @@ internal static partial class Program
             ("RTA reconnect resubscribes and reconciles missed unlocks", CheckRtaWatcherReconnectReconcileAsync),
             ("RTA non-Achieved frames capture verbatim without toasting", CheckRtaWatcherProgressCaptureAsync),
             ("RTA subscribe failures stay fail-soft and retry later", CheckRtaWatcherSubscribeFailSoftAsync),
+            ("RTA live progress updates cache and UI monotonically", CheckRtaWatcherLiveProgressAsync),
             ("Xbox RTA tooltip status wording matches the pinned table", CheckXboxRtaStatusLineAsync),
             ("Xbox RTA enabled toggle defaults on and round-trips", CheckXboxRtaSettingsAsync),
             ("Xbox RTA app wiring feeds presence, funnel, and teardown", CheckXboxRtaAppWiringAsync),
@@ -2125,6 +2126,74 @@ internal static partial class Program
         });
     }
 
+    private static async Task CheckRtaWatcherLiveProgressAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            // RTA V2, pinned to the evidence shape from the 26 July 2026 FH6 capture:
+            // requirements carry STRING current/target values.
+            const string scid = "00000000-0000-0000-0000-0000000000de";
+            static XboxAchievementDef Def(string id) => new(id, scid, id, "", "", false, "", 50, null);
+            cache.SaveXboxSnapshot("u", new XboxSnapshot("222",
+                [Def("1"), Def("2")],
+                new Dictionary<string, XboxAchievementState>
+                {
+                    [$"{scid}:1"] = new("1", scid, "achieved", DateTimeOffset.UtcNow.AddDays(-1), null, null),
+                    [$"{scid}:2"] = new("2", scid, "notStarted", null, null, null),
+                }, DateTimeOffset.UtcNow));
+
+            var subscriber = new FakeRtaSubscriber();
+            var source = new FakeXboxSource();
+            var watcher = new XboxRtaWatcher(subscriber, source, cache, "u");
+            var updates = new List<XboxRtaProgressUpdate>();
+            watcher.ProgressUpdated += updates.Add;
+            var unlocks = 0;
+            watcher.AchievementUnlocked += (_, _, _) => unlocks++;
+            await watcher.NotifyPresenceAsync(new XboxPresence(true, [
+                new XboxActiveTitle("222", "Game", "PC")]));
+            var subId = subscriber.Subscriptions[0].Id;
+
+            static string Frame(string id, string current) =>
+                $$"""{"serviceConfigId":"00000000-0000-0000-0000-0000000000de","progression":[{"id":"{{id}}","requirements":[{"id":"00000000-0000-0000-0000-000000000000","current":"{{current}}","target":"100","operationType":"Sum","valueType":"Integer","ruleParticipationType":"Individual"}],"progressState":"InProgress","timeUnlocked":"0001-01-01T00:00:00"}],"contractVersion":1}""";
+
+            // A live push lands in the cache and raises exactly one UI event.
+            using (var frame = JsonDocument.Parse(Frame("2", "47")))
+            {
+                await watcher.HandleEventAsync(subId, frame.RootElement.Clone());
+            }
+            Equal(1, updates.Count);
+            Equal(47d, updates[0].Current);
+            Equal(100d, updates[0].Target);
+            Equal("222", updates[0].TitleId);
+            Equal(0, unlocks); // progress is never an unlock
+            var row = cache.TryLoadXboxSnapshot("u", "222")!.PlayerState[$"{scid}:2"];
+            Equal(47d, row.ProgressCurrent!.Value);
+            Equal(100d, row.ProgressTarget!.Value);
+
+            // Monotonic: a stale lower frame changes nothing and raises nothing.
+            using (var frame = JsonDocument.Parse(Frame("2", "46")))
+            {
+                await watcher.HandleEventAsync(subId, frame.RootElement.Clone());
+            }
+            Equal(1, updates.Count);
+            Equal(47d, cache.TryLoadXboxSnapshot("u", "222")!
+                .PlayerState[$"{scid}:2"].ProgressCurrent!.Value);
+
+            // Earned rows are untouchable; unknown achievements are capture-only.
+            using (var frame = JsonDocument.Parse(Frame("1", "99")))
+            {
+                await watcher.HandleEventAsync(subId, frame.RootElement.Clone());
+            }
+            using (var frame = JsonDocument.Parse(Frame("9", "10")))
+            {
+                await watcher.HandleEventAsync(subId, frame.RootElement.Clone());
+            }
+            Equal(1, updates.Count);
+            True(cache.TryLoadXboxSnapshot("u", "222")!
+                .PlayerState[$"{scid}:1"].ProgressCurrent is null);
+        });
+    }
+
     private static Task CheckXboxRtaStatusLineAsync()
     {
         // The tooltip wording lives in Core (the 0.46.12 precedent) and is pinned here.
@@ -2175,6 +2244,8 @@ internal static partial class Program
         True(xboxVm.Contains("HandleEventAsync(subId, payload)", StringComparison.Ordinal));
         True(xboxVm.Contains("_rtaWatcher.AchievementUnlocked", StringComparison.Ordinal));
         True(xboxVm.Contains("_rtaWatcher.StateRefreshed", StringComparison.Ordinal));
+        True(xboxVm.Contains("_rtaWatcher.ProgressUpdated", StringComparison.Ordinal)); // RTA V2
+        True(xboxVm.Contains("OnRtaProgress(update)", StringComparison.Ordinal));
         True(xboxVm.Contains("_rtaConnection.AuthRequired", StringComparison.Ordinal));
         True(xboxVm.Contains("XboxRtaStatus.Line", StringComparison.Ordinal));
         True(xboxVm.Contains("_settings.XboxRtaEnabled", StringComparison.Ordinal));

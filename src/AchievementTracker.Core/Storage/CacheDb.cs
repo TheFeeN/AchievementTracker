@@ -1592,6 +1592,37 @@ public sealed class CacheDb
     }
 
     /// <summary>Idempotent unlock record. Returns false if this unlock was already known.</summary>
+    /// <summary>
+    /// Persists a live RTA progress push for one Xbox achievement (RTA V2, the Steam
+    /// UpdatePlayerProgress precedent): a targeted update of rows that already exist —
+    /// an unknown achievement is deliberately ignored (the next snapshot brings the row
+    /// and its progress together). Locked rows only, and current never decreases, so a
+    /// stale or reordered frame can neither touch an earned row nor move a counter
+    /// backwards. Returns true when a row actually changed — the caller's cue to update
+    /// the live UI.
+    /// </summary>
+    public bool UpdateXboxAchievementProgress(string accountId, string titleId,
+        string achievementId, string scid, double current, double target)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            UPDATE xbox_player_achievements_v2
+            SET progress_current = $current, progress_target = $target
+            WHERE account_id = $account AND title_id = $title
+              AND achievement_id = $id AND scid = $scid COLLATE NOCASE
+              AND LOWER(state) <> 'achieved'
+              AND (progress_current IS NULL OR progress_current < $current);
+            """;
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$title", titleId);
+        cmd.Parameters.AddWithValue("$id", achievementId);
+        cmd.Parameters.AddWithValue("$scid", scid);
+        cmd.Parameters.AddWithValue("$current", current);
+        cmd.Parameters.AddWithValue("$target", target);
+        return cmd.ExecuteNonQuery() > 0;
+    }
+
     public bool RecordXboxUnlock(string accountId, string titleId, string achievementId, string scid, DateTimeOffset unlockedAt)
     {
         using var conn = Open();

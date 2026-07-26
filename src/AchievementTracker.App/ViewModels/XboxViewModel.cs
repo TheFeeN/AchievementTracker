@@ -357,6 +357,8 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
         _rtaWatcher.AchievementUnlocked += (titleId, def, at) =>
             RunOnUi(() => OnAchievementUnlocked(titleId, def, at));
         _rtaWatcher.StateRefreshed += s => RunOnUi(() => OnStateRefreshed(s));
+        // RTA V2: cache-accepted progress pushes update the open row live.
+        _rtaWatcher.ProgressUpdated += update => RunOnUi(() => OnRtaProgress(update));
 
         var watcher = _rtaWatcher;
         _rtaConnection.Connected += () => ObserveRta(watcher.HandleConnectedAsync());
@@ -369,6 +371,24 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
         // The existing 1/min presence poll drives the subscription set (decision 1).
         _watcher!.PresenceChanged += p => ObserveRta(watcher.NotifyPresenceAsync(p));
         _rtaConnection.Start();
+    }
+
+    /// <summary>
+    /// RTA V2: a live progress push for the currently open game's list updates that
+    /// row in place (the observable progress fields re-derive the bar and text). The
+    /// cache was already updated before the event fired, so a closed list simply shows
+    /// the new value next time it loads.
+    /// </summary>
+    private void OnRtaProgress(XboxRtaProgressUpdate update)
+    {
+        if (SelectedGame?.TitleId.Equals(update.TitleId, StringComparison.OrdinalIgnoreCase) != true)
+            return;
+        var stateKey = $"{update.Scid}:{update.AchievementId}";
+        var row = Achievements.FirstOrDefault(a =>
+            a.StateKey.Equals(stateKey, StringComparison.OrdinalIgnoreCase));
+        if (row is null || row.Unlocked) return;
+        row.ProgressCurrent = update.Current;
+        row.ProgressTarget = update.Target;
     }
 
     private async Task DisposeRtaAsync()

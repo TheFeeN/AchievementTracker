@@ -72,6 +72,14 @@ public sealed class XboxRtaWatcher
     /// <summary>Raised after each reconciliation snapshot save (rows heal in the UI).</summary>
     public event Action<XboxSnapshot>? StateRefreshed;
 
+    /// <summary>
+    /// RTA V2 (owner-directed 26 July 2026): raised for a live partial-progress push,
+    /// but only AFTER the cache accepted it — the monotonic, locked-rows-only update in
+    /// <see cref="CacheDb.UpdateXboxAchievementProgress"/> is the gate, so a stale or
+    /// backwards frame never reaches the UI.
+    /// </summary>
+    public event Action<XboxRtaProgressUpdate>? ProgressUpdated;
+
     public int TrackedTitleCount
     {
         get
@@ -233,6 +241,7 @@ public sealed class XboxRtaWatcher
                 if (!state.Equals("Achieved", StringComparison.OrdinalIgnoreCase))
                 {
                     sawOther = true;
+                    ApplyProgress(tracked, cached, id, entry);
                     continue;
                 }
 
@@ -403,6 +412,57 @@ public sealed class XboxRtaWatcher
         {
             // Best effort only.
         }
+    }
+
+    /// <summary>
+    /// RTA V2: turns a non-Achieved progression entry into a cache update + UI event.
+    /// The evidence shape (FH6 capture, 26 July 2026): requirements carry string
+    /// current/target values. The first requirement with a positive target wins; a
+    /// frame without one is capture-only. Everything is tolerant — progress display
+    /// must never break the unlock path.
+    /// </summary>
+    private void ApplyProgress(TrackedTitle tracked, XboxSnapshot? cached,
+        string id, JsonElement entry)
+    {
+        if (!entry.TryGetProperty("requirements", out var requirements)
+            || requirements.ValueKind != JsonValueKind.Array)
+        {
+            return;
+        }
+
+        foreach (var requirement in requirements.EnumerateArray())
+        {
+            if (requirement.ValueKind != JsonValueKind.Object) continue;
+            if (!TryReadNumber(requirement, "current", out var current)
+                || !TryReadNumber(requirement, "target", out var target)
+                || target <= 0)
+            {
+                continue;
+            }
+
+            var scid = FindDef(cached, id, tracked.Scid)?.Scid ?? tracked.Scid;
+            if (_cache.UpdateXboxAchievementProgress(
+                    _xuid, tracked.TitleId, id, scid, current, target))
+            {
+                ProgressUpdated?.Invoke(new XboxRtaProgressUpdate(
+                    tracked.TitleId, id, scid, current, target));
+            }
+            return;
+        }
+    }
+
+    /// <summary>Reads a numeric value the service ships as a JSON string ("47") or number.</summary>
+    private static bool TryReadNumber(JsonElement element, string property, out double value)
+    {
+        value = 0;
+        if (!element.TryGetProperty(property, out var raw)) return false;
+        return raw.ValueKind switch
+        {
+            JsonValueKind.Number => raw.TryGetDouble(out value),
+            JsonValueKind.String => double.TryParse(raw.GetString(),
+                NumberStyles.Float, CultureInfo.InvariantCulture, out value),
+            _ => false,
+        };
     }
 
     private static string? ReadString(JsonElement element, string property) =>
