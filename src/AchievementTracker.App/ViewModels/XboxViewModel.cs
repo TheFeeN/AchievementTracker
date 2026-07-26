@@ -949,13 +949,16 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
 
     partial void OnGamerscoreChanged(int? value) => OnPropertyChanged(nameof(AccountSummaryText));
 
-    private void OnStateRefreshed(XboxSnapshot snapshot)
+    internal void OnStateRefreshed(XboxSnapshot snapshot)
     {
         MarkAchievementsRefreshed();
-        // Keep the library row's counts current (never shrinking a known total).
+        // Keep the library row's counts current — monotonic in BOTH columns (CR-10):
+        // the achievement rows below only ever upgrade to unlocked, so a stale
+        // snapshot's lower count must not drag the summary beneath its own rows.
         var unlocked = snapshot.PlayerState.Values.Count(s => s.Unlocked);
         var row = Games.FirstOrDefault(g => g.TitleId == snapshot.TitleId);
-        row?.SetCounts(unlocked, Math.Max(snapshot.Defs.Count, row.AchievementTotal));
+        row?.SetCounts(Math.Max(unlocked, row.AchievementUnlocked),
+            Math.Max(snapshot.Defs.Count, row.AchievementTotal));
 
         if (SelectedGame?.TitleId != snapshot.TitleId || Achievements.Count == 0) return;
 

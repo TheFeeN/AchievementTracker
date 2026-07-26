@@ -1490,21 +1490,29 @@ public sealed class CacheDb
             }
         }
 
-        var unlockedCount = snapshot.PlayerState.Values.Count(s => s.Unlocked);
         using (var touch = conn.CreateCommand())
         {
             // A truncated snapshot (Xbox 360 titles can return earned-only
             // lists) must never shrink a known total from title history.
             // state_synced (not last_synced) is the per-game achievement fetch
             // time — library upserts must not advance it (M-02).
+            // CR-10 (26 July 2026 review): the unlocked aggregate derives from the
+            // achieved rows this transaction just merged monotonically — never from
+            // the raw incoming count — and still MAX-merges against the stored value
+            // so a title-history claim survives until the per-game rows catch up.
+            // A stale snapshot can no longer publish a summary that contradicts its
+            // own rows; every other writer of this column was already monotonic.
             touch.CommandText = """
-                UPDATE xbox_games_v2 SET ach_unlocked = $unlocked,
+                UPDATE xbox_games_v2 SET
+                    ach_unlocked = MAX(COALESCE(ach_unlocked, 0), (
+                        SELECT COUNT(*) FROM xbox_player_achievements_v2
+                        WHERE account_id = $account AND title_id = $id
+                          AND LOWER(state) = 'achieved')),
                     ach_total = CASE WHEN $total >= ach_total THEN $total ELSE ach_total END,
                     state_synced = $now
                 WHERE account_id = $account AND title_id = $id
                 """;
             touch.Parameters.AddWithValue("$account", accountId);
-            touch.Parameters.AddWithValue("$unlocked", unlockedCount);
             touch.Parameters.AddWithValue("$total", snapshot.Defs.Count);
             touch.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
             touch.Parameters.AddWithValue("$id", snapshot.TitleId);

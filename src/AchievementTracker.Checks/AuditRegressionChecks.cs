@@ -2159,6 +2159,117 @@ internal static partial class Program
         True(vm.Contains("XboxGamerscoreRepairPlanner.PlanRaise", StringComparison.Ordinal));
     }
 
+    // CR-10 (26 July 2026 external review): SaveXboxSnapshot's library-row touch used
+    // to assign the incoming snapshot's achieved count directly, while the same
+    // transaction's per-row merge kept every achieved row — so a stale response could
+    // publish 9/10 above ten stored 'achieved' rows, and completion badges, sorting,
+    // Stats sums, and celebrations followed the wrong number. The aggregate must merge
+    // monotonically against BOTH the stored value (a title-history claim survives a
+    // cold cache whose per-game rows haven't been fetched) and the achieved rows the
+    // merge just produced (a snapshot union can exceed any single incoming count).
+    private static async Task CheckXboxSnapshotUnlockedCountMonotonicAsync()
+    {
+        await WithCacheAsync(cache =>
+        {
+            const string account = "xuid";
+            const string title = "title";
+            var t0 = DateTimeOffset.FromUnixTimeSeconds(1_700_000_000);
+            static XboxAchievementDef Def(int i) =>
+                new($"{i}", "scid", $"Ach {i}", "", "", false, "", 10, null);
+            XboxAchievementState State(int i, bool achieved) =>
+                new($"{i}", "scid", achieved ? "achieved" : "notStarted",
+                    achieved ? t0 : null, null, null);
+
+            // Cold cache: title history claims 3/4 before any per-game fetch.
+            cache.UpsertXboxGames(account,
+                [new XboxGame(title, "Game", null, null, 3, 4, 30, 40)]);
+
+            // A partial snapshot holding ONE achieved row must not shrink that claim
+            // (the rows simply haven't been fetched yet).
+            cache.SaveXboxSnapshot(account, new XboxSnapshot(title, [Def(1)],
+                new Dictionary<string, XboxAchievementState> { ["scid:1"] = State(1, true) },
+                t0, IsComplete: false));
+            Equal(3, cache.GetXboxGames(account).Single().AchUnlocked);
+
+            // A complete all-achieved snapshot raises it normally.
+            cache.SaveXboxSnapshot(account, new XboxSnapshot(title,
+                [Def(1), Def(2), Def(3), Def(4)],
+                new Dictionary<string, XboxAchievementState>
+                {
+                    ["scid:1"] = State(1, true),
+                    ["scid:2"] = State(2, true),
+                    ["scid:3"] = State(3, true),
+                    ["scid:4"] = State(4, true),
+                }, t0));
+            Equal(4, cache.GetXboxGames(account).Single().AchUnlocked);
+
+            // The CR-10 shape: a stale later response claims only one achieved. The
+            // per-row merge rightly keeps all four earned — the summary must agree
+            // with those rows instead of following the stale count back down.
+            cache.SaveXboxSnapshot(account, new XboxSnapshot(title,
+                [Def(1), Def(2), Def(3), Def(4)],
+                new Dictionary<string, XboxAchievementState>
+                {
+                    ["scid:1"] = State(1, true),
+                    ["scid:2"] = State(2, false),
+                    ["scid:3"] = State(3, false),
+                    ["scid:4"] = State(4, false),
+                }, t0));
+            var stored = cache.GetXboxGames(account).Single();
+            Equal(4, stored.AchUnlocked);
+            Equal(4, cache.TryLoadXboxSnapshot(account, title)!
+                .PlayerState.Values.Count(s => s.Unlocked));
+            return Task.CompletedTask;
+        });
+    }
+
+    // CR-10, view half: OnStateRefreshed mirrors the cache rule. The visible library
+    // row's achievement rows only ever upgrade to unlocked, so the row's summary
+    // counts must be monotonic too — a stale in-flight snapshot arriving after a
+    // fresher one must not repaint 4/4 as 1/4.
+    private static async Task CheckXboxViewRowCountsStayMonotonicAsync()
+    {
+        var t0 = DateTimeOffset.FromUnixTimeSeconds(1_700_000_000);
+        static XboxAchievementDef Def(int i) =>
+            new($"{i}", "scid", $"Ach {i}", "", "", false, "", 10, null);
+        XboxAchievementState State(int i, bool achieved) =>
+            new($"{i}", "scid", achieved ? "achieved" : "notStarted",
+                achieved ? t0 : null, null, null);
+
+        await using var xbox = new XboxViewModel();
+        var row = new XboxGameItemViewModel(
+            new XboxGame("title", "Game", null, null, 4, 4, 40, 40));
+        xbox.Games.Add(row);
+
+        // A stale refresh claiming 1/4 arrives after the row already knows 4/4.
+        xbox.OnStateRefreshed(new XboxSnapshot("title",
+            [Def(1), Def(2), Def(3), Def(4)],
+            new Dictionary<string, XboxAchievementState>
+            {
+                ["scid:1"] = State(1, true),
+                ["scid:2"] = State(2, false),
+                ["scid:3"] = State(3, false),
+                ["scid:4"] = State(4, false),
+            }, t0));
+        Equal(4, row.AchievementUnlocked);
+        Equal(4, row.AchievementTotal);
+
+        // Genuine growth still applies — monotonic, not frozen.
+        var growing = new XboxGameItemViewModel(
+            new XboxGame("t2", "Game 2", null, null, 2, 4, 20, 40));
+        xbox.Games.Add(growing);
+        xbox.OnStateRefreshed(new XboxSnapshot("t2",
+            [Def(1), Def(2), Def(3), Def(4)],
+            new Dictionary<string, XboxAchievementState>
+            {
+                ["scid:1"] = State(1, true),
+                ["scid:2"] = State(2, true),
+                ["scid:3"] = State(3, true),
+                ["scid:4"] = State(4, true),
+            }, t0));
+        Equal(4, growing.AchievementUnlocked);
+    }
+
     private static Task CheckGamerscoreZeroIsShownAsync()
     {
         var vmRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels");
