@@ -82,6 +82,7 @@ internal static partial class Program
             ("RTA auth failures retry transiently and stop when dead", CheckRtaAuthRequiredStopsAsync),
             ("RTA watcher tracks presence-driven subscriptions within the cap", CheckRtaWatcherSubscriptionLifecycleAsync),
             ("RTA unlock events toast once through the shared dedupe", CheckRtaWatcherEventDedupeAsync),
+            ("RTA push unlocks heal cached state through a failed reconcile", CheckRtaWatcherPushHealsStateAsync),
             ("RTA reconnect resubscribes and reconciles missed unlocks", CheckRtaWatcherReconnectReconcileAsync),
             ("RTA non-Achieved frames capture verbatim without toasting", CheckRtaWatcherProgressCaptureAsync),
             ("RTA subscribe failures stay fail-soft and retry later", CheckRtaWatcherSubscribeFailSoftAsync),
@@ -162,6 +163,8 @@ internal static partial class Program
             ("Xbox library rows reject positive partial shrinkage", CheckXboxLibraryRowsStayMonotonicAsync),
             ("Xbox snapshot saves keep the unlocked aggregate monotonic", CheckXboxSnapshotUnlockedCountMonotonicAsync),
             ("Xbox view rows keep refreshed counts monotonic", CheckXboxViewRowCountsStayMonotonicAsync),
+            ("Xbox RTA push promotions stay update-only and monotonic", CheckXboxRtaPushPromotionAsync),
+            ("The unlock that completes an Xbox game celebrates before any refresh", CheckXboxCompletionCelebrationAsync),
             ("Xbox inflated totals correct down only on proof of completion", CheckXboxInflatedTotalCorrectionAsync),
             ("Selected-game search matches displayed achievement and trophy text", CheckSelectedGameTextSearchAsync),
             ("Steam sync planner re-checks played games and skips completed", CheckLibrarySyncPlannerAsync),
@@ -2060,6 +2063,89 @@ internal static partial class Program
         });
     }
 
+    // CR-09(b) (26 July 2026 external review): the push must write the unlock through to
+    // the cached row itself, so the achievement is durably unlocked even when the REST
+    // reconciliation that follows fails outright. Before this, a failed reconciliation left
+    // the row locked beside its own toast until the next poll — up to five minutes once
+    // candidate 5 relief applies — and nothing survived a restart.
+    private static async Task CheckRtaWatcherPushHealsStateAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            const string scid = "00000000-0000-0000-0000-0000000000de";
+            var t0 = DateTimeOffset.FromUnixTimeSeconds(1_700_000_000);
+            static XboxAchievementDef Def(string id) =>
+                new(id, scid, $"Ach {id}", "", "", false, "", 100, null);
+            XboxAchievementState State(string id, bool achieved) =>
+                new(id, scid, achieved ? "achieved" : "notStarted", achieved ? t0 : null, null, null);
+            XboxSnapshot Snapshot() => new("222",
+                [Def("1"), Def("2"), Def("3")],
+                new Dictionary<string, XboxAchievementState>
+                {
+                    [$"{scid}:1"] = State("1", true),
+                    [$"{scid}:2"] = State("2", false),
+                    [$"{scid}:3"] = State("3", false),
+                }, t0);
+
+            cache.UpsertXboxGames("u", [new XboxGame("222", "Game", null, null, 1, 3, 100, 300)]);
+            cache.SaveXboxSnapshot("u", Snapshot());
+
+            var subscriber = new FakeRtaSubscriber();
+            var source = new FakeXboxSource { CurrentSnapshot = Snapshot() };
+            var watcher = new XboxRtaWatcher(subscriber, source, cache, "u");
+            var unlocks = 0;
+            // The ordering pin: the handler reads the cache at the instant the unlock is
+            // raised, so this asserts durability at toast time rather than inferring it.
+            var achievedAtToastTime = false;
+            watcher.AchievementUnlocked += (_, _, _) =>
+            {
+                unlocks++;
+                achievedAtToastTime = cache.TryLoadXboxSnapshot("u", "222")!
+                    .PlayerState[$"{scid}:2"].Unlocked;
+            };
+
+            await watcher.NotifyPresenceAsync(new XboxPresence(true, [
+                new XboxActiveTitle("222", "Game", "PC")]));
+            Equal(0, unlocks);
+            var subId = subscriber.Subscriptions[0].Id;
+
+            // The reconciliation that follows the push is forced to FAIL outright.
+            source.AchievementFailure = new XboxApiException("reconcile refused");
+            var callsBefore = source.AchievementCalls;
+            using (var frame = JsonDocument.Parse(
+                $$"""{"serviceConfigId":"{{scid}}","progression":[{"id":"2","progressState":"Achieved","timeUnlocked":"2026-07-26T12:00:00Z"}]}"""))
+            {
+                await watcher.HandleEventAsync(subId, frame.RootElement.Clone());
+                Equal(1, unlocks);
+                True(source.AchievementCalls > callsBefore); // it was still attempted
+
+                // The unlock survived the failure, durably, with the frame's time.
+                var healed = cache.TryLoadXboxSnapshot("u", "222")!;
+                True(healed.PlayerState[$"{scid}:2"].Unlocked);
+                Equal(DateTimeOffset.Parse("2026-07-26T12:00:00Z",
+                        System.Globalization.CultureInfo.InvariantCulture,
+                        System.Globalization.DateTimeStyles.AdjustToUniversal),
+                    healed.PlayerState[$"{scid}:2"].UnlockTime);
+                Equal(2, cache.GetXboxGames("u").Single().AchUnlocked);
+
+                // The duplicate frame stays swallowed and spends no extra request.
+                var callsAfter = source.AchievementCalls;
+                await watcher.HandleEventAsync(subId, frame.RootElement.Clone());
+                Equal(1, unlocks);
+                Equal(callsAfter, source.AchievementCalls);
+                Equal(2, cache.GetXboxGames("u").Single().AchUnlocked);
+            }
+
+            // Poll-path-first: the losing side of the dedupe must write nothing at all.
+            True(cache.RecordXboxUnlock("u", "222", "3", scid, t0));
+            using var frame3 = JsonDocument.Parse(
+                $$"""{"serviceConfigId":"{{scid}}","progression":[{"id":"3","progressState":"Achieved","timeUnlocked":"2026-07-26T12:05:00Z"}]}""");
+            await watcher.HandleEventAsync(subId, frame3.RootElement.Clone());
+            Equal(1, unlocks);
+            True(!cache.TryLoadXboxSnapshot("u", "222")!.PlayerState[$"{scid}:3"].Unlocked);
+        });
+    }
+
     private static async Task CheckRtaWatcherReconnectReconcileAsync()
     {
         await WithCacheAsync(async cache =>
@@ -3336,11 +3422,21 @@ internal sealed class FakeXboxSource : IXboxDataSource
         return Task.FromResult(CurrentPresence);
     }
 
+    /// <summary>
+    /// Set to make the next achievement fetch fail. Default null keeps every existing
+    /// consumer byte-identical; the failure is thrown AFTER the call is counted so a
+    /// failed request still registers as a spent one. Without this seam no check could
+    /// reach the RTA reconciliation-failure path that CR-09(b) is about.
+    /// </summary>
+    public Exception? AchievementFailure { get; set; }
+
     public Task<XboxSnapshot> GetAchievementsAsync(string xuid, string titleId, int expectedTotal = 0, CancellationToken ct = default)
     {
         Interlocked.Increment(ref AchievementCalls);
         AchievementTitles.Enqueue(titleId);
-        return Task.FromResult(CurrentSnapshot);
+        return AchievementFailure is { } failure
+            ? Task.FromException<XboxSnapshot>(failure)
+            : Task.FromResult(CurrentSnapshot);
     }
 
     private static XboxSnapshot ProgramSnapshot() =>

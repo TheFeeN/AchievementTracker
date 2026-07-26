@@ -272,6 +272,7 @@ public sealed class XboxRtaWatcher
                 AchievementUnlocked?.Invoke(tracked.TitleId,
                     def ?? new XboxAchievementDef(id, scid, id, "", "", false, "", 0, null),
                     unlockedAt);
+                PromoteUnlock(tracked.TitleId, id, scid, unlockedAt);
             }
 
             if (sawOther) CaptureProgressFrame(payload);
@@ -285,6 +286,39 @@ public sealed class XboxRtaWatcher
         finally
         {
             _gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Writes the pushed unlock through to the cached player-state row — the
+    /// "update the player-state row" step `docs/RTA-IMPLEMENTATION-PLAN.md` specified for
+    /// this handler (CR-09(b)). Until it existed, a push left the row locked until a REST
+    /// reconciliation landed, so a failed or empty reconciliation showed the achievement
+    /// still locked beside its own toast until the next poll — up to five minutes once
+    /// candidate 5 relief applies — and nothing survived a restart.
+    ///
+    /// Deliberately AFTER the unlock event, and fail-soft, for one reason each. After,
+    /// because the roughly one-second toast is the entire point of this feature and must
+    /// never queue behind a SQLite write: writers serialise, and a concurrent library sync
+    /// or snapshot save can hold the write lock up to the five-second busy timeout.
+    /// Fail-soft, because the dedupe row is already committed by this point — if a write
+    /// surprise escaped here it would cost the toast AND the reconciliation, and the poll
+    /// path could never re-toast the unlock because its own RecordXboxUnlock would return
+    /// false forever. The celebration does not depend on this write either: it counts the
+    /// incoming unlock in explicitly, so it reads the same before and after.
+    /// </summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification =
+        "Promotion is a durability improvement behind an already-raised toast: no cache " +
+        "surprise may break the event chain or skip the reconciliation. Failures are logged.")]
+    private void PromoteUnlock(string titleId, string id, string scid, DateTimeOffset unlockedAt)
+    {
+        try
+        {
+            _cache.PromoteXboxAchievementUnlocked(_xuid, titleId, id, scid, unlockedAt);
+        }
+        catch (Exception ex)
+        {
+            _diagnostics.WriteException("Xbox", "Rta.Promote", ex, severity: "Warning");
         }
     }
 

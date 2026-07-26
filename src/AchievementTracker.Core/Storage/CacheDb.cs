@@ -1599,6 +1599,110 @@ public sealed class CacheDb
         return cmd.ExecuteScalar() is long total ? (int)total : 0;
     }
 
+    /// <summary>
+    /// Achieved achievements for a title with <paramref name="achievementId"/> counted in
+    /// exactly once, whether or not it has been recorded yet — the celebration input that
+    /// makes the two Xbox unlock paths agree (CR-09(a), 26 July 2026 review). Excluding the
+    /// incoming achievement and adding one is what makes the answer identical before and
+    /// after its row is promoted, so the caller never depends on write ordering.
+    ///
+    /// Joined to the definitions table and DISTINCT on the achievement id on purpose: an
+    /// orphan player row (state the cache kept for an achievement a later complete snapshot
+    /// removed) or the same id stored under two SCIDs would otherwise push the count past
+    /// the title's real total. That is the false-fire direction, and a celebration must
+    /// under-fire rather than fake a 100%.
+    /// </summary>
+    public int CountXboxUnlockedIncluding(string accountId, string titleId, string achievementId)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT COUNT(DISTINCT p.achievement_id)
+            FROM xbox_player_achievements_v2 p
+            JOIN xbox_achievement_defs_v2 d
+              ON d.account_id = p.account_id AND d.title_id = p.title_id
+             AND d.achievement_id = p.achievement_id AND d.scid = p.scid
+            WHERE p.account_id = $account AND p.title_id = $title
+              AND LOWER(p.state) = 'achieved' AND p.achievement_id <> $id
+            """;
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$title", titleId);
+        cmd.Parameters.AddWithValue("$id", achievementId);
+        return (cmd.ExecuteScalar() is long others ? (int)others : 0) + 1;
+    }
+
+    /// <summary>
+    /// Writes a pushed RTA unlock through to the player-state row (CR-09(b), and the step
+    /// `docs/RTA-IMPLEMENTATION-PLAN.md` specified for the event handler but which was
+    /// never built). Without it a push left the row `notStarted` until a REST
+    /// reconciliation landed — so a failed or empty reconciliation left the achievement
+    /// visibly locked beside its own unlock toast until the next poll, which candidate 5
+    /// relief can stretch to five minutes, and nothing survived a restart.
+    ///
+    /// Direction-locked exactly like <see cref="UpdateXboxAchievementProgress"/>, the RTA
+    /// path's other writer: UPDATE-only so a push can never fabricate a row for an
+    /// achievement the definitions do not know, scoped to the account, and refusing rows
+    /// already achieved so a replayed frame cannot overwrite the service's unlock time
+    /// with a socket timestamp. The lowercase 'achieved' literal is required —
+    /// <see cref="SaveXboxSnapshot"/>'s no-regress guard compares against it directly and
+    /// would silently revert any other casing. The aggregate re-derives with the same
+    /// expression that method uses, so the summary follows its rows monotonically;
+    /// `state_synced` is deliberately NOT advanced, because a socket frame is not a
+    /// service achievement fetch (M-02).
+    /// </summary>
+    /// <returns>True when this call promoted the row — false if it was already achieved,
+    /// or no such row exists.</returns>
+    public bool PromoteXboxAchievementUnlocked(string accountId, string titleId,
+        string achievementId, string scid, DateTimeOffset unlockedAt)
+    {
+        using var conn = Open();
+        using var tx = conn.BeginTransaction();
+
+        bool promoted;
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                UPDATE xbox_player_achievements_v2
+                SET state = 'achieved',
+                    unlock_time = COALESCE(unlock_time, $time)
+                WHERE account_id = $account AND title_id = $title
+                  AND achievement_id = $id AND scid = $scid COLLATE NOCASE
+                  AND LOWER(state) <> 'achieved';
+                """;
+            cmd.Parameters.AddWithValue("$account", accountId);
+            cmd.Parameters.AddWithValue("$title", titleId);
+            cmd.Parameters.AddWithValue("$id", achievementId);
+            cmd.Parameters.AddWithValue("$scid", scid);
+            // A frame carrying a placeholder date (the captured shape includes
+            // "0001-01-01T00:00:00") must not become a visible unlock date.
+            cmd.Parameters.AddWithValue("$time", unlockedAt > DateTimeOffset.UnixEpoch
+                ? unlockedAt.ToUnixTimeSeconds()
+                : DBNull.Value);
+            promoted = cmd.ExecuteNonQuery() > 0;
+        }
+
+        if (promoted)
+        {
+            using var touch = conn.CreateCommand();
+            touch.Transaction = tx;
+            touch.CommandText = """
+                UPDATE xbox_games_v2 SET
+                    ach_unlocked = MAX(COALESCE(ach_unlocked, 0), (
+                        SELECT COUNT(*) FROM xbox_player_achievements_v2
+                        WHERE account_id = $account AND title_id = $id
+                          AND LOWER(state) = 'achieved'))
+                WHERE account_id = $account AND title_id = $id
+                """;
+            touch.Parameters.AddWithValue("$account", accountId);
+            touch.Parameters.AddWithValue("$id", titleId);
+            touch.ExecuteNonQuery();
+        }
+
+        tx.Commit();
+        return promoted;
+    }
+
     /// <summary>Idempotent unlock record. Returns false if this unlock was already known.</summary>
     /// <summary>
     /// Persists a live RTA progress push for one Xbox achievement (RTA V2, the Steam

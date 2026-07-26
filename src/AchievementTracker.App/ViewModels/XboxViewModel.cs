@@ -912,8 +912,10 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
     }
 
     [SuppressMessage("Design", "CA1031", Justification =
-        "A WPF toast must be fail-soft so it cannot break the watcher event chain; failures are logged.")]
-    private void OnAchievementUnlocked(string titleId, XboxAchievementDef def, DateTimeOffset unlockedAt)
+        "A WPF toast must be fail-soft so it cannot break the watcher event chain; failures are logged. " +
+        "The completion read and the row heal below are fail-soft for the same reason: a cache or " +
+        "collection-view surprise must never abort the RTA frame or the poll loop that raised this unlock.")]
+    internal void OnAchievementUnlocked(string titleId, XboxAchievementDef def, DateTimeOffset unlockedAt)
     {
         StatusMessage = $"Xbox achievement unlocked: {def.Name}!";
         if (Gamerscore is { } score && def.Gamerscore > 0)
@@ -927,12 +929,43 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
         var gameName = row?.Name ?? $"Title {titleId}";
         InAppAchievementUnlocked?.Invoke(new InAppUnlockInfo(
             "Xbox", titleId, gameName, def.Name, def.RarityPercent, def.Gamerscore, unlockedAt));
+        // CR-09 (26 July 2026 review): the two Xbox paths write cached state at different
+        // times. The poll and the RTA reconciliation save a snapshot BEFORE raising this
+        // event; the RTA push raises it first and reconciles after — and it wins that race
+        // by design, so reading completion off the library row was permanently one unlock
+        // short there and the achievement that completed a game never celebrated. Both
+        // inputs below come from the cache with this unlock counted in, so every path
+        // gets the same answer. (PlayStation's identical-looking test is CORRECT — its
+        // watcher genuinely saves state before raising — so do not "restore symmetry".)
+        var completesGame = false;
         try
         {
-            // The watcher refreshed row counts (StateRefreshed) before raising this unlock,
-            // so the row's completion state already includes it.
+            if (_cache is not null && _settings.XboxXuid is { Length: > 0 } xuid)
+            {
+                var unlockedNow = _cache.CountXboxUnlockedIncluding(xuid, titleId, def.Id);
+                // The persisted total, not the row's: a push can arrive before the library
+                // collection has loaded, and an unknown total must not read as complete.
+                var knownTotal = Math.Max(
+                    _cache.GetXboxAchTotal(xuid, titleId), row?.AchievementTotal ?? 0);
+                completesGame = XboxUnlockCompletion.Completes(unlockedNow, knownTotal);
+
+                // CR-09(b), view half: the push has no StateRefreshed behind it, so heal
+                // what the user can see. Monotonic — this never lowers a known count.
+                if (row is not null && unlockedNow > row.AchievementUnlocked)
+                    row.SetCounts(unlockedNow, row.AchievementTotal);
+                MarkOpenAchievementUnlocked(titleId, def, unlockedAt);
+            }
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLog.Current.WriteException(
+                "Xbox", "Unlock.CompletionState", ex, severity: "Warning");
+        }
+
+        try
+        {
             var celebration = UnlockCelebrations.Label(
-                UnlockCelebrations.Decide(row?.IsCompleted == true, "", def.RarityPercent),
+                UnlockCelebrations.Decide(completesGame, "", def.RarityPercent),
                 def.RarityPercent);
             var description = def.Gamerscore > 0 ? $"{def.Description}  (+{def.Gamerscore} G)" : def.Description;
             Views.NotificationWindow.ShowUnlock(new UnlockedAchievement(
@@ -945,6 +978,28 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
             DiagnosticLog.Current.WriteException(
                 "Application", "Notification.Xbox", ex, severity: "Warning");
         }
+    }
+
+    /// <summary>
+    /// CR-09(b): upgrades the open list's row for a pushed unlock. OnStateRefreshed does
+    /// this for the paths that carry a snapshot; the RTA push carries none, and waiting
+    /// for its reconciliation left the row visibly locked beside its own toast whenever
+    /// that reconciliation failed. Like OnStateRefreshed this only ever upgrades — a row
+    /// never returns to locked — and it leaves the library row's counts to the caller,
+    /// which merges them monotonically.
+    /// </summary>
+    private void MarkOpenAchievementUnlocked(
+        string titleId, XboxAchievementDef def, DateTimeOffset unlockedAt)
+    {
+        if (SelectedGame?.TitleId.Equals(titleId, StringComparison.OrdinalIgnoreCase) != true) return;
+        var item = Achievements.FirstOrDefault(a =>
+            a.StateKey.Equals($"{def.Scid}:{def.Id}", StringComparison.OrdinalIgnoreCase));
+        if (item is null || item.Unlocked) return;
+        item.Unlocked = true;
+        // A frame can carry a placeholder date; never overwrite a real time with one.
+        if (unlockedAt > DateTimeOffset.UnixEpoch) item.UnlockTime = unlockedAt;
+        RecalculateCounts();
+        AchievementsView.Refresh();
     }
 
     partial void OnGamerscoreChanged(int? value) => OnPropertyChanged(nameof(AccountSummaryText));

@@ -2270,6 +2270,167 @@ internal static partial class Program
         Equal(4, growing.AchievementUnlocked);
     }
 
+    // CR-09 (26 July 2026 external review), cache half. Two properties the RTA push path
+    // now depends on: the celebration count answers the same before and after the row is
+    // promoted (so it cannot depend on write ordering), and the promotion itself is
+    // direction-locked — UPDATE-only, account-scoped, refusing an already-achieved row,
+    // and written in the lowercase casing SaveXboxSnapshot's no-regress guard requires.
+    private static async Task CheckXboxRtaPushPromotionAsync()
+    {
+        await WithCacheAsync(cache =>
+        {
+            const string account = "u";
+            const string title = "222";
+            const string scid = "00000000-0000-0000-0000-0000000000de";
+            var t0 = DateTimeOffset.FromUnixTimeSeconds(1_700_000_000);
+            var pushed = DateTimeOffset.FromUnixTimeSeconds(1_785_240_000);
+            static XboxAchievementDef Def(int i, string s) =>
+                new($"{i}", s, $"Ach {i}", "", "", false, "", 10, null);
+            XboxAchievementState State(int i, string s, bool achieved) =>
+                new($"{i}", s, achieved ? "achieved" : "notStarted", achieved ? t0 : null, null, null);
+
+            cache.UpsertXboxGames(account, [new XboxGame(title, "Game", null, null, 1, 2, 10, 20)]);
+            cache.SaveXboxSnapshot(account, new XboxSnapshot(title, [Def(1, scid), Def(2, scid)],
+                new Dictionary<string, XboxAchievementState>
+                {
+                    [$"{scid}:1"] = State(1, scid, true),
+                    [$"{scid}:2"] = State(2, scid, false),
+                }, t0));
+            var syncedBefore = cache.GetXboxLastSynced(account, title);
+
+            // Path independence: the incoming unlock is counted in whether or not its row
+            // has been written yet, and an already-achieved row is still counted once.
+            Equal(2, cache.CountXboxUnlockedIncluding(account, title, "2"));
+            Equal(1, cache.CountXboxUnlockedIncluding(account, title, "1"));
+
+            // The promotion writes through and the aggregate follows in the same transaction.
+            True(cache.PromoteXboxAchievementUnlocked(account, title, "2", scid, pushed));
+            var promoted = cache.TryLoadXboxSnapshot(account, title)!;
+            True(promoted.PlayerState[$"{scid}:2"].Unlocked);
+            Equal(pushed, promoted.PlayerState[$"{scid}:2"].UnlockTime);
+            Equal(2, cache.GetXboxGames(account).Single().AchUnlocked);
+            Equal(2, cache.GetXboxGames(account).Single().AchTotal);
+            // A socket frame is not a service achievement fetch (M-02).
+            Equal(syncedBefore, cache.GetXboxLastSynced(account, title));
+
+            // Same answer after the write — no phantom double count.
+            Equal(2, cache.CountXboxUnlockedIncluding(account, title, "2"));
+
+            // Already achieved: refused, and the service's unlock time is not overwritten.
+            True(!cache.PromoteXboxAchievementUnlocked(account, title, "1", scid, pushed));
+            Equal(t0, cache.TryLoadXboxSnapshot(account, title)!.PlayerState[$"{scid}:1"].UnlockTime);
+
+            // UPDATE-only: an unknown achievement fabricates no row, and another account
+            // is never touched.
+            True(!cache.PromoteXboxAchievementUnlocked(account, title, "99", scid, pushed));
+            Equal(2, cache.TryLoadXboxSnapshot(account, title)!.PlayerState.Count);
+            True(!cache.PromoteXboxAchievementUnlocked("other", title, "2", scid, pushed));
+
+            // The casing trap: a later stale snapshot claiming the row is locked must not
+            // regress it. SaveXboxSnapshot's guard compares the STORED value against the
+            // bare lowercase literal, so any other casing here would silently revert.
+            cache.SaveXboxSnapshot(account, new XboxSnapshot(title, [Def(1, scid), Def(2, scid)],
+                new Dictionary<string, XboxAchievementState>
+                {
+                    [$"{scid}:1"] = State(1, scid, true),
+                    [$"{scid}:2"] = State(2, scid, false),
+                }, t0));
+            True(cache.TryLoadXboxSnapshot(account, title)!.PlayerState[$"{scid}:2"].Unlocked);
+            Equal(2, cache.GetXboxGames(account).Single().AchUnlocked);
+
+            // Orphan and duplicate-SCID rows cannot inflate the celebration count past the
+            // real total — inflation is the false-fire direction.
+            const string other = "00000000-0000-0000-0000-0000000000ff";
+            cache.SaveXboxSnapshot(account, new XboxSnapshot(title,
+                [Def(1, scid), Def(2, scid)],
+                new Dictionary<string, XboxAchievementState>
+                {
+                    [$"{other}:1"] = State(1, other, true),
+                    [$"{other}:9"] = State(9, other, true),
+                }, t0, IsComplete: false));
+            Equal(2, cache.CountXboxUnlockedIncluding(account, title, "2"));
+            return Task.CompletedTask;
+        });
+    }
+
+    // CR-09(a), view half: the unlock that completes a game must celebrate on the RTA push
+    // path, where the cache row is still locked and no StateRefreshed has run.
+    private static async Task CheckXboxCompletionCelebrationAsync()
+    {
+        // The pure rule first — no cache, no view.
+        True(XboxUnlockCompletion.Completes(4, 4));
+        True(XboxUnlockCompletion.Completes(5, 4));
+        True(!XboxUnlockCompletion.Completes(3, 4));
+        True(!XboxUnlockCompletion.Completes(9, 0));
+
+        await WithCacheAsync(async cache =>
+        {
+            const string account = "u";
+            const string scid = "scid";
+            var t0 = DateTimeOffset.FromUnixTimeSeconds(1_700_000_000);
+            static XboxAchievementDef Def(int i) =>
+                new($"{i}", scid, $"Ach {i}", "", "", false, "", 10, i == 9 ? 2.0 : null);
+            XboxAchievementState State(int i, bool achieved) =>
+                new($"{i}", scid, achieved ? "achieved" : "notStarted", achieved ? t0 : null, null, null);
+
+            // The CR-09(a) shape: three of four achieved, the fourth still LOCKED in cache —
+            // exactly what the RTA push leaves behind when it raises the unlock.
+            cache.UpsertXboxGames(account, [new XboxGame("t1", "Game", null, null, 3, 4, 30, 40)]);
+            cache.SaveXboxSnapshot(account, new XboxSnapshot("t1",
+                [Def(1), Def(2), Def(3), Def(4)],
+                new Dictionary<string, XboxAchievementState>
+                {
+                    [$"{scid}:1"] = State(1, true),
+                    [$"{scid}:2"] = State(2, true),
+                    [$"{scid}:3"] = State(3, true),
+                    [$"{scid}:4"] = State(4, false),
+                }, t0));
+
+            await using var xbox = new XboxViewModel();
+            xbox.NowPlayingToastPresenter = static (_, _, _, _) => { };
+            await xbox.InitializeAsync(new AppSettings { XboxXuid = account }, cache);
+            var row = new XboxGameItemViewModel(
+                new XboxGame("t1", "Game", null, null, 3, 4, 30, 40));
+            xbox.Games.Add(row);
+
+            xbox.OnAchievementUnlocked("t1", Def(4), t0);
+            Equal(4, row.AchievementUnlocked);   // healed without any StateRefreshed
+            Equal(4, row.AchievementTotal);
+            True(row.IsCompleted);
+
+            // A non-final unlock in a second game must NOT celebrate as a completion.
+            cache.UpsertXboxGames(account, [new XboxGame("t2", "Other", null, null, 0, 4, 0, 40)]);
+            cache.SaveXboxSnapshot(account, new XboxSnapshot("t2",
+                [Def(1), Def(2), Def(3), Def(4)],
+                new Dictionary<string, XboxAchievementState>
+                {
+                    [$"{scid}:1"] = State(1, false),
+                    [$"{scid}:2"] = State(2, false),
+                    [$"{scid}:3"] = State(3, false),
+                    [$"{scid}:4"] = State(4, false),
+                }, t0));
+            Equal(1, cache.CountXboxUnlockedIncluding(account, "t2", "1"));
+            True(!XboxUnlockCompletion.Completes(
+                cache.CountXboxUnlockedIncluding(account, "t2", "1"),
+                cache.GetXboxAchTotal(account, "t2")));
+
+            // Truncation guard: a title whose cache holds only an earned-only list must not
+            // read as complete against its larger title-history total.
+            cache.UpsertXboxGames(account, [new XboxGame("t3", "Legacy", null, null, 5, 20, 50, 200)]);
+            cache.SaveXboxSnapshot(account, new XboxSnapshot("t3",
+                [Def(1), Def(2), Def(3)],
+                new Dictionary<string, XboxAchievementState>
+                {
+                    [$"{scid}:1"] = State(1, true),
+                    [$"{scid}:2"] = State(2, true),
+                    [$"{scid}:3"] = State(3, false),
+                }, t0, IsComplete: false));
+            True(!XboxUnlockCompletion.Completes(
+                cache.CountXboxUnlockedIncluding(account, "t3", "3"),
+                cache.GetXboxAchTotal(account, "t3")));
+        });
+    }
+
     private static Task CheckGamerscoreZeroIsShownAsync()
     {
         var vmRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels");
@@ -3217,8 +3378,17 @@ internal static partial class Program
         var main = await File.ReadAllTextAsync(Path.Combine(vmRoot, "MainViewModel.cs"));
         True(main.Contains("UnlockCelebrations.Decide(completesGame, \"\", rarity)", StringComparison.Ordinal));
         var xbox = await File.ReadAllTextAsync(Path.Combine(vmRoot, "XboxViewModel.cs"));
-        True(xbox.Contains("UnlockCelebrations.Decide(row?.IsCompleted == true, \"\", def.RarityPercent)",
+        // CR-09(a) (26 July 2026 review): Xbox deliberately no longer matches the other two
+        // platforms here. Its RTA push raises the unlock BEFORE any state write and wins the
+        // race against the poll by design, so the library row was permanently one unlock
+        // short and the completing achievement never celebrated. The decision now comes from
+        // a cache count that includes the incoming unlock. Steam and PlayStation genuinely
+        // refresh state before raising (PsnWatcher.cs saves the snapshot then invokes
+        // StateRefreshed), so their row tests are correct — do NOT "restore symmetry" here.
+        True(xbox.Contains("UnlockCelebrations.Decide(completesGame, \"\", def.RarityPercent)",
             StringComparison.Ordinal));
+        True(xbox.Contains("XboxUnlockCompletion.Completes(", StringComparison.Ordinal));
+        True(!xbox.Contains("Decide(row?.IsCompleted", StringComparison.Ordinal));
         var psn = await File.ReadAllTextAsync(Path.Combine(vmRoot, "PsnViewModel.cs"));
         True(psn.Contains("UnlockCelebrations.Decide(row?.IsCompleted == true, def.Type, state.RarityPercent)",
             StringComparison.Ordinal));
