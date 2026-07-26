@@ -25,6 +25,17 @@ public interface IRtaSocket : IDisposable
     void Abort();
 }
 
+/// <summary>
+/// The subscription surface <see cref="XboxRtaWatcher"/> consumes — implemented by
+/// <see cref="RtaConnection"/>, faked by the deterministic checks.
+/// </summary>
+public interface IRtaSubscriber
+{
+    bool IsConnected { get; }
+    Task<int> SubscribeAsync(string resourceUri, CancellationToken ct = default);
+    Task<bool> TryUnsubscribeAsync(int subscriptionId, CancellationToken ct = default);
+}
+
 /// <summary>Production <see cref="IRtaSocket"/> over one <see cref="ClientWebSocket"/>.</summary>
 public sealed class ClientWebSocketRtaSocket : IRtaSocket
 {
@@ -105,7 +116,7 @@ public sealed record RtaConnectionOptions(
 /// auth failure stops the loop and raises <see cref="AuthRequired"/> once (the amber
 /// reconnect reminder path); transient failures retry forever.
 /// </summary>
-public sealed class RtaConnection : IAsyncDisposable
+public sealed class RtaConnection : IAsyncDisposable, IRtaSubscriber
 {
     public static readonly Uri Endpoint = new("wss://rta.xboxlive.com/connect");
 

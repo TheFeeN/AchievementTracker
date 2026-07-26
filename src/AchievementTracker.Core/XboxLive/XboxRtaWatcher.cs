@@ -1,0 +1,419 @@
+using System.Globalization;
+using System.Text.Json;
+using AchievementTracker.Core.Services;
+using AchievementTracker.Core.Storage;
+using AchievementTracker.Core.Xbox;
+
+namespace AchievementTracker.Core.XboxLive;
+
+public sealed record XboxRtaWatcherOptions(int MaxTrackedTitles, long ProgressCaptureMaxBytes)
+{
+    public static readonly XboxRtaWatcherOptions Default = new(
+        MaxTrackedTitles: 20, ProgressCaptureMaxBytes: 256 * 1024);
+}
+
+/// <summary>
+/// Turns RTA push frames into the same unlock funnel the polling <see cref="XboxWatcher"/>
+/// feeds. Fully event-driven — no loop, no timers: presence updates arrive via
+/// <see cref="NotifyPresenceAsync"/> (fed from the existing 1/min presence poll, zero new
+/// presence traffic), connection lifecycle via <see cref="HandleConnectedAsync"/> /
+/// <see cref="HandleDisconnected"/>, and event frames via <see cref="HandleEventAsync"/>.
+/// The subscription set is presence-driven (plan decision 1): active titles subscribe,
+/// titles keep their subscription for the rest of the session after they end, and the set
+/// is capped with oldest-inactive eviction. RTA replays nothing across a drop, so every
+/// (re)connect and every new subscription reconciles the title through the existing
+/// OpenXBL snapshot path; <see cref="CacheDb.RecordXboxUnlock"/> INSERT-OR-IGNORE is the
+/// cross-path dedupe that guarantees one toast per unlock no matter which path sees it
+/// first. Non-Achieved progression frames are captured verbatim to a bounded file for the
+/// committed V2 live-progress design (plan decision 3) and never touch the UI.
+/// </summary>
+public sealed class XboxRtaWatcher
+{
+    public const string ProgressCaptureFileName = "rta-progress-frames.jsonl";
+
+    private readonly IRtaSubscriber _subscriber;
+    private readonly IXboxDataSource _source;
+    private readonly CacheDb _cache;
+    private readonly string _xuid;
+    private readonly XboxRtaWatcherOptions _options;
+    private readonly DiagnosticLog _diagnostics;
+    private readonly Func<DateTimeOffset> _utcNow;
+    private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly Dictionary<string, TrackedTitle> _titles = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<int, string> _bySubscription = [];
+    private int _nextAddedIndex;
+
+    private sealed class TrackedTitle
+    {
+        public required string TitleId { get; init; }
+        public required string Scid { get; init; }
+        public required int AddedIndex { get; init; }
+        public int? SubscriptionId { get; set; }
+        public bool Active { get; set; }
+        public DateTimeOffset LastActive { get; set; }
+    }
+
+    public XboxRtaWatcher(IRtaSubscriber subscriber, IXboxDataSource source, CacheDb cache,
+        string xuid, XboxRtaWatcherOptions? options = null, DiagnosticLog? diagnostics = null,
+        Func<DateTimeOffset>? utcNow = null)
+    {
+        _subscriber = subscriber;
+        _source = source;
+        _cache = cache;
+        _xuid = xuid;
+        _options = options ?? XboxRtaWatcherOptions.Default;
+        _diagnostics = diagnostics ?? DiagnosticLog.Current;
+        _utcNow = utcNow ?? (static () => DateTimeOffset.UtcNow);
+    }
+
+    /// <summary>Same shape as the polling watcher's event — one funnel in the view model.</summary>
+    public event Action<string, XboxAchievementDef, DateTimeOffset>? AchievementUnlocked;
+
+    /// <summary>Raised after each reconciliation snapshot save (rows heal in the UI).</summary>
+    public event Action<XboxSnapshot>? StateRefreshed;
+
+    public int TrackedTitleCount
+    {
+        get
+        {
+            lock (_titles) return _titles.Count;
+        }
+    }
+
+    /// <summary>Where non-Achieved progression frames are captured for the V2 design.</summary>
+    public string ProgressCapturePath => Path.Combine(
+        _diagnostics.DirectoryPath, ProgressCaptureFileName);
+
+    /// <summary>
+    /// Feed from the existing presence poll: new active titles join the tracked set (and
+    /// subscribe + reconcile when the connection is up), ended titles stay subscribed for
+    /// the session, and the cap evicts the oldest inactive title. Fail-soft — a subscribe
+    /// failure leaves the title pending for the next presence tick or reconnect.
+    /// </summary>
+    public async Task NotifyPresenceAsync(XboxPresence presence, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(presence);
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var now = _utcNow();
+            var activeIds = presence.ActiveTitles
+                .Select(t => t.TitleId)
+                .Where(id => !string.IsNullOrWhiteSpace(id))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var evicted = new List<TrackedTitle>();
+
+            lock (_titles)
+            {
+                foreach (var tracked in _titles.Values)
+                {
+                    if (activeIds.Contains(tracked.TitleId))
+                    {
+                        tracked.Active = true;
+                        tracked.LastActive = now;
+                    }
+                    else
+                    {
+                        tracked.Active = false;
+                    }
+                }
+
+                foreach (var titleId in activeIds.Where(id => !_titles.ContainsKey(id)))
+                {
+                    if (ResolveScid(titleId) is not { } scid) continue; // unresolvable — skip
+
+                    while (_titles.Count >= _options.MaxTrackedTitles)
+                    {
+                        var oldest = _titles.Values
+                            .Where(t => !t.Active)
+                            .OrderBy(t => t.LastActive)
+                            .ThenBy(t => t.AddedIndex)
+                            .FirstOrDefault();
+                        if (oldest is null) break; // every slot is an active title
+                        _titles.Remove(oldest.TitleId);
+                        if (oldest.SubscriptionId is { } stale)
+                            _bySubscription.Remove(stale);
+                        evicted.Add(oldest);
+                    }
+                    if (_titles.Count >= _options.MaxTrackedTitles) continue;
+
+                    _titles[titleId] = new TrackedTitle
+                    {
+                        TitleId = titleId,
+                        Scid = scid,
+                        AddedIndex = _nextAddedIndex++,
+                        Active = true,
+                        LastActive = now,
+                    };
+                }
+            }
+
+            foreach (var old in evicted.Where(t => t.SubscriptionId is not null))
+            {
+                await _subscriber.TryUnsubscribeAsync(old.SubscriptionId!.Value, ct)
+                    .ConfigureAwait(false);
+            }
+
+            foreach (var tracked in SnapshotTitles().Where(t => t.SubscriptionId is null))
+            {
+                // Reconcile newly-subscribed ACTIVE titles: this closes the launch window
+                // between game start and subscription (plan decision 1).
+                await TrySubscribeAsync(tracked, reconcile: tracked.Active, ct).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Answer to every successful (re)connect: server-side subscriptions died with the old
+    /// socket, so everything tracked resubscribes, and active titles reconcile because
+    /// missed events never replay (probe-proven).
+    /// </summary>
+    public async Task HandleConnectedAsync(CancellationToken ct = default)
+    {
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            ClearSubscriptions();
+            foreach (var tracked in SnapshotTitles())
+            {
+                await TrySubscribeAsync(tracked, reconcile: tracked.Active, ct).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>The socket dropped: every subscription id is now meaningless.</summary>
+    public void HandleDisconnected() => ClearSubscriptions();
+
+    /// <summary>
+    /// One RTA event frame. "Achieved" progression entries feed the shared unlock funnel
+    /// (dedupe → toast → snapshot reconciliation heals cached state); anything else is
+    /// captured verbatim for the V2 design and acted on not at all. Unknown subscription
+    /// ids are stale leftovers and are ignored.
+    /// </summary>
+    public async Task HandleEventAsync(int subscriptionId, JsonElement payload,
+        CancellationToken ct = default)
+    {
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            TrackedTitle? tracked;
+            lock (_titles)
+            {
+                if (!_bySubscription.TryGetValue(subscriptionId, out var titleId)
+                    || !_titles.TryGetValue(titleId, out tracked))
+                {
+                    return;
+                }
+            }
+
+            if (payload.ValueKind != JsonValueKind.Object
+                || !payload.TryGetProperty("progression", out var progression)
+                || progression.ValueKind != JsonValueKind.Array)
+            {
+                return;
+            }
+
+            var cached = _cache.TryLoadXboxSnapshot(_xuid, tracked.TitleId);
+            var recordedNew = false;
+            var sawOther = false;
+            foreach (var entry in progression.EnumerateArray())
+            {
+                if (entry.ValueKind != JsonValueKind.Object) continue;
+                var id = ReadString(entry, "id");
+                if (string.IsNullOrEmpty(id)) continue;
+                var state = ReadString(entry, "progressState") ?? "";
+                if (!state.Equals("Achieved", StringComparison.OrdinalIgnoreCase))
+                {
+                    sawOther = true;
+                    continue;
+                }
+
+                var unlockedAt = ReadTime(entry, "timeUnlocked") ?? DateTimeOffset.Now;
+                var def = FindDef(cached, id, tracked.Scid);
+                // The cached def's SCID string matches what the polling path records, so
+                // the INSERT-OR-IGNORE dedupe holds across both paths.
+                var scid = def?.Scid ?? tracked.Scid;
+                if (!_cache.RecordXboxUnlock(_xuid, tracked.TitleId, id, scid, unlockedAt))
+                    continue; // another path saw it first — never a second toast
+
+                recordedNew = true;
+                AchievementUnlocked?.Invoke(tracked.TitleId,
+                    def ?? new XboxAchievementDef(id, scid, id, "", "", false, "", 0, null),
+                    unlockedAt);
+            }
+
+            if (sawOther) CaptureProgressFrame(payload);
+            if (recordedNew)
+            {
+                // One snapshot fetch heals player state, counts, and Gamerscore through
+                // the existing monotonic save path (no new cache write paths).
+                await ReconcileTitleAsync(tracked.TitleId, ct).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>Modern titles' SCID derives from the title id (probe-verified); null when
+    /// the id is not the modern decimal form.</summary>
+    public static string? DeriveModernScid(string titleId) =>
+        uint.TryParse(titleId, NumberStyles.None, CultureInfo.InvariantCulture, out var value)
+            ? string.Create(CultureInfo.InvariantCulture, $"00000000-0000-0000-0000-0000{value:x8}")
+            : null;
+
+    private List<TrackedTitle> SnapshotTitles()
+    {
+        lock (_titles) return [.. _titles.Values];
+    }
+
+    private void ClearSubscriptions()
+    {
+        lock (_titles)
+        {
+            _bySubscription.Clear();
+            foreach (var tracked in _titles.Values)
+                tracked.SubscriptionId = null;
+        }
+    }
+
+    private string? ResolveScid(string titleId)
+    {
+        // Cached defs are authoritative (legacy titles have real GUID SCIDs — Destiny);
+        // the modern derivation covers titles the cache has never seen.
+        var cached = _cache.TryLoadXboxSnapshot(_xuid, titleId);
+        var fromDefs = cached?.Defs
+            .Where(d => !string.IsNullOrEmpty(d.Scid))
+            .GroupBy(d => d.Scid, StringComparer.OrdinalIgnoreCase)
+            .OrderByDescending(g => g.Count())
+            .FirstOrDefault()?.Key;
+        return fromDefs ?? DeriveModernScid(titleId);
+    }
+
+    private async Task TrySubscribeAsync(TrackedTitle tracked, bool reconcile, CancellationToken ct)
+    {
+        int subscriptionId;
+        try
+        {
+            subscriptionId = await _subscriber.SubscribeAsync(
+                $"https://achievements.xboxlive.com/users/xuid({_xuid})/achievements/{tracked.Scid}",
+                ct).ConfigureAwait(false);
+        }
+        catch (RtaException ex)
+        {
+            // Not connected or rejected — the next presence tick or reconnect retries.
+            _diagnostics.WriteException("Xbox", "Rta.Subscribe", ex, severity: "Warning");
+            return;
+        }
+
+        lock (_titles)
+        {
+            tracked.SubscriptionId = subscriptionId;
+            _bySubscription[subscriptionId] = tracked.TitleId;
+        }
+
+        if (reconcile)
+            await ReconcileTitleAsync(tracked.TitleId, ct).ConfigureAwait(false);
+    }
+
+    private async Task ReconcileTitleAsync(string titleId, CancellationToken ct)
+    {
+        // Mirrors the polling watcher's RefreshTitleAsync exactly: seed the baseline from
+        // the cache, save monotonically, record through the shared dedupe, and never toast
+        // history on a title's first-ever snapshot.
+        var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var hasBaseline = SeedKnownUnlocked(titleId, known);
+        XboxSnapshot snapshot;
+        try
+        {
+            var expectedTotal = _cache.GetXboxAchTotal(_xuid, titleId);
+            snapshot = await _source.GetAchievementsAsync(_xuid, titleId, expectedTotal, ct)
+                .ConfigureAwait(false);
+        }
+        catch (XboxApiException ex)
+        {
+            // Fail-soft: the untouched polling watcher covers the gap on its own cadence.
+            _diagnostics.WriteException("Xbox", "Rta.Reconcile", ex, severity: "Warning");
+            return;
+        }
+        if (snapshot.Defs.Count == 0) return;
+
+        _cache.SaveXboxSnapshot(_xuid, snapshot);
+        StateRefreshed?.Invoke(snapshot);
+
+        foreach (var state in snapshot.PlayerState.Values)
+        {
+            if (!state.Unlocked || !known.Add(state.Key)) continue;
+            var unlockedAt = state.UnlockTime ?? DateTimeOffset.Now;
+            if (!_cache.RecordXboxUnlock(_xuid, titleId, state.Id, state.Scid, unlockedAt)) continue;
+            if (!hasBaseline) continue;
+
+            var def = snapshot.Defs.FirstOrDefault(d =>
+                          d.Id.Equals(state.Id, StringComparison.OrdinalIgnoreCase) &&
+                          d.Scid.Equals(state.Scid, StringComparison.OrdinalIgnoreCase))
+                      ?? new XboxAchievementDef(
+                          state.Id, state.Scid, state.Id, "", "", false, "", 0, null);
+            AchievementUnlocked?.Invoke(titleId, def, unlockedAt);
+        }
+    }
+
+    private bool SeedKnownUnlocked(string titleId, HashSet<string> known)
+    {
+        var cached = _cache.TryLoadXboxSnapshot(_xuid, titleId);
+        if (cached is null) return false;
+        foreach (var state in cached.PlayerState.Values)
+        {
+            if (state.Unlocked) known.Add(state.Key);
+        }
+        return true;
+    }
+
+    private static XboxAchievementDef? FindDef(XboxSnapshot? cached, string id, string scid) =>
+        cached?.Defs.FirstOrDefault(d =>
+            d.Id.Equals(id, StringComparison.OrdinalIgnoreCase) &&
+            (string.IsNullOrEmpty(scid)
+             || d.Scid.Equals(scid, StringComparison.OrdinalIgnoreCase)));
+
+    private void CaptureProgressFrame(JsonElement payload)
+    {
+        // Verbatim by owner decision (plan decision 3): these frames are the design input
+        // for V2 live progress. Bounded — an oversized file starts a fresh window because
+        // recent samples are the useful ones. Fail-soft: capture must never break the
+        // unlock path. Size is read BEFORE any delete (FileInfo.Length after Delete throws).
+        try
+        {
+            Directory.CreateDirectory(_diagnostics.DirectoryPath);
+            var path = ProgressCapturePath;
+            var info = new FileInfo(path);
+            if (info.Exists && info.Length > _options.ProgressCaptureMaxBytes)
+                File.Delete(path);
+            File.AppendAllText(path,
+                $"{_utcNow().ToString("O", CultureInfo.InvariantCulture)} {payload.GetRawText()}{Environment.NewLine}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Best effort only.
+        }
+    }
+
+    private static string? ReadString(JsonElement element, string property) =>
+        element.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString()
+            : null;
+
+    private static DateTimeOffset? ReadTime(JsonElement element, string property) =>
+        ReadString(element, property) is { } text
+        && DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture,
+            DateTimeStyles.RoundtripKind, out var parsed)
+            ? parsed
+            : null;
+}

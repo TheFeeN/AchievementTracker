@@ -80,6 +80,11 @@ internal static partial class Program
             ("RTA shutdown aborts the socket instead of cancelling receive", CheckRtaShutdownAbortsSocketAsync),
             ("RTA reconnect backs off with jitter and resets on success", CheckRtaReconnectBackoffAsync),
             ("RTA auth failures retry transiently and stop when dead", CheckRtaAuthRequiredStopsAsync),
+            ("RTA watcher tracks presence-driven subscriptions within the cap", CheckRtaWatcherSubscriptionLifecycleAsync),
+            ("RTA unlock events toast once through the shared dedupe", CheckRtaWatcherEventDedupeAsync),
+            ("RTA reconnect resubscribes and reconciles missed unlocks", CheckRtaWatcherReconnectReconcileAsync),
+            ("RTA non-Achieved frames capture verbatim without toasting", CheckRtaWatcherProgressCaptureAsync),
+            ("RTA subscribe failures stay fail-soft and retry later", CheckRtaWatcherSubscribeFailSoftAsync),
             ("PSN auth extracts the code and parses tokens", CheckPsnAuthAsync),
             ("PSN basic presence parses current game", CheckPsnPresenceAsync),
             ("PSN account summary parses earned trophy tiers", CheckPsnAccountSummaryAsync),
@@ -1844,6 +1849,279 @@ internal static partial class Program
         await connection.DisposeAsync();
     }
 
+    private static async Task CheckRtaWatcherSubscriptionLifecycleAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            // Title 111 has cached defs carrying a legacy GUID SCID (the Destiny case);
+            // 222 and 333 are unknown to the cache, so their modern SCIDs derive from the
+            // title id (probe-verified pattern).
+            const string legacy = "37770100-aaaa-bbbb-cccc-ddddeeee0001";
+            cache.SaveXboxSnapshot("u", new XboxSnapshot("111",
+                [new XboxAchievementDef("1", legacy, "Ach", "", "", false, "", 10, null)],
+                new Dictionary<string, XboxAchievementState>(), DateTimeOffset.UtcNow));
+
+            var subscriber = new FakeRtaSubscriber();
+            var source = new FakeXboxSource();
+            var now = DateTimeOffset.UtcNow;
+            var watcher = new XboxRtaWatcher(subscriber, source, cache, "u",
+                new XboxRtaWatcherOptions(MaxTrackedTitles: 2, ProgressCaptureMaxBytes: 256 * 1024),
+                utcNow: () => now);
+
+            await watcher.NotifyPresenceAsync(new XboxPresence(true, [
+                new XboxActiveTitle("111", "Legacy Game", "PC"),
+                new XboxActiveTitle("222", "Modern Game", "PC")]));
+            Equal(2, watcher.TrackedTitleCount);
+            Equal(2, subscriber.Subscriptions.Count);
+            True(subscriber.Subscriptions.Exists(s => s.Uri.Contains(
+                $"users/xuid(u)/achievements/{legacy}", StringComparison.Ordinal)));
+            True(subscriber.Subscriptions.Exists(s => s.Uri.EndsWith(
+                "/achievements/00000000-0000-0000-0000-0000000000de", StringComparison.Ordinal)));
+
+            // Both titles end; a third arrives under a full cap: the oldest inactive title
+            // is evicted and unsubscribed, the survivor keeps its subscription (session
+            // retention), and 333 subscribes with its own derived SCID.
+            now = now.AddMinutes(1);
+            await watcher.NotifyPresenceAsync(new XboxPresence(true, [
+                new XboxActiveTitle("333", "Third Game", "PC")]));
+            Equal(2, watcher.TrackedTitleCount);
+            Equal(1, subscriber.Unsubscribed.Count);
+            True(subscriber.Subscriptions.Take(2).Select(s => s.Id)
+                .Contains(subscriber.Unsubscribed[0]));
+            True(subscriber.Subscriptions.Exists(s => s.Uri.EndsWith(
+                "/achievements/00000000-0000-0000-0000-00000000014d", StringComparison.Ordinal)));
+
+            // A title id that is neither cached nor modern-decimal cannot resolve a SCID:
+            // it is skipped entirely rather than subscribed blind.
+            var before = subscriber.Subscriptions.Count;
+            await watcher.NotifyPresenceAsync(new XboxPresence(true, [
+                new XboxActiveTitle("NotANumber", "Odd", "PC")]));
+            Equal(before, subscriber.Subscriptions.Count);
+            Equal(2, watcher.TrackedTitleCount);
+        });
+    }
+
+    private static async Task CheckRtaWatcherEventDedupeAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            const string scid = "00000000-0000-0000-0000-0000000000de";
+            static XboxAchievementDef Def(string id, string name) =>
+                new(id, scid, name, "", "", false, "", 100, null);
+            static Dictionary<string, XboxAchievementState> States(string state2, string state3) => new()
+            {
+                [$"{scid}:1"] = new("1", scid, "achieved", DateTimeOffset.UtcNow.AddDays(-1), null, null),
+                [$"{scid}:2"] = new("2", scid, state2,
+                    state2 == "achieved" ? DateTimeOffset.UtcNow : null, null, null),
+                [$"{scid}:3"] = new("3", scid, state3, null, null, null),
+            };
+            cache.SaveXboxSnapshot("u", new XboxSnapshot("222",
+                [Def("1", "First"), Def("2", "Second"), Def("3", "Third")],
+                States("notStarted", "notStarted"), DateTimeOffset.UtcNow));
+
+            var subscriber = new FakeRtaSubscriber();
+            var source = new FakeXboxSource();
+            var watcher = new XboxRtaWatcher(subscriber, source, cache, "u");
+            var unlocks = new List<(string Title, string Id, string Name)>();
+            watcher.AchievementUnlocked += (title, def, _) => unlocks.Add((title, def.Id, def.Name));
+            var refreshed = 0;
+            watcher.StateRefreshed += _ => refreshed++;
+
+            // Subscribe-time reconciliation against an unchanged snapshot toasts nothing.
+            source.CurrentSnapshot = new XboxSnapshot("222",
+                [Def("1", "First"), Def("2", "Second"), Def("3", "Third")],
+                States("notStarted", "notStarted"), DateTimeOffset.UtcNow);
+            await watcher.NotifyPresenceAsync(new XboxPresence(true, [
+                new XboxActiveTitle("222", "Game", "PC")]));
+            Equal(0, unlocks.Count);
+            var subId = subscriber.Subscriptions[0].Id;
+
+            // A real unlock frame: one toast with the cached def's name, then a snapshot
+            // reconciliation that must NOT toast the same unlock a second time.
+            source.CurrentSnapshot = new XboxSnapshot("222",
+                [Def("1", "First"), Def("2", "Second"), Def("3", "Third")],
+                States("achieved", "notStarted"), DateTimeOffset.UtcNow);
+            using (var frame = JsonDocument.Parse(
+                $$"""{"serviceConfigId":"{{scid}}","progression":[{"id":"2","progressState":"Achieved","timeUnlocked":"2026-07-26T12:00:00Z","requirements":[]}],"contractVersion":1}"""))
+            {
+                await watcher.HandleEventAsync(subId, frame.RootElement.Clone());
+                Equal(1, unlocks.Count);
+                Equal(("222", "2", "Second"), unlocks[0]);
+                True(refreshed >= 1);
+                var callsAfterEvent = source.AchievementCalls;
+
+                // The identical frame again: the shared dedupe swallows it entirely.
+                await watcher.HandleEventAsync(subId, frame.RootElement.Clone());
+                Equal(1, unlocks.Count);
+                Equal(callsAfterEvent, source.AchievementCalls);
+            }
+
+            // Poll-path-first: an unlock the poller already recorded arrives as a frame.
+            True(cache.RecordXboxUnlock("u", "222", "3", scid, DateTimeOffset.UtcNow));
+            using var frame3 = JsonDocument.Parse(
+                $$"""{"serviceConfigId":"{{scid}}","progression":[{"id":"3","progressState":"Achieved","timeUnlocked":"2026-07-26T12:05:00Z"}]}""");
+            await watcher.HandleEventAsync(subId, frame3.RootElement.Clone());
+            Equal(1, unlocks.Count);
+
+            // Stale/unknown subscription ids are ignored.
+            await watcher.HandleEventAsync(9999, frame3.RootElement.Clone());
+            Equal(1, unlocks.Count);
+        });
+    }
+
+    private static async Task CheckRtaWatcherReconnectReconcileAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            const string scid = "00000000-0000-0000-0000-0000000000de";
+            static XboxAchievementDef Def(string id) => new(id, scid, id, "", "", false, "", 50, null);
+            static Dictionary<string, XboxAchievementState> States(string state2) => new()
+            {
+                [$"{scid}:1"] = new("1", scid, "achieved", DateTimeOffset.UtcNow.AddDays(-2), null, null),
+                [$"{scid}:2"] = new("2", scid, state2,
+                    state2 == "achieved" ? DateTimeOffset.UtcNow : null, null, null),
+            };
+            cache.SaveXboxSnapshot("u", new XboxSnapshot("222",
+                [Def("1"), Def("2")], States("notStarted"), DateTimeOffset.UtcNow));
+            True(cache.RecordXboxUnlock("u", "222", "1", scid, DateTimeOffset.UtcNow.AddDays(-2)));
+
+            var subscriber = new FakeRtaSubscriber();
+            var source = new FakeXboxSource();
+            var watcher = new XboxRtaWatcher(subscriber, source, cache, "u");
+            var unlocks = new List<string>();
+            watcher.AchievementUnlocked += (_, def, _) => unlocks.Add(def.Id);
+
+            source.CurrentSnapshot = new XboxSnapshot("222",
+                [Def("1"), Def("2")], States("notStarted"), DateTimeOffset.UtcNow);
+            await watcher.NotifyPresenceAsync(new XboxPresence(true, [
+                new XboxActiveTitle("222", "Game", "PC")]));
+            Equal(1, subscriber.Subscriptions.Count);
+            watcher.HandleDisconnected();
+
+            // "2" unlocked while the socket was down. Events never replay, so the
+            // reconnect handler must resubscribe AND reconcile the miss into a toast.
+            source.CurrentSnapshot = new XboxSnapshot("222",
+                [Def("1"), Def("2")], States("achieved"), DateTimeOffset.UtcNow);
+            await watcher.HandleConnectedAsync();
+            Equal(2, subscriber.Subscriptions.Count);
+            Equal(1, unlocks.Count);
+            Equal("2", unlocks[0]);
+
+            // A title with no cached baseline reconciles silently: its pre-existing
+            // unlocks are recorded as history but never toasted.
+            var subscriber2 = new FakeRtaSubscriber();
+            var source2 = new FakeXboxSource();
+            var watcher2 = new XboxRtaWatcher(subscriber2, source2, cache, "u2");
+            var unlocks2 = 0;
+            watcher2.AchievementUnlocked += (_, _, _) => unlocks2++;
+            const string scid333 = "00000000-0000-0000-0000-00000000014d";
+            source2.CurrentSnapshot = new XboxSnapshot("333",
+                [new XboxAchievementDef("9", scid333, "Old", "", "", false, "", 10, null)],
+                new Dictionary<string, XboxAchievementState>
+                {
+                    [$"{scid333}:9"] = new("9", scid333, "achieved",
+                        DateTimeOffset.UtcNow.AddDays(-30), null, null),
+                }, DateTimeOffset.UtcNow);
+            await watcher2.NotifyPresenceAsync(new XboxPresence(true, [
+                new XboxActiveTitle("333", "New Game", "PC")]));
+            Equal(0, unlocks2);
+            // The reconciliation already recorded the history row.
+            True(!cache.RecordXboxUnlock("u2", "333", "9", scid333, DateTimeOffset.UtcNow));
+        });
+    }
+
+    private static async Task CheckRtaWatcherProgressCaptureAsync()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks",
+            "rta-cap-" + Guid.NewGuid().ToString("N"));
+        var diagnostics = new DiagnosticLog(dir, "checks-rta");
+        try
+        {
+            await WithCacheAsync(async cache =>
+            {
+                const string scid = "00000000-0000-0000-0000-0000000000de";
+                var subscriber = new FakeRtaSubscriber();
+                var source = new FakeXboxSource();
+                var watcher = new XboxRtaWatcher(subscriber, source, cache, "u",
+                    diagnostics: diagnostics);
+                var unlocks = 0;
+                watcher.AchievementUnlocked += (_, _, _) => unlocks++;
+                await watcher.NotifyPresenceAsync(new XboxPresence(true, [
+                    new XboxActiveTitle("222", "Game", "PC")]));
+                var subId = subscriber.Subscriptions[0].Id;
+
+                // A pure progress frame: no toast, no history record, one verbatim line
+                // (owner decision 3 — the V2 live-progress design input).
+                using (var frame = JsonDocument.Parse(
+                    $$"""{"serviceConfigId":"{{scid}}","progression":[{"id":"5","progressState":"InProgress","requirements":[{"current":"45","target":"100"}]}]}"""))
+                {
+                    await watcher.HandleEventAsync(subId, frame.RootElement.Clone());
+                }
+                Equal(0, unlocks);
+                var captured = File.ReadAllText(watcher.ProgressCapturePath);
+                True(captured.Contains("\"progressState\":\"InProgress\"", StringComparison.Ordinal));
+                True(captured.Contains("\"current\":\"45\"", StringComparison.Ordinal));
+                True(cache.RecordXboxUnlock("u", "222", "5", scid, DateTimeOffset.UtcNow));
+
+                // A mixed frame: the Achieved entry toasts, the frame still captures.
+                using (var frame = JsonDocument.Parse(
+                    $$"""{"serviceConfigId":"{{scid}}","progression":[{"id":"6","progressState":"Achieved","timeUnlocked":"2026-07-26T13:00:00Z"},{"id":"7","progressState":"InProgress"}]}"""))
+                {
+                    await watcher.HandleEventAsync(subId, frame.RootElement.Clone());
+                }
+                Equal(1, unlocks);
+                Equal(2, File.ReadAllLines(watcher.ProgressCapturePath).Length);
+
+                // The capture is bounded: past the cap the file restarts a fresh window,
+                // keeping the newest sample.
+                var tinySubscriber = new FakeRtaSubscriber();
+                var tiny = new XboxRtaWatcher(tinySubscriber, source, cache, "u",
+                    new XboxRtaWatcherOptions(MaxTrackedTitles: 20, ProgressCaptureMaxBytes: 1),
+                    diagnostics);
+                await tiny.NotifyPresenceAsync(new XboxPresence(true, [
+                    new XboxActiveTitle("222", "Game", "PC")]));
+                var tinySub = tinySubscriber.Subscriptions[0].Id;
+                using (var frame = JsonDocument.Parse(
+                    $$"""{"serviceConfigId":"{{scid}}","progression":[{"id":"9","progressState":"InProgress"}]}"""))
+                {
+                    await tiny.HandleEventAsync(tinySub, frame.RootElement.Clone());
+                }
+                var lines = File.ReadAllLines(tiny.ProgressCapturePath);
+                Equal(1, lines.Length);
+                True(lines[0].Contains("\"id\":\"9\"", StringComparison.Ordinal));
+            });
+        }
+        finally
+        {
+            TryDeleteDirectory(dir);
+        }
+    }
+
+    private static async Task CheckRtaWatcherSubscribeFailSoftAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            // A disconnected subscriber throws RtaException; the presence update must
+            // survive it and leave the title pending for a later retry.
+            var subscriber = new FakeRtaSubscriber { IsConnected = false };
+            var source = new FakeXboxSource();
+            var watcher = new XboxRtaWatcher(subscriber, source, cache, "u");
+            var presence = new XboxPresence(true, [new XboxActiveTitle("222", "Game", "PC")]);
+
+            await watcher.NotifyPresenceAsync(presence);
+            Equal(1, watcher.TrackedTitleCount);
+            Equal(0, subscriber.Subscriptions.Count);
+
+            // Once connected, the next presence tick subscribes exactly once — and a
+            // repeat presence with a live subscription never duplicates it.
+            subscriber.IsConnected = true;
+            await watcher.NotifyPresenceAsync(presence);
+            Equal(1, subscriber.Subscriptions.Count);
+            await watcher.NotifyPresenceAsync(presence);
+            Equal(1, subscriber.Subscriptions.Count);
+        });
+    }
+
     private static async Task CheckPsnAuthAsync()
     {
         var handler = new PsnResponseHandler(
@@ -2409,6 +2687,35 @@ internal sealed class SequencedJsonHandler(params string[] bodies) : HttpMessage
 }
 
 /// <summary>Serves a scripted sequence of HTTP responses (status + headers + body).</summary>
+/// <summary>
+/// Deterministic <see cref="IRtaSubscriber"/> for the RTA watcher checks: records every
+/// subscribe/unsubscribe and mirrors RtaConnection's not-open failure mode.
+/// </summary>
+internal sealed class FakeRtaSubscriber : IRtaSubscriber
+{
+    private int _nextId = 100;
+
+    public List<(string Uri, int Id)> Subscriptions { get; } = [];
+
+    public List<int> Unsubscribed { get; } = [];
+
+    public bool IsConnected { get; set; } = true;
+
+    public Task<int> SubscribeAsync(string resourceUri, CancellationToken ct = default)
+    {
+        if (!IsConnected) throw new RtaException("The real-time connection is not open.");
+        var id = ++_nextId;
+        Subscriptions.Add((resourceUri, id));
+        return Task.FromResult(id);
+    }
+
+    public Task<bool> TryUnsubscribeAsync(int subscriptionId, CancellationToken ct = default)
+    {
+        Unsubscribed.Add(subscriptionId);
+        return Task.FromResult(true);
+    }
+}
+
 /// <summary>
 /// Deterministic <see cref="IRtaSocket"/>: records sends, delivers scripted incoming
 /// frames through a channel, and models the abort contract (abort surfaces as a null
