@@ -83,6 +83,7 @@ internal static partial class Program
             ("RTA watcher tracks presence-driven subscriptions within the cap", CheckRtaWatcherSubscriptionLifecycleAsync),
             ("RTA unlock events toast once through the shared dedupe", CheckRtaWatcherEventDedupeAsync),
             ("RTA push unlocks heal cached state through a failed reconcile", CheckRtaWatcherPushHealsStateAsync),
+            ("RTA sockets ping for liveness and act on a missing pong", CheckRtaSocketLivenessAsync),
             ("RTA reconnect resubscribes and reconciles missed unlocks", CheckRtaWatcherReconnectReconcileAsync),
             ("RTA non-Achieved frames capture verbatim without toasting", CheckRtaWatcherProgressCaptureAsync),
             ("RTA subscribe failures stay fail-soft and retry later", CheckRtaWatcherSubscribeFailSoftAsync),
@@ -2068,6 +2069,40 @@ internal static partial class Program
     // reconciliation that follows fails outright. Before this, a failed reconciliation left
     // the row locked beside its own toast until the next poll — up to five minutes once
     // candidate 5 relief applies — and nothing survived a restart.
+    // A-1 (26 July 2026 review): the liveness watchdog docs/RTA-IMPLEMENTATION-PLAN.md
+    // specified and which was never built. The receive loop has no timer, so before this a
+    // socket that stopped delivering WITHOUT closing stayed "connected" forever — holding
+    // candidate 5's safety poll at five minutes while nothing arrived. Ping/Pong is the
+    // positive signal (silence on the achievements channel is normal for hours of play; an
+    // unanswered Ping is not). Real ping/pong needs a live peer, so what is pinned here is
+    // the configuration that makes .NET act on it — the defaults are the whole defect:
+    // KeepAliveTimeout is Timeout.InfiniteTimeSpan out of the box, i.e. .NET sends Pings
+    // and never acts on a missing Pong.
+    private static async Task CheckRtaSocketLivenessAsync()
+    {
+        var options = RtaConnectionOptions.Default;
+        True(options.KeepAliveInterval > TimeSpan.Zero);
+        True(options.KeepAliveTimeout > TimeSpan.Zero);
+        // The two values that would silently restore the defect.
+        True(options.KeepAliveInterval != Timeout.InfiniteTimeSpan);
+        True(options.KeepAliveTimeout != Timeout.InfiniteTimeSpan);
+        // A dead peer must be detected well inside the five-minute relieved poll cadence,
+        // or the watchdog cannot bound the window it exists to bound.
+        True(options.KeepAliveInterval + options.KeepAliveTimeout < TimeSpan.FromMinutes(5));
+
+        // Both values must actually reach the socket: the production factory builds the
+        // socket from these options, and ConnectAsync applies them before connecting.
+        var source = await File.ReadAllTextAsync(Path.Combine(FindRepositoryRoot(),
+            "src", "AchievementTracker.Core", "XboxLive", "RtaConnection.cs"));
+        True(source.Contains("_ws.Options.KeepAliveInterval = _keepAliveInterval;", StringComparison.Ordinal));
+        True(source.Contains("_ws.Options.KeepAliveTimeout = _keepAliveTimeout;", StringComparison.Ordinal));
+        // Split rather than matched as one block: the repo stores CRLF, so a multi-line
+        // literal here would be a line-ending trap rather than a behavioural pin.
+        True(source.Contains("new ClientWebSocketRtaSocket(", StringComparison.Ordinal));
+        True(source.Contains("_options.KeepAliveInterval, _options.KeepAliveTimeout)",
+            StringComparison.Ordinal));
+    }
+
     private static async Task CheckRtaWatcherPushHealsStateAsync()
     {
         await WithCacheAsync(async cache =>

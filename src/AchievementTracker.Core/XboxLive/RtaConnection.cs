@@ -42,11 +42,31 @@ public sealed class ClientWebSocketRtaSocket : IRtaSocket
     public const string SubProtocol = "rta.xboxlive.com.V2";
 
     private readonly ClientWebSocket _ws = new();
+    private readonly TimeSpan _keepAliveInterval;
+    private readonly TimeSpan _keepAliveTimeout;
+
+    public ClientWebSocketRtaSocket(TimeSpan keepAliveInterval, TimeSpan keepAliveTimeout)
+    {
+        _keepAliveInterval = keepAliveInterval;
+        _keepAliveTimeout = keepAliveTimeout;
+    }
 
     public async Task ConnectAsync(Uri endpoint, string authorizationHeader, CancellationToken ct)
     {
         _ws.Options.AddSubProtocol(SubProtocol);
         _ws.Options.SetRequestHeader("Authorization", authorizationHeader);
+        // A-1 (26 July 2026 review): the liveness watchdog the RTA plan specified and
+        // which was never built. The receive loop has no timer, so a socket that stops
+        // delivering WITHOUT closing used to leave the connection "up" forever — keeping
+        // titles RTA-covered and holding candidate 5's safety poll at five minutes while
+        // nothing arrived. Ping/Pong is the right signal because it is POSITIVE: silence
+        // from the achievements channel is normal for hours of play, but an unanswered
+        // Ping is evidence. KeepAliveTimeout defaults to InfiniteTimeSpan — i.e. .NET
+        // sends Pings but never acts on a missing Pong — so BOTH values are required.
+        // The abort lands on the existing path: ReceiveAsync returns null, the loop
+        // raises Disconnected, subscription ids clear, and the poll returns to 60 s.
+        _ws.Options.KeepAliveInterval = _keepAliveInterval;
+        _ws.Options.KeepAliveTimeout = _keepAliveTimeout;
         await _ws.ConnectAsync(endpoint, ct).ConfigureAwait(false);
     }
 
@@ -105,6 +125,23 @@ public sealed record RtaConnectionOptions(
         ReconnectBaseDelay: TimeSpan.FromSeconds(5),
         ReconnectMaxDelay: TimeSpan.FromMinutes(2),
         AckTimeout: TimeSpan.FromSeconds(30));
+
+    /// <summary>
+    /// How often the socket Pings the service (A-1). 30 s matches .NET's own default
+    /// cadence and is cheap: a Ping/Pong pair is a few bytes on a connection the app
+    /// already holds open, and it is NOT a service API request, so the OpenXBL hourly
+    /// allowance is untouched.
+    /// </summary>
+    public TimeSpan KeepAliveInterval { get; init; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// How long a Pong may take before the socket is aborted as dead (A-1). MUST be a
+    /// finite value: .NET's default is <see cref="Timeout.InfiniteTimeSpan"/>, which
+    /// sends Pings but never acts on a missing Pong — the exact gap that let a dead
+    /// socket keep reporting itself connected. 20 s is generous for a healthy link and
+    /// still returns the safety poll to its normal cadence inside a minute.
+    /// </summary>
+    public TimeSpan KeepAliveTimeout { get; init; } = TimeSpan.FromSeconds(20);
 }
 
 /// <summary>
@@ -151,8 +188,10 @@ public sealed class RtaConnection : IAsyncDisposable, IRtaSubscriber
     {
         _authHeader = authHeader;
         _invalidateAuth = invalidateAuth;
-        _socketFactory = socketFactory ?? (static () => new ClientWebSocketRtaSocket());
         _options = options ?? RtaConnectionOptions.Default;
+        _socketFactory = socketFactory
+            ?? (() => new ClientWebSocketRtaSocket(
+                _options.KeepAliveInterval, _options.KeepAliveTimeout));
         _delay = delay ?? (static (duration, ct) => Task.Delay(duration, ct));
         _jitterSample = jitterSample ?? (static () => Random.Shared.NextDouble());
     }
