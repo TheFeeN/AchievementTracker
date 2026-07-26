@@ -24,6 +24,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
     private PsnClient? _client;
     private PsnWatcher? _watcher;
     private readonly LatestOperationCoordinator _foregroundLoad = new();
+    private readonly ProgressBaselines _progressBaselines = new();
     private string? _activePresenceTitleId;
     private string? _activePresenceGameName;
     private string? _activePresencePlatform;
@@ -327,10 +328,37 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
     }
 
     [RelayCommand]
-    private Task RefreshLibrary() => LoadLibraryAsync();
+    private Task RefreshLibrary()
+    {
+        // Owner gesture (26 July 2026 rule): manual Sync folds the "new progress"
+        // highlights; automatic trophy syncs never do.
+        _progressBaselines.Reset();
+        RestampProgressBaselines();
+        return LoadLibraryAsync();
+    }
 
     [RelayCommand]
-    private Task RefreshGame() => LoadTrophiesAsync(SelectedGame, forceRefresh: true);
+    private Task RefreshGame()
+    {
+        if (SelectedGame is { } game)
+        {
+            _progressBaselines.ResetGame(game.NpCommunicationId);
+            RestampProgressBaselines();
+        }
+        return LoadTrophiesAsync(SelectedGame, forceRefresh: true);
+    }
+
+    /// <summary>Folds the open rows' highlights after a manual baseline reset.</summary>
+    private void RestampProgressBaselines()
+    {
+        if (SelectedGame is not { } game) return;
+        foreach (var row in Achievements)
+        {
+            if (row.ProgressCurrent is { } current)
+                row.ProgressBaseline = _progressBaselines.Observe(
+                    game.NpCommunicationId, row.StateKey, current);
+        }
+    }
 
     [RelayCommand]
     private void SetFilter(string mode) => FilterMode = mode;
@@ -604,6 +632,10 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
                 TrophyTier = def.Type,
                 IsPinned = pins.Contains(def.TrophyId),
                 ShowHiddenName = _settings.PsnShowHiddenNames,
+                ProgressBaseline = state?.ProgressCurrent is { } progressNow
+                    ? _progressBaselines.Observe(
+                        snapshot.NpCommunicationId, $"psn:{def.TrophyId}", progressNow)
+                    : null,
             };
         }
     }

@@ -86,6 +86,9 @@ internal static partial class Program
             ("RTA non-Achieved frames capture verbatim without toasting", CheckRtaWatcherProgressCaptureAsync),
             ("RTA subscribe failures stay fail-soft and retry later", CheckRtaWatcherSubscribeFailSoftAsync),
             ("RTA live progress updates cache and UI monotonically", CheckRtaWatcherLiveProgressAsync),
+            ("Session progress baselines observe, reset, and scope by game", CheckProgressBaselinesAsync),
+            ("New-progress rows highlight the gained slice and +N text", CheckProgressHighlightRowAsync),
+            ("Progress-highlight wiring spans all platforms and the theme", CheckProgressHighlightWiringAsync),
             ("Xbox RTA tooltip status wording matches the pinned table", CheckXboxRtaStatusLineAsync),
             ("Xbox RTA enabled toggle defaults on and round-trips", CheckXboxRtaSettingsAsync),
             ("Xbox RTA app wiring feeds presence, funnel, and teardown", CheckXboxRtaAppWiringAsync),
@@ -2192,6 +2195,107 @@ internal static partial class Program
             True(cache.TryLoadXboxSnapshot("u", "222")!
                 .PlayerState[$"{scid}:1"].ProgressCurrent is null);
         });
+    }
+
+    private static Task CheckProgressBaselinesAsync()
+    {
+        var baselines = new ProgressBaselines();
+
+        // First sight records; later observations return the stored baseline unchanged
+        // (automatic refreshes must never fold a highlight).
+        Equal(48d, baselines.Observe("g1", "a", 48));
+        Equal(48d, baselines.Observe("g1", "a", 49));
+        Equal(48d, baselines.Observe("g1", "a", 55));
+
+        // A service-side correction below the baseline lowers it — never fake gain.
+        Equal(40d, baselines.Observe("g1", "a", 40));
+
+        // Per-game reset touches only that game — and game "1" must not prefix-match
+        // game "11" (the separator rule).
+        Equal(10d, baselines.Observe("1", "x", 10));
+        Equal(20d, baselines.Observe("11", "x", 20));
+        baselines.ResetGame("1");
+        Equal(99d, baselines.Observe("1", "x", 99));   // re-stamped fresh
+        Equal(20d, baselines.Observe("11", "x", 25));  // untouched
+
+        // Full reset folds everything.
+        baselines.Reset();
+        Equal(70d, baselines.Observe("g1", "a", 70));
+        return Task.CompletedTask;
+    }
+
+    private static Task CheckProgressHighlightRowAsync()
+    {
+        static AchievementTracker.App.ViewModels.AchievementItemViewModel Row(
+            double? current, double? target, double? baseline, bool unlocked = false) =>
+            new("api", "Name", "Desc", false, "", "", null, unlocked, null,
+                current, target, gamerscore: null, isPinnable: false)
+            {
+                ProgressBaseline = baseline,
+            };
+
+        // The owner's example: 48 → 49 of 100 shows the gained slice and "(+1)".
+        var gained = Row(49, 100, 48);
+        True(gained.HasNewProgress);
+        Equal(49d, gained.ProgressPercent);
+        Equal(48d, gained.BaselineProgressPercent);
+        Equal("49 / 100 (+1)", gained.ProgressText);
+
+        // No gain: baseline equals current — plain text, layers fully overlap.
+        var flat = Row(48, 100, 48);
+        True(!flat.HasNewProgress);
+        Equal(flat.ProgressPercent, flat.BaselineProgressPercent);
+        Equal("48 / 100", flat.ProgressText);
+
+        // No baseline known: never highlight.
+        var untracked = Row(48, 100, null);
+        True(!untracked.HasNewProgress);
+        Equal(untracked.ProgressPercent, untracked.BaselineProgressPercent);
+        Equal("48 / 100", untracked.ProgressText);
+
+        // Unlocked rows show no progress at all, highlight or not.
+        var done = Row(100, 100, 48, unlocked: true);
+        True(!done.HasNewProgress);
+        Equal("", done.ProgressText);
+
+        // A live update growing past the baseline flips the highlight on in place.
+        var live = Row(48, 100, 48);
+        True(!live.HasNewProgress);
+        live.ProgressCurrent = 51;
+        True(live.HasNewProgress);
+        Equal("51 / 100 (+3)", live.ProgressText);
+        return Task.CompletedTask;
+    }
+
+    private static Task CheckProgressHighlightWiringAsync()
+    {
+        // Source-pinned wiring: every platform stamps baselines at row build and folds
+        // them ONLY in its manual RefreshLibrary/RefreshGame commands; the shared
+        // template layers the bright underlay; the theme derives the bright shade.
+        var root = FindRepositoryRoot();
+        foreach (var viewModel in new[] { "MainViewModel.cs", "XboxViewModel.cs", "PsnViewModel.cs" })
+        {
+            var source = File.ReadAllText(Path.Combine(
+                root, "src", "AchievementTracker.App", "ViewModels", viewModel));
+            True(source.Contains("_progressBaselines.Observe(", StringComparison.Ordinal));
+            True(source.Contains("_progressBaselines.Reset()", StringComparison.Ordinal));
+            True(source.Contains("_progressBaselines.ResetGame(", StringComparison.Ordinal));
+            // The reset must live in the manual commands, after which RefreshLibrary
+            // appears; a reset reachable from automatic paths would erase highlights.
+            var refreshRegion = source[source.IndexOf(
+                "private Task RefreshLibrary()", StringComparison.Ordinal)..];
+            True(refreshRegion.Contains("_progressBaselines.Reset()", StringComparison.Ordinal));
+        }
+
+        var appXaml = File.ReadAllText(Path.Combine(
+            root, "src", "AchievementTracker.App", "App.xaml"));
+        True(appXaml.Contains("AccentProgressNew", StringComparison.Ordinal));
+        True(appXaml.Contains("BaselineProgressPercent", StringComparison.Ordinal));
+
+        var theme = File.ReadAllText(Path.Combine(
+            root, "src", "AchievementTracker.App", "ThemeManager.cs"));
+        True(theme.Contains("SetBrush(\"AccentProgressNew\"", StringComparison.Ordinal));
+        return Task.CompletedTask;
     }
 
     private static Task CheckXboxRtaStatusLineAsync()

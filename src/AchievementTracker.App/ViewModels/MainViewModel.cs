@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Data;
 using AchievementTracker.Core.Models;
@@ -24,6 +25,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     private LibrarySyncService? _syncService;
     private readonly LatestOperationCoordinator _foregroundLoad = new();
     private readonly SteamProvisionalUnlocks _provisionalSteamUnlocks = new();
+    private readonly ProgressBaselines _progressBaselines = new();
     private uint? _runningAppId;
     private uint? _latestSteamStateAppId;
     private IReadOnlyList<PlayerAchievement>? _latestSteamState;
@@ -404,10 +406,37 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     }
 
     [RelayCommand]
-    private Task RefreshLibrary() => LoadLibraryAsync();
+    private Task RefreshLibrary()
+    {
+        // Owner gesture (26 July 2026 rule): manual Refresh folds the "new progress"
+        // highlights; the automatic tracked-counter refresh never does.
+        _progressBaselines.Reset();
+        RestampProgressBaselines();
+        return LoadLibraryAsync();
+    }
 
     [RelayCommand]
-    private Task RefreshGame() => LoadAchievementsAsync(SelectedGame);
+    private Task RefreshGame()
+    {
+        if (SelectedGame is { } game)
+        {
+            _progressBaselines.ResetGame(game.AppId.ToString(CultureInfo.InvariantCulture));
+            RestampProgressBaselines();
+        }
+        return LoadAchievementsAsync(SelectedGame);
+    }
+
+    /// <summary>Folds the open rows' highlights after a manual baseline reset.</summary>
+    private void RestampProgressBaselines()
+    {
+        if (SelectedGame is not { } game) return;
+        var gameKey = game.AppId.ToString(CultureInfo.InvariantCulture);
+        foreach (var row in Achievements)
+        {
+            if (row.ProgressCurrent is { } current)
+                row.ProgressBaseline = _progressBaselines.Observe(gameKey, row.ApiName, current);
+        }
+    }
 
     [RelayCommand]
     private void SetFilter(string mode) => FilterMode = mode;
@@ -689,6 +718,11 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
             {
                 IsPinned = pins.Contains(def.ApiName),
                 GameName = SelectedGame?.Name ?? "",
+                ProgressBaseline = overlaid.State?.ProgressCurrent is { } progressNow
+                    ? _progressBaselines.Observe(
+                        snapshot.AppId.ToString(CultureInfo.InvariantCulture),
+                        def.ApiName, progressNow)
+                    : null,
                 IsProvisional = overlaid.IsProvisional,
                 ShowHiddenName = _settings.SteamShowHiddenNames,
                 RevealedDescription = knownDescription,

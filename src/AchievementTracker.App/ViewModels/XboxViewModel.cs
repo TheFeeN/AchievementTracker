@@ -28,6 +28,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
     private RtaConnection? _rtaConnection;
     private XboxRtaWatcher? _rtaWatcher;
     private readonly LatestOperationCoordinator _foregroundLoad = new();
+    private readonly ProgressBaselines _progressBaselines = new();
     private string? _activeTitleId;
     private readonly HashSet<string> _activeTitleIds = new(StringComparer.OrdinalIgnoreCase);
     private bool _disposed;
@@ -389,6 +390,10 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
         if (row is null || row.Unlocked) return;
         row.ProgressCurrent = update.Current;
         row.ProgressTarget = update.Target;
+        // The baseline stays where the session set it, so the gained slice grows;
+        // Observe only fills a gap (first sight / after a manual reset).
+        row.ProgressBaseline = _progressBaselines.Observe(
+            update.TitleId, stateKey, update.Current);
     }
 
     private async Task DisposeRtaAsync()
@@ -411,10 +416,36 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
         CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
 
     [RelayCommand]
-    private Task RefreshLibrary() => LoadLibraryAsync();
+    private Task RefreshLibrary()
+    {
+        // Owner gesture (26 July 2026 rule): manual Sync folds the "new progress"
+        // highlights; automatic syncs and RTA pushes never do.
+        _progressBaselines.Reset();
+        RestampProgressBaselines();
+        return LoadLibraryAsync();
+    }
 
     [RelayCommand]
-    private Task RefreshGame() => LoadAchievementsAsync(SelectedGame, forceRefresh: true);
+    private Task RefreshGame()
+    {
+        if (SelectedGame is { } game)
+        {
+            _progressBaselines.ResetGame(game.TitleId);
+            RestampProgressBaselines();
+        }
+        return LoadAchievementsAsync(SelectedGame, forceRefresh: true);
+    }
+
+    /// <summary>Folds the open rows' highlights after a manual baseline reset.</summary>
+    private void RestampProgressBaselines()
+    {
+        if (SelectedGame is not { } game) return;
+        foreach (var row in Achievements)
+        {
+            if (row.ProgressCurrent is { } current)
+                row.ProgressBaseline = _progressBaselines.Observe(game.TitleId, row.StateKey, current);
+        }
+    }
 
     [RelayCommand]
     private void SetFilter(string mode) => FilterMode = mode;
@@ -760,6 +791,9 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
             {
                 GameName = gameName,
                 StateKey = stateKey,
+                ProgressBaseline = state?.ProgressCurrent is { } progressNow
+                    ? _progressBaselines.Observe(snapshot.TitleId, stateKey, progressNow)
+                    : null,
                 IsPinned = pins.Contains(stateKey),
                 ShowHiddenName = _settings.XboxShowHiddenNames,
                 // A locked secret row shows the teaser as its Description; the explicit

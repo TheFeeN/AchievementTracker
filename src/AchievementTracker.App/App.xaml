@@ -21,6 +21,10 @@
             <SolidColorBrush x:Key="TextPrimary" Color="#E9F0F4" />
             <SolidColorBrush x:Key="TextMuted" Color="#8F98A0" />
             <SolidColorBrush x:Key="Accent" Color="#F28C28" />
+            <!-- The default accent lightened by ThemeManager.NewProgressLighten (70):
+                 the brighter "gained since baseline" bar slice (owner request,
+                 26 July 2026). ThemeManager re-derives it for custom accents. -->
+            <SolidColorBrush x:Key="AccentProgressNew" Color="#FFD26E" />
             <SolidColorBrush x:Key="UnlockGreen" Color="#A4D007" />
             <SolidColorBrush x:Key="RareGold" Color="#FFD700" />
             <!-- The ONE colour for every "now playing" indicator: the three tab-header dots and
@@ -442,10 +446,24 @@
                                        FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0" />
                             <StackPanel Orientation="Horizontal" Margin="0,5,0,0"
                                         Visibility="{Binding HasProgress, Converter={StaticResource BoolToVis}}">
-                                <ProgressBar Width="150" Height="6" Minimum="0" Maximum="100"
-                                             Value="{Binding ProgressPercent, Mode=OneWay}"
-                                             Background="{DynamicResource BgDark}" Foreground="{DynamicResource Accent}"
-                                             BorderThickness="0" VerticalAlignment="Center" />
+                                <!-- Two layers: the full fill underneath in the brighter
+                                     "new progress" shade, the baseline fill painted over
+                                     it in the normal accent — so only the slice gained
+                                     since the session baseline shows bright. With no new
+                                     progress the two values are equal and the bar looks
+                                     exactly as it always did. -->
+                                <Grid Width="150" Height="6" VerticalAlignment="Center">
+                                    <ProgressBar Minimum="0" Maximum="100"
+                                                 Value="{Binding ProgressPercent, Mode=OneWay}"
+                                                 Background="{DynamicResource BgDark}"
+                                                 Foreground="{DynamicResource AccentProgressNew}"
+                                                 BorderThickness="0" />
+                                    <ProgressBar Minimum="0" Maximum="100"
+                                                 Value="{Binding BaselineProgressPercent, Mode=OneWay}"
+                                                 Background="Transparent"
+                                                 Foreground="{DynamicResource Accent}"
+                                                 BorderThickness="0" />
+                                </Grid>
                                 <TextBlock Text="{Binding ProgressText}" FontSize="11"
                                            Foreground="{StaticResource TextMuted}" Margin="7,0,0,0"
                                            VerticalAlignment="Center" />

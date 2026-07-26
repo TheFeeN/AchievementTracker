@@ -26,12 +26,18 @@ public static class ThemeManager
         Application.Current.Resources["UiScaleTransform"] = transform;
     }
 
+    /// <summary>The brighter "new progress" bar slice derives from the accent (owner
+    /// request, 26 July 2026) so custom themes keep the pairing readable.</summary>
+    public const byte NewProgressLighten = 70;
+
     /// <summary>Swaps the app-wide Accent brush. Returns false for an unparseable colour.</summary>
     public static bool TryApplyAccent(string? hex)
     {
         try
         {
-            SetBrush("Accent", ParseColor(hex, DefaultAccent));
+            var accent = ParseColor(hex, DefaultAccent);
+            SetBrush("Accent", accent);
+            SetBrush("AccentProgressNew", Lighten(accent, NewProgressLighten));
             NativeTitleBar.ApplyToOpenWindows();
             return true;
         }

@@ -65,6 +65,16 @@ public partial class AchievementItemViewModel : ObservableObject
     private double? progressTarget;
 
     /// <summary>
+    /// Session baseline for the "new progress" highlight (owner request, 26 July 2026):
+    /// the portion of the bar above this value renders in the brighter shade and adds
+    /// the "(+N)" suffix. Null = no baseline known — no highlight ever. Stamped from
+    /// <see cref="AchievementTracker.Core.Services.ProgressBaselines"/> at row build and
+    /// re-stamped only by the owner's manual Sync / Refresh gestures.
+    /// </summary>
+    [ObservableProperty]
+    private double? progressBaseline;
+
+    /// <summary>
     /// Xbox Gamerscore reward, or null on platforms that have no such concept
     /// (Steam achievements, PlayStation trophies).
     /// </summary>
@@ -200,9 +210,25 @@ public partial class AchievementItemViewModel : ObservableObject
         ? Math.Min(100, ProgressCurrent!.Value / ProgressTarget!.Value * 100)
         : 0;
 
-    public string ProgressText => HasProgress
-        ? $"{ProgressCurrent:#,0.#} / {ProgressTarget:#,0.#}"
-        : "";
+    /// <summary>Progress gained past the session baseline (owner request, 26 July 2026).</summary>
+    public bool HasNewProgress => HasProgress
+        && ProgressBaseline is { } baseline && ProgressCurrent!.Value > baseline;
+
+    /// <summary>
+    /// The normal-shade portion of the bar: up to the baseline while new progress
+    /// exists, otherwise the whole fill (keeping the bright underlay fully covered).
+    /// </summary>
+    public double BaselineProgressPercent => !HasProgress
+        ? 0
+        : HasNewProgress
+            ? Math.Min(100, ProgressBaseline!.Value / ProgressTarget!.Value * 100)
+            : ProgressPercent;
+
+    public string ProgressText => !HasProgress
+        ? ""
+        : HasNewProgress
+            ? $"{ProgressCurrent:#,0.#} / {ProgressTarget:#,0.#} (+{ProgressCurrent!.Value - ProgressBaseline!.Value:#,0.#})"
+            : $"{ProgressCurrent:#,0.#} / {ProgressTarget:#,0.#}";
 
     public string? DisplayIcon
     {
@@ -272,6 +298,8 @@ public partial class AchievementItemViewModel : ObservableObject
 
     partial void OnProgressTargetChanged(double? value) => RaiseProgressChanged();
 
+    partial void OnProgressBaselineChanged(double? value) => RaiseProgressChanged();
+
     partial void OnIsProvisionalChanged(bool value) =>
         OnPropertyChanged(nameof(UnlockText));
 
@@ -288,6 +316,8 @@ public partial class AchievementItemViewModel : ObservableObject
         OnPropertyChanged(nameof(ProgressFraction));
         OnPropertyChanged(nameof(HasProgress));
         OnPropertyChanged(nameof(ProgressPercent));
+        OnPropertyChanged(nameof(HasNewProgress));
+        OnPropertyChanged(nameof(BaselineProgressPercent));
         OnPropertyChanged(nameof(ProgressText));
         RaiseSortChanged();
     }
