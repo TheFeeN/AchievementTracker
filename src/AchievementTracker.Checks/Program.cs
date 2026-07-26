@@ -89,6 +89,7 @@ internal static partial class Program
             ("Session progress baselines observe, reset, and scope by game", CheckProgressBaselinesAsync),
             ("New-progress rows highlight the gained slice and +N text", CheckProgressHighlightRowAsync),
             ("Progress-highlight wiring spans all platforms and the theme", CheckProgressHighlightWiringAsync),
+            ("Empty platform metadata lines collapse in achievement rows", CheckAchievementRowCollapseAsync),
             ("Xbox RTA tooltip status wording matches the pinned table", CheckXboxRtaStatusLineAsync),
             ("Xbox RTA enabled toggle defaults on and round-trips", CheckXboxRtaSettingsAsync),
             ("Xbox RTA app wiring feeds presence, funnel, and teardown", CheckXboxRtaAppWiringAsync),
@@ -2295,6 +2296,21 @@ internal static partial class Program
         var theme = File.ReadAllText(Path.Combine(
             root, "src", "AchievementTracker.App", "ThemeManager.cs"));
         True(theme.Contains("SetBrush(\"AccentProgressNew\"", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
+    private static Task CheckAchievementRowCollapseAsync()
+    {
+        // Owner request (26 July 2026): rows must not reserve height for another
+        // platform's metadata lines. The collapse style exists and covers all three —
+        // % of players, Gamerscore, trophy tier (guide/pin/lock have their own logic).
+        var appXaml = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
+            "src", "AchievementTracker.App", "App.xaml"));
+        var style = appXaml.IndexOf("x:Key=\"CollapseWhenEmpty\"", StringComparison.Ordinal);
+        True(style >= 0);
+        True(appXaml[style..].Contains(
+            "<Setter Property=\"Visibility\" Value=\"Collapsed\" />", StringComparison.Ordinal));
+        Equal(3, appXaml.Split("Style=\"{StaticResource CollapseWhenEmpty}\"").Length - 1);
         return Task.CompletedTask;
     }
 

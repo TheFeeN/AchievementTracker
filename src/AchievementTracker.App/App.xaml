@@ -411,6 +411,17 @@
                 </Border>
             </DataTemplate>
 
+            <!-- An empty TextBlock still reserves a full line of height, so the rows'
+                 right column paid for every platform's metadata lines on every
+                 platform (owner request, 26 July 2026): collapse the empty ones. -->
+            <Style x:Key="CollapseWhenEmpty" TargetType="TextBlock">
+                <Style.Triggers>
+                    <Trigger Property="Text" Value="">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                    </Trigger>
+                </Style.Triggers>
+            </Style>
+
             <!-- Achievement row: shared by Steam and Xbox. -->
             <DataTemplate x:Key="AchievementRowTemplate">
                 <Border Background="{DynamicResource BgItem}" CornerRadius="6" Padding="10" Margin="0,3">
@@ -471,10 +482,13 @@
                         </StackPanel>
                         <StackPanel Grid.Column="2" VerticalAlignment="Center" MinWidth="150">
                             <TextBlock Text="{Binding GlobalPercentText}" HorizontalAlignment="Right"
+                                       Style="{StaticResource CollapseWhenEmpty}"
                                        Foreground="{DynamicResource Accent}" FontSize="12" />
                             <TextBlock Text="{Binding GamerscoreText}" HorizontalAlignment="Right"
+                                       Style="{StaticResource CollapseWhenEmpty}"
                                        Foreground="{StaticResource RareGold}" FontSize="12" Margin="0,2,0,0" />
                             <TextBlock Text="{Binding TrophyTierText}" HorizontalAlignment="Right"
+                                       Style="{StaticResource CollapseWhenEmpty}"
                                        Foreground="{StaticResource RareGold}" FontSize="12" Margin="0,2,0,0" />
                             <!-- The guide link searches by real name, so it follows the name mask:
                                  hidden until reveal, or immediately visible with names shown. -->
