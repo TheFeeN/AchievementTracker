@@ -4677,6 +4677,107 @@ internal static partial class Program
         });
     }
 
+    // CR-12 foundation (0.48.10). THE POSITIVE ASSERTION THE REPO HAS NEVER HAD: a COMPLETE
+    // snapshot must still prune definitions the service no longer returns.
+    //
+    // Why this exists before any CR-12 code changes. Every safeguard CR-12 proposes asserts that
+    // data SURVIVES, which is the same direction as the bug — so a build with
+    // CacheDb.cs's `if (snapshot.IsComplete)` changed to `if (false)`, i.e. pruning silently
+    // disabled forever, passed every check in this suite. Only Steam had a prune assertion; Xbox
+    // and PlayStation had none, and neither did the Xbox 360 legacy merge route, which is where
+    // every stale-forever lock in that design review turned out to live. Landing this first means
+    // the later CR-12 candidates cannot trade the bug for a permanent prune outage without the
+    // suite noticing.
+    //
+    // Deliberate breaks, one at a time: change the Xbox definition DELETE gate to `if (false)`
+    // (leg 1 + leg 2 fail together — expected, they share the route), then the PlayStation one
+    // (leg 3). Both are the literal question the design review could not answer.
+    private static async Task CheckCompleteSnapshotStillPrunesAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            var t0 = DateTimeOffset.FromUnixTimeSeconds(1_700_000_000);
+
+            // Leg 1 — Xbox modern route. Two definitions cached, then a complete snapshot that
+            // no longer carries the second: it must be gone.
+            cache.UpsertXboxGames("xuid",
+                [new XboxGame("title1", "Xbox Game", null, null, 1, 2, 100, 200)]);
+            var keep = new XboxAchievementState("1", "scid", "achieved", t0, null, null);
+            cache.SaveXboxSnapshot("xuid", new XboxSnapshot("title1",
+                [new XboxAchievementDef("1", "scid", "Kept", "", "", false, "", 100, 2.5),
+                 new XboxAchievementDef("2", "scid", "Retired", "", "", false, "", 100, 2.5)],
+                new Dictionary<string, XboxAchievementState> { [keep.Key] = keep }, t0));
+            Equal(2, cache.TryLoadXboxSnapshot("xuid", "title1")!.Defs.Count);
+
+            cache.SaveXboxSnapshot("xuid", new XboxSnapshot("title1",
+                [new XboxAchievementDef("1", "scid", "Kept", "", "", false, "", 100, 2.5)],
+                new Dictionary<string, XboxAchievementState> { [keep.Key] = keep }, t0));
+            var pruned = cache.TryLoadXboxSnapshot("xuid", "title1")!;
+            Equal(1, pruned.Defs.Count);
+            Equal("1", pruned.Defs[0].Id);
+
+            // An INCOMPLETE snapshot must NOT prune — the safeguard's whole purpose, and the
+            // other direction of the same gate.
+            cache.SaveXboxSnapshot("xuid", new XboxSnapshot("title1",
+                [new XboxAchievementDef("1", "scid", "Kept", "", "", false, "", 100, 2.5),
+                 new XboxAchievementDef("3", "scid", "Extra", "", "", false, "", 100, 2.5)],
+                new Dictionary<string, XboxAchievementState> { [keep.Key] = keep }, t0));
+            Equal(2, cache.TryLoadXboxSnapshot("xuid", "title1")!.Defs.Count);
+            cache.SaveXboxSnapshot("xuid", new XboxSnapshot("title1",
+                [new XboxAchievementDef("1", "scid", "Kept", "", "", false, "", 100, 2.5)],
+                new Dictionary<string, XboxAchievementState> { [keep.Key] = keep },
+                t0, IsComplete: false));
+            Equal(2, cache.TryLoadXboxSnapshot("xuid", "title1")!.Defs.Count);
+
+            // Leg 2 — the Xbox 360 LEGACY MERGE route reaches the same prune. The modern
+            // endpoint returns nothing, the legacy title list carries the full definitions, and
+            // the x360 endpoint carries the earned records; the merged snapshot must still be
+            // able to prune a definition the service dropped.
+            using var handler = new Xbox360SequenceHandler();
+            var client = new OpenXblClient(new HttpClient(handler), "key");
+            var merged = await client.GetAchievementsAsync("xuid", "title2", expectedTotal: 2);
+            True(merged.IsComplete);
+            Equal(2, merged.Defs.Count);
+
+            cache.UpsertXboxGames("xuid",
+                [new XboxGame("title2", "X360 Game", null, null, 1, 2, 100, 200)]);
+            cache.SaveXboxSnapshot("xuid", merged);
+            Equal(2, cache.TryLoadXboxSnapshot("xuid", "title2")!.Defs.Count);
+
+            var shrunk = new XboxAchievementState("10", "x360", "achieved", t0, null, null);
+            cache.SaveXboxSnapshot("xuid", new XboxSnapshot("title2",
+                [new XboxAchievementDef("10", "x360", "Kept 360", "", "", false, "", 100, null)],
+                new Dictionary<string, XboxAchievementState> { [shrunk.Key] = shrunk }, t0));
+            Equal(1, cache.TryLoadXboxSnapshot("xuid", "title2")!.Defs.Count);
+
+            // Leg 3 — PlayStation.
+            cache.UpsertPsnGames("psn-acct", [new PsnGame("NPWR1_00", "trophy2", "PSN Game", null,
+                "PS5", t0, 50, new PsnTrophyCounts(1, 0, 1, 0), new PsnTrophyCounts(2, 1, 1, 1))]);
+            cache.SavePsnSnapshot("psn-acct", new PsnSnapshot("NPWR1_00",
+                [new PsnTrophyDef(1, "gold", "Kept", "", "", false, null),
+                 new PsnTrophyDef(2, "bronze", "Retired", "", "", false, null)],
+                new Dictionary<int, PsnTrophyState> { [1] = new(1, true, t0, 5.5, null) }, t0));
+            Equal(2, cache.TryLoadPsnSnapshot("psn-acct", "NPWR1_00")!.Defs.Count);
+
+            cache.SavePsnSnapshot("psn-acct", new PsnSnapshot("NPWR1_00",
+                [new PsnTrophyDef(1, "gold", "Kept", "", "", false, null)],
+                new Dictionary<int, PsnTrophyState> { [1] = new(1, true, t0, 5.5, null) }, t0));
+            Equal(1, cache.TryLoadPsnSnapshot("psn-acct", "NPWR1_00")!.Defs.Count);
+
+            // ...and the incomplete direction for PlayStation too.
+            cache.SavePsnSnapshot("psn-acct", new PsnSnapshot("NPWR1_00",
+                [new PsnTrophyDef(1, "gold", "Kept", "", "", false, null),
+                 new PsnTrophyDef(3, "silver", "Extra", "", "", false, null)],
+                new Dictionary<int, PsnTrophyState> { [1] = new(1, true, t0, 5.5, null) }, t0));
+            Equal(2, cache.TryLoadPsnSnapshot("psn-acct", "NPWR1_00")!.Defs.Count);
+            cache.SavePsnSnapshot("psn-acct", new PsnSnapshot("NPWR1_00",
+                [new PsnTrophyDef(1, "gold", "Kept", "", "", false, null)],
+                new Dictionary<int, PsnTrophyState> { [1] = new(1, true, t0, 5.5, null) },
+                t0, IsComplete: false));
+            Equal(2, cache.TryLoadPsnSnapshot("psn-acct", "NPWR1_00")!.Defs.Count);
+        });
+    }
+
     // 0.45.9 (User Request: stats/overview tab): the Stats tab's cache-only
     // aggregates — per-platform totals with 100%'d counts, Gamerscore and trophy-tier
     // sums, the rarest-unlocks ordering (rarity ascending, unknown rarity excluded,
@@ -6222,6 +6323,53 @@ internal sealed class TimeoutOncePsnSource : IPsnDataSource
         string npCommunicationId, string npServiceName, CancellationToken ct = default) =>
         Task.FromResult(new PsnSnapshot(npCommunicationId, [],
             new Dictionary<int, PsnTrophyState>(), DateTimeOffset.UtcNow));
+}
+
+// Serves the three-request Xbox 360 fallback sequence: the modern endpoint returns nothing (which
+// is what sends GetAchievementsCoreAsync down the legacy route), the legacy title list carries the
+// FULL definition set with every entry locked, and the x360 endpoint carries only the earned
+// records. Deliberately declares no totalRecords/totalItemCount, so GetPagedAsync's shortfall
+// guard stays out of the way and the merge itself is what is under test.
+internal sealed class Xbox360SequenceHandler : HttpMessageHandler
+{
+    public int RequestCount;
+
+    protected override Task<HttpResponseMessage> SendAsync(
+        HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        Interlocked.Increment(ref RequestCount);
+        var path = request.RequestUri!.AbsolutePath;
+        string body;
+        if (path.Contains("/x360/", StringComparison.OrdinalIgnoreCase))
+        {
+            body = """
+                {"achievements":[
+                  {"id":10,"name":"Kept 360","unlocked":true,"timeUnlocked":"2023-11-14T22:13:20Z",
+                   "gamerscore":100,"description":"d","lockedDescription":"l","imageId":1}
+                ]}
+                """;
+        }
+        else if (path.Contains("/title/", StringComparison.OrdinalIgnoreCase))
+        {
+            body = """
+                {"achievements":[
+                  {"id":10,"name":"Kept 360","unlocked":false,"gamerscore":100,
+                   "description":"d","lockedDescription":"l","imageId":1},
+                  {"id":11,"name":"Retired 360","unlocked":false,"gamerscore":100,
+                   "description":"d","lockedDescription":"l","imageId":2}
+                ]}
+                """;
+        }
+        else
+        {
+            body = """{"achievements":[]}""";
+        }
+
+        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(body, Encoding.UTF8, "application/json"),
+        });
+    }
 }
 
 internal sealed class StatusJsonHandler(HttpStatusCode statusCode, string json) : HttpMessageHandler
