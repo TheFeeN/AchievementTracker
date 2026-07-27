@@ -4778,6 +4778,136 @@ internal static partial class Program
         });
     }
 
+    // CR-12 Xbox (0.48.11). A partial Xbox response must not authorise the definition prune,
+    // and none of the guards may create a stale-forever lock. Six legs, each with its own break:
+    //   (a) a row with no id makes the snapshot incomplete   — break: restore `if (id is null)`;
+    //   (b) `"id": ""` does too — the shape that reported clean AND destroyed the cache
+    //                                                        — break: weaken to `id is null`;
+    //   (c) a row with an id but NO serviceConfigId is NOT a drop
+    //                                                        — break: also drop on empty scid;
+    //   (d) route selection is unchanged by (b)              — break: drop droppedEmptyId from
+    //       the routeCount sum, and the empty-id title falls into the 3-request 360 fallback;
+    //   (e) MergeLegacy does NOT AND the earned overlay's flag
+    //                                                        — break: AND it, and a clean
+    //       definitions walk stops pruning because the overlay had one bad row;
+    //   (f) the earned-only x360 return is incomplete        — break: drop `with { IsComplete
+    //       = false }`, and 48 cached definitions are deleted to leave the earned few.
+    private static async Task CheckXboxPartialSnapshotsAsync()
+    {
+        const string clean = """
+            {"achievements":[
+              {"id":"1","serviceConfigId":"scid","name":"One","progressState":"Achieved"},
+              {"id":"2","serviceConfigId":"scid","name":"Two","progressState":"NotStarted"}
+            ]}
+            """;
+
+        // (a) An unreadable (absent) id marks the response incomplete.
+        using (var h = new PathRoutedJsonHandler(_ => """
+            {"achievements":[
+              {"id":"1","serviceConfigId":"scid","name":"One","progressState":"Achieved"},
+              {"serviceConfigId":"scid","name":"Nameless","progressState":"NotStarted"}
+            ]}
+            """))
+        {
+            var snap = await new OpenXblClient(new HttpClient(h), "key")
+                .GetAchievementsAsync("xuid", "t1", expectedTotal: 1);
+            Equal(1, snap.Defs.Count);
+            True(!snap.IsComplete);
+        }
+
+        // (b) THE MUST-FIX: an empty-string id is not "present", it is unreadable. Before this,
+        // FlexString returned "" and `id is null` accepted it, so the row landed under the
+        // invented key "{scid}:" and the snapshot still reported COMPLETE — a clean-looking
+        // response that authorised deleting the real definitions.
+        using (var h = new PathRoutedJsonHandler(_ => """
+            {"achievements":[
+              {"id":"1","serviceConfigId":"scid","name":"One","progressState":"Achieved"},
+              {"id":"","serviceConfigId":"scid","name":"Blank","progressState":"NotStarted"}
+            ]}
+            """))
+        {
+            // expectedTotal is 2 — one per row the service shipped — ON PURPOSE. With a lower
+            // total the route test cannot notice the newly dropped row, and leg (d) below becomes
+            // unfalsifiable: verified that at expectedTotal 1 the routing break passes silently.
+            var snap = await new OpenXblClient(new HttpClient(h), "key")
+                .GetAchievementsAsync("xuid", "t1", expectedTotal: 2);
+            Equal(1, snap.Defs.Count);
+            True(!snap.IsComplete);
+            // (d) ...and route selection is UNCHANGED by that drop: still the modern route, a
+            // single request, no /title/ and no /x360/ call. This is what stops a healthy title
+            // from falling into the 3-request 360 fallback on every poll — and, because that
+            // fallback hardcodes the "x360" SCID, from rewriting every one of its state keys.
+            Equal(1, h.RequestCount);
+            True(!h.Paths[0].Contains("/x360/", StringComparison.OrdinalIgnoreCase));
+        }
+
+        // (c) A row with a real id and NO serviceConfigId is normal (the legacy walk hardcodes
+        // "x360"), so it must produce a definition and must NOT count as a drop.
+        //
+        // The request count is asserted deliberately. Without it this leg is UNFALSIFIABLE: if a
+        // future edit dropped scid-less rows, the modern parse would return nothing, the client
+        // would fall into the 360 fallback, and ParseLegacyTitleList — which never looks at scid
+        // — would rebuild the same two definitions and report complete. The leg would pass while
+        // the regression it exists to catch had shipped, silently costing two extra metered
+        // requests per poll. Verified: with the drop injected, this leg goes red only because of
+        // the count. Keep it.
+        using (var h = new PathRoutedJsonHandler(_ => """
+            {"achievements":[
+              {"id":"1","name":"One","progressState":"Achieved"},
+              {"id":"2","name":"Two","progressState":"NotStarted"}
+            ]}
+            """))
+        {
+            var snap = await new OpenXblClient(new HttpClient(h), "key")
+                .GetAchievementsAsync("xuid", "t1", expectedTotal: 2);
+            Equal(2, snap.Defs.Count);
+            True(snap.IsComplete);
+            Equal(1, h.RequestCount);
+        }
+
+        // A wholly clean response still reports complete — the positive direction, so a break
+        // that marks everything incomplete cannot pass by simply never pruning.
+        using (var h = new PathRoutedJsonHandler(_ => clean))
+        {
+            var snap = await new OpenXblClient(new HttpClient(h), "key")
+                .GetAchievementsAsync("xuid", "t1", expectedTotal: 2);
+            True(snap.IsComplete);
+        }
+
+        // (e) The earned overlay can only ADD definitions, so its own drop must NOT withhold the
+        // prune. Definitions walk clean, x360 earned walk carries a blank id: still COMPLETE.
+        using (var h = new PathRoutedJsonHandler(path =>
+            path.Contains("/x360/", StringComparison.OrdinalIgnoreCase)
+                ? """{"achievements":[{"id":"","name":"Bad","unlocked":true}]}"""
+                : path.Contains("/title/", StringComparison.OrdinalIgnoreCase)
+                    ? """
+                      {"achievements":[
+                        {"id":10,"name":"A","unlocked":false,"gamerscore":100},
+                        {"id":11,"name":"B","unlocked":false,"gamerscore":100}
+                      ]}
+                      """
+                    : """{"achievements":[]}"""))
+        {
+            var snap = await new OpenXblClient(new HttpClient(h), "key")
+                .GetAchievementsAsync("xuid", "t360", expectedTotal: 2);
+            Equal(2, snap.Defs.Count);
+            True(snap.IsComplete);
+        }
+
+        // (f) When the definitions endpoint returns nothing, the x360 EARNED list is all that is
+        // left — partial by the endpoint's identity — and must never authorise a prune.
+        using (var h = new PathRoutedJsonHandler(path =>
+            path.Contains("/x360/", StringComparison.OrdinalIgnoreCase)
+                ? """{"achievements":[{"id":10,"name":"Earned","unlocked":true,"gamerscore":100}]}"""
+                : """{"achievements":[]}"""))
+        {
+            var snap = await new OpenXblClient(new HttpClient(h), "key")
+                .GetAchievementsAsync("xuid", "t360b", expectedTotal: 48);
+            Equal(1, snap.Defs.Count);
+            True(!snap.IsComplete);
+        }
+    }
+
     // 0.45.9 (User Request: stats/overview tab): the Stats tab's cache-only
     // aggregates — per-platform totals with 100%'d counts, Gamerscore and trophy-tier
     // sums, the rarest-unlocks ordering (rarity ascending, unknown rarity excluded,
@@ -6330,6 +6460,26 @@ internal sealed class TimeoutOncePsnSource : IPsnDataSource
 // FULL definition set with every entry locked, and the x360 endpoint carries only the earned
 // records. Deliberately declares no totalRecords/totalItemCount, so GetPagedAsync's shortfall
 // guard stays out of the way and the merge itself is what is under test.
+// Routes each OpenXBL request to a body chosen by its path, and counts requests so a check can
+// prove the client stayed on the modern route instead of falling into the 3-request 360 fallback.
+internal sealed class PathRoutedJsonHandler(Func<string, string> bodyForPath) : HttpMessageHandler
+{
+    public int RequestCount;
+    public readonly List<string> Paths = [];
+
+    protected override Task<HttpResponseMessage> SendAsync(
+        HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        Interlocked.Increment(ref RequestCount);
+        var path = request.RequestUri!.AbsolutePath;
+        lock (Paths) Paths.Add(path);
+        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(bodyForPath(path), Encoding.UTF8, "application/json"),
+        });
+    }
+}
+
 internal sealed class Xbox360SequenceHandler : HttpMessageHandler
 {
     public int RequestCount;

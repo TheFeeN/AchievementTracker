@@ -315,7 +315,12 @@ public sealed class OpenXblClient : IXboxDataSource
                     .ConfigureAwait(false);
                 var earnedOverlay = ParseLegacyTitleList(earnedDoc, titleId);
                 var refreshed = MergeLegacy(titleId, knownLegacy, earnedOverlay);
-                _legacySnapshots[legacyKey] = refreshed;
+                // CR-12: memoize only a COMPLETE snapshot. The memo is the definition list this
+                // process will keep re-serving, so caching an incomplete one would make every
+                // later poll inherit that incompleteness and suppress pruning for the whole
+                // session. Guarded here as well as at the fresh-walk write so a later edit
+                // cannot poison it; today `knownLegacy` is already complete, so this is a no-op.
+                if (refreshed.IsComplete) _legacySnapshots[legacyKey] = refreshed;
                 return refreshed;
             }
             catch (XboxApiException ex) when (!ex.Unauthorized)
@@ -326,10 +331,16 @@ public sealed class OpenXblClient : IXboxDataSource
 
         using var doc = await GetPagedAsync(
             $"achievements/player/{xuid}/{titleId}", "achievements", ct).ConfigureAwait(false);
-        var modern = ParseModernAchievements(doc, titleId);
+        var modern = ParseModernAchievements(doc, titleId, out var modernDroppedEmptyId);
 
-        var looksTruncated = modern.Defs.Count == 0 ||
-                             (expectedTotal > 0 && modern.Defs.Count < expectedTotal);
+        // CR-12 (MF3): route selection must stay byte-identical to before the empty-id rule.
+        // Empty-id rows used to become definitions, so they counted here; adding them back keeps
+        // a healthy modern title on the modern route. Without this a title that satisfies
+        // `30 == 30` today would read `29 < 30` and fall into the 360 fallback on EVERY fetch.
+        // Note `expectedTotal` (the stored ach_total) is read ONLY to pick the route — it must
+        // never reach the completeness flag, which is round 1's fatal lock.
+        var routeCount = modern.Defs.Count + modernDroppedEmptyId;
+        var looksTruncated = routeCount == 0 || (expectedTotal > 0 && routeCount < expectedTotal);
         if (!looksTruncated)
             return modern;
 
@@ -367,11 +378,19 @@ public sealed class OpenXblClient : IXboxDataSource
         if (fullDefs.Defs.Count == 0)
         {
             DumpDiagnostic("Achievements.Xbox360.EmptyDefinitions");
-            return earned is { Defs.Count: > 0 } ? earned : modern;
+            // CR-12: `earned` is the x360 EARNED-records endpoint — partial by the endpoint's
+            // own identity (see the comment above), not by any stored-state comparison — yet it
+            // carried the default complete flag, so saving it deleted every definition it does
+            // not list. Marking it incomplete is safe from round 1's fatal lock precisely because
+            // the judgement comes from which endpoint answered, never from ach_total.
+            //
+            // The `: modern` fallback stays untouched on purpose: reaching it requires
+            // looksTruncated, whose input IS ach_total, and forcing that false is the lock.
+            return earned is { Defs.Count: > 0 } ? earned with { IsComplete = false } : modern;
         }
 
         var merged = MergeLegacy(titleId, fullDefs, earned);
-        _legacySnapshots[legacyKey] = merged;
+        if (merged.IsComplete) _legacySnapshots[legacyKey] = merged;
         return merged;
     }
 
@@ -389,20 +408,54 @@ public sealed class OpenXblClient : IXboxDataSource
                 state[earnedState.Key] = earnedState;
         }
 
-        return new XboxSnapshot(titleId, defs, state, DateTimeOffset.UtcNow);
+        // CR-12: the merged flag follows the DEFINITIONS walk ALONE, and is deliberately NOT
+        // AND-ed with the earned overlay's. The overlay can only ADD definitions — the loop above
+        // has no removal path — so a row it could not read is no reason to withhold a prune.
+        // AND-ing them would let noise on the x360 EARNED endpoint disable pruning for this title
+        // on every route, in every process, with nothing that ever clears it: the exact
+        // stale-forever shape this design exists to avoid. Do not "tidy" this into an AND.
+        return new XboxSnapshot(titleId, defs, state, DateTimeOffset.UtcNow, fullDefs.IsComplete);
     }
 
-    private static XboxSnapshot ParseModernAchievements(JsonDocument doc, string titleId)
+    /// <summary>
+    /// CR-12: a response is complete only when every row it shipped became a definition.
+    /// The flag is derived ONLY from this response — never from stored state. A flag fed by a
+    /// monotone database column (<c>ach_total</c> is a permanent high-water mark) could never
+    /// clear, which would disable pruning forever on exactly the titles that need it.
+    /// </summary>
+    /// <param name="droppedEmptyId">
+    /// Rows dropped ONLY by the new empty-id rule, reported separately so the caller can keep
+    /// route selection byte-identical to before CR-12. <c>looksTruncated</c> compares the parsed
+    /// count against the stored total, so silently shrinking that count would push healthy modern
+    /// titles down the Xbox 360 fallback on every fetch — two extra metered calls per poll and a
+    /// possible SCID flip to the hardcoded "x360", which rewrites every state key.
+    /// </param>
+    private static XboxSnapshot ParseModernAchievements(
+        JsonDocument doc, string titleId, out int droppedEmptyId)
     {
         var defs = new List<XboxAchievementDef>();
         var state = new Dictionary<string, XboxAchievementState>(StringComparer.OrdinalIgnoreCase);
+        var dropped = 0;
+        droppedEmptyId = 0;
 
         if (doc.RootElement.TryGetProperty("achievements", out var achievements))
         {
             foreach (var a in achievements.EnumerateArray())
             {
                 var id = FlexString(a, "id");
-                if (id is null) continue;
+                // Emptiness matters as much as absence: FlexString returns "" for a JSON empty
+                // string, so the old `id is null` test ACCEPTED `"id": ""` and stored the row
+                // under the invented key "{scid}:", collapsing rows together via ON CONFLICT.
+                // That was the one shape the parser demonstrably could not read, and it reported
+                // a clean response while destroying cached definitions.
+                if (string.IsNullOrWhiteSpace(id))
+                {
+                    dropped++;
+                    if (id is not null) droppedEmptyId++;
+                    continue;
+                }
+                // A row with an id but no serviceConfigId is NORMAL, not a drop — the legacy walk
+                // hardcodes "x360" — so scid absence must never increment the counter.
                 var scid = FlexString(a, "serviceConfigId") ?? "";
 
                 var gamerscore = 0;
@@ -480,7 +533,7 @@ public sealed class OpenXblClient : IXboxDataSource
                     unlockTime, progressCurrent, progressTarget);
             }
         }
-        return new XboxSnapshot(titleId, defs, state, DateTimeOffset.UtcNow);
+        return new XboxSnapshot(titleId, defs, state, DateTimeOffset.UtcNow, dropped == 0);
     }
 
     /// <summary>
@@ -496,13 +549,15 @@ public sealed class OpenXblClient : IXboxDataSource
     {
         var defs = new List<XboxAchievementDef>();
         var state = new Dictionary<string, XboxAchievementState>(StringComparer.OrdinalIgnoreCase);
+        var dropped = 0;
 
         if (doc.RootElement.TryGetProperty("achievements", out var achievements))
         {
             foreach (var a in achievements.EnumerateArray())
             {
                 var id = FlexString(a, "id");
-                if (id is null) continue;
+                // Same emptiness rule as the modern parser — see ParseModernAchievements.
+                if (string.IsNullOrWhiteSpace(id)) { dropped++; continue; }
 
                 var unlocked =
                     (a.TryGetProperty("unlocked", out var u) && u.ValueKind == JsonValueKind.True) ||
@@ -547,7 +602,7 @@ public sealed class OpenXblClient : IXboxDataSource
                 state[entry.Key] = entry;
             }
         }
-        return new XboxSnapshot(titleId, defs, state, DateTimeOffset.UtcNow);
+        return new XboxSnapshot(titleId, defs, state, DateTimeOffset.UtcNow, dropped == 0);
     }
 
     private Task<JsonDocument> GetAsync(string path, CancellationToken ct) =>

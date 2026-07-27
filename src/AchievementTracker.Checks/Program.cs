@@ -214,6 +214,7 @@ internal static partial class Program
             ("Unlock history keeps unlocks whose definition is not cached", CheckUnlockHistoryKeepsUndefinedRowsAsync),
             ("Steam walk stores the names it already receives and catches up once", CheckSteamWalkHarvestsNamesAsync),
             ("A complete snapshot still prunes definitions on Xbox and PlayStation", CheckCompleteSnapshotStillPrunesAsync),
+            ("Partial Xbox responses never authorise the definition prune", CheckXboxPartialSnapshotsAsync),
             ("Stats aggregates compute totals, rarest, and monthly counts", CheckStatsOverviewAsync),
             ("Embedded image and audio resources resolve through pack URIs", CheckEmbeddedResourcesResolveAsync),
             ("Artless Xbox title-history responses keep stored icons", CheckXboxIconUrlNoShrinkAsync),
