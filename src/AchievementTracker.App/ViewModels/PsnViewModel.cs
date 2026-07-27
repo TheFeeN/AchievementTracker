@@ -580,11 +580,14 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
                     : " (cached — Refresh to re-check)";
             }
 
+            // CR-12: the owner's only trace that this response could not be read in full. Paired
+            // with the withheld freshness stamp, which makes the cached age keep climbing.
+            var partialNote = SnapshotStatusText.PartialNote(snapshot.IsComplete);
             StatusMessage = liveFailure?.Unauthorized == true
                 ? $"{liveFailure.Message} Showing cached trophies for {game.Name}."
                 : snapshot.Defs.Count == 0
                     ? $"{game.Name} has no trophies."
-                    : $"{game.Name}: {UnlockedCount}/{TotalCount} earned.{cacheNote}";
+                    : $"{game.Name}: {UnlockedCount}/{TotalCount} earned.{cacheNote}{partialNote}";
             DiagnosticLog.Current.WritePerf("PlayStation", "Trophies.Load", perf.Elapsed,
                 $"{Achievements.Count} rows, cached={fromCache}");
         }

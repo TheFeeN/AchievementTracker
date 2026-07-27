@@ -1434,10 +1434,19 @@ public sealed class CacheDb
         {
             // state_synced (not last_synced) is the per-game trophy fetch time —
             // library/activity upserts must not advance it (M-02).
+            //
+            // CR-12: an INCOMPLETE snapshot must not advance it either. This column is the only
+            // per-game "when did we last really fetch this" stamp and it renders the owner's
+            // "(cached N ago — Refresh to re-check)" note, so stamping a knowingly-degraded save
+            // as fresh would leave him with no trace at all. Same rule the RTA promotion already
+            // follows (a socket frame is not a service fetch) and the same shape Steam uses to
+            // withhold ach_checked_last_played.
             touch.CommandText = """
-                UPDATE psn_games SET state_synced = $now
+                UPDATE psn_games
+                SET state_synced = CASE WHEN $complete = 1 THEN $now ELSE state_synced END
                 WHERE account_id = $account AND np_comm_id = $id
                 """;
+            touch.Parameters.AddWithValue("$complete", snapshot.IsComplete ? 1 : 0);
             touch.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
             touch.Parameters.AddWithValue("$account", accountId);
             touch.Parameters.AddWithValue("$id", snapshot.NpCommunicationId);
@@ -1652,7 +1661,10 @@ public sealed class CacheDb
             // A truncated snapshot (Xbox 360 titles can return earned-only
             // lists) must never shrink a known total from title history.
             // state_synced (not last_synced) is the per-game achievement fetch
-            // time — library upserts must not advance it (M-02).
+            // time — library upserts must not advance it (M-02), and CR-12 adds
+            // that an INCOMPLETE snapshot must not advance it either: this stamp
+            // renders the owner's "(cached N ago)" note, so marking a knowingly
+            // degraded save as fresh would hide the degradation completely.
             // CR-10 (26 July 2026 review): the unlocked aggregate derives from the
             // achieved rows this transaction just merged monotonically — never from
             // the raw incoming count — and still MAX-merges against the stored value
@@ -1666,10 +1678,11 @@ public sealed class CacheDb
                         WHERE account_id = $account AND title_id = $id
                           AND LOWER(state) = 'achieved')),
                     ach_total = CASE WHEN $total >= ach_total THEN $total ELSE ach_total END,
-                    state_synced = $now
+                    state_synced = CASE WHEN $complete = 1 THEN $now ELSE state_synced END
                 WHERE account_id = $account AND title_id = $id
                 """;
             touch.Parameters.AddWithValue("$account", accountId);
+            touch.Parameters.AddWithValue("$complete", snapshot.IsComplete ? 1 : 0);
             touch.Parameters.AddWithValue("$total", snapshot.Defs.Count);
             touch.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
             touch.Parameters.AddWithValue("$id", snapshot.TitleId);

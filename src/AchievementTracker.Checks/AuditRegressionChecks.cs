@@ -5022,6 +5022,95 @@ internal static partial class Program
         }
     }
 
+    // CR-12 consumers (0.48.13). Suppressing the prune is not enough on its own: the rest of the
+    // app must also stop treating a knowingly-degraded save as a good one. Three legs, each with
+    // its own break:
+    //   (a) an incomplete snapshot does NOT advance the per-game freshness stamp, on either
+    //       platform — break: restore `state_synced = $now` unconditionally;
+    //   (b) it does not silence the stamp forever either — the next COMPLETE save advances it,
+    //       so this is a trace, not a lock;
+    //   (c) the owner-visible wording — break: change the string.
+    // MF7 (the permanent ach_total gate) is pinned by the ShouldCorrect leg below: it is the one
+    // path that lowers that column permanently, and 0.48.11's row-dropping newly enabled it.
+    private static async Task CheckIncompleteSnapshotIsVisibleAsync()
+    {
+        // (c) Wording, pinned UI-free.
+        Equal("", SnapshotStatusText.PartialNote(true));
+        Equal(" (partial — some entries couldn't be read, so none were removed)",
+            SnapshotStatusText.PartialNote(false));
+
+        // MF7: a snapshot the app could not read in full must never reach the one path that
+        // lowers ach_total permanently. ShouldCorrect itself is total-based, so the gate lives at
+        // the call site — this pins the evidence rule it depends on, and that dropping a row
+        // moves a snapshot ACROSS that gate (which is exactly why the caller must check
+        // IsComplete first).
+        var full = new XboxSnapshot("t", [
+            new XboxAchievementDef("1", "s", "A", "", "", false, "", 500, null),
+            new XboxAchievementDef("2", "s", "B", "", "", false, "", 500, null),
+        ], new Dictionary<string, XboxAchievementState>
+        {
+            ["s:1"] = new("1", "s", "achieved", null, null, null),
+            ["s:2"] = new("2", "s", "achieved", null, null, null),
+        }, DateTimeOffset.UnixEpoch);
+        // Two defs against a claimed three, all earned, full Gamerscore: correction fires.
+        True(XboxCompletionCorrection.ShouldCorrect(full, 1000, 1000, 3));
+        // The SAME title with one row dropped (worth 0 G) still satisfies it — proof that a
+        // partial response can cross this gate, which is what the IsComplete check prevents.
+        var dropped = new XboxSnapshot("t", [full.Defs[0]],
+            new Dictionary<string, XboxAchievementState> { ["s:1"] = full.PlayerState["s:1"] },
+            DateTimeOffset.UnixEpoch, IsComplete: false);
+        True(XboxCompletionCorrection.ShouldCorrect(dropped, 500, 500, 2));
+        True(!dropped.IsComplete);
+
+        await WithCacheAsync(cache =>
+        {
+            var t0 = DateTimeOffset.FromUnixTimeSeconds(1_700_000_000);
+
+            // (a) Xbox: a complete save stamps the freshness time; an incomplete one must not.
+            cache.UpsertXboxGames("xuid",
+                [new XboxGame("title1", "Xbox Game", null, null, 1, 2, 100, 200)]);
+            var st = new XboxAchievementState("1", "scid", "achieved", t0, null, null);
+            XboxSnapshot XboxSnap(bool complete) => new("title1",
+                [new XboxAchievementDef("1", "scid", "One", "", "", false, "", 100, null)],
+                new Dictionary<string, XboxAchievementState> { [st.Key] = st }, t0, complete);
+
+            // The INCOMPLETE save runs FIRST, against a game that has never been stamped, so the
+            // assertion is "still unstamped" rather than "unchanged". Comparing before/after two
+            // saves cannot work here: both write DateTimeOffset.UtcNow to one-second resolution,
+            // so they land on the same value and the check passes even with the guard removed —
+            // verified, it did exactly that on the first attempt.
+            True(cache.GetXboxLastSynced("xuid", "title1") is null);
+            cache.SaveXboxSnapshot("xuid", XboxSnap(false));
+            True(cache.GetXboxLastSynced("xuid", "title1") is null);
+
+            // (b) ...and a COMPLETE save does stamp it: a trace, never a lock.
+            cache.SaveXboxSnapshot("xuid", XboxSnap(true));
+            True(cache.GetXboxLastSynced("xuid", "title1") is not null);
+
+            // (a) PlayStation, same rule.
+            cache.UpsertPsnGames("psn-acct", [new PsnGame("NPWR1_00", "trophy2", "PSN Game", null,
+                "PS5", t0, 50, new PsnTrophyCounts(1, 0, 1, 0), new PsnTrophyCounts(1, 0, 1, 0))]);
+            PsnSnapshot PsnSnap(bool complete) => new("NPWR1_00",
+                [new PsnTrophyDef(1, "gold", "Kept", "", "", false, null)],
+                new Dictionary<int, PsnTrophyState> { [1] = new(1, true, t0, 5.5, null) },
+                t0, complete);
+
+            True(cache.GetPsnLastSynced("psn-acct", "NPWR1_00") is null);
+            cache.SavePsnSnapshot("psn-acct", PsnSnap(false));
+            True(cache.GetPsnLastSynced("psn-acct", "NPWR1_00") is null);
+
+            cache.SavePsnSnapshot("psn-acct", PsnSnap(true));
+            True(cache.GetPsnLastSynced("psn-acct", "NPWR1_00") is not null);
+
+            // An incomplete save still writes everything else — only the stamp and the prune are
+            // withheld. The definition and the earned state must both be there.
+            var loaded = cache.TryLoadPsnSnapshot("psn-acct", "NPWR1_00")!;
+            Equal(1, loaded.Defs.Count);
+            True(loaded.PlayerState[1].Earned);
+            return Task.CompletedTask;
+        });
+    }
+
     // 0.45.9 (User Request: stats/overview tab): the Stats tab's cache-only
     // aggregates — per-platform totals with 100%'d counts, Gamerscore and trophy-tier
     // sums, the rarest-unlocks ordering (rarity ascending, unknown rarity excluded,

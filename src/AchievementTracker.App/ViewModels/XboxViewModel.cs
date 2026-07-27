@@ -706,12 +706,15 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
                     : " (cached — Refresh to re-check)";
             }
 
+            // CR-12: the owner's only trace that this response could not be read in full. Paired
+            // with the withheld freshness stamp, which makes the cached age keep climbing.
+            var partialNote = SnapshotStatusText.PartialNote(snapshot.IsComplete);
             StatusMessage = snapshot.Defs.Count == 0
                 ? $"{game.Name} has no Xbox achievements."
                 : TotalCount < game.AchievementTotal
                     ? $"{game.Name}: showing only your {UnlockedCount} earned achievements — " +
                       $"the full Xbox 360 list ({game.AchievementTotal} total) isn't available from the data source."
-                    : $"{game.Name}: {UnlockedCount}/{TotalCount} unlocked.{cacheNote}";
+                    : $"{game.Name}: {UnlockedCount}/{TotalCount} unlocked.{cacheNote}{partialNote}";
             DiagnosticLog.Current.WritePerf("Xbox", "Achievements.Load", perf.Elapsed,
                 $"{Achievements.Count} rows, cached={fromCache}");
         }
@@ -777,6 +780,19 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
     private void TryCorrectInflatedTotal(XboxGameItemViewModel game, XboxSnapshot snapshot)
     {
         if (_cache is null || _settings.XboxXuid is null) return;
+        // CR-12 (MF7). This is the ONE path that lowers ach_total permanently — CorrectXboxAchTotal
+        // writes it down and the upsert clamp then stops any later sync raising it back — so it
+        // must never act on a snapshot the app knows it could not read in full.
+        //
+        // This gate became load-bearing the moment 0.48.11 shipped: dropping an unreadable row
+        // lowers snapshot.Defs.Count, which is exactly the input to ShouldCorrect's
+        // `Defs.Count < claimedTotal` test, so a partial response could newly satisfy a gate that
+        // a complete one would have failed. Narrow (it also needs the title to be provably 100%
+        // and the dropped row to be worth 0 Gamerscore) but permanent and unrecoverable.
+        //
+        // The Murdered: Soul Suspect case this correction exists for is unaffected — its response
+        // is clean, so the snapshot is complete and the correction still fires.
+        if (!snapshot.IsComplete) return;
         if (!XboxCompletionCorrection.ShouldCorrect(
                 snapshot, game.ScoreEarned, game.ScoreTotal, game.AchievementTotal)) return;
         if (_cache.CorrectXboxAchTotal(_settings.XboxXuid, game.TitleId, snapshot.Defs.Count))
