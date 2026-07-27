@@ -1755,6 +1755,18 @@ public sealed class CacheDb
     }
 
     /// <summary>
+    /// Whether this Xbox title's cached definitions were last written by a snapshot the app
+    /// could read in full. The celebration decision refuses without it — see
+    /// <see cref="Xbox.XboxUnlockCompletion.Completes"/>. Cheap single-row read, deliberately
+    /// not a whole snapshot load: this runs on the ~1 s unlock-toast path.
+    /// </summary>
+    public bool AreXboxDefsComplete(string accountId, string titleId)
+    {
+        using var conn = Open();
+        return ReadDefsComplete(conn, "xbox_games_v2", "title_id", accountId, titleId);
+    }
+
+    /// <summary>
     /// The stored "was the last saved snapshot readable in full" flag for one title.
     /// Absent row or NULL reads TRUE — see <see cref="TryLoadXboxSnapshot"/>.
     /// </summary>

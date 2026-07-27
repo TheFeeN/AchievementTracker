@@ -974,7 +974,11 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
                 // collection has loaded, and an unknown total must not read as complete.
                 var knownTotal = Math.Max(
                     _cache.GetXboxAchTotal(xuid, titleId), row?.AchievementTotal ?? 0);
-                completesGame = XboxUnlockCompletion.Completes(unlockedNow, knownTotal);
+                // Both inputs above are authored by the last saved snapshot, so neither can be
+                // trusted when that snapshot could not be read in full — see
+                // XboxUnlockCompletion.Completes for the three false-fire routes this closes.
+                completesGame = XboxUnlockCompletion.Completes(
+                    unlockedNow, knownTotal, _cache.AreXboxDefsComplete(xuid, titleId));
 
                 // CR-09(b), view half: the push has no StateRefreshed behind it, so heal
                 // what the user can see. Monotonic — this never lowers a known count.

@@ -2426,10 +2426,10 @@ internal static partial class Program
     private static async Task CheckXboxCompletionCelebrationAsync()
     {
         // The pure rule first — no cache, no view.
-        True(XboxUnlockCompletion.Completes(4, 4));
-        True(XboxUnlockCompletion.Completes(5, 4));
-        True(!XboxUnlockCompletion.Completes(3, 4));
-        True(!XboxUnlockCompletion.Completes(9, 0));
+        True(XboxUnlockCompletion.Completes(4, 4, true));
+        True(XboxUnlockCompletion.Completes(5, 4, true));
+        True(!XboxUnlockCompletion.Completes(3, 4, true));
+        True(!XboxUnlockCompletion.Completes(9, 0, true));
 
         await WithCacheAsync(async cache =>
         {
@@ -2480,7 +2480,8 @@ internal static partial class Program
             Equal(1, cache.CountXboxUnlockedIncluding(account, "t2", "1"));
             True(!XboxUnlockCompletion.Completes(
                 cache.CountXboxUnlockedIncluding(account, "t2", "1"),
-                cache.GetXboxAchTotal(account, "t2")));
+                cache.GetXboxAchTotal(account, "t2"),
+                cache.AreXboxDefsComplete(account, "t2")));
 
             // Truncation guard: a title whose cache holds only an earned-only list must not
             // read as complete against its larger title-history total.
@@ -2495,7 +2496,8 @@ internal static partial class Program
                 }, t0, IsComplete: false));
             True(!XboxUnlockCompletion.Completes(
                 cache.CountXboxUnlockedIncluding(account, "t3", "3"),
-                cache.GetXboxAchTotal(account, "t3")));
+                cache.GetXboxAchTotal(account, "t3"),
+                cache.AreXboxDefsComplete(account, "t3")));
         });
     }
 
@@ -5173,6 +5175,32 @@ internal static partial class Program
             // backfills to 1 for exactly this reason).
             True(cache.TryLoadXboxSnapshot("xuid", "never-seen") is null
                  || cache.TryLoadXboxSnapshot("xuid", "never-seen")!.IsComplete);
+
+            // 0.48.15 — the celebration refuses while the definitions are known-degraded.
+            // An adversarial review constructed THREE reachable false 100% celebrations from
+            // CR-12's conditional prune, and every one required the last save to be incomplete,
+            // so this single flag closes all three. Deliberate break: drop the
+            // `definitionsComplete &&` term from XboxUnlockCompletion.Completes.
+            //
+            // The arithmetic is deliberately set to FIRE on its own — 1 of 1 unlocked against a
+            // known total of 1 — so the only thing suppressing it is the flag. Without that the
+            // leg would pass for the wrong reason.
+            cache.SaveXboxSnapshot("xuid", XboxSnap(false));
+            True(!cache.AreXboxDefsComplete("xuid", "title1"));
+            Equal(1, cache.CountXboxUnlockedIncluding("xuid", "title1", "1"));
+            True(!XboxUnlockCompletion.Completes(
+                cache.CountXboxUnlockedIncluding("xuid", "title1", "1"),
+                1,
+                cache.AreXboxDefsComplete("xuid", "title1")));
+
+            // ...and it celebrates again once a clean response clears the flag: suppression,
+            // not a permanent lock.
+            cache.SaveXboxSnapshot("xuid", XboxSnap(true));
+            True(cache.AreXboxDefsComplete("xuid", "title1"));
+            True(XboxUnlockCompletion.Completes(
+                cache.CountXboxUnlockedIncluding("xuid", "title1", "1"),
+                1,
+                cache.AreXboxDefsComplete("xuid", "title1")));
             return Task.CompletedTask;
         });
     }
