@@ -10,9 +10,15 @@ namespace AchievementTracker.Core.Services;
 /// automatic check (auto after repeated failures, or manually from Settings);
 /// manual per-game view/Refresh still live-checks and a success un-skips it.
 /// </summary>
+/// <param name="NeedsNames">
+/// True when the game has unlock rows but no cached achievement definitions, so the app knows
+/// something was earned and cannot say what it was called. Set by the cache, cleared as soon as
+/// one successful check stores the names the response already carries.
+/// </param>
 public readonly record struct SteamGameSyncInfo(
     int Unlocked, int? Total, long SyncedAt, long AttemptedAt,
-    long LastPlayed = 0, long? CheckedLastPlayed = null, bool Skipped = false);
+    long LastPlayed = 0, long? CheckedLastPlayed = null, bool Skipped = false,
+    bool NeedsNames = false);
 
 /// <summary>
 /// Decides which games the background library sync should re-check. Games with
@@ -21,6 +27,9 @@ public readonly record struct SteamGameSyncInfo(
 /// and 100%-completed games are skipped by every automatic check. Unknown or
 /// failed checks still retry on a schedule. Manual per-game refresh bypasses
 /// this entirely.
+///
+/// One exception, added 0.48.9: a game whose unlocks have no cached names is visited once
+/// regardless, because no other rule ever would. See <see cref="ShouldSync"/>.
 /// </summary>
 public static class LibrarySyncPlanner
 {
@@ -42,6 +51,18 @@ public static class LibrarySyncPlanner
         // Skipped games (auto after repeated failures, or manual) never enter the
         // automatic walk; manual per-game view/Refresh bypasses the planner entirely.
         if (i.Skipped) return false;
+
+        // One-time name catch-up (0.48.9). A game with unlocks but no cached definitions has
+        // earned achievements the app cannot name, and every rule below would refuse to visit
+        // it: a finished game is skipped outright, and an old one has not been played since its
+        // last check. That is precisely the population holding the missing names — measured
+        // 27 July 2026, 292 of the 355 Steam apps with unlock rows — so without this clause the
+        // unlock history would show api-name fallbacks for them permanently.
+        //
+        // Self-terminating and therefore not a new recurring cost: the check that follows stores
+        // the names the response already carries, which clears NeedsNames for good. It is placed
+        // after the Skipped gate on purpose — a game skipped for repeated failures stays skipped.
+        if (i.NeedsNames) return true;
 
         if (i.Total is not { } total)
             return now.ToUnixTimeSeconds() - i.AttemptedAt >= (long)UnknownRetry.TotalSeconds;

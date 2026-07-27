@@ -4575,6 +4575,108 @@ internal static partial class Program
         });
     }
 
+    // 0.48.9: the background walk stores the display names Steam already sends, and the
+    // one-time catch-up that reaches the games no other rule would ever visit. Four legs,
+    // each with its own break:
+    //   (a) the parser keeps name/description from GetPlayerAchievements (they arrive because
+    //       the request sends l=english) — break: stop reading "name";
+    //   (b) FillMissingAchievementNames is FILL-ONLY — break: make the upsert overwrite
+    //       unconditionally, which would blank a real schema's icons on the next walk;
+    //   (c) LibrarySyncPlanner visits a names-less game once even when finished/unplayed —
+    //       break: delete the NeedsNames clause;
+    //   (d) the cache reports NeedsNames and stops once names exist — break: hardcode false.
+    private static async Task CheckSteamWalkHarvestsNamesAsync()
+    {
+        // (c) The planner rule, pinned without a database. A 100%-completed, never-replayed
+        // game is refused by every other rule — that is exactly the population holding the
+        // missing names, so NeedsNames must override.
+        var now = DateTimeOffset.FromUnixTimeSeconds(1_800_000_000);
+        var finished = new SteamGameSyncInfo(
+            Unlocked: 10, Total: 10, SyncedAt: 1, AttemptedAt: 1,
+            LastPlayed: 500, CheckedLastPlayed: 500);
+        True(!LibrarySyncPlanner.ShouldSync(finished, now));
+        True(LibrarySyncPlanner.ShouldSync(finished with { NeedsNames = true }, now));
+        // ...but a game skipped for repeated failures stays skipped: the catch-up sits after
+        // that gate deliberately.
+        True(!LibrarySyncPlanner.ShouldSync(
+            finished with { NeedsNames = true, Skipped = true }, now));
+
+        // (a) The parser keeps the display strings the response already carries, cleans them
+        // through the shared rule, and treats a blank one as "not said" rather than a name.
+        using (var handler = new StatusJsonHandler(HttpStatusCode.OK, """
+            {"playerstats":{"success":true,"achievements":[
+              {"apiname":"KILL_ENEMY_LOW","achieved":1,"unlocktime":1700000000,
+               "name":"Kill Enemy Low\n","description":"Kill an enemy."},
+              {"apiname":"NO_NAME","achieved":0,"unlocktime":0,"name":"  "}
+            ]}}
+            """))
+        {
+            var client = new SteamWebApiClient(new HttpClient(handler), "key");
+            var parsed = await client.GetPlayerAchievementsAsync("76561198000000001", 42);
+            Equal(2, parsed.Count);
+            // DisplayName.Clean strips the trailing newline Steam sometimes ships.
+            Equal("Kill Enemy Low", parsed[0].DisplayName!);
+            Equal("Kill an enemy.", parsed[0].Description!);
+            True(parsed[1].DisplayName is null);
+        }
+
+        await WithCacheAsync(cache =>
+        {
+            var t0 = DateTimeOffset.FromUnixTimeSeconds(1_700_000_000);
+            cache.UpsertOwnedGames("steam-acct", [
+                new OwnedGame(42, "Walked Game", 0, null),
+                new OwnedGame(43, "Opened Game", 0, null),
+            ]);
+
+            // (d) A game with unlocks and no definitions is flagged for the catch-up.
+            cache.UpdatePlayerState("steam-acct", 42, [
+                new PlayerAchievement("KILL_ENEMY_LOW", true, t0, null, null,
+                    "Kill Enemy Low", "Kill an enemy."),
+            ]);
+            True(cache.GetGameSyncInfo("steam-acct")[42].NeedsNames);
+
+            // Storing the names clears the flag, so the catch-up is self-terminating and
+            // never becomes a recurring cost.
+            cache.FillMissingAchievementNames("steam-acct", 42, [
+                new PlayerAchievement("KILL_ENEMY_LOW", true, t0, null, null,
+                    "Kill Enemy Low", "Kill an enemy."),
+            ]);
+            True(!cache.GetGameSyncInfo("steam-acct")[42].NeedsNames);
+
+            // The unlock now carries its real name instead of 0.48.8's api-name fallback.
+            var feed = cache.GetUnlockHistoryFeed("steam-acct", null, null, 10, 0);
+            Equal(1, feed.Count);
+            Equal("Kill Enemy Low", feed[0].Name);
+
+            // (b) FILL-ONLY. A real schema load carries icons; a later walk must never
+            // replace its strings nor blank what it alone supplies (the 0.45.19 lesson).
+            cache.SaveSnapshot("steam-acct", new GameAchievementSnapshot(43,
+                [new AchievementDef("A_ONE", "Real Name", "Real description", false,
+                    "http://icon", "http://icongray")],
+                new Dictionary<string, PlayerAchievement>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["A_ONE"] = new("A_ONE", true, t0),
+                },
+                new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase) { ["A_ONE"] = 3.5 },
+                t0));
+            cache.FillMissingAchievementNames("steam-acct", 43, [
+                new PlayerAchievement("A_ONE", true, t0, null, null, "Walk Name", "Walk description"),
+            ]);
+
+            var kept = cache.TryLoadSnapshot("steam-acct", 43)!;
+            Equal(1, kept.Defs.Count);
+            Equal("Real Name", kept.Defs[0].DisplayName);
+            Equal("Real description", kept.Defs[0].Description);
+            Equal("http://icon", kept.Defs[0].IconUrl);
+            Equal("http://icongray", kept.Defs[0].IconGrayUrl);
+            Equal(3.5, kept.GlobalPercent["A_ONE"]);
+
+            // The fill is not a snapshot save: it must never prune another achievement.
+            Equal(1, cache.TryLoadSnapshot("steam-acct", 42)!.Defs.Count);
+            return Task.CompletedTask;
+        });
+    }
+
     // 0.45.9 (User Request: stats/overview tab): the Stats tab's cache-only
     // aggregates — per-platform totals with 100%'d counts, Gamerscore and trophy-tier
     // sums, the rarest-unlocks ordering (rarity ascending, unknown rarity excluded,

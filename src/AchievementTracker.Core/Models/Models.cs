@@ -22,12 +22,20 @@ public sealed record AchievementDef(
 /// (scraped from the community page, since the Web API does not expose the
 /// stat→achievement mapping) and null when the game doesn't track progress.
 /// </summary>
+/// <param name="DisplayName">
+/// The achievement's localised name when the response carried one, else null. Steam's
+/// GetPlayerAchievements returns name/description alongside the state whenever the request asks
+/// for a language, which this app always does — so the walk that only wanted unlock state gets
+/// the display strings for free. Null means "this response did not say", never "no name".
+/// </param>
 public sealed record PlayerAchievement(
     string ApiName,
     bool Unlocked,
     DateTimeOffset? UnlockTime,
     double? ProgressCurrent = null,
-    double? ProgressTarget = null);
+    double? ProgressTarget = null,
+    string? DisplayName = null,
+    string? Description = null);
 
 /// <summary>
 /// A fresh numeric progress value scraped for one Steam achievement. Steam's Web API exposes the

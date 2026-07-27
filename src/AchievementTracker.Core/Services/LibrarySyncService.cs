@@ -208,9 +208,18 @@ public sealed class LibrarySyncService : IAsyncDisposable
                 consecutiveTransientFailures = 0;
                 var unlocked = state.Count(a => a.Unlocked);
                 if (state.Count > 0)
+                {
                     _cache.UpdatePlayerState(_steamId64, appId, state);
+                    // The same response already carried the display strings (0.48.9). Storing
+                    // them fill-only costs no request and is what lets the unlock history name
+                    // a game whose schema is never fetched; it also clears this game's
+                    // one-time catch-up eligibility.
+                    _cache.FillMissingAchievementNames(_steamId64, appId, state);
+                }
                 else
+                {
                     _cache.UpdateGameCounts(_steamId64, appId, 0, 0);
+                }
                 _provisionalUnlocks.Confirm(appId, state);
                 StateRefreshed?.Invoke(appId, state);
                 GameSynced?.Invoke(appId, unlocked, state.Count);

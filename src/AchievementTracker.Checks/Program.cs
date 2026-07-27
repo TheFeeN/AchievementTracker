@@ -212,6 +212,7 @@ internal static partial class Program
             ("API confirmation retires the provisional syncing status wording", CheckUnlockSyncConfirmedAsync),
             ("Unlock history feed merges platforms newest-first with paging", CheckUnlockHistoryFeedAsync),
             ("Unlock history keeps unlocks whose definition is not cached", CheckUnlockHistoryKeepsUndefinedRowsAsync),
+            ("Steam walk stores the names it already receives and catches up once", CheckSteamWalkHarvestsNamesAsync),
             ("Stats aggregates compute totals, rarest, and monthly counts", CheckStatsOverviewAsync),
             ("Embedded image and audio resources resolve through pack URIs", CheckEmbeddedResourcesResolveAsync),
             ("Artless Xbox title-history responses keep stored icons", CheckXboxIconUrlNoShrinkAsync),

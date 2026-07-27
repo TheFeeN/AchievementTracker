@@ -241,6 +241,64 @@ public sealed class CacheDb
     }
 
     /// <summary>
+    /// Stores display names/descriptions the background walk received for free, for games whose
+    /// schema has never been fetched. Steam's GetPlayerAchievements returns name/description
+    /// beside the state whenever a language is requested (the app always does), so the walk that
+    /// only wanted unlock state already holds the strings — before this, they were parsed and
+    /// dropped, leaving the unlock history with no name to show (0.48.8's fallback).
+    ///
+    /// Deliberately FILL-ONLY, and deliberately NOT a snapshot save:
+    /// <list type="bullet">
+    /// <item>no DELETE — this is not a complete snapshot and must never authorise pruning;</item>
+    /// <item>a value already stored is never replaced, so a real schema load (which alone carries
+    /// icons, hidden flags and rarity) always wins and a later walk cannot blank it — the
+    /// <c>0.45.19</c> no-shrink lesson, which is why this does not reuse
+    /// <see cref="SaveSnapshot"/>'s upsert;</item>
+    /// <item>icons, hidden and global_percent are left untouched entirely — the walk has none of
+    /// them, and writing empties would look like data.</item>
+    /// </list>
+    /// Rows with no name in the response are skipped rather than stored blank.
+    /// </summary>
+    public void FillMissingAchievementNames(
+        string accountId, uint appId, IEnumerable<PlayerAchievement> state)
+    {
+        using var conn = Open();
+        using var tx = conn.BeginTransaction();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO steam_achievement_defs_v2
+                (account_id, app_id, api_name, display_name, description, hidden, icon_url, icon_gray_url)
+            VALUES ($account, $id, $api, $name, $desc, 0, '', '')
+            ON CONFLICT(account_id, app_id, api_name) DO UPDATE SET
+                display_name = CASE
+                    WHEN IFNULL(TRIM(steam_achievement_defs_v2.display_name), '') = ''
+                    THEN excluded.display_name ELSE steam_achievement_defs_v2.display_name END,
+                description = CASE
+                    WHEN IFNULL(TRIM(steam_achievement_defs_v2.description), '') = ''
+                    THEN excluded.description ELSE steam_achievement_defs_v2.description END;
+            """;
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$id", (long)appId);
+        var pApi = cmd.Parameters.Add("$api", SqliteType.Text);
+        var pName = cmd.Parameters.Add("$name", SqliteType.Text);
+        var pDesc = cmd.Parameters.Add("$desc", SqliteType.Text);
+
+        foreach (var item in state)
+        {
+            if (string.IsNullOrWhiteSpace(item.ApiName) ||
+                string.IsNullOrWhiteSpace(item.DisplayName))
+            {
+                continue;
+            }
+            pApi.Value = item.ApiName;
+            pName.Value = item.DisplayName;
+            pDesc.Value = item.Description ?? "";
+            cmd.ExecuteNonQuery();
+        }
+        tx.Commit();
+    }
+
+    /// <summary>
     /// Persists a partial Steam Community progress refresh without claiming that the complete player
     /// state was checked. Rows already exist because the watcher loads a full snapshot before it can
     /// refresh progress; an unknown API name is deliberately ignored.
@@ -433,10 +491,18 @@ public sealed class CacheDb
         var info = new Dictionary<uint, Services.SteamGameSyncInfo>();
         using var conn = Open();
         using var cmd = conn.CreateCommand();
+        // needs_names: this game has unlock rows but no cached definitions, so the app knows
+        // something was earned and cannot name it. Drives the one-time catch-up in
+        // Services.LibrarySyncPlanner.ShouldSync; clears itself once names are stored.
         cmd.CommandText = """
-            SELECT app_id, ach_unlocked, ach_total, ach_synced, ach_attempted,
-                   last_played, ach_checked_last_played, ach_skip_reason
-            FROM steam_games_v2 WHERE account_id = $account
+            SELECT g.app_id, g.ach_unlocked, g.ach_total, g.ach_synced, g.ach_attempted,
+                   g.last_played, g.ach_checked_last_played, g.ach_skip_reason,
+                   (EXISTS (SELECT 1 FROM steam_player_achievements_v2 p
+                            WHERE p.account_id = g.account_id AND p.app_id = g.app_id
+                              AND p.unlocked = 1)
+                    AND NOT EXISTS (SELECT 1 FROM steam_achievement_defs_v2 d
+                                    WHERE d.account_id = g.account_id AND d.app_id = g.app_id))
+            FROM steam_games_v2 g WHERE g.account_id = $account
             """;
         cmd.Parameters.AddWithValue("$account", accountId);
         using var reader = cmd.ExecuteReader();
@@ -449,7 +515,8 @@ public sealed class CacheDb
                 reader.IsDBNull(4) ? 0 : reader.GetInt64(4),
                 reader.IsDBNull(5) ? 0 : reader.GetInt64(5),
                 reader.IsDBNull(6) ? null : reader.GetInt64(6),
-                !reader.IsDBNull(7));
+                !reader.IsDBNull(7),
+                !reader.IsDBNull(8) && reader.GetInt64(8) != 0);
         }
         return info;
     }

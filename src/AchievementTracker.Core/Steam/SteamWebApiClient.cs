@@ -139,13 +139,31 @@ public sealed class SteamWebApiClient
             foreach (var a in arr.EnumerateArray())
             {
                 var unlockTime = a.TryGetProperty("unlocktime", out var t) ? t.GetInt64() : 0;
+                // The request always sends l=english, so Steam returns the display strings
+                // beside the state. They cost nothing extra and are the only source of names
+                // for a game whose schema has never been fetched. Absent or blank reads as
+                // null ("this response did not say"), never as an empty name.
                 result.Add(new PlayerAchievement(
                     a.GetProperty("apiname").GetString() ?? "",
                     a.TryGetProperty("achieved", out var ach) && ach.GetInt32() == 1,
-                    unlockTime > 0 ? DateTimeOffset.FromUnixTimeSeconds(unlockTime) : null));
+                    unlockTime > 0 ? DateTimeOffset.FromUnixTimeSeconds(unlockTime) : null,
+                    DisplayName: NonEmpty(a, "name"),
+                    Description: NonEmpty(a, "description")));
             }
         }
         return result;
+    }
+
+    /// <summary>A trimmed string property, or null when absent, non-string, or blank.</summary>
+    private static string? NonEmpty(JsonElement element, string property)
+    {
+        if (!element.TryGetProperty(property, out var value) ||
+            value.ValueKind != JsonValueKind.String)
+        {
+            return null;
+        }
+        var text = value.GetString();
+        return string.IsNullOrWhiteSpace(text) ? null : DisplayName.Clean(text);
     }
 
     /// <summary>Global unlock percentage per achievement. No API key required by Steam for this one.</summary>
