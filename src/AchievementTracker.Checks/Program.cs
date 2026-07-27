@@ -217,6 +217,7 @@ internal static partial class Program
             ("Partial Xbox responses never authorise the definition prune", CheckXboxPartialSnapshotsAsync),
             ("Partial PlayStation responses never authorise the trophy prune", CheckPsnPartialSnapshotsAsync),
             ("An incomplete snapshot is visible and does not stamp freshness", CheckIncompleteSnapshotIsVisibleAsync),
+            ("Snapshot completeness survives the cache round trip", CheckSnapshotCompletenessSurvivesTheCacheAsync),
             ("Stats aggregates compute totals, rarest, and monthly counts", CheckStatsOverviewAsync),
             ("Embedded image and audio resources resolve through pack URIs", CheckEmbeddedResourcesResolveAsync),
             ("Artless Xbox title-history responses keep stored icons", CheckXboxIconUrlNoShrinkAsync),

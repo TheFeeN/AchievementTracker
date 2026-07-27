@@ -5111,6 +5111,72 @@ internal static partial class Program
         });
     }
 
+    // 0.48.14 (schema v9). The completeness flag must SURVIVE the cache round trip.
+    //
+    // This is the check that would have caught the hole in 0.48.13. Until v9 the flag lived only
+    // on the in-memory snapshot: TryLoadXboxSnapshot/TryLoadPsnSnapshot constructed their result
+    // WITHOUT the argument, so it inherited the record default `true` and every cache-loaded
+    // snapshot claimed to be readable in full. Both guards built on the flag were therefore
+    // inert on that path — the owner's "(partial …)" note never rendered, and
+    // TryCorrectInflatedTotal's `if (!snapshot.IsComplete) return;` never fired. Both LOOKED
+    // correct in review and in the 0.48.13 checks, because those only ever tested a snapshot
+    // held in memory.
+    //
+    // Deliberate break: drop the completeness argument from either TryLoad*Snapshot call, i.e.
+    // restore `new XboxSnapshot(titleId, defs, state, DateTimeOffset.MinValue)`.
+    private static async Task CheckSnapshotCompletenessSurvivesTheCacheAsync()
+    {
+        await WithCacheAsync(cache =>
+        {
+            var t0 = DateTimeOffset.FromUnixTimeSeconds(1_700_000_000);
+
+            cache.UpsertXboxGames("xuid",
+                [new XboxGame("title1", "Xbox Game", null, null, 1, 2, 100, 200)]);
+            var st = new XboxAchievementState("1", "scid", "achieved", t0, null, null);
+            XboxSnapshot XboxSnap(bool complete) => new("title1",
+                [new XboxAchievementDef("1", "scid", "One", "", "", false, "", 100, null)],
+                new Dictionary<string, XboxAchievementState> { [st.Key] = st }, t0, complete);
+
+            // A complete save round-trips as complete...
+            cache.SaveXboxSnapshot("xuid", XboxSnap(true));
+            True(cache.TryLoadXboxSnapshot("xuid", "title1")!.IsComplete);
+            Equal("", SnapshotStatusText.PartialNote(
+                cache.TryLoadXboxSnapshot("xuid", "title1")!.IsComplete));
+
+            // ...and an INCOMPLETE save round-trips as incomplete, which is the whole point:
+            // the owner's trace must survive a restart, not just the fetch that produced it.
+            cache.SaveXboxSnapshot("xuid", XboxSnap(false));
+            var reloaded = cache.TryLoadXboxSnapshot("xuid", "title1")!;
+            True(!reloaded.IsComplete);
+            Equal(" (partial — some entries couldn't be read, so none were removed)",
+                SnapshotStatusText.PartialNote(reloaded.IsComplete));
+
+            // ...and it clears again on the next clean save: a trace, never a lock.
+            cache.SaveXboxSnapshot("xuid", XboxSnap(true));
+            True(cache.TryLoadXboxSnapshot("xuid", "title1")!.IsComplete);
+
+            // PlayStation, same rule.
+            cache.UpsertPsnGames("psn-acct", [new PsnGame("NPWR1_00", "trophy2", "PSN Game", null,
+                "PS5", t0, 50, new PsnTrophyCounts(1, 0, 1, 0), new PsnTrophyCounts(1, 0, 1, 0))]);
+            PsnSnapshot PsnSnap(bool complete) => new("NPWR1_00",
+                [new PsnTrophyDef(1, "gold", "Kept", "", "", false, null)],
+                new Dictionary<int, PsnTrophyState> { [1] = new(1, true, t0, 5.5, null) },
+                t0, complete);
+
+            cache.SavePsnSnapshot("psn-acct", PsnSnap(false));
+            True(!cache.TryLoadPsnSnapshot("psn-acct", "NPWR1_00")!.IsComplete);
+            cache.SavePsnSnapshot("psn-acct", PsnSnap(true));
+            True(cache.TryLoadPsnSnapshot("psn-acct", "NPWR1_00")!.IsComplete);
+
+            // A title with no games row at all must read COMPLETE, not incomplete — otherwise
+            // every unknown title would show the partial note (cry wolf, and the migration
+            // backfills to 1 for exactly this reason).
+            True(cache.TryLoadXboxSnapshot("xuid", "never-seen") is null
+                 || cache.TryLoadXboxSnapshot("xuid", "never-seen")!.IsComplete);
+            return Task.CompletedTask;
+        });
+    }
+
     // 0.45.9 (User Request: stats/overview tab): the Stats tab's cache-only
     // aggregates — per-platform totals with 100%'d counts, Gamerscore and trophy-tier
     // sums, the rarest-unlocks ordering (rarity ascending, unknown rarity excluded,

@@ -29,7 +29,7 @@ internal sealed record CacheDatabaseInitialization(
 /// </summary>
 internal static class CacheDatabaseInitializer
 {
-    internal const int CurrentSchemaVersion = 8;
+    internal const int CurrentSchemaVersion = 9;
     internal const int BusyTimeoutMilliseconds = 5_000;
 
     private static readonly string[] RequiredTables =
@@ -224,6 +224,9 @@ internal static class CacheDatabaseInitializer
                     case 8:
                         AddPsnPlaytime(connection, transaction);
                         break;
+                    case 9:
+                        AddSnapshotCompleteness(connection, transaction);
+                        break;
                     default:
                         throw new CacheDatabaseException(
                             $"No cache migration is registered for schema version {targetVersion}.");
@@ -241,6 +244,7 @@ internal static class CacheDatabaseInitializer
                     6 => "PRAGMA user_version = 6;",
                     7 => "PRAGMA user_version = 7;",
                     8 => "PRAGMA user_version = 8;",
+                    9 => "PRAGMA user_version = 9;",
                     _ => throw new CacheDatabaseException(
                         $"No cache version pragma is registered for schema version {targetVersion}."),
                 };
@@ -566,6 +570,37 @@ internal static class CacheDatabaseInitializer
         AddColumnIfMissing(connection, transaction, "psn_games", "playtime_minutes", "INTEGER");
     }
 
+    private static void AddSnapshotCompleteness(
+        SqliteConnection connection,
+        SqliteTransaction transaction)
+    {
+        // CR-12 follow-up (27 July 2026): remember whether the LAST saved snapshot for a title
+        // could be read in full. Until now that fact lived only on the in-memory snapshot, so
+        // every cache-loaded snapshot inherited XboxSnapshot/PsnSnapshot's `IsComplete = true`
+        // default and the app forgot it the moment it saved — which silently disabled the two
+        // guards built on it: the owner-visible "(partial …)" note never appeared on the cache
+        // path, and the inflated-total correction's IsComplete gate was dead there.
+        //
+        // Backfilled to 1 deliberately. Every existing row was written before this column
+        // existed, under rules where a partial response was saved as if complete; marking them
+        // unknown would flag the owner's entire library on first launch, which is exactly the
+        // cry-wolf outcome that makes a warning worthless. A real incomplete save re-marks its
+        // own title on the next sync.
+        if (AddColumnIfMissing(
+                connection, transaction, "xbox_games_v2", "defs_complete", "INTEGER"))
+        {
+            Execute(connection, transaction,
+                "UPDATE xbox_games_v2 SET defs_complete = 1 WHERE defs_complete IS NULL;");
+        }
+
+        if (AddColumnIfMissing(
+                connection, transaction, "psn_games", "defs_complete", "INTEGER"))
+        {
+            Execute(connection, transaction,
+                "UPDATE psn_games SET defs_complete = 1 WHERE defs_complete IS NULL;");
+        }
+    }
+
     private static void AddPlatformStateSynced(
         SqliteConnection connection,
         SqliteTransaction transaction)
@@ -669,6 +704,8 @@ internal static class CacheDatabaseInitializer
             ("xbox_games_v2", "inactive_since"),
             ("psn_games", "last_seen"),
             ("psn_games", "inactive_since"),
+            ("xbox_games_v2", "defs_complete"),
+            ("psn_games", "defs_complete"),
         })
         {
             if (!HasColumn(connection, null, table, column))

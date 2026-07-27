@@ -1443,7 +1443,8 @@ public sealed class CacheDb
             // withhold ach_checked_last_played.
             touch.CommandText = """
                 UPDATE psn_games
-                SET state_synced = CASE WHEN $complete = 1 THEN $now ELSE state_synced END
+                SET state_synced = CASE WHEN $complete = 1 THEN $now ELSE state_synced END,
+                    defs_complete = $complete
                 WHERE account_id = $account AND np_comm_id = $id
                 """;
             touch.Parameters.AddWithValue("$complete", snapshot.IsComplete ? 1 : 0);
@@ -1502,7 +1503,10 @@ public sealed class CacheDb
             }
         }
 
-        return new Psn.PsnSnapshot(npCommunicationId, defs, state, DateTimeOffset.MinValue);
+        // Same as TryLoadXboxSnapshot — see the note there.
+        return new Psn.PsnSnapshot(
+            npCommunicationId, defs, state, DateTimeOffset.MinValue, ReadDefsComplete(
+                conn, "psn_games", "np_comm_id", accountId, npCommunicationId));
     }
 
     /// <summary>
@@ -1678,7 +1682,8 @@ public sealed class CacheDb
                         WHERE account_id = $account AND title_id = $id
                           AND LOWER(state) = 'achieved')),
                     ach_total = CASE WHEN $total >= ach_total THEN $total ELSE ach_total END,
-                    state_synced = CASE WHEN $complete = 1 THEN $now ELSE state_synced END
+                    state_synced = CASE WHEN $complete = 1 THEN $now ELSE state_synced END,
+                    defs_complete = $complete
                 WHERE account_id = $account AND title_id = $id
                 """;
             touch.Parameters.AddWithValue("$account", accountId);
@@ -1738,7 +1743,30 @@ public sealed class CacheDb
             }
         }
 
-        return new Xbox.XboxSnapshot(titleId, defs, state, DateTimeOffset.MinValue);
+        // CR-12 follow-up: carry the stored completeness forward. Until schema v9 this
+        // constructor omitted the argument, so every cache-loaded snapshot inherited
+        // XboxSnapshot's `IsComplete = true` default — which silently disabled BOTH guards
+        // built on the flag: the owner's "(partial …)" note never rendered on the cache path,
+        // and TryCorrectInflatedTotal's IsComplete gate was dead there. A NULL (a row written
+        // before v9, or no row at all) reads as complete, matching the migration's backfill.
+        return new Xbox.XboxSnapshot(
+            titleId, defs, state, DateTimeOffset.MinValue, ReadDefsComplete(
+                conn, "xbox_games_v2", "title_id", accountId, titleId));
+    }
+
+    /// <summary>
+    /// The stored "was the last saved snapshot readable in full" flag for one title.
+    /// Absent row or NULL reads TRUE — see <see cref="TryLoadXboxSnapshot"/>.
+    /// </summary>
+    private static bool ReadDefsComplete(
+        SqliteConnection conn, string table, string idColumn, string accountId, string id)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText =
+            $"SELECT defs_complete FROM {table} WHERE account_id = $account AND {idColumn} = $id";
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$id", id);
+        return cmd.ExecuteScalar() is not long stored || stored != 0;
     }
 
     /// <summary>
