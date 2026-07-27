@@ -278,28 +278,73 @@ public sealed class PsnClient : IPsnDataSource, IDisposable
 
     private async Task<PsnSnapshot> GetTrophiesCoreAsync(string npCommunicationId, string npServiceName, CancellationToken ct)
     {
-        var defs = await FetchTrophyPagesAsync(
+        var defsWalk = await FetchTrophyPagesAsync(
             $"{TrophyBaseUrl}/v1/npCommunicationIds/{npCommunicationId}/trophyGroups/all/trophies",
-            npServiceName, ParseDef, ct).ConfigureAwait(false);
+            npServiceName, ParseDef, d => d.TrophyId, ct).ConfigureAwait(false);
 
-        var states = await FetchTrophyPagesAsync(
+        var stateWalk = await FetchTrophyPagesAsync(
             $"{TrophyBaseUrl}/v1/users/me/npCommunicationIds/{npCommunicationId}/trophyGroups/all/trophies",
-            npServiceName, ParseState, ct).ConfigureAwait(false);
+            npServiceName, ParseState, s => s.TrophyId, ct).ConfigureAwait(false);
 
         var stateById = new Dictionary<int, PsnTrophyState>();
-        foreach (var state in states)
+        foreach (var state in stateWalk.Items)
             stateById[state.TrophyId] = state;
 
-        return new PsnSnapshot(npCommunicationId, defs, stateById, DateTimeOffset.UtcNow);
+        // CR-12. Completeness comes from the DEFINITIONS walk ALONE and is never AND-ed with the
+        // state walk's: only the defs walk gates anything destructive, while the state write is a
+        // pure monotone upsert that cannot shrink. AND-ing them would let noise in the harmless
+        // walk permanently freeze definition pruning.
+        //
+        // Two independent reasons a response is incomplete:
+        //   * a row was dropped because its id could not be read, and
+        //   * the walk parsed fewer DISTINCT ids than the response itself declared — the
+        //     counterpart of a guard Xbox already ships (GetPagedAsync) and PSN entirely lacked,
+        //     and the reason a truncated walk could destroy definitions with no malformed row.
+        //
+        // A missing or zero declared total reads PERMISSIVE, deliberately: FlexInt yields 0 for
+        // an absent totalItemCount, and FetchTrophyPagesAsync has no short-page stop and so
+        // deliberately over-reads past the end. Treating "no total" as a shortfall would make
+        // every total-less response unprunable forever.
+        var complete = defsWalk.Dropped == 0 &&
+                       (defsWalk.DeclaredTotal is not { } declared || declared <= 0 ||
+                        defsWalk.DistinctIds >= declared);
+
+        if (!complete)
+            DumpDiagnostic("Trophies.PartialSnapshot");
+
+        return new PsnSnapshot(
+            npCommunicationId, defsWalk.Items, stateById, DateTimeOffset.UtcNow, complete);
     }
 
-    private async Task<List<T>> FetchTrophyPagesAsync<T>(
-        string baseUrl, string npServiceName, Func<JsonElement, T?> parse, CancellationToken ct)
+    /// <summary>
+    /// One paged trophy walk. <paramref name="DistinctIds"/> counts distinct parsed ids across
+    /// ALL pages and <paramref name="DeclaredTotal"/> is the largest non-zero
+    /// <c>totalItemCount</c> the walk saw, so the shortfall test can run ONCE at the end.
+    /// Comparing per response instead would mark every title with more than <c>PageLimit</c>
+    /// (500) trophies incomplete forever — page 1 alone can never meet the declared total.
+    /// </summary>
+    private readonly record struct TrophyWalk<T>(
+        List<T> Items, int Dropped, int DistinctIds, int? DeclaredTotal);
+
+    private async Task<TrophyWalk<T>> FetchTrophyPagesAsync<T>(
+        string baseUrl, string npServiceName, Func<JsonElement, T?> parse,
+        Func<T, int> idOf, CancellationToken ct)
         where T : class
     {
+        // Safety cap, mirroring the Xbox pager's. Without a declared totalItemCount the ONLY
+        // stop below is an empty page, so an endpoint that keeps answering with rows would be
+        // polled forever — proven while building this candidate, when a fixture doing exactly
+        // that hung the check suite indefinitely. Sony terminates normally in practice, so this
+        // never fires in production; it exists so a misbehaving endpoint cannot spin the walk
+        // against a service whose real rate ceiling is unknown. 500 rows per page × 100 pages is
+        // far above any real trophy set.
+        const int maxPages = 100;
         var items = new List<T>();
+        var seenIds = new HashSet<int>();
+        var dropped = 0;
+        int? declaredTotal = null;
         var offset = 0;
-        while (true)
+        for (var pageIndex = 0; pageIndex < maxPages; pageIndex++)
         {
             using var doc = await GetAsync(
                 $"{baseUrl}?npServiceName={npServiceName}&limit={PageLimit}&offset={offset}", ct)
@@ -311,25 +356,61 @@ public sealed class PsnClient : IPsnDataSource, IDisposable
                 foreach (var trophy in trophies.EnumerateArray())
                 {
                     pageCount++;
-                    if (parse(trophy) is { } item) items.Add(item);
+                    if (parse(trophy) is { } item)
+                    {
+                        items.Add(item);
+                        seenIds.Add(idOf(item));
+                    }
+                    else
+                    {
+                        dropped++;
+                    }
                 }
             }
 
             offset += pageCount;
             var total = FlexInt(doc.RootElement, "totalItemCount");
+            if (total > 0 && total > (declaredTotal ?? 0)) declaredTotal = total;
             if (pageCount == 0 || (total > 0 && offset >= total))
                 break;
         }
-        return items;
+        return new TrophyWalk<T>(items, dropped, seenIds.Count, declaredTotal);
+    }
+
+    /// <summary>
+    /// CR-12: a trophy id must be PRESENT AND PARSEABLE, not merely present.
+    ///
+    /// The old guard was <c>TryGetProperty("trophyId", out _)</c>, which passes for
+    /// <c>null</c>, <c>"abc"</c> and <c>{}</c> — and <see cref="FlexInt"/> then yields **0**,
+    /// which is a LEGITIMATE trophy id: Sony's platinum. So an unreadable row silently
+    /// impersonated the platinum, overwriting its definition and its player state; with
+    /// <c>"earned": true</c> that wrote a false platinum unlock through the state table's
+    /// MAX(earned) merge and fired a false toast. **Nothing in this repo deletes player-trophy
+    /// rows**, so no later clean response could ever undo it — the only irreversible harm in
+    /// CR-12, and the reason this reader is shared by BOTH parsers rather than the defs one only.
+    ///
+    /// A parsed **0 is valid and must stay valid** — never "tidy" this into a <c>&gt; 0</c> test.
+    /// Numeric strings are accepted because Sony ships numbers as JSON strings on this endpoint.
+    /// </summary>
+    private static bool TryReadTrophyId(JsonElement trophy, out int trophyId)
+    {
+        trophyId = 0;
+        if (!trophy.TryGetProperty("trophyId", out var value)) return false;
+        return value.ValueKind switch
+        {
+            JsonValueKind.Number => value.TryGetInt32(out trophyId),
+            JsonValueKind.String => int.TryParse(value.GetString(), out trophyId),
+            _ => false,
+        };
     }
 
     private static PsnTrophyDef? ParseDef(JsonElement trophy)
     {
-        if (!trophy.TryGetProperty("trophyId", out _)) return null;
+        if (!TryReadTrophyId(trophy, out var trophyId)) return null;
         return new PsnTrophyDef(
-            FlexInt(trophy, "trophyId"),
+            trophyId,
             FlexString(trophy, "trophyType") ?? "bronze",
-            FlexString(trophy, "trophyName") ?? $"Trophy {FlexInt(trophy, "trophyId")}",
+            FlexString(trophy, "trophyName") ?? $"Trophy {trophyId}",
             FlexString(trophy, "trophyDetail") ?? "",
             FlexString(trophy, "trophyIconUrl") ?? "",
             trophy.TryGetProperty("trophyHidden", out var hidden) && hidden.ValueKind == JsonValueKind.True,
@@ -338,7 +419,9 @@ public sealed class PsnClient : IPsnDataSource, IDisposable
 
     private static PsnTrophyState? ParseState(JsonElement trophy)
     {
-        if (!trophy.TryGetProperty("trophyId", out _)) return null;
+        // The same strict read as ParseDef, and load-bearing HERE above all: an unreadable id
+        // used to fall through to 0 and overwrite the platinum's state permanently.
+        if (!TryReadTrophyId(trophy, out var trophyId)) return null;
         var earned = trophy.TryGetProperty("earned", out var e) && e.ValueKind == JsonValueKind.True;
 
         DateTimeOffset? earnedAt = null;
@@ -350,7 +433,7 @@ public sealed class PsnClient : IPsnDataSource, IDisposable
         }
 
         return new PsnTrophyState(
-            FlexInt(trophy, "trophyId"),
+            trophyId,
             earned,
             earnedAt,
             FlexNullableDouble(trophy, "trophyEarnedRate"),

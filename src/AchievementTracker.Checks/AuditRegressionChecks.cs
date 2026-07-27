@@ -4908,6 +4908,120 @@ internal static partial class Program
         }
     }
 
+    // CR-12 PlayStation (0.48.12). Five legs, each with its own break:
+    //   (a) an unreadable trophyId is a DROP, not trophy 0    — break: make TryReadTrophyId
+    //       presence-only, and the row impersonates the platinum;
+    //   (b) trophy id 0 is VALID and must survive             — break: add a `> 0` test;
+    //   (c) a walk shorter than its own declared total is incomplete
+    //                                                          — break: drop the clause;
+    //   (d) an ABSENT declared total reads permissive          — break: make it strict, and every
+    //       total-less response becomes unprunable forever;
+    //   (e) the declared-total test is walk-scoped, not per response
+    //                                                          — break: compare per page, and any
+    //       title with more than PageLimit trophies is incomplete forever.
+    private static async Task CheckPsnPartialSnapshotsAsync()
+    {
+        // Sony ships numbers as JSON strings on this endpoint, so both forms must parse.
+        const string cleanDefs = """
+            {"totalItemCount":2,"trophies":[
+              {"trophyId":0,"trophyType":"platinum","trophyName":"Plat"},
+              {"trophyId":"1","trophyType":"gold","trophyName":"Gold"}
+            ]}
+            """;
+
+        // (b) A clean response including trophy id 0 — Sony's platinum — is COMPLETE, and the
+        // platinum survives as its own row. This leg is what stops anyone "tidying" the reader
+        // into a `> 0` test.
+        using (var h = new PathRoutedJsonHandler(_ => cleanDefs))
+        {
+            var snap = await new PsnClient(new HttpClient(h), new PsnAuthenticator("fake", new HttpClient(PsnAuthResponses()))).GetTrophiesAsync("NPWR1", "trophy2");
+            True(snap.IsComplete);
+            Equal(2, snap.Defs.Count);
+            True(snap.Defs.Any(d => d.TrophyId == 0 && d.Type == "platinum"));
+        }
+
+        // (a) THE IRREVERSIBLE ONE. An unreadable id must be dropped, never fall through to 0:
+        // trophy 0 is the platinum, nothing in the repo deletes player-trophy rows, and an
+        // "earned": true row would have written a permanent false platinum unlock.
+        using (var h = new PathRoutedJsonHandler(_ => """
+            {"totalItemCount":2,"trophies":[
+              {"trophyId":1,"trophyType":"gold","trophyName":"Gold"},
+              {"trophyId":null,"trophyType":"platinum","trophyName":"Impostor","earned":true}
+            ]}
+            """))
+        {
+            var snap = await new PsnClient(new HttpClient(h), new PsnAuthenticator("fake", new HttpClient(PsnAuthResponses()))).GetTrophiesAsync("NPWR1", "trophy2");
+            Equal(1, snap.Defs.Count);
+            True(!snap.IsComplete);
+            // The platinum was NOT impersonated: no definition and no state under id 0.
+            True(!snap.Defs.Any(d => d.TrophyId == 0));
+            True(!snap.PlayerState.ContainsKey(0));
+        }
+
+        // (c) A walk that parses fewer distinct ids than the response declared is incomplete,
+        // even with no malformed row anywhere — the truncation shape that destroyed definitions.
+        //
+        // The second page must come back empty: FetchTrophyPagesAsync has NO short-page stop, so
+        // a fixture that keeps serving the same page is re-read until offset reaches the declared
+        // total (51 identical rows, first attempt at this leg). Ending the walk explicitly is
+        // what makes the shortfall — 1 distinct id against a declared 51 — the thing under test.
+        var truncatedPage = 0;
+        using (var h = new PathRoutedJsonHandler(_ =>
+            Interlocked.Increment(ref truncatedPage) == 1
+                ? """
+                  {"totalItemCount":51,"trophies":[
+                    {"trophyId":1,"trophyType":"gold","trophyName":"Gold"}
+                  ]}
+                  """
+                : """{"totalItemCount":51,"trophies":[]}"""))
+        {
+            var snap = await new PsnClient(new HttpClient(h), new PsnAuthenticator("fake", new HttpClient(PsnAuthResponses()))).GetTrophiesAsync("NPWR1", "trophy2");
+            Equal(1, snap.Defs.Count);
+            True(!snap.IsComplete);
+        }
+
+        // (d) An ABSENT declared total must read PERMISSIVE. FlexInt yields 0 for a missing
+        // totalItemCount and the walk deliberately over-reads past the end, so treating "no
+        // total" as a shortfall would make every total-less response unprunable forever.
+        //
+        // The second page is empty deliberately. With no declared total the walk's ONLY stop is
+        // an empty page, so a fixture that keeps serving rows never terminates — this leg hung
+        // the whole suite on its first attempt (the runner has no per-check timeout). That hang
+        // is what surfaced the missing page cap now in FetchTrophyPagesAsync.
+        var untotalledPage = 0;
+        using (var h = new PathRoutedJsonHandler(_ =>
+            Interlocked.Increment(ref untotalledPage) == 1
+                ? """{"trophies":[{"trophyId":1,"trophyType":"gold","trophyName":"Gold"}]}"""
+                : """{"trophies":[]}"""))
+        {
+            var snap = await new PsnClient(new HttpClient(h), new PsnAuthenticator("fake", new HttpClient(PsnAuthResponses()))).GetTrophiesAsync("NPWR1", "trophy2");
+            Equal(1, snap.Defs.Count);
+            True(snap.IsComplete);
+        }
+
+        // (e) The comparison is WALK-scoped. A first page that legitimately cannot meet the
+        // declared total on its own must not read as incomplete once the walk finishes.
+        var page = 0;
+        using (var h = new PathRoutedJsonHandler(_ =>
+            Interlocked.Increment(ref page) == 1
+                ? """
+                  {"totalItemCount":3,"trophies":[
+                    {"trophyId":1,"trophyType":"gold","trophyName":"A"},
+                    {"trophyId":2,"trophyType":"gold","trophyName":"B"}
+                  ]}
+                  """
+                : """
+                  {"totalItemCount":3,"trophies":[
+                    {"trophyId":3,"trophyType":"gold","trophyName":"C"}
+                  ]}
+                  """))
+        {
+            var snap = await new PsnClient(new HttpClient(h), new PsnAuthenticator("fake", new HttpClient(PsnAuthResponses()))).GetTrophiesAsync("NPWR1", "trophy2");
+            Equal(3, snap.Defs.Count);
+            True(snap.IsComplete);
+        }
+    }
+
     // 0.45.9 (User Request: stats/overview tab): the Stats tab's cache-only
     // aggregates — per-platform totals with 100%'d counts, Gamerscore and trophy-tier
     // sums, the rarest-unlocks ordering (rarity ascending, unknown rarity excluded,
