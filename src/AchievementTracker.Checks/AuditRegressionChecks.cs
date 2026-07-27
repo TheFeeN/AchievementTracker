@@ -4473,6 +4473,108 @@ internal static partial class Program
         });
     }
 
+    // 0.48.8: an unlock whose DEFINITION is not cached must still appear in the history
+    // feed. The player-state row is the authority for "this was earned"; the definition
+    // only supplies display data, and it is legitimately absent for most of the Steam
+    // library because the background walk stores player state without fetching a schema
+    // (measured 27 July 2026: 1,873 of 3,656 dated Steam unlocks were being dropped, while
+    // the monthly chart counted all of them). The same inner join also erased any unlock
+    // whose definition a later complete snapshot pruned.
+    //
+    // Deliberate break for this check: restore either definition join in
+    // CacheDb.GetUnlockHistoryFeed to an inner JOIN — the definition-less rows vanish and
+    // the counts below fail.
+    private static async Task CheckUnlockHistoryKeepsUndefinedRowsAsync()
+    {
+        // The Core naming rule, pinned independently of any database.
+        Equal("RESCUE_ALL_HOSTAGES",
+            UnlockHistoryFeed.FallbackName("Steam", "RESCUE_ALL_HOSTAGES"));
+        Equal("Achievement 77", UnlockHistoryFeed.FallbackName("Xbox", "77"));
+        Equal("Trophy 3", UnlockHistoryFeed.FallbackName("PlayStation", "3"));
+        Equal("Unknown achievement", UnlockHistoryFeed.FallbackName("Steam", ""));
+
+        await WithCacheAsync(cache =>
+        {
+            var t0 = DateTimeOffset.FromUnixTimeSeconds(1_700_000_000);
+
+            // Steam: the background-walk shape — player state written with NO definitions
+            // ever saved for the app (CacheDb.UpdatePlayerState, the LibrarySyncService path).
+            cache.UpsertOwnedGames("steam-acct", [new OwnedGame(42, "Walked Game", 0, null)]);
+            cache.UpdatePlayerState("steam-acct", 42, [
+                new PlayerAchievement("KILL_ENEMY_LOW", true, t0.AddHours(3)),
+            ]);
+
+            var feed = cache.GetUnlockHistoryFeed("steam-acct", null, null, 10, 0);
+            Equal(1, feed.Count);
+            Equal("KILL_ENEMY_LOW", feed[0].Name);
+            Equal("Walked Game", feed[0].GameName);
+            // Rarity lives on the definition and must not be invented for a row without one.
+            True(feed[0].RarityPercent is null);
+            True(feed[0].Gamerscore is null);
+
+            // A definition arriving later replaces the fallback with the real name, and the
+            // unlock is not duplicated.
+            cache.SaveSnapshot("steam-acct", new GameAchievementSnapshot(42,
+                [new AchievementDef("KILL_ENEMY_LOW", "Kill Enemy Low", "", false, "", "")],
+                new Dictionary<string, PlayerAchievement>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["KILL_ENEMY_LOW"] = new("KILL_ENEMY_LOW", true, t0.AddHours(3)),
+                },
+                new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase),
+                t0));
+            var healed = cache.GetUnlockHistoryFeed("steam-acct", null, null, 10, 0);
+            Equal(1, healed.Count);
+            Equal("Kill Enemy Low", healed[0].Name);
+
+            // Xbox and PlayStation: the pruned-definition shape. Save a complete snapshot,
+            // then save a complete snapshot that no longer contains that achievement — the
+            // definition is deleted while the achieved player row survives (nothing in the
+            // repo deletes player rows). The unlock must still be listed.
+            cache.UpsertXboxGames("xuid",
+                [new XboxGame("title1", "Xbox Game", null, null, 2, 10, 100, 1000)]);
+            var gone = new XboxAchievementState("77", "scid", "achieved", t0.AddHours(2), null, null);
+            var kept = new XboxAchievementState("78", "scid", "achieved", t0.AddHours(1), null, null);
+            cache.SaveXboxSnapshot("xuid", new XboxSnapshot("title1",
+                [new XboxAchievementDef("77", "scid", "Retired Ach", "", "", false, "", 100, 2.5),
+                 new XboxAchievementDef("78", "scid", "Kept Ach", "", "", false, "", 50, 4.0)],
+                new Dictionary<string, XboxAchievementState> { [gone.Key] = gone, [kept.Key] = kept },
+                t0));
+            cache.SaveXboxSnapshot("xuid", new XboxSnapshot("title1",
+                [new XboxAchievementDef("78", "scid", "Kept Ach", "", "", false, "", 50, 4.0)],
+                new Dictionary<string, XboxAchievementState> { [kept.Key] = kept }, t0));
+
+            var xbox = cache.GetUnlockHistoryFeed(null, "xuid", null, 10, 0);
+            Equal(2, xbox.Count);
+            Equal("Achievement 77", xbox[0].Name);   // newest, definition pruned
+            Equal("Kept Ach", xbox[1].Name);
+            True(xbox[0].Gamerscore is null);
+
+            cache.UpsertPsnGames("psn-acct", [new PsnGame("NPWR1_00", "trophy2", "PSN Game", null,
+                "PS5", t0, 50, new PsnTrophyCounts(1, 0, 1, 0), new PsnTrophyCounts(2, 1, 1, 1))]);
+            var earned = new Dictionary<int, PsnTrophyState>
+            {
+                [3] = new(3, true, t0.AddHours(1), 5.5, null),
+            };
+            cache.SavePsnSnapshot("psn-acct", new PsnSnapshot("NPWR1_00",
+                [new PsnTrophyDef(3, "gold", "Retired Trophy", "", "", false, null)], earned, t0));
+            cache.SavePsnSnapshot("psn-acct", new PsnSnapshot("NPWR1_00",
+                [new PsnTrophyDef(4, "bronze", "Other Trophy", "", "", false, null)],
+                new Dictionary<int, PsnTrophyState>(), t0));
+
+            var psn = cache.GetUnlockHistoryFeed(null, null, "psn-acct", 10, 0);
+            Equal(1, psn.Count);
+            Equal("Trophy 3", psn[0].Name);
+            True(psn[0].TrophyTier is null);
+            // PlayStation keeps rarity on the PLAYER row, so a definition-less trophy is still
+            // rankable and must appear in Rarest — the one place that list changes.
+            var rarest = cache.GetRarestUnlocks(null, null, "psn-acct", 10);
+            Equal(1, rarest.Count);
+            Equal("Trophy 3", rarest[0].Name);
+            Equal(5.5, rarest[0].RarityPercent!.Value);
+            return Task.CompletedTask;
+        });
+    }
+
     // 0.45.9 (User Request: stats/overview tab): the Stats tab's cache-only
     // aggregates — per-platform totals with 100%'d counts, Gamerscore and trophy-tier
     // sums, the rarest-unlocks ordering (rarity ascending, unknown rarity excluded,

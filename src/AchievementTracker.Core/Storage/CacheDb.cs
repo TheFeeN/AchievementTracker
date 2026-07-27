@@ -513,10 +513,26 @@ public sealed class CacheDb
 
     /// <summary>
     /// The cross-platform unlock history feed: every dated unlocked achievement/trophy
-    /// the cache knows for the given accounts, newest first, joined to its cached
-    /// definition and game names. A null/empty account contributes no rows. Undated
-    /// unlocks (some Xbox 360 rows report no time) are deliberately omitted — the
-    /// feed is chronological. Paged via limit/offset for the "Show more" batches.
+    /// the cache knows for the given accounts, newest first, with its cached definition
+    /// and game names. A null/empty account contributes no rows. Undated unlocks (some
+    /// Xbox 360 rows report no time) are deliberately omitted — the feed is chronological.
+    /// Paged via limit/offset for the "Show more" batches.
+    ///
+    /// The definition join is a LEFT JOIN on purpose. The player-state row is the authority
+    /// for "this was earned"; the definition only supplies display data, and it may legitimately
+    /// be absent — the background library walk stores player state without ever fetching a
+    /// schema (<c>LibrarySyncService</c> → <see cref="UpdatePlayerState"/>), so definitions
+    /// exist only for games whose achievement list has been loaded. An inner join therefore
+    /// hid most of the Steam history: measured against the live cache on 27 July 2026, 1,873
+    /// of 3,656 dated Steam unlocks were dropped, while <see cref="GetMonthlyUnlockCounts"/>
+    /// and <see cref="GetPlatformStats"/> counted all of them — the chart and the list below it
+    /// disagreed on screen. The same join also erased any unlock whose definition was pruned by
+    /// a later complete snapshot (CR-12 §8.6); that path had never fired in practice, but it is
+    /// closed here too. Names for definition-less rows come from
+    /// <see cref="Services.UnlockHistoryFeed.FallbackName"/>.
+    ///
+    /// The GAMES join stays inner deliberately: no code path deletes a game row, and a row with
+    /// no game name has no context to show.
     /// </summary>
     public IReadOnlyList<UnlockHistoryEntry> GetUnlockHistoryFeed(
         string? steamAccountId, string? xboxAccountId, string? psnAccountId,
@@ -526,29 +542,32 @@ public sealed class CacheDb
         using var conn = Open();
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
-            SELECT platform, game_name, item_name, unlocked_at, rarity, gamerscore, trophy_type
+            SELECT platform, game_name, item_name, unlocked_at, rarity, gamerscore, trophy_type,
+                   identifier
             FROM (
                 SELECT 'Steam' AS platform, g.name AS game_name, d.display_name AS item_name,
                        p.unlock_time AS unlocked_at, d.global_percent AS rarity,
-                       NULL AS gamerscore, NULL AS trophy_type
+                       NULL AS gamerscore, NULL AS trophy_type, p.api_name AS identifier
                 FROM steam_player_achievements_v2 p
-                JOIN steam_achievement_defs_v2 d
+                LEFT JOIN steam_achievement_defs_v2 d
                   ON d.account_id = p.account_id AND d.app_id = p.app_id AND d.api_name = p.api_name
                 JOIN steam_games_v2 g ON g.account_id = p.account_id AND g.app_id = p.app_id
                 WHERE p.account_id = $steam AND p.unlocked = 1 AND IFNULL(p.unlock_time, 0) > 0
                 UNION ALL
-                SELECT 'Xbox', g.name, d.name, p.unlock_time, d.rarity, d.gamerscore, NULL
+                SELECT 'Xbox', g.name, d.name, p.unlock_time, d.rarity, d.gamerscore, NULL,
+                       p.achievement_id
                 FROM xbox_player_achievements_v2 p
-                JOIN xbox_achievement_defs_v2 d
+                LEFT JOIN xbox_achievement_defs_v2 d
                   ON d.account_id = p.account_id AND d.title_id = p.title_id
                  AND d.achievement_id = p.achievement_id AND d.scid = p.scid
                 JOIN xbox_games_v2 g ON g.account_id = p.account_id AND g.title_id = p.title_id
                 WHERE p.account_id = $xbox AND LOWER(p.state) = 'achieved'
                   AND IFNULL(p.unlock_time, 0) > 0
                 UNION ALL
-                SELECT 'PlayStation', g.name, d.name, p.earned_at, p.rarity, NULL, d.type
+                SELECT 'PlayStation', g.name, d.name, p.earned_at, p.rarity, NULL, d.type,
+                       CAST(p.trophy_id AS TEXT)
                 FROM psn_player_trophies p
-                JOIN psn_trophy_defs d
+                LEFT JOIN psn_trophy_defs d
                   ON d.account_id = p.account_id AND d.np_comm_id = p.np_comm_id
                  AND d.trophy_id = p.trophy_id
                 JOIN psn_games g ON g.account_id = p.account_id AND g.np_comm_id = p.np_comm_id
@@ -565,10 +584,19 @@ public sealed class CacheDb
         using var reader = cmd.ExecuteReader();
         while (reader.Read())
         {
+            var platform = reader.GetString(0);
+            // A missing definition row means the name was never cached, not that the
+            // unlock is unreal — the definition tables are only written when a game's
+            // achievement list is loaded. Rarity/Gamerscore/tier stay null in that case:
+            // they live on the definition and must not be invented (the shared row rule —
+            // null is "not known", never "zero").
             results.Add(new UnlockHistoryEntry(
-                reader.GetString(0),
+                platform,
                 reader.GetString(1),
-                reader.GetString(2),
+                reader.IsDBNull(2)
+                    ? Services.UnlockHistoryFeed.FallbackName(
+                        platform, reader.IsDBNull(7) ? "" : reader.GetString(7))
+                    : reader.GetString(2),
                 DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(3)),
                 reader.IsDBNull(4) ? null : reader.GetDouble(4),
                 reader.IsDBNull(5) ? null : reader.GetInt32(5),
@@ -654,6 +682,14 @@ public sealed class CacheDb
     /// than treated as rare. Reuses the unlock-feed row shape (undated unlocks are
     /// allowed here: rarity, not chronology, is the point — UnlockedAt is epoch for
     /// them).
+    ///
+    /// The definition join is LEFT for the same reason as <see cref="GetUnlockHistoryFeed"/>,
+    /// but it changes far less here, because the rarity filter does most of the excluding:
+    /// Steam and Xbox keep rarity ON the definition, so a definition-less row has no rarity
+    /// and is still (correctly) excluded. PlayStation is the one that changes — its rarity
+    /// lives on the PLAYER row, so a trophy with known rarity and no cached definition used to
+    /// be dropped by the join despite being rankable, and now appears under
+    /// <see cref="Services.UnlockHistoryFeed.FallbackName"/>.
     /// </summary>
     public IReadOnlyList<UnlockHistoryEntry> GetRarestUnlocks(
         string? steamAccountId, string? xboxAccountId, string? psnAccountId, int limit)
@@ -662,28 +698,31 @@ public sealed class CacheDb
         using var conn = Open();
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
-            SELECT platform, game_name, item_name, unlocked_at, rarity, gamerscore, trophy_type
+            SELECT platform, game_name, item_name, unlocked_at, rarity, gamerscore, trophy_type,
+                   identifier
             FROM (
                 SELECT 'Steam' AS platform, g.name AS game_name, d.display_name AS item_name,
                        IFNULL(p.unlock_time, 0) AS unlocked_at, d.global_percent AS rarity,
-                       NULL AS gamerscore, NULL AS trophy_type
+                       NULL AS gamerscore, NULL AS trophy_type, p.api_name AS identifier
                 FROM steam_player_achievements_v2 p
-                JOIN steam_achievement_defs_v2 d
+                LEFT JOIN steam_achievement_defs_v2 d
                   ON d.account_id = p.account_id AND d.app_id = p.app_id AND d.api_name = p.api_name
                 JOIN steam_games_v2 g ON g.account_id = p.account_id AND g.app_id = p.app_id
                 WHERE p.account_id = $steam AND p.unlocked = 1 AND d.global_percent IS NOT NULL
                 UNION ALL
-                SELECT 'Xbox', g.name, d.name, IFNULL(p.unlock_time, 0), d.rarity, d.gamerscore, NULL
+                SELECT 'Xbox', g.name, d.name, IFNULL(p.unlock_time, 0), d.rarity, d.gamerscore, NULL,
+                       p.achievement_id
                 FROM xbox_player_achievements_v2 p
-                JOIN xbox_achievement_defs_v2 d
+                LEFT JOIN xbox_achievement_defs_v2 d
                   ON d.account_id = p.account_id AND d.title_id = p.title_id
                  AND d.achievement_id = p.achievement_id AND d.scid = p.scid
                 JOIN xbox_games_v2 g ON g.account_id = p.account_id AND g.title_id = p.title_id
                 WHERE p.account_id = $xbox AND LOWER(p.state) = 'achieved' AND d.rarity IS NOT NULL
                 UNION ALL
-                SELECT 'PlayStation', g.name, d.name, IFNULL(p.earned_at, 0), p.rarity, NULL, d.type
+                SELECT 'PlayStation', g.name, d.name, IFNULL(p.earned_at, 0), p.rarity, NULL, d.type,
+                       CAST(p.trophy_id AS TEXT)
                 FROM psn_player_trophies p
-                JOIN psn_trophy_defs d
+                LEFT JOIN psn_trophy_defs d
                   ON d.account_id = p.account_id AND d.np_comm_id = p.np_comm_id
                  AND d.trophy_id = p.trophy_id
                 JOIN psn_games g ON g.account_id = p.account_id AND g.np_comm_id = p.np_comm_id
@@ -699,10 +738,14 @@ public sealed class CacheDb
         using var reader = cmd.ExecuteReader();
         while (reader.Read())
         {
+            var platform = reader.GetString(0);
             results.Add(new UnlockHistoryEntry(
-                reader.GetString(0),
+                platform,
                 reader.GetString(1),
-                reader.GetString(2),
+                reader.IsDBNull(2)
+                    ? Services.UnlockHistoryFeed.FallbackName(
+                        platform, reader.IsDBNull(7) ? "" : reader.GetString(7))
+                    : reader.GetString(2),
                 DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(3)),
                 reader.GetDouble(4),
                 reader.IsDBNull(5) ? null : reader.GetInt32(5),

@@ -40,6 +40,30 @@ public static class UnlockHistoryFeed
     }
 
     /// <summary>
+    /// The name shown for an unlock whose definition is not cached. The unlock itself is
+    /// stored in the player-state row, but the display name lives in the definition tables,
+    /// and those are only written when a game's achievement list is actually loaded — so on
+    /// Steam most of the library has unlock rows and no definitions (live cache 27 July 2026:
+    /// definitions for 63 of the 355 apps holding unlock rows). The feed previously inner-joined
+    /// the definitions and silently dropped every such unlock; the player-state row is the
+    /// authority for "this was earned", so the row is shown with the best identifier available.
+    ///
+    /// Steam api names are semi-readable ("RESCUE_ALL_HOSTAGES") and are shown verbatim; Xbox
+    /// and PlayStation ids are opaque numbers, so they are labelled. The PlayStation wording
+    /// matches the parser's own default for a nameless trophy (<c>PsnClient.ParseDef</c>).
+    /// </summary>
+    public static string FallbackName(string platform, string identifier)
+    {
+        if (string.IsNullOrWhiteSpace(identifier)) return "Unknown achievement";
+        return platform switch
+        {
+            "PlayStation" => $"Trophy {identifier}",
+            "Xbox" => $"Achievement {identifier}",
+            _ => identifier,
+        };
+    }
+
+    /// <summary>
     /// The right-hand detail text for a feed row: trophy tier, Gamerscore, then
     /// rarity where the platform supplies them. Rarity is deliberately LAST on
     /// every platform so the values align down a mixed list (owner request,

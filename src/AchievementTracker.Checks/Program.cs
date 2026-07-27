@@ -211,6 +211,7 @@ internal static partial class Program
             ("Steam binary stat store triggers a provisional unlock exactly once", CheckUserGameStatsTriggerAsync),
             ("API confirmation retires the provisional syncing status wording", CheckUnlockSyncConfirmedAsync),
             ("Unlock history feed merges platforms newest-first with paging", CheckUnlockHistoryFeedAsync),
+            ("Unlock history keeps unlocks whose definition is not cached", CheckUnlockHistoryKeepsUndefinedRowsAsync),
             ("Stats aggregates compute totals, rarest, and monthly counts", CheckStatsOverviewAsync),
             ("Embedded image and audio resources resolve through pack URIs", CheckEmbeddedResourcesResolveAsync),
             ("Artless Xbox title-history responses keep stored icons", CheckXboxIconUrlNoShrinkAsync),
