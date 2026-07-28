@@ -131,10 +131,25 @@ public interface IXboxDataSource
     Task<XboxPresence> GetPresenceAsync(string xuid, CancellationToken ct = default);
 
     /// <summary>
-    /// Fetches per-title achievements. <paramref name="expectedTotal"/> is the
-    /// achievement count title history reported (0 = unknown); for Xbox 360
-    /// titles the modern endpoint returns only EARNED achievements, so a list
-    /// shorter than the expected total triggers the legacy x360 fallback.
+    /// Fetches per-title achievements. <paramref name="expectedTotal"/> is the achievement count
+    /// title history reported (0 = unknown), used ONLY to pick the route.
+    ///
+    /// **Corrected 28 July 2026 from a live probe.** This remark used to say that for Xbox 360
+    /// titles the modern endpoint returns only EARNED achievements, so a list shorter than the
+    /// expected total triggers the legacy x360 fallback. That is WRONG, and it contradicted
+    /// <c>OpenXblClient.GetAchievementsCoreAsync</c>'s own comment for weeks — a contradiction
+    /// that misled an entire design run, because the safety of any change to the
+    /// <c>ach_total</c> writer turns on which one is true.
+    ///
+    /// Measured against the owner's real library (one call per title, `l=english`):
+    ///   * RESIDENT EVIL 5 (Xbox 360, 52 of 70 earned) → envelope 200 with
+    ///     <c>{"achievements":[],"pagingInfo":{"totalRecords":0}}</c> — an EMPTY list. An
+    ///     earned-only list would have carried 52 entries.
+    ///   * Forza Horizon 6 (modern, 24 of 57) → the FULL 57, including 23 NotStarted and 10
+    ///     InProgress, with <c>totalRecords: 57</c>.
+    /// So the modern endpoint returns NOTHING for a 360 title, and it is <c>routeCount == 0</c>
+    /// — not the <c>expectedTotal</c> comparison — that discovers a 360 title and triggers the
+    /// legacy fallback.
     /// </summary>
     Task<XboxSnapshot> GetAchievementsAsync(string xuid, string titleId, int expectedTotal = 0, CancellationToken ct = default);
 

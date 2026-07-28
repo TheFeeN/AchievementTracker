@@ -1717,9 +1717,14 @@ public sealed class CacheDb
                     -- app's sole truncation detector and lets the next clean-but-short response
                     -- author the total from itself and seal — two independent refuters built
                     -- unrecoverable false 100%s from exactly that on 28 July 2026. DO NOT gate
-                    -- this on $complete without first giving the router another expectation
-                    -- (the service's own pagingInfo.totalRecords, which GetPagedAsync already
-                    -- reads for its continuation token and discards, is the cheap candidate).
+                    -- this on $complete without first giving the router another expectation.
+                    --
+                    -- The cheap candidate, confirmed live on 28 July 2026: OpenXBL declares
+                    -- pagingInfo.totalRecords, and it is the title's TRUE total (57 for a
+                    -- 57-achievement modern title). GetPagedAsync already reads it and throws
+                    -- when the pages ship fewer, so the shortfall guard exists — what does not
+                    -- exist is any way for the SAVE to know that number, which is exactly the
+                    -- expectation a gate would need. Surfacing it is its own candidate.
                     ach_total = CASE WHEN $complete = 1
                         THEN MAX(ach_total, (
                             SELECT COUNT(*) FROM xbox_achievement_defs_v2
