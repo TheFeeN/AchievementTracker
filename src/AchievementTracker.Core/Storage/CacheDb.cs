@@ -705,10 +705,19 @@ public sealed class CacheDb
         using (var cmd = conn.CreateCommand())
         {
             cmd.CommandText = """
+                -- CR-12 §8.5c: the completed-100% column is the only Xbox figure here that is a
+                -- CLAIM rather than a count, so it is the only one withheld when the title's
+                -- definitions were last read incompletely — ach_total is then a lower bound and
+                -- `unlocked >= total` proves nothing. The title still contributes to every other
+                -- aggregate (count, both sums, Gamerscore), matching the owner's stated
+                -- preference for seeing the data, honestly marked, over having it removed.
+                -- COALESCE(defs_complete, 1), never `defs_complete = 1`: a row upserted from
+                -- title history and never snapshot-saved is NULL and must read complete.
                 SELECT COUNT(*),
                        IFNULL(SUM(ach_unlocked), 0),
                        IFNULL(SUM(ach_total), 0),
-                       IFNULL(SUM(CASE WHEN ach_unlocked >= ach_total THEN 1 ELSE 0 END), 0),
+                       IFNULL(SUM(CASE WHEN ach_unlocked >= ach_total
+                                        AND COALESCE(defs_complete, 1) = 1 THEN 1 ELSE 0 END), 0),
                        IFNULL(SUM(score_earned), 0)
                 FROM xbox_games_v2
                 WHERE account_id = $account AND ach_total > 0
@@ -1107,7 +1116,7 @@ public sealed class CacheDb
         using var conn = Open();
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
-            SELECT title_id, name, icon_url, last_played, ach_unlocked, ach_total, score_earned, score_total, playtime_minutes
+            SELECT title_id, name, icon_url, last_played, ach_unlocked, ach_total, score_earned, score_total, playtime_minutes, defs_complete
             FROM xbox_games_v2 WHERE account_id = $account ORDER BY last_played DESC
             """;
         cmd.Parameters.AddWithValue("$account", accountId);
@@ -1125,6 +1134,11 @@ public sealed class CacheDb
                 reader.GetInt32(7))
             {
                 PlaytimeMinutes = reader.IsDBNull(8) ? null : reader.GetInt32(8),
+                // NULL reads COMPLETE, and the IsDBNull guard is load-bearing, not defensive:
+                // UpsertXboxGames' INSERT column list never names defs_complete, so every row
+                // created after the v9 migration is NULL until its first snapshot save. Reading
+                // NULL as degraded would mark the owner's entire library.
+                DefsComplete = reader.IsDBNull(9) || reader.GetInt32(9) != 0,
             });
         }
         return games;
@@ -1681,7 +1695,36 @@ public sealed class CacheDb
                         SELECT COUNT(*) FROM xbox_player_achievements_v2
                         WHERE account_id = $account AND title_id = $id
                           AND LOWER(state) = 'achieved')),
-                    ach_total = CASE WHEN $total >= ach_total THEN $total ELSE ach_total END,
+                    -- CR-12 §8.5c (28 July 2026): PROVENANCE fixed, TIMING deliberately NOT.
+                    -- On a COMPLETE save the total is the count of definitions this transaction
+                    -- actually STORED, not the rows it parsed. snapshot.Defs is a List with an
+                    -- unconditional Add, while this table's PRIMARY KEY collapses duplicate
+                    -- (achievement_id, scid) pairs — and there are three ways to get duplicates
+                    -- (GetPagedAsync concatenates pages without dedupe; MergeLegacy builds its
+                    -- `known` set once BEFORE its append loop; both parsers key only `state`).
+                    -- An INFLATED total is the one shape that provably harms routing: it becomes
+                    -- expectedTotal, pins looksTruncated true forever, and flips a healthy modern
+                    -- title onto the 3-request 360 fallback whose parser hardcodes scid "x360",
+                    -- rewriting every state key. The subquery is valid ONLY on this branch,
+                    -- because the `if (snapshot.IsComplete)` DELETE above is its precondition —
+                    -- on an incomplete save the table still holds the previous definitions too.
+                    --
+                    -- The ELSE branch is byte-equivalent to the pre-CR-13 expression (MAX against
+                    -- the parsed count) ON PURPOSE. An incomplete save must keep raising this
+                    -- column, because ach_total is not only displayed: GetXboxAchTotal is "the
+                    -- truncation hint" and feeds expectedTotal, and looksTruncated's only
+                    -- ach_total-fed test is dead at 0. Withholding the raise here disarms the
+                    -- app's sole truncation detector and lets the next clean-but-short response
+                    -- author the total from itself and seal — two independent refuters built
+                    -- unrecoverable false 100%s from exactly that on 28 July 2026. DO NOT gate
+                    -- this on $complete without first giving the router another expectation
+                    -- (the service's own pagingInfo.totalRecords, which GetPagedAsync already
+                    -- reads for its continuation token and discards, is the cheap candidate).
+                    ach_total = CASE WHEN $complete = 1
+                        THEN MAX(ach_total, (
+                            SELECT COUNT(*) FROM xbox_achievement_defs_v2
+                            WHERE account_id = $account AND title_id = $id))
+                        ELSE MAX(ach_total, $total) END,
                     state_synced = CASE WHEN $complete = 1 THEN $now ELSE state_synced END,
                     defs_complete = $complete
                 WHERE account_id = $account AND title_id = $id

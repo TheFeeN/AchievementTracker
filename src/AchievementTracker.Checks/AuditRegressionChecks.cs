@@ -5205,6 +5205,352 @@ internal static partial class Program
         });
     }
 
+    // ── CR-13 (0.48.16): an Xbox total the app could not read in full is a LOWER BOUND ──
+    //
+    // Context that must not be lost. SaveXboxSnapshot authors ach_total from the count it could
+    // PARSE, so a degraded response can establish a short total and the row then reads 30 / 30
+    // when 31 exist. The obvious fix — withhold the write unless the response was read in full —
+    // was designed, chosen by two judges, and then REFUTED (28 July 2026): ach_total is also
+    // expectedTotal, and looksTruncated's only ach_total-fed test is dead at 0, so withholding
+    // the raise disarms the app's sole truncation detector and lets the NEXT clean-but-short
+    // response author the total from itself and seal. These checks therefore pin the honest half
+    // — the row stops CLAIMING what the number cannot support — plus the write's provenance, and
+    // one of them (the 360-fallback leg) exists specifically to redden if anyone builds the
+    // refuted gate later.
+    //
+    // Deliberate break: drop the `DefinitionsComplete` term from XboxAchievementTotal.
+    // ProvesCompletion, i.e. restore `total > 0 && unlocked == total`.
+    private static async Task CheckPartialXboxTotalIsALowerBoundAsync()
+    {
+        // Pure rules first, UI-free.
+        Equal("30 / 30", XboxAchievementTotal.CountText(30, 30, true));
+        Equal("30 / 30+", XboxAchievementTotal.CountText(30, 30, false));
+        Equal("5", XboxAchievementTotal.CountText(5, 0, false));
+        True(XboxAchievementTotal.ProvesCompletion(30, 30, true));
+        True(!XboxAchievementTotal.ProvesCompletion(30, 30, false));
+        True(!XboxAchievementTotal.ProvesCompletion(29, 30, true));
+
+        await WithCacheAsync(cache =>
+        {
+            var t0 = DateTimeOffset.FromUnixTimeSeconds(1_700_000_000);
+            // 31 achievements, not 2: the defect is an off-by-one against the shipped count, so a
+            // fixture must be large enough for "one short" to be distinguishable from "empty".
+            XboxSnapshot Snap(string title, int defs, int achieved, bool complete)
+            {
+                var list = new List<XboxAchievementDef>();
+                var state = new Dictionary<string, XboxAchievementState>();
+                for (var i = 1; i <= defs; i++)
+                {
+                    list.Add(new XboxAchievementDef(i.ToString(), "scid", $"A{i}", "", "", false, "", 10, null));
+                    state[$"scid:{i}"] = new XboxAchievementState(
+                        i.ToString(), "scid", i <= achieved ? "achieved" : "notStarted", t0, null, null);
+                }
+                return new XboxSnapshot(title, list, state, t0, complete);
+            }
+
+            XboxGameItemViewModel Row(string title) =>
+                new(cache.GetXboxGames("xuid").Single(g => g.TitleId == title));
+
+            // POSITIVE FIRST: a clean response authors the total, marks complete, and the row
+            // renders and badges exactly as it always has. Without this leg a "fix" that simply
+            // never authors, or never badges, would pass.
+            cache.UpsertXboxGames("xuid", [new XboxGame("clean", "Clean", null, null, 0, 0, 0, 0)]);
+            cache.SaveXboxSnapshot("xuid", Snap("clean", 31, 31, complete: true));
+            Equal(31, cache.GetXboxAchTotal("xuid", "clean"));
+            True(Row("clean").DefinitionsComplete);
+            Equal("🏆 31 / 31", Row("clean").AchievementText);
+            True(Row("clean").IsCompleted);
+            Equal(2, Row("clean").CompletionSortBucket);
+
+            // DEGRADED: the count SURVIVES (owner preference — show the data, marked), but it is
+            // presented as a floor and proves no completion. 30 of a real 31 read as achieved,
+            // which is precisely the arithmetic that used to fire a false 100%.
+            cache.UpsertXboxGames("xuid", [new XboxGame("part", "Partial", null, null, 0, 0, 0, 0)]);
+            cache.SaveXboxSnapshot("xuid", Snap("part", 30, 30, complete: false));
+            Equal(30, cache.GetXboxAchTotal("xuid", "part"));
+            True(!Row("part").DefinitionsComplete);
+            Equal("🏆 30 / 30+", Row("part").AchievementText);
+            True(!Row("part").IsCompleted);
+            Equal(0, Row("part").CompletionSortBucket);
+            True(Row("part").ToolTipText.Contains(
+                XboxAchievementTotal.PartialTotalNote, StringComparison.Ordinal));
+
+            // RECOVERY: a trace, never a lock — the next clean save restores the claim.
+            cache.SaveXboxSnapshot("xuid", Snap("part", 31, 31, complete: true));
+            True(Row("part").DefinitionsComplete);
+            True(Row("part").IsCompleted);
+
+            // NULL LEG: a row from title history that has never been snapshot-saved reads
+            // COMPLETE. UpsertXboxGames' INSERT never names defs_complete, so this is the normal
+            // state of most of the library; reading NULL as degraded would mark all of it.
+            cache.UpsertXboxGames("xuid", [new XboxGame("fresh", "Fresh", null, null, 5, 5, 0, 0)]);
+            True(Row("fresh").DefinitionsComplete);
+            Equal("🏆 5 / 5", Row("fresh").AchievementText);
+            True(Row("fresh").IsCompleted);
+            return Task.CompletedTask;
+        });
+    }
+
+    // CR-13: the Gamerscore route to a completion badge, closed at the row.
+    //
+    // XboxGamerscoreRepairPlanner.PlanRaise sums Gamerscore over the snapshot's definitions
+    // ALONE, so a degraded list whose unread row is worth 0 G computes earned == total and the
+    // app raises the row to fully-earned from a response it admits it could not read. That lands
+    // on IsCompleted's SECOND clause, which needs no achievement total at all. Pinned here rather
+    // than at XboxViewModel.TryRepairGamerscore because that method is private and reachable only
+    // through Configure — which builds a real OpenXblClient over the shared HttpClient and would
+    // put live network traffic inside a runner that has no per-check timeout. The outcome is what
+    // matters and it is public.
+    //
+    // Deliberate break: drop the `DefinitionsComplete &&` term from IsCompleted's second clause.
+    private static Task CheckGamerscoreCompleteRowWithUnreadDefinitionsClaimsNothingAsync()
+    {
+        var game = new XboxGame("t", "G", null, null, 25, 0, 500, 500);
+        True(new XboxGameItemViewModel(game).IsCompleted);          // positive: unchanged today
+        True(!new XboxGameItemViewModel(game with { DefsComplete = false }).IsCompleted);
+        return Task.CompletedTask;
+    }
+
+    // CR-13: "we could not read the list" must never be mistaken for "there is no list".
+    //
+    // HasNoAchievements drives a 40% opacity trigger, the "only games with achievements" filter
+    // and last place in the default sort — so an ungated version would make a degraded title
+    // DISAPPEAR from the owner's library, which is the opposite of the stated preference (show
+    // the data, honestly marked).
+    //
+    // Deliberate break: drop the `DefinitionsComplete &&` term from HasNoAchievements.
+    private static Task CheckDegradedXboxRowIsNotTreatedAsHavingNoAchievementsAsync()
+    {
+        var game = new XboxGame("t", "G", null, null, 0, 0, 0, 0);
+        True(new XboxGameItemViewModel(game).HasNoAchievements);     // positive: apps/demos still hide
+        True(!new XboxGameItemViewModel(game with { DefsComplete = false }).HasNoAchievements);
+        return Task.CompletedTask;
+    }
+
+    // CR-13: Stats counts a title as 100% only when its definitions were read in full.
+    //
+    // The Xbox leg uses `ach_unlocked >= ach_total` where the row uses `==`, so without this the
+    // two surfaces contradict each other on screen. Only the CLAIM is withheld: the title keeps
+    // contributing to the game count, both sums and its Gamerscore.
+    //
+    // Deliberate break 1: change the new clause to `AND 1 = 1` — the degraded leg reddens.
+    // Deliberate break 2 (inject SEPARATELY): change it to `AND defs_complete = 1` — the NULL leg
+    // reddens, proving the permissive-NULL semantics are pinned rather than merely commented.
+    private static async Task CheckXboxStatsWithholdsUnprovenCompletionsAsync()
+    {
+        await WithCacheAsync(cache =>
+        {
+            var t0 = DateTimeOffset.FromUnixTimeSeconds(1_700_000_000);
+            var defs = new List<XboxAchievementDef>
+                { new("1", "scid", "One", "", "", false, "", 50, null) };
+            var state = new Dictionary<string, XboxAchievementState>
+                { ["scid:1"] = new("1", "scid", "achieved", t0, null, null) };
+            XboxSnapshot Snap(bool complete) => new("t1", defs, state, t0, complete);
+
+            cache.UpsertXboxGames("xuid", [new XboxGame("t1", "One", null, null, 1, 1, 50, 50)]);
+
+            // POSITIVE: read in full, so the claim stands.
+            cache.SaveXboxSnapshot("xuid", Snap(true));
+            var stats = cache.GetPlatformStats(null, "xuid", null).Single(s => s.Platform == "Xbox");
+            Equal(1, stats.Completed100);
+            Equal(1, stats.GamesWithAchievements);
+            Equal(50L, stats.GamerscoreEarned);
+
+            // DEGRADED: the claim is withheld — and NOTHING ELSE is. The title must not vanish
+            // from the aggregates, which is the point of withholding only this one column.
+            cache.SaveXboxSnapshot("xuid", Snap(false));
+            var degraded = cache.GetPlatformStats(null, "xuid", null).Single(s => s.Platform == "Xbox");
+            Equal(0, degraded.Completed100);
+            Equal(1, degraded.GamesWithAchievements);
+            Equal(stats.Unlocked, degraded.Unlocked);
+            Equal(stats.Total, degraded.Total);
+            Equal(stats.GamerscoreEarned, degraded.GamerscoreEarned);
+
+            // RECOVERY.
+            cache.SaveXboxSnapshot("xuid", Snap(true));
+            Equal(1, cache.GetPlatformStats(null, "xuid", null)
+                .Single(s => s.Platform == "Xbox").Completed100);
+
+            // NULL LEG: never snapshot-saved, so defs_complete is NULL and must still count.
+            cache.UpsertXboxGames("xuid", [new XboxGame("t2", "Two", null, null, 5, 5, 0, 0)]);
+            Equal(2, cache.GetPlatformStats(null, "xuid", null)
+                .Single(s => s.Platform == "Xbox").Completed100);
+            return Task.CompletedTask;
+        });
+    }
+
+    // CR-13: the total counts the definitions actually STORED, not the rows parsed.
+    //
+    // snapshot.Defs is a List with an unconditional Add, while the defs table's PRIMARY KEY
+    // collapses duplicate (achievement_id, scid) pairs — and there are three ways to get
+    // duplicates (no cross-page dedupe in GetPagedAsync; MergeLegacy builds `known` once BEFORE
+    // its append loop; both parsers key only `state`). An INFLATED total is the one shape that
+    // provably harms routing: it becomes expectedTotal, pins looksTruncated true forever and
+    // flips a healthy modern title onto the 3-request 360 fallback, whose parser hardcodes the
+    // "x360" SCID and rewrites every state key.
+    //
+    // Deliberate break: revert the complete branch of the ach_total assignment to `$total`.
+    // The duplicate leg goes red with "Expected '3', got '4'".
+    private static async Task CheckXboxTotalCountsStoredDefinitionsAsync()
+    {
+        await WithCacheAsync(cache =>
+        {
+            var t0 = DateTimeOffset.FromUnixTimeSeconds(1_700_000_000);
+            XboxAchievementDef Def(string id) => new(id, "scid", $"A{id}", "", "", false, "", 10, null);
+
+            // Four parsed rows, three DISTINCT: the same (id, scid) shipped twice.
+            cache.UpsertXboxGames("xuid", [new XboxGame("dup", "Dup", null, null, 0, 0, 0, 0)]);
+            cache.SaveXboxSnapshot("xuid", new XboxSnapshot("dup",
+                [Def("1"), Def("2"), Def("3"), Def("2")],
+                new Dictionary<string, XboxAchievementState>(), t0, true));
+            Equal(3, cache.GetXboxAchTotal("xuid", "dup"));
+
+            // POSITIVE: four distinct rows still author four.
+            cache.UpsertXboxGames("xuid", [new XboxGame("ok", "Ok", null, null, 0, 0, 0, 0)]);
+            cache.SaveXboxSnapshot("xuid", new XboxSnapshot("ok",
+                [Def("1"), Def("2"), Def("3"), Def("4")],
+                new Dictionary<string, XboxAchievementState>(), t0, true));
+            Equal(4, cache.GetXboxAchTotal("xuid", "ok"));
+
+            // ARMING PRESERVED. This leg exists to stop a future editor "finishing the job" by
+            // gating the write on completeness: an INCOMPLETE save must STILL raise the column,
+            // because ach_total is the truncation hint and the detector is dead at 0.
+            cache.UpsertXboxGames("xuid", [new XboxGame("arm", "Arm", null, null, 0, 0, 0, 0)]);
+            Equal(0, cache.GetXboxAchTotal("xuid", "arm"));
+            cache.SaveXboxSnapshot("xuid", new XboxSnapshot("arm",
+                [Def("1"), Def("2"), Def("3")],
+                new Dictionary<string, XboxAchievementState>(), t0, false));
+            Equal(3, cache.GetXboxAchTotal("xuid", "arm"));
+
+            // NO-SHRINK: a larger known total from title history survives a smaller clean save.
+            cache.UpsertXboxGames("xuid", [new XboxGame("ok", "Ok", null, null, 0, 40, 0, 0)]);
+            cache.SaveXboxSnapshot("xuid", new XboxSnapshot("ok",
+                [Def("1"), Def("2"), Def("3"), Def("4")],
+                new Dictionary<string, XboxAchievementState>(), t0, true));
+            Equal(40, cache.GetXboxAchTotal("xuid", "ok"));
+            return Task.CompletedTask;
+        });
+    }
+
+    // CR-13, THE MOST IMPORTANT CHECK IN THIS SET: a title whose total came from a PARTIAL
+    // response must still be able to reach the Xbox 360 fallback.
+    //
+    // This is the property nobody knew ach_total had. GetXboxAchTotal is documented as "the
+    // truncation hint"; it feeds expectedTotal, and looksTruncated is
+    // `routeCount == 0 || (expectedTotal > 0 && routeCount < expectedTotal)`. At expectedTotal 0
+    // that second disjunct is DEAD — the app performs no truncation check at all — so the short
+    // write, wrong as it is, is the floor that ARMS the detector. This check fails loudly if
+    // anyone builds the refuted "gate the write on $complete" design.
+    //
+    // The total is asserted BEFORE the route on purpose: under the break the total assertion
+    // throws, and Program.Equal aborts the check at its first failure, so route legs placed
+    // before it would never run.
+    //
+    // Deliberate break: gate the ach_total write on `$complete` (freeze on an incomplete save).
+    // GetXboxAchTotal returns 0, looksTruncated stays false, the fallback never engages, and the
+    // total, request-count and path assertions all redden.
+    private static async Task CheckPartialTotalStillArmsThe360FallbackAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            var t0 = DateTimeOffset.FromUnixTimeSeconds(1_700_000_000);
+            // Title history reported no achievement count at all — the population that makes the
+            // detector's arming load-bearing (199 such rows in the owner's live library,
+            // measured 28 July 2026).
+            cache.UpsertXboxGames("xuid", [new XboxGame("t360", "Legacy", null, null, 0, 0, 0, 0)]);
+            Equal(0, cache.GetXboxAchTotal("xuid", "t360"));
+
+            cache.SaveXboxSnapshot("xuid", new XboxSnapshot("t360",
+                [new XboxAchievementDef("1", "scid", "A", "", "", false, "", 10, null),
+                 new XboxAchievementDef("2", "scid", "B", "", "", false, "", 10, null),
+                 new XboxAchievementDef("3", "scid", "C", "", "", false, "", 10, null)],
+                new Dictionary<string, XboxAchievementState>(), t0, false));
+
+            // ARMED: the partial total was recorded, so the detector has something to compare.
+            Equal(3, cache.GetXboxAchTotal("xuid", "t360"));
+
+            // Now a shorter modern response. Because expectedTotal is 3 and only 2 rows come
+            // back, looksTruncated fires and the 360 fallback engages — three requests, and the
+            // x360 earned path among them.
+            using var h = new PathRoutedJsonHandler(path =>
+                path.Contains("/x360/", StringComparison.OrdinalIgnoreCase)
+                    ? """{"achievements":[{"id":10,"name":"Earned","unlocked":true,"gamerscore":10}]}"""
+                    : path.Contains("/title/", StringComparison.OrdinalIgnoreCase)
+                        ? """{"achievements":[{"id":10,"name":"A","unlocked":false,"gamerscore":10}]}"""
+                        : """{"achievements":[{"id":"1","name":"A"},{"id":"2","name":"B"}]}""");
+
+            await new OpenXblClient(new HttpClient(h), "key").GetAchievementsAsync(
+                "xuid", "t360", expectedTotal: cache.GetXboxAchTotal("xuid", "t360"));
+
+            Equal(3, h.RequestCount);
+            True(h.Paths.Any(p => p.Contains("/x360/", StringComparison.OrdinalIgnoreCase)));
+        });
+    }
+
+    // CR-13: the parser's completeness verdict must reach the library row an owner looks at.
+    //
+    // Every other check here hand-builds a snapshot with IsComplete set explicitly, so none of
+    // them connects the production input (`dropped == 0` inside the parsers) to the rendered row.
+    // A regression that made the parser report clean unconditionally — the 0.48.11 shape — would
+    // leave all of them green.
+    //
+    // Deliberate break: remove the `dropped++` from ParseModernAchievements.
+    private static async Task CheckParserCompletenessReachesTheRowAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            const string degraded = """
+                {"achievements":[
+                  {"id":"1","name":"A","progressState":"Achieved"},
+                  {"id":"2","name":"B","progressState":"Achieved"},
+                  {"id":"3","name":"C","progressState":"Achieved"},
+                  {"id":"","name":"Unreadable","progressState":"NotStarted"}
+                ]}
+                """;
+            const string clean = """
+                {"achievements":[
+                  {"id":"1","name":"A","progressState":"Achieved"},
+                  {"id":"2","name":"B","progressState":"Achieved"},
+                  {"id":"3","name":"C","progressState":"Achieved"},
+                  {"id":"4","name":"D","progressState":"Achieved"}
+                ]}
+                """;
+
+            cache.UpsertXboxGames("xuid", [new XboxGame("t", "Game", null, null, 0, 0, 0, 0)]);
+
+            using (var h = new PathRoutedJsonHandler(_ => degraded))
+            {
+                var snap = await new OpenXblClient(new HttpClient(h), "key")
+                    .GetAchievementsAsync("xuid", "t", expectedTotal: 4);
+                True(!snap.IsComplete);
+                // MF3 route preservation, re-asserted because this fix touches the row that
+                // consumes the flag: the dropped empty-id row is added back for route selection,
+                // so a healthy modern title stays on the single-request modern route.
+                Equal(1, h.RequestCount);
+                True(!h.Paths[0].Contains("/x360/", StringComparison.OrdinalIgnoreCase));
+
+                cache.SaveXboxSnapshot("xuid", snap);
+                var row = new XboxGameItemViewModel(cache.GetXboxGames("xuid").Single());
+                True(!row.DefinitionsComplete);
+                Equal("🏆 3 / 3+", row.AchievementText);
+                True(!row.IsCompleted);
+            }
+
+            // POSITIVE counterpart: clean in, clean out, no marker.
+            using (var h = new PathRoutedJsonHandler(_ => clean))
+            {
+                var snap = await new OpenXblClient(new HttpClient(h), "key")
+                    .GetAchievementsAsync("xuid", "t", expectedTotal: 4);
+                True(snap.IsComplete);
+                cache.SaveXboxSnapshot("xuid", snap);
+                var row = new XboxGameItemViewModel(cache.GetXboxGames("xuid").Single());
+                True(row.DefinitionsComplete);
+                Equal("🏆 4 / 4", row.AchievementText);
+                True(row.IsCompleted);
+            }
+        });
+    }
+
     // 0.45.9 (User Request: stats/overview tab): the Stats tab's cache-only
     // aggregates — per-platform totals with 100%'d counts, Gamerscore and trophy-tier
     // sums, the rarest-unlocks ordering (rarity ascending, unknown rarity excluded,

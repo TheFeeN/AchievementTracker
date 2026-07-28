@@ -1,0 +1,66 @@
+namespace AchievementTracker.Core.Xbox;
+
+/// <summary>
+/// How an Xbox library row may present its achievement total, given whether the definitions
+/// behind that total were last written by a response the app could read in FULL
+/// (<c>xbox_games_v2.defs_complete</c>, schema v9).
+///
+/// **Why this exists (CR-12 §8.5c, 28 July 2026).** <c>CacheDb.SaveXboxSnapshot</c> authors
+/// <c>ach_total</c> from the count it could PARSE, not the count the service shipped: both Xbox
+/// parsers drop rows whose id is missing or blank and feed that only into
+/// <see cref="XboxSnapshot.IsComplete"/>. A title whose stored total is still 0 or low — one Xbox
+/// title history has not corrected — can therefore have a SHORT total established by a degraded
+/// response, after which the row reads e.g. 30 / 30 when 31 exist: a completion badge, a
+/// "closest to 100%" bottom-block placement and a Stats 100% that nothing in the app earned.
+///
+/// **Why the number itself is NOT corrected here, deliberately.** The obvious fix — withhold the
+/// write unless the response was read in full — was designed, judged and then REFUTED on
+/// 28 July 2026. <c>ach_total</c> is not only a display value: <c>CacheDb.GetXboxAchTotal</c> is
+/// documented as "the truncation hint" and feeds <c>expectedTotal</c> into
+/// <c>OpenXblClient.GetAchievementsCoreAsync</c>, whose route test is
+/// <c>routeCount == 0 || (expectedTotal &gt; 0 &amp;&amp; routeCount &lt; expectedTotal)</c>. At
+/// <c>expectedTotal == 0</c> that second disjunct is DEAD, so the short write — wrong as it is —
+/// is the floor that ARMS the app's only truncation detector. Withholding it lets the next
+/// clean-but-short response be trusted whole, prune the cached definitions, author the total from
+/// itself with <c>defs_complete = 1</c>, and seal: the fallback can never re-engage
+/// (<c>routeCount == expectedTotal</c>), the re-fetch test is dead (<c>N &lt; N</c>), and
+/// title-history's MAX cannot raise it. Two independent refuters constructed unrecoverable false
+/// 100%s from exactly that. **Do not "finish the job" by gating the write without first giving
+/// the router another expectation to compare against.**
+///
+/// So this type takes the honest half that needs no such trade: the stored number stays a LOWER
+/// BOUND and the row stops presenting it as exact. Every rule here can only ever subtract a
+/// claim, never add one — under-fire, never false-fire, the same contract
+/// <see cref="XboxUnlockCompletion"/> already keeps.
+/// </summary>
+public static class XboxAchievementTotal
+{
+    /// <summary>
+    /// The counts fragment of a row's achievement line. When the total is not exact it is
+    /// suffixed "+" — "30 / 30+" reads as "at least 30", which is precisely what the app knows.
+    /// A title with no total at all keeps showing the bare unlocked count, unchanged.
+    /// </summary>
+    /// <param name="exact">
+    /// Whether the definitions behind <paramref name="total"/> were last written in full. False
+    /// marks the total as a floor; it never changes the number.
+    /// </param>
+    public static string CountText(int unlocked, int total, bool exact) =>
+        total > 0 ? $"{unlocked} / {total}{(exact ? "" : "+")}" : $"{unlocked}";
+
+    /// <summary>
+    /// Whether a row may claim completion from its counts. A total that is only a lower bound
+    /// proves nothing: <c>unlocked == total</c> is satisfiable by a total that is simply too
+    /// small, which is the whole defect. Kept as <c>==</c> to match the row's historical rule —
+    /// Stats uses <c>&gt;=</c>, and unifying the two is a separate change.
+    /// </summary>
+    public static bool ProvesCompletion(int unlocked, int total, bool exact) =>
+        exact && total > 0 && unlocked == total;
+
+    /// <summary>
+    /// Tooltip line for a row whose total is a floor. Deliberately says what the app does not
+    /// know rather than accusing the service of anything: the cause is a response this app could
+    /// not read, and the next clean sync clears it.
+    /// </summary>
+    public const string PartialTotalNote =
+        "Some achievements couldn't be read — the real total may be higher";
+}

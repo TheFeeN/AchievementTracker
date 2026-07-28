@@ -21,7 +21,18 @@ public partial class XboxGameItemViewModel : ObservableObject
         scoreEarned = game.ScoreEarned;
         scoreTotal = game.ScoreTotal;
         playtimeMinutes = game.PlaytimeMinutes;
+        definitionsComplete = game.DefsComplete;
     }
+
+    /// <summary>
+    /// Whether the definitions behind <see cref="AchievementTotal"/> were last read in FULL
+    /// (<c>xbox_games_v2.defs_complete</c>). False makes the total a LOWER BOUND, which is why
+    /// this row then declines to claim completion from it — see <see cref="XboxAchievementTotal"/>.
+    /// Deliberately NOT monotonic: it must clear again on the next clean save, and it mirrors
+    /// exactly what that same save writes to the column, so row and store cannot disagree.
+    /// </summary>
+    [ObservableProperty]
+    private bool definitionsComplete = true;
 
     /// <summary>Minutes played per the stats service; null = never reported
     /// (Xbox 360-era titles) and the tooltip shows no playtime line.</summary>
@@ -59,19 +70,33 @@ public partial class XboxGameItemViewModel : ObservableObject
     {
         get
         {
-            var counts = AchievementTotal > 0
-                ? $"🏆 {AchievementUnlocked} / {AchievementTotal}"
-                : $"🏆 {AchievementUnlocked}";
+            var counts = "🏆 " + XboxAchievementTotal.CountText(
+                AchievementUnlocked, AchievementTotal, DefinitionsComplete);
             return ScoreTotal > 0 ? $"{counts}   🅶 {ScoreEarned} / {ScoreTotal}" : counts;
         }
     }
 
+    /// <summary>
+    /// CR-12 §8.5c: BOTH clauses are gated on the definitions flag, for two different reasons.
+    /// The first because a total that is only a lower bound cannot prove `unlocked == total`.
+    /// The second because <c>XboxGamerscoreRepairPlanner.PlanRaise</c> sums Gamerscore over the
+    /// snapshot's definitions alone, so a degraded list whose missing row is worth 0 G computes
+    /// earned == total and the app manufactures a full-Gamerscore row from a response it admits
+    /// it could not read in full — which this clause would then badge as complete.
+    /// </summary>
     public bool IsCompleted =>
-        (AchievementTotal > 0 && AchievementUnlocked == AchievementTotal) ||
-        (AchievementTotal == 0 && ScoreTotal > 0 && ScoreEarned == ScoreTotal);
+        XboxAchievementTotal.ProvesCompletion(AchievementUnlocked, AchievementTotal, DefinitionsComplete) ||
+        (DefinitionsComplete && AchievementTotal == 0 && ScoreTotal > 0 && ScoreEarned == ScoreTotal);
 
-    /// <summary>Titles reporting no achievements and no Gamerscore (apps, demos).</summary>
-    public bool HasNoAchievements => AchievementTotal == 0 && ScoreTotal == 0 && AchievementUnlocked == 0;
+    /// <summary>
+    /// Titles reporting no achievements and no Gamerscore (apps, demos). Gated on the
+    /// definitions flag so "we could not read the list" is never mistaken for "there is no
+    /// list": this drives a 40% opacity trigger, the "only games with achievements" filter and
+    /// last place in the default sort, so an ungated version would make a degraded title
+    /// DISAPPEAR from the library rather than merely show an uncertain count.
+    /// </summary>
+    public bool HasNoAchievements =>
+        DefinitionsComplete && AchievementTotal == 0 && ScoreTotal == 0 && AchievementUnlocked == 0;
 
     // "Closest to 100%" sort keys (owner request, 22 July 2026). Same member names on
     // all three platforms' game rows so GameListSort can drive any of the lists.
@@ -97,6 +122,7 @@ public partial class XboxGameItemViewModel : ObservableObject
             // fallback is the bare name, the hours read better underneath it.
             if (PlaytimeText.Line(PlaytimeMinutes) is { } played)
                 text = LastPlayedUnix > 0 ? $"{played}\n{text}" : $"{text}\n{played}";
+            if (!DefinitionsComplete) text = $"{text}\n{XboxAchievementTotal.PartialTotalNote}";
             return IsInactive ? $"{text}\nNo longer in your Xbox title history" : text;
         }
     }
@@ -149,6 +175,12 @@ public partial class XboxGameItemViewModel : ObservableObject
     partial void OnScoreEarnedChanged(int value) => RaiseDerived();
 
     partial void OnScoreTotalChanged(int value) => RaiseDerived();
+
+    partial void OnDefinitionsCompleteChanged(bool value)
+    {
+        RaiseDerived();
+        OnPropertyChanged(nameof(ToolTipText));
+    }
 
     partial void OnUnreadUnlockCountChanged(int value)
     {

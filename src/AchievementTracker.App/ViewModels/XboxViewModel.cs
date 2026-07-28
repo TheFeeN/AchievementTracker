@@ -694,6 +694,10 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
             // A truncated (earned-only) Xbox 360 list must not shrink the
             // known total from title history.
             game.SetCounts(UnlockedCount, Math.Max(TotalCount, game.AchievementTotal));
+            // CR-12 §8.5c: same mirror as OnStateRefreshed. Without it, opening a degraded game
+            // repaints the row from the cached snapshot and the '+' marker silently drops off
+            // the one surface the owner is actually looking at.
+            game.DefinitionsComplete = snapshot.IsComplete;
             TryRepairGamerscore(game, snapshot);
             TryCorrectInflatedTotal(game, snapshot);
 
@@ -1045,6 +1049,10 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
         var row = Games.FirstOrDefault(g => g.TitleId == snapshot.TitleId);
         row?.SetCounts(Math.Max(unlocked, row.AchievementUnlocked),
             Math.Max(snapshot.Defs.Count, row.AchievementTotal));
+        // CR-12 §8.5c: mirror what this same snapshot writes to defs_complete, so the row and
+        // the store cannot disagree about whether the total is exact. Deliberately NOT
+        // monotonic — the mark must clear when a clean response arrives.
+        if (row is not null) row.DefinitionsComplete = snapshot.IsComplete;
 
         if (SelectedGame?.TitleId != snapshot.TitleId || Achievements.Count == 0) return;
 

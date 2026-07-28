@@ -23,6 +23,24 @@ public sealed record XboxGame(
     /// Title-history upserts never touch the stored value.
     /// </summary>
     public int? PlaytimeMinutes { get; init; }
+
+    /// <summary>
+    /// Whether the definitions behind <see cref="AchTotal"/> were last written by a snapshot the
+    /// app could read in FULL (<c>xbox_games_v2.defs_complete</c>, schema v9). False means the
+    /// total is a LOWER BOUND — see <see cref="XboxAchievementTotal"/> for why the number itself
+    /// is not corrected.
+    ///
+    /// Defaults to TRUE, and that default is load-bearing rather than lazy: <c>UpsertXboxGames</c>
+    /// never names the column, so every library row created after the v9 migration reads NULL
+    /// until its first snapshot save, and the migration itself backfilled every pre-existing row
+    /// to 1 deliberately. Unknown must therefore read "complete" — flagging the whole library on
+    /// first launch is the cry-wolf outcome that makes the marker worthless.
+    ///
+    /// Added as a body member, NOT a positional parameter: a positional <c>bool</c> after
+    /// <c>ScoreTotal</c> would silently rebind existing positional constructions instead of
+    /// failing the build.
+    /// </summary>
+    public bool DefsComplete { get; init; } = true;
 }
 
 public sealed record XboxAchievementDef(
