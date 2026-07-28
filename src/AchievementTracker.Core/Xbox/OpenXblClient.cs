@@ -707,6 +707,33 @@ public sealed class OpenXblClient : IXboxDataSource
                             "regenerate the key at xbl.io, then use Test & Save in Settings.",
                             unauthorized: true);
 
+                    // OpenXBL wraps UPSTREAM failures in the same 200 envelope, and those codes
+                    // carry the same meaning as the HTTP equivalents handled below — so they must
+                    // be classified the same way. Live-probed 28 July 2026: two Xbox 360 titles
+                    // returned envelope code 503 intermittently (one of them answered normally
+                    // once and then 503'd twice within a minute) while a modern title answered
+                    // fully seconds later. Before this, every such code fell through to the
+                    // credential advice below with kind Unknown, which was wrong twice over: it
+                    // told the owner to regenerate a perfectly good key during someone else's
+                    // outage, and Unknown is not in IsTransient, so the retry and circuit-breaker
+                    // paths treated a passing wobble as a durable failure.
+                    if (int.TryParse(code, CultureInfo.InvariantCulture, out var envelopeCode))
+                    {
+                        if (envelopeCode >= 500)
+                            throw new XboxApiException(
+                                $"OpenXBL is having trouble right now (code {envelopeCode}). This is " +
+                                "on their side — your key and your account are fine. Xbox data will " +
+                                "refresh once the service recovers.",
+                                kind: ApiFailureKind.Service);
+
+                        if (envelopeCode == 429)
+                            throw new XboxApiException(
+                                "OpenXBL rate limit reached — pausing Xbox sync briefly.",
+                                retryAfter: Services.RetryTiming.ClampRetryAfter(
+                                    response.Headers.RetryAfter?.Delta) ?? TimeSpan.FromMinutes(5));
+                    }
+
+                    // Anything else really is most likely the key or the plan.
                     throw new XboxApiException($"OpenXBL says: \"{message}\" (code {code}). " +
                         "Check your OpenXBL profile at xbl.io — this usually means the API plan/pass " +
                         "isn't active or the key needs regenerating.");

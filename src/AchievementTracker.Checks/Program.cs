@@ -47,6 +47,7 @@ internal static partial class Program
             ("OpenXBL uses the API hostname", CheckApiHostnameAsync),
             ("OpenXBL legacy profileUsers response", CheckLegacyAccountResponseAsync),
             ("OpenXBL error envelope surfaces its message", CheckErrorEnvelopeAsync),
+            ("OpenXBL upstream envelope errors are not credential failures", CheckUpstreamEnvelopeErrorsAreNotCredentialFailuresAsync),
             ("OpenXBL success envelope is unwrapped", CheckSuccessEnvelopeAsync),
             ("OpenXBL expired API pass stops automatic Xbox sync", CheckXboxAuthRequiredStopsWatcherAsync),
             ("Retry-After clamping and jitter stay within bounds", CheckRetryTimingBoundsAsync),
@@ -469,6 +470,69 @@ internal static partial class Program
         {
             // The user-facing message carries OpenXBL's own explanation.
         }
+    }
+
+    // 0.48.17: an OpenXBL envelope carrying an UPSTREAM failure is not a credential problem.
+    //
+    // Found by the owner-authorised Xbox 360 probe (28 July 2026): two 360 titles returned
+    // envelope code 503 intermittently — HTTP 200 on the wire, 503 inside — while a modern title
+    // answered fully seconds later. Every non-200 envelope code used to fall through to the
+    // "your API plan/pass isn't active or the key needs regenerating" advice with kind Unknown.
+    // That was wrong twice: it blamed the owner's key for someone else's outage, and Unknown is
+    // NOT in IsTransient, so the retry and circuit-breaker paths treated a passing wobble as a
+    // durable failure.
+    //
+    // Deliberate break: delete the `envelopeCode >= 500` branch in OpenXblClient's envelope
+    // handling — the 503 leg reddens on the kind, the transience AND the message.
+    private static async Task CheckUpstreamEnvelopeErrorsAreNotCredentialFailuresAsync()
+    {
+        static async Task<XboxApiException> CaptureAsync(string json)
+        {
+            try
+            {
+                await ClientFor(json).GetAccountAsync();
+                throw new InvalidOperationException("Expected an XboxApiException for the envelope.");
+            }
+            catch (XboxApiException ex)
+            {
+                return ex;
+            }
+        }
+
+        // A service failure: transient, not authentication, and it must not accuse the key.
+        var service = await CaptureAsync("""{"code":503,"content":{}}""");
+        Equal(ApiFailureKind.Service, service.Kind);
+        True(service.IsTransient);
+        True(!service.Unauthorized);
+        True(!service.Message.Contains("regenerat", StringComparison.OrdinalIgnoreCase));
+        True(!service.Message.Contains("plan/pass", StringComparison.Ordinal));
+        True(service.Message.Contains("their side", StringComparison.Ordinal));
+
+        // 500 is the same class — the branch is a range, not a single code.
+        Equal(ApiFailureKind.Service, (await CaptureAsync("""{"code":500,"content":{}}""")).Kind);
+
+        // A wrapped rate limit is rate limiting, and carries a wait rather than key advice.
+        var limited = await CaptureAsync("""{"code":429,"content":{}}""");
+        Equal(ApiFailureKind.RateLimited, limited.Kind);
+        True(limited.RetryAfter is not null);
+
+        // POSITIVE DIRECTION — the credential codes must still say exactly what they said, and
+        // must still stop automatic sync. Without this leg a break that classified EVERYTHING as
+        // a service wobble would pass, and an expired pass would retry forever.
+        var expired = await CaptureAsync("""{"code":28,"content":"Your API pass has expired."}""");
+        True(expired.Unauthorized);
+        Equal(ApiFailureKind.Authentication, expired.Kind);
+        True(expired.Message.Contains("Your API pass has expired", StringComparison.Ordinal));
+
+        var forbidden = await CaptureAsync("""{"code":403,"content":"nope"}""");
+        True(forbidden.Unauthorized);
+
+        // An unrecognised code keeps the original advice: for anything that is not a documented
+        // upstream failure, the key/plan really is the likeliest cause.
+        var odd = await CaptureAsync("""{"code":99,"content":"something else"}""");
+        True(!odd.Unauthorized);
+        True(!odd.IsTransient);
+        True(odd.Message.Contains("plan/pass", StringComparison.Ordinal));
     }
 
     private static async Task CheckSuccessEnvelopeAsync()
