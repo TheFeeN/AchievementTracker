@@ -971,16 +971,24 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
             rarity, 0, unlock.UnlockTime));
 
         // Completion check against the persisted snapshot, counting this unlock even when
-        // the stored row lags (provisional unlocks live in history, not player state). A
-        // stale snapshot can only under-count: a celebration may be missed, never faked.
-        var completesGame = false;
-        if (cached is not null && cached.Defs.Count > 0)
-        {
-            var unlockedCount = cached.PlayerState.Values.Count(s => s.Unlocked);
-            if (!(cached.PlayerState.TryGetValue(unlock.Def.ApiName, out var self) && self.Unlocked))
-                unlockedCount++;
-            completesGame = unlockedCount >= cached.Defs.Count;
-        }
+        // the stored row lags (provisional unlocks live in history, not player state).
+        //
+        // CR-21 (audit 2026-07 finding #8): the claim that used to sit here — "a stale snapshot can
+        // only under-count: a celebration may be missed, never faked" — was FALSE, because the two
+        // operands come from tables with different lifetimes. SaveSnapshot DELETEs and rebuilds
+        // steam_achievement_defs_v2 whenever the response was complete, while
+        // steam_player_achievements_v2 is NEVER pruned (no DELETE against it exists anywhere in the
+        // repo) and TryLoadSnapshot reads the two with independent, unjoined queries. So an
+        // api_name that has left the schema — a developer reworking or removing achievements —
+        // keeps contributing an unlocked row forever, and the raw count could exceed the definition
+        // count and fire a permanent, repeatable false "100% COMPLETED!".
+        //
+        // Counting only unlocked rows that STILL have a definition restores the invariant by
+        // construction: the count can no longer exceed Defs.Count, so the test can only under-fire.
+        var completesGame = cached is not null && UnlockCelebrations.CompletesGame(
+            [.. cached.Defs.Select(d => d.ApiName)],
+            cached.PlayerState.Values.Where(s => s.Unlocked).Select(s => s.ApiName),
+            unlock.Def.ApiName);
         return UnlockCelebrations.Label(
             UnlockCelebrations.Decide(completesGame, "", rarity), rarity);
     }

@@ -18,6 +18,41 @@ public static class UnlockCelebrations
 {
     public const double UltraRareThresholdPercent = 5.0;
 
+    /// <summary>
+    /// Whether the achievement just unlocked finishes the game, counting only unlocked entries
+    /// that STILL have a definition.
+    /// </summary>
+    /// <remarks>
+    /// CR-21 (audit 2026-07 finding #8). The caller used to count every unlocked player row against
+    /// the cached definition count, carrying the comment "a stale snapshot can only under-count: a
+    /// celebration may be missed, never faked". **That was false**, because the two operands have
+    /// different lifetimes: <c>CacheDb.SaveSnapshot</c> DELETEs and rebuilds the definitions table
+    /// whenever a response was complete, while the player-state table is NEVER pruned — no DELETE
+    /// against it exists anywhere in the repository — and the snapshot loader reads the two with
+    /// independent, unjoined queries. An <c>api_name</c> that leaves the schema (a developer
+    /// reworking or removing achievements) therefore keeps contributing an unlocked row forever,
+    /// the raw count can exceed the definition count, and <c>&gt;=</c> fires a **permanent,
+    /// repeatable** false "🏆 100% COMPLETED!".
+    ///
+    /// Intersecting with the live definitions restores the stated invariant BY CONSTRUCTION: the
+    /// count cannot exceed the definition count, so this can only ever under-fire. That is the
+    /// contract every celebration path in the app keeps — under-fire, never false-fire.
+    /// </remarks>
+    public static bool CompletesGame(
+        IReadOnlyCollection<string> definedApiNames,
+        IEnumerable<string> unlockedApiNames,
+        string justUnlocked)
+    {
+        if (definedApiNames.Count == 0) return false;
+        var live = new HashSet<string>(definedApiNames, StringComparer.OrdinalIgnoreCase);
+        var unlocked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var name in unlockedApiNames)
+            if (live.Contains(name)) unlocked.Add(name);
+        // The unlock being announced may not have reached the stored state yet.
+        if (live.Contains(justUnlocked)) unlocked.Add(justUnlocked);
+        return unlocked.Count >= live.Count;
+    }
+
     /// <summary>Priority: completing the game outranks a platinum outranks rarity.</summary>
     public static UnlockCelebrationKind Decide(
         bool completesGame, string trophyTier, double? rarityPercent)

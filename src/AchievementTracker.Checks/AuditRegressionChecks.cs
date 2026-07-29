@@ -1204,6 +1204,41 @@ internal static partial class Program
     // PsnWatcher present, which is exactly the isolation blind spot the audit found in nine of its
     // ten defects. Writing straight through the cache here is deliberate — it is the shape the
     // production co-writer uses, and it holds no matter which caller is added later.
+    // CR-21 (audit 2026-07 finding #8): the Steam completion test counted every unlocked player row
+    // against the cached definition count. The definitions table is rebuilt on every complete save;
+    // the player-state table is never pruned. An api_name that left the schema kept contributing an
+    // unlocked row forever, so the count could EXCEED the definitions and fire a permanent,
+    // repeatable false "100% COMPLETED!" — despite the comment claiming the test could only
+    // under-count.
+    private static Task CheckSteamCompletionIgnoresOrphanUnlocksAsync()
+    {
+        // The surviving scenario: a developer removed 15 achievements. 35 defs remain, the owner has
+        // 30 of them plus 15 orphan rows that no longer have a definition, and unlocks one more.
+        string[] defs = [.. Enumerable.Range(1, 35).Select(i => $"ach{i}")];
+        string[] unlocked = [
+            .. Enumerable.Range(1, 30).Select(i => $"ach{i}"),
+            .. Enumerable.Range(100, 15).Select(i => $"removed{i}")];
+        True(!UnlockCelebrations.CompletesGame(defs, unlocked, "ach31"));
+
+        // A genuine completion must still celebrate — 34 of 35, unlocking the last one.
+        string[] almost = [.. Enumerable.Range(1, 34).Select(i => $"ach{i}")];
+        True(UnlockCelebrations.CompletesGame(defs, almost, "ach35"));
+
+        // The announced unlock may not have reached stored state yet, and duplicates must not
+        // inflate the count either.
+        True(!UnlockCelebrations.CompletesGame(defs, almost, "ach34"));
+        True(!UnlockCelebrations.CompletesGame(defs, [.. almost, .. almost], "ach34"));
+
+        // No definitions cached = nothing can be proven, so no celebration.
+        True(!UnlockCelebrations.CompletesGame([], unlocked, "ach1"));
+
+        // ...and the view model must route through the rule rather than counting raw rows again.
+        var mainVm = File.ReadAllText(Path.Combine(
+            FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
+        True(mainVm.Contains("UnlockCelebrations.CompletesGame(", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
     // CR-20 (audit 2026-07 finding #7): OnTitlesRefreshed judged a page stale for the TIMESTAMP and
     // then applied that same page's NUMBERS unclamped, on the same call and the same row — so an
     // eventually-consistent summary visibly took a trophy and the platinum glyph away, re-sorted
