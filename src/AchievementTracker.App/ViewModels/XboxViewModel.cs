@@ -890,8 +890,13 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
             // Honest cadence (candidate 5): while RTA covers this title the poll runs at
             // the stretched safety cadence, and the status line must say so. Coverage is
             // re-read each presence tick, so the line follows connect/drop within a tick.
+            // CR-22b: the count and the floor both come from the watcher's own inputs — it divides
+            // the budget between active titles, so quoting the bare configured interval understated
+            // the real wait whenever more than one session was live.
             StatusMessage = XboxPollStatus.Line(name, _settings.XboxPollIntervalSeconds,
-                IsRtaCovering(titleId), _watcherOptions.RtaCoveredAchievementInterval);
+                IsRtaCovering(titleId), _watcherOptions.RtaCoveredAchievementInterval,
+                presence.ActiveTitles.Count,
+                (int)_watcherOptions.MinimumAchievementInterval.TotalSeconds);
             // Click-to-view toast on the first detection of a play session (owner
             // request, 25 July 2026). Primary title only, matching the banner.
             if (_nowPlayingGate.ShouldToast(titleId))

@@ -2684,6 +2684,35 @@ internal static partial class Program
         // nothing — the normal wording with the configured value is the truth.
         Equal("Xbox: Halo active — checking achievements every 600 s.",
             XboxPollStatus.Line("Halo", 600, rtaCovered: true, TimeSpan.FromMinutes(5)));
+
+        // CR-22b (audit 2026-07 finding #10): the watcher divides its budget between active titles
+        // (perTitleInterval = AchievementInterval() * max(1, activeTitles.Count)), so signed in on
+        // console AND PC each title really waits twice as long. The line quoted the bare configured
+        // value and was simply wrong whenever more than one session was live.
+        Equal("Xbox: Halo active — checking achievements every 120 s.",
+            XboxPollStatus.Line("Halo", 0, rtaCovered: false, TimeSpan.FromMinutes(5),
+                activeTitleCount: 2));
+        Equal("Xbox: Halo active — checking achievements every 400 s.",
+            XboxPollStatus.Line("Halo", 200, rtaCovered: false, TimeSpan.FromMinutes(5),
+                activeTitleCount: 2));
+
+        // One title (or a nonsensical zero) must stay byte-identical to the pinned wording above.
+        Equal(XboxPollStatus.Line("Halo", 90, rtaCovered: false, TimeSpan.FromMinutes(5)),
+            XboxPollStatus.Line("Halo", 90, rtaCovered: false, TimeSpan.FromMinutes(5),
+                activeTitleCount: 0));
+
+        // The floor comes from XboxWatcherOptions now, not a hard-coded 60 that would
+        // desynchronise silently if that option ever moved.
+        Equal("Xbox: Halo active — checking achievements every 30 s.",
+            XboxPollStatus.Line("Halo", 0, rtaCovered: false, TimeSpan.FromMinutes(5),
+                activeTitleCount: 1, minimumPollSeconds: 30));
+
+        // ...and the view model must feed it the real count and the real floor.
+        var xboxVm = File.ReadAllText(Path.Combine(
+            FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels", "XboxViewModel.cs"));
+        True(xboxVm.Contains("presence.ActiveTitles.Count,", StringComparison.Ordinal));
+        True(xboxVm.Contains("_watcherOptions.MinimumAchievementInterval.TotalSeconds",
+            StringComparison.Ordinal));
         return Task.CompletedTask;
     }
 

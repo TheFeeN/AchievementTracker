@@ -8,10 +8,25 @@ namespace AchievementTracker.Core.Xbox;
 /// </summary>
 public static class XboxPollStatus
 {
+    /// <param name="activeTitleCount">
+    /// How many titles presence currently reports. CR-22b (audit 2026-07 finding #10): the watcher
+    /// divides its budget between them — <c>perTitleInterval = AchievementInterval() *
+    /// max(1, activeTitles.Count)</c>, so "each polls at twice that interval so the aggregate
+    /// request rate stays within the same budget" — but this line was only ever handed the
+    /// configured setting and never the count. Signed in on console and PC with the default 60 s,
+    /// each title really polls every 120 s while the status bar claimed 60 s.
+    /// </param>
+    /// <param name="minimumPollSeconds">
+    /// <c>XboxWatcherOptions.MinimumAchievementInterval</c> in seconds. Previously hard-coded 60
+    /// here; it happens to equal the default, so it was duplication rather than a live error — but
+    /// it would have desynchronised silently the moment that option changed.
+    /// </param>
     public static string Line(string gameName, int configuredPollSeconds,
-        bool rtaCovered, TimeSpan rtaCoveredInterval)
+        bool rtaCovered, TimeSpan rtaCoveredInterval,
+        int activeTitleCount = 1, int minimumPollSeconds = 60)
     {
-        var pollSeconds = Math.Max(60, configuredPollSeconds);
+        var pollSeconds = Math.Max(minimumPollSeconds, configuredPollSeconds)
+            * Math.Max(1, activeTitleCount);
         if (!rtaCovered || rtaCoveredInterval <= TimeSpan.FromSeconds(pollSeconds))
         {
             // Pre-candidate-5 wording, byte-identical: a configured cadence at or above
