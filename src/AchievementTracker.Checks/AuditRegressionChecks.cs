@@ -3987,6 +3987,99 @@ internal static partial class Program
         });
     }
 
+    // CR-14 (audit 2026-07 finding #1): the Steam unlock watcher used to stop on ANY non-transient
+    // failure, which included the provider's DELIBERATELY SOFT incomplete-snapshot signal
+    // ("the last complete cache was preserved"). Because that `return` sits inside the watcher's
+    // `while` loop and Start() refuses to re-enter, one game whose schema and player-state counts
+    // disagreed ended unlock detection for EVERY game until the app restarted — while telling the
+    // owner to correct his Settings. Both directions are asserted here on purpose: a fix that
+    // simply never stopped would pass leg 1 and must still fail leg 2.
+    private static async Task CheckSteamWatcherSurvivesIncompleteSnapshotAsync()
+    {
+        // Leg 1 — an incomplete snapshot must leave the loop running.
+        await WithCacheAsync(async cache =>
+        {
+            const string account = "76561198000000001";
+            const uint appId = 42;
+            const uint otherAppId = 43;
+            cache.UpsertOwnedGames(account, [
+                new OwnedGame(appId, "Game", 0, null),
+                new OwnedGame(otherAppId, "Other Game", 0, null)]);
+
+            // Schema ships one definition; Steam has no per-user stats for the title, so the
+            // player list comes back empty and isComplete is false.
+            var handler = new SteamFixtureHandler(playerUnlocked: false) { PlayerStatsMissing = true };
+            var provider = new SteamAchievementProvider(
+                new SteamWebApiClient(new HttpClient(handler), "key"), cache, account);
+
+            var running = appId;
+            using var clock = new DeterministicWatcherClock();
+            await using var watcher = new UnlockWatcher(
+                provider, () => 3600, account,
+                runningAppId: () => Volatile.Read(ref running),
+                locateLocalFiles: _ => null,
+                utcNow: clock.UtcNow, delay: clock.DelayAsync);
+
+            DataProvenance? provenance = null;
+            var paused = false;
+            var seenGames = new List<uint?>();
+            watcher.StateRefreshed += (_, _, p) => provenance = p;
+            watcher.StatusChanged += s =>
+            {
+                if (s.Contains("paused until Settings", StringComparison.OrdinalIgnoreCase)) paused = true;
+            };
+            watcher.RunningGameChanged += id => seenGames.Add(id);
+            watcher.Start();
+
+            // Iteration 1 runs the degraded path, then parks on the delay seam.
+            await clock.WaitParkedAsync();
+            Equal(DataProvenance.CacheFallback, provenance); // the soft path really was exercised
+            True(!paused);                                   // ...and was not read as a config fault
+
+            // The loop must still be alive. WaitParkedAsync inside PumpAsync throws if it is not,
+            // so a regression fails loudly instead of hanging the runner.
+            Volatile.Write(ref running, otherAppId);
+            await clock.PumpAsync();
+            True(seenGames.Contains(otherAppId));
+        });
+
+        // Leg 2 — a rejected API key MUST still stop it. This is a Settings problem, and the
+        // owner-facing message is correct for it.
+        await WithCacheAsync(async cache =>
+        {
+            const string account = "76561198000000001";
+            const uint appId = 42;
+            var def = new AchievementDef("one", "One", "", false, "", "");
+            cache.UpsertOwnedGames(account, [new OwnedGame(appId, "Game", 0, null)]);
+            // A cached snapshot is required: without one the provider rethrows and merely backs off.
+            cache.SaveSnapshot(account, new GameAchievementSnapshot(
+                appId, [def],
+                new Dictionary<string, PlayerAchievement> { ["one"] = new("one", true, DateTimeOffset.UtcNow.AddMinutes(-5)) },
+                new Dictionary<string, double>(), DateTimeOffset.UtcNow));
+
+            var provider = new SteamAchievementProvider(
+                new SteamWebApiClient(
+                    new HttpClient(new StatusJsonHandler(HttpStatusCode.Unauthorized, "{}")), "key"),
+                cache, account);
+
+            using var clock = new DeterministicWatcherClock();
+            await using var watcher = new UnlockWatcher(
+                provider, () => 3600, account, runningAppId: () => appId,
+                locateLocalFiles: _ => null,
+                utcNow: clock.UtcNow, delay: clock.DelayAsync);
+
+            var paused = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            watcher.StatusChanged += s =>
+            {
+                if (s.Contains("paused until Settings", StringComparison.OrdinalIgnoreCase)) paused.TrySetResult(s);
+            };
+            watcher.Start();
+
+            var message = await paused.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            True(message.Length > 0);
+        });
+    }
+
     // D-M02: a genuinely live first snapshot must be labelled Live so the UI can advance freshness.
     private static async Task CheckSteamWatcherLiveSnapshotIsLiveAsync()
     {
@@ -7327,6 +7420,13 @@ internal sealed class SteamFixtureHandler(bool playerUnlocked) : HttpMessageHand
     // mirroring Steam's servers accepting a locally detected unlock.
     public volatile bool PlayerUnlocked = playerUnlocked;
 
+    // Steam answers "Requested app has no stats" for an owned title whose per-user stats it has
+    // not materialised yet (first launch, or the window before the client's first upload). The
+    // client turns that into an EMPTY player list BY DESIGN, so the schema's definitions and the
+    // player state disagree and the provider raises its soft incomplete-snapshot failure. That is
+    // the real, routine shape behind CR-14 — not a malformed body.
+    public volatile bool PlayerStatsMissing;
+
     protected override Task<HttpResponseMessage> SendAsync(
         HttpRequestMessage request, CancellationToken cancellationToken)
     {
@@ -7350,13 +7450,20 @@ internal sealed class SteamFixtureHandler(bool playerUnlocked) : HttpMessageHand
         else if (path.Contains("GetPlayerAchievements", StringComparison.OrdinalIgnoreCase))
         {
             Interlocked.Increment(ref PlayerRequestCount);
-            var achieved = PlayerUnlocked ? 1 : 0;
-            var unlockTime = PlayerUnlocked ? 1700000000 : 0;
-            body = $$$"""
-                {"playerstats":{"success":true,"achievements":[
-                  {"apiname":"one","achieved":{{{achieved}}},"unlocktime":{{{unlockTime}}}}
-                ]}}
-                """;
+            if (PlayerStatsMissing)
+            {
+                body = """{"playerstats":{"success":false,"error":"Requested app has no stats"}}""";
+            }
+            else
+            {
+                var achieved = PlayerUnlocked ? 1 : 0;
+                var unlockTime = PlayerUnlocked ? 1700000000 : 0;
+                body = $$$"""
+                    {"playerstats":{"success":true,"achievements":[
+                      {"apiname":"one","achieved":{{{achieved}}},"unlocktime":{{{unlockTime}}}}
+                    ]}}
+                    """;
+            }
             mediaType = "application/json";
         }
         else

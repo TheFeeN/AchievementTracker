@@ -203,7 +203,19 @@ public sealed class UnlockWatcher : IAsyncDisposable
                                     "Steam", "UnlockWatcher.InitialSnapshot", failure,
                                     severity: failure.IsTransient ? "Warning" : "Error");
                             StatusChanged?.Invoke($"Steam watcher is using cached data: {result.Failure?.Message}");
-                            if (result.Failure is { IsTransient: false })
+                            // CR-14 (audit finding #1): ONLY a credential/permission fault may stop
+                            // the loop. This tested IsTransient, which made every other kind
+                            // terminal — including the deliberately soft MalformedResponse that
+                            // SteamAchievementProvider raises for an incomplete snapshot, whose own
+                            // message says the cache was preserved. Because this `return` sits
+                            // inside the `while` loop and Start() refuses to re-enter (`_loop`
+                            // stays non-null once RunAsync completes), one game whose schema and
+                            // player-state counts disagreed silently ended unlock detection for
+                            // EVERY game — API and local-file alike, plus RunningGameChanged — for
+                            // the rest of the session, under a message blaming the owner's
+                            // settings. Anything short of a configuration fault now falls through
+                            // to the cached snapshot and keeps polling.
+                            if (result.Failure is { StopsAutomaticSync: true })
                             {
                                 StatusChanged?.Invoke(
                                     $"Steam watcher paused until Settings are corrected: {result.Failure.Message}");
