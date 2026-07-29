@@ -31,6 +31,10 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
     private readonly LatestOperationCoordinator _foregroundLoad = new();
     private readonly ProgressBaselines _progressBaselines = new();
     private string? _activeTitleId;
+    // Kept alongside the id so an RTA coverage change can repaint the status line without waiting
+    // for the next presence tick to hand them over again.
+    private string? _activeTitleName;
+    private int _activeTitleCount = 1;
     private readonly HashSet<string> _activeTitleIds = new(StringComparer.OrdinalIgnoreCase);
     private bool _disposed;
 
@@ -341,6 +345,43 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
     /// the watcher's next tick. Called from the watcher loop thread — field reads plus
     /// the RTA watcher's own lock, no UI state.
     /// </summary>
+    /// <summary>
+    /// The real poll cadence for a title the watcher is actively polling, or 0 when nothing is
+    /// watching it. Shares <c>XboxPollStatus.EffectivePollSeconds</c> with the status line so the
+    /// two can never quote different numbers (the CR-22b defect).
+    /// </summary>
+    private int PollSecondsFor(string titleId) =>
+        _activeTitleId is { } active && active.Equals(titleId, StringComparison.OrdinalIgnoreCase)
+            ? XboxPollStatus.EffectivePollSeconds(
+                _settings.XboxPollIntervalSeconds, _activeTitleCount,
+                (int)_watcherOptions.MinimumAchievementInterval.TotalSeconds)
+            : 0;
+
+    /// <summary>
+    /// Repaints the owner-visible cadence the moment RTA coverage changes, instead of waiting for
+    /// the next 60-second presence tick. Owner-reported 29 July 2026: a running game took "a few
+    /// minutes" to admit it was tracked in real time, and most of that was this delay.
+    /// </summary>
+    private void OnRtaCoverageChanged(string titleId)
+    {
+        if (_activeTitleId is { } active && active.Equals(titleId, StringComparison.OrdinalIgnoreCase)
+            && _activeTitleName is { Length: > 0 } name)
+        {
+            StatusMessage = XboxPollStatus.Line(name, _settings.XboxPollIntervalSeconds,
+                IsRtaCovering(titleId), _watcherOptions.RtaCoveredAchievementInterval,
+                _activeTitleCount,
+                (int)_watcherOptions.MinimumAchievementInterval.TotalSeconds);
+        }
+        else if (SelectedGame is { } selected
+                 && selected.TitleId.Equals(titleId, StringComparison.OrdinalIgnoreCase))
+        {
+            // Coverage dropped for a title that is no longer the running one: the open game's line
+            // must stop claiming real-time tracking too.
+            StatusMessage = $"{selected.Name}: {UnlockedCount}/{TotalCount} unlocked." +
+                SnapshotStatusText.TrackingNote(IsRtaCovering(titleId), PollSecondsFor(titleId), null);
+        }
+    }
+
     private bool IsRtaCovering(string titleId) =>
         _rtaConnection is { IsConnected: true, AuthFailed: false }
         && _rtaWatcher?.IsSubscribed(titleId) == true;
@@ -375,6 +416,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
         _rtaWatcher.StateRefreshed += s => RunOnUi(() => OnStateRefreshed(s));
         // RTA V2: cache-accepted progress pushes update the open row live.
         _rtaWatcher.ProgressUpdated += update => RunOnUi(() => OnRtaProgress(update));
+        _rtaWatcher.CoverageChanged += titleId => RunOnUi(() => OnRtaCoverageChanged(titleId));
 
         var watcher = _rtaWatcher;
         _rtaConnection.Connected += () => ObserveRta(watcher.HandleConnectedAsync());
@@ -712,14 +754,18 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
             TryRepairGamerscore(game, snapshot);
             TryCorrectInflatedTotal(game, snapshot);
 
-            var cacheNote = "";
+            // Owner-reported 29 July 2026: this used to lead with "(cached 49 min ago — Refresh to
+            // re-check)" even while the watcher was actively tracking the game, which reads as "not
+            // syncing" and asks him to fix something the app is already doing. The cache age is now
+            // the fallback for an UNWATCHED title only.
+            string? cachedAge = null;
             if (fromCache)
             {
                 var syncedAt = _cache.GetXboxLastSynced(_settings.XboxXuid!, game.TitleId);
-                cacheNote = syncedAt is { } at
-                    ? $" (cached {DescribeAge(DateTimeOffset.UtcNow - at)} — Refresh to re-check)"
-                    : " (cached — Refresh to re-check)";
+                cachedAge = syncedAt is { } at ? DescribeAge(DateTimeOffset.UtcNow - at) : "";
             }
+            var cacheNote = SnapshotStatusText.TrackingNote(
+                IsRtaCovering(game.TitleId), PollSecondsFor(game.TitleId), cachedAge);
 
             // CR-12: the owner's only trace that this response could not be read in full. Paired
             // with the withheld freshness stamp, which makes the cached age keep climbing.
@@ -881,9 +927,11 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
             var primary = presence.ActiveTitles[0];
             var titleId = primary.TitleId;
             _activeTitleId = titleId;
+            _activeTitleCount = presence.ActiveTitles.Count;
             var row = Games.FirstOrDefault(g =>
                 g.TitleId.Equals(titleId, StringComparison.OrdinalIgnoreCase));
             var name = primary.Name ?? row?.Name ?? $"Title {titleId}";
+            _activeTitleName = name;
             var deviceLabel = XboxPresenceDeviceLabel.Format(primary.DeviceType);
             var device = deviceLabel is not null ? $" on {deviceLabel}" : "";
             CurrentlyPlayingText = $"Now playing: {name}{device}";
@@ -919,6 +967,8 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
         {
             _nowPlayingGate.ShouldToast(null); // nothing playing: re-arm for the next session
             _activeTitleId = null;
+            _activeTitleName = null;
+            _activeTitleCount = 1;
             CurrentlyPlayingText = "";
         }
     }
@@ -952,6 +1002,8 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
     internal void ClearPresenceForReconfigure()
     {
         _activeTitleId = null;
+        _activeTitleName = null;
+        _activeTitleCount = 1;
         _activeTitleIds.Clear();
         _nowPlayingGate.Reset();
         IsGameRunning = false;

@@ -25,8 +25,8 @@ public static class XboxPollStatus
         bool rtaCovered, TimeSpan rtaCoveredInterval,
         int activeTitleCount = 1, int minimumPollSeconds = 60)
     {
-        var pollSeconds = Math.Max(minimumPollSeconds, configuredPollSeconds)
-            * Math.Max(1, activeTitleCount);
+        var pollSeconds = EffectivePollSeconds(
+            configuredPollSeconds, activeTitleCount, minimumPollSeconds);
         if (!rtaCovered || rtaCoveredInterval <= TimeSpan.FromSeconds(pollSeconds))
         {
             // Pre-candidate-5 wording, byte-identical: a configured cadence at or above
@@ -37,6 +37,19 @@ public static class XboxPollStatus
         return "Xbox: " + gameName + " active — real-time unlocks connected; " +
                $"safety poll every {FormatInterval(rtaCoveredInterval)}.";
     }
+
+    /// <summary>
+    /// The real per-title poll cadence: the configured value floored at the watcher's minimum,
+    /// then multiplied by the number of active titles the watcher is dividing its budget between.
+    /// </summary>
+    /// <remarks>
+    /// Shared so the status line and the per-game tracking note cannot drift apart. CR-22b existed
+    /// precisely because two readers of one setting disagreed; adding a second copy of this
+    /// arithmetic would have re-created it.
+    /// </remarks>
+    public static int EffectivePollSeconds(
+        int configuredPollSeconds, int activeTitleCount = 1, int minimumPollSeconds = 60) =>
+        Math.Max(minimumPollSeconds, configuredPollSeconds) * Math.Max(1, activeTitleCount);
 
     // Whole minutes read as "5 min"; anything else stays in seconds ("90 s").
     private static string FormatInterval(TimeSpan interval) =>

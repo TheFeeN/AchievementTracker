@@ -24,4 +24,37 @@ public static class SnapshotStatusText
     /// </summary>
     public static string PartialNote(bool isComplete) =>
         isComplete ? "" : " (partial — some entries couldn't be read, so none were removed)";
+
+    /// <summary>
+    /// The trailing note on a per-game line: what is happening to this title RIGHT NOW, falling
+    /// back to the cache age only when nothing is watching it.
+    /// </summary>
+    /// <param name="rtaCovered">The RTA push channel holds a live subscription for this title.</param>
+    /// <param name="pollSeconds">
+    /// The real per-title poll cadence (see <c>XboxPollStatus.EffectivePollSeconds</c>) when the
+    /// watcher is actively polling this title, or 0 when it is not being watched at all.
+    /// </param>
+    /// <param name="cachedAge">
+    /// Formatted age of the cached snapshot ("49 min"), or null when the data was just fetched.
+    /// </param>
+    /// <remarks>
+    /// Owner-reported 29 July 2026: opening a running Xbox game showed
+    /// *"Destiny: 21/60 unlocked. (cached 49 min ago — Refresh to re-check)"* — *"this looks like
+    /// it's not being sync'd in real time"*. The line was accurate about the snapshot and silent
+    /// about the thing he actually wanted to know, and it told him to press Refresh while the app
+    /// was already watching the game for him.
+    ///
+    /// So the cache age is now the LAST resort, not the first fact. A title the push channel covers
+    /// says so outright; a title being polled names its real cadence; only an unwatched title falls
+    /// back to the age and the Refresh hint, where that hint is genuinely the useful advice.
+    /// Owner-chosen wording (29 July 2026), from three options.
+    /// </remarks>
+    public static string TrackingNote(bool rtaCovered, int pollSeconds, string? cachedAge)
+    {
+        if (rtaCovered) return " Tracking unlocks in real time.";
+        if (pollSeconds > 0) return $" Checking for new unlocks every {pollSeconds} s.";
+        return cachedAge is { Length: > 0 }
+            ? $" (cached {cachedAge} — Refresh to re-check)"
+            : "";
+    }
 }

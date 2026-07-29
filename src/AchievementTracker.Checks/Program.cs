@@ -82,6 +82,7 @@ internal static partial class Program
             ("RTA reconnect backs off with jitter and resets on success", CheckRtaReconnectBackoffAsync),
             ("RTA auth failures retry transiently and stop when dead", CheckRtaAuthRequiredStopsAsync),
             ("RTA watcher tracks presence-driven subscriptions within the cap", CheckRtaWatcherSubscriptionLifecycleAsync),
+            ("An Xbox game line names what is tracking the game", CheckXboxGameLineNamesWhatIsTrackingAsync),
             ("RTA unlock events toast once through the shared dedupe", CheckRtaWatcherEventDedupeAsync),
             ("RTA push unlocks heal cached state through a failed reconcile", CheckRtaWatcherPushHealsStateAsync),
             ("RTA sockets ping for liveness and act on a missing pong", CheckRtaSocketLivenessAsync),
@@ -2031,6 +2032,56 @@ internal static partial class Program
         Equal(XboxLiveAuthException.ReconnectMessage, authMessages[0]);
         Equal(2, disconnects.Count);
         await connection.DisposeAsync();
+    }
+
+    // Owner-reported 29 July 2026: opening a running Xbox game showed "(cached 49 min ago — Refresh
+    // to re-check)", which reads as "not syncing" and asks him to fix what the app is already
+    // doing; the honest "real-time" wording then took minutes to appear because every surface
+    // re-read coverage only on the next 60-second presence tick. Owner-chosen wording, from three
+    // options.
+    private static async Task CheckXboxGameLineNamesWhatIsTrackingAsync()
+    {
+        // The pinned wording table. Coverage outranks polling outranks the cache age, because that
+        // is the order of what the owner wants to know.
+        Equal(" Tracking unlocks in real time.",
+            SnapshotStatusText.TrackingNote(rtaCovered: true, pollSeconds: 60, cachedAge: "49 min"));
+        Equal(" Checking for new unlocks every 60 s.",
+            SnapshotStatusText.TrackingNote(rtaCovered: false, pollSeconds: 60, cachedAge: "49 min"));
+        // Only an UNWATCHED title falls back to the age — where "Refresh to re-check" is genuinely
+        // the useful advice rather than a false accusation.
+        Equal(" (cached 49 min — Refresh to re-check)",
+            SnapshotStatusText.TrackingNote(rtaCovered: false, pollSeconds: 0, cachedAge: "49 min"));
+        Equal("", SnapshotStatusText.TrackingNote(rtaCovered: false, pollSeconds: 0, cachedAge: null));
+
+        // The cadence comes from the shared helper, so the per-game note and the status bar cannot
+        // quote different numbers (the CR-22b defect, which existed for exactly that reason).
+        Equal(120, XboxPollStatus.EffectivePollSeconds(60, activeTitleCount: 2));
+        Equal(60, XboxPollStatus.EffectivePollSeconds(0, activeTitleCount: 1));
+
+        // Coverage changes must be ANNOUNCED, not merely observable on the next presence tick.
+        await WithCacheAsync(async cache =>
+        {
+            var subscriber = new FakeRtaSubscriber();
+            var watcher = new XboxRtaWatcher(subscriber, new FakeXboxSource(), cache, "u");
+            var covered = new List<string>();
+            watcher.CoverageChanged += id => covered.Add(id);
+
+            await watcher.NotifyPresenceAsync(new XboxPresence(true, [
+                new XboxActiveTitle("222", "Modern Game", "PC")]));
+            True(covered.Contains("222"));   // subscribed — the app can now say "real time"
+
+            // ...and the other direction, or the UI would keep promising real-time tracking after
+            // the socket dropped.
+            covered.Clear();
+            watcher.HandleDisconnected();
+            True(covered.Contains("222"));
+        });
+
+        // The view model must use the note and act on the event.
+        var xboxVm = File.ReadAllText(Path.Combine(
+            FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels", "XboxViewModel.cs"));
+        True(xboxVm.Contains("SnapshotStatusText.TrackingNote(", StringComparison.Ordinal));
+        True(xboxVm.Contains("CoverageChanged += ", StringComparison.Ordinal));
     }
 
     private static async Task CheckRtaWatcherSubscriptionLifecycleAsync()

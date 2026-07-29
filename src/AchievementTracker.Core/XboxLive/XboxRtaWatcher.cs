@@ -80,6 +80,20 @@ public sealed class XboxRtaWatcher
     /// </summary>
     public event Action<XboxRtaProgressUpdate>? ProgressUpdated;
 
+    /// <summary>
+    /// Raised with a title id whenever <see cref="IsSubscribed"/> would change answer for it —
+    /// a subscription established, or cleared by a disconnect.
+    /// </summary>
+    /// <remarks>
+    /// Owner-reported 29 July 2026: after launching the app it took "a few minutes" for a running
+    /// game to admit it was tracked in real time. Coverage itself arrives sooner than that; what
+    /// was slow was the app NOTICING — every surface re-read <see cref="IsSubscribed"/> only on the
+    /// next 60-second presence tick, so a subscription that landed just after a tick stayed
+    /// invisible for most of a minute on top of the connect and subscribe time. This event lets the
+    /// view model repaint the moment coverage actually changes, in both directions.
+    /// </remarks>
+    public event Action<string>? CoverageChanged;
+
     public int TrackedTitleCount
     {
         get
@@ -336,12 +350,19 @@ public sealed class XboxRtaWatcher
 
     private void ClearSubscriptions()
     {
+        List<string> cleared;
         lock (_titles)
         {
             _bySubscription.Clear();
+            cleared = [.. _titles.Values.Where(t => t.SubscriptionId is not null).Select(t => t.TitleId)];
             foreach (var tracked in _titles.Values)
                 tracked.SubscriptionId = null;
         }
+
+        // Both directions, or the UI would keep promising real-time tracking after a socket drop —
+        // the failure this event exists to prevent, inverted.
+        foreach (var titleId in cleared)
+            CoverageChanged?.Invoke(titleId);
     }
 
     private string? ResolveScid(string titleId)
@@ -378,6 +399,11 @@ public sealed class XboxRtaWatcher
             tracked.SubscriptionId = subscriptionId;
             _bySubscription[subscriptionId] = tracked.TitleId;
         }
+
+        // Raised outside the lock, and BEFORE the reconcile below: the reconcile costs a REST
+        // round trip, and the owner-visible point of this event is that the app stops claiming a
+        // stale cache the instant coverage is real.
+        CoverageChanged?.Invoke(tracked.TitleId);
 
         if (reconcile)
             await ReconcileTitleAsync(tracked.TitleId, ct).ConfigureAwait(false);
