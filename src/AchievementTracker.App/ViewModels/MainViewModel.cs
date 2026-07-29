@@ -293,7 +293,12 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     {
         _foregroundLoad.CancelCurrent();
         _settings = SettingsStore.Load(out var settingsWarning);
-        SettingsLoadWarning = settingsWarning;
+        // CR-19 (audit finding #5): App.OnStartup already loaded settings once, to apply the theme
+        // before any window exists, and that call discards its warning. Because a restore REPAIRS
+        // settings.json in place, this second load then finds a readable file and reports nothing —
+        // so the "settings recovered" MessageBox could never fire. Fall back to the warning the
+        // earlier load left behind.
+        SettingsLoadWarning = settingsWarning ?? SettingsStore.TakeRememberedWarning();
         _cache = new CacheDb(AppPaths.CacheDbPath, _settings.SteamId64);
         CacheLoadWarning = _cache.RecoveryWarning;
         ShowOnlyAchievementGames = _settings.SteamShowOnlyAchievementGames;

@@ -1204,6 +1204,58 @@ internal static partial class Program
     // PsnWatcher present, which is exactly the isolation blind spot the audit found in nine of its
     // ten defects. Writing straight through the cache here is deliberate — it is the shape the
     // production co-writer uses, and it holds no matter which caller is added later.
+    // CR-19 (audit 2026-07 finding #5): the app loads settings TWICE per launch — App.OnStartup
+    // first, to theme the app before any window exists, discarding its warning — and a restore
+    // REPAIRS settings.json in place, so the second load found a clean file and reported nothing.
+    // MainWindow's "settings recovered" MessageBox, commented "Rare but must be unmissable", could
+    // therefore never appear. Note the asymmetry the fix must preserve: the no-usable-backup branch
+    // does not rewrite the file, so its warning always did re-derive.
+    private static Task CheckSettingsRestoreWarningSurvivesFirstLoadAsync()
+    {
+        SettingsStore.TakeRememberedWarning(); // drain anything an earlier check left behind
+
+        var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(dir, "settings.json");
+        try
+        {
+            Directory.CreateDirectory(dir);
+            SettingsStore.Save(new AppSettings { PersonaName = "One" }, path);
+            SettingsStore.Save(new AppSettings { PersonaName = "Two" }, path); // leaves One as .bak
+            File.WriteAllText(path, File.ReadAllText(path)[..20]);             // main file truncated
+
+            // Load #1 — App.OnStartup's equivalent. It repairs the file and its caller drops this.
+            var restored = SettingsStore.Load(path, out var first);
+            Equal("One", restored.PersonaName);
+            True(first is not null);
+
+            // Load #2 — MainViewModel.InitializeAsync's. The file is readable again, so it reports
+            // nothing. That is the behaviour that hid the incident, and it is unchanged.
+            SettingsStore.Load(path, out var second);
+            Equal(null, second);
+
+            // ...but the warning survived the discard, so the owner can still be told. Once.
+            var remembered = SettingsStore.TakeRememberedWarning();
+            True(remembered is not null);
+            True(remembered!.Contains("restored", StringComparison.OrdinalIgnoreCase));
+            Equal(null, SettingsStore.TakeRememberedWarning());
+
+            // A clean load must never leave a warning lying around for the next consumer.
+            SettingsStore.Load(path, out _);
+            Equal(null, SettingsStore.TakeRememberedWarning());
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { /* best effort */ }
+        }
+
+        // The view model must actually consult it, and only as a FALLBACK — preferring its own
+        // warning keeps the message describing this launch's load.
+        var mainVm = File.ReadAllText(Path.Combine(
+            FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
+        True(mainVm.Contains("settingsWarning ?? SettingsStore.TakeRememberedWarning()", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
     // CR-18 (audit 2026-07 finding #4): the cache-sufficiency test read ach_total as EXACT, but
     // since 0.48.16 it is a LOWER BOUND after a degraded save — and it is authored from the same
     // parsed count that produced the short cache, so `cachedDefs < rowTotal` compared a number

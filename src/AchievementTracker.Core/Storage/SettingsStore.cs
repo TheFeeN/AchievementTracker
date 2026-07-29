@@ -229,6 +229,7 @@ public static class SettingsStore
             warning =
                 "The settings file was unreadable, so the previous saved settings were restored " +
                 "from backup. The unreadable file was kept as settings.json.corrupt.";
+            Remember(warning);
             return backup;
         }
 
@@ -236,8 +237,37 @@ public static class SettingsStore
             "The settings file was unreadable and no usable backup existed, so the app started " +
             "with fresh settings. The unreadable file was kept as settings.json.corrupt — " +
             "reconnect your platforms from Settings.";
+        Remember(warning);
         return new AppSettings();
     }
+
+    private static string? _rememberedWarning;
+
+    private static void Remember(string warning) => Volatile.Write(ref _rememberedWarning, warning);
+
+    /// <summary>
+    /// Returns the warning from an earlier <see cref="Load(string, out string?)"/> in this process
+    /// whose caller discarded it, and clears it so it is surfaced at most once.
+    /// </summary>
+    /// <remarks>
+    /// CR-19 (audit 2026-07 finding #5). <c>Load</c> is NOT a pure read: the corrupt-main-with-good-
+    /// backup branch REPAIRS <c>settings.json</c> in place before setting the warning. The app
+    /// loads settings twice per launch — <c>App.OnStartup</c> first (via the parameterless overload,
+    /// which discards the warning through <c>out _</c>) to apply the theme before any window exists,
+    /// then <c>MainViewModel.InitializeAsync</c>. By the second load the file is readable, so it
+    /// returns at the first statement with no warning and <c>MainWindow</c>'s "settings recovered"
+    /// MessageBox — commented *"Rare but must be unmissable"* — could never appear.
+    ///
+    /// Note the asymmetry that proves this was an accident rather than a decision: the
+    /// no-usable-backup branch does NOT rewrite the file, so ITS warning re-derives on the second
+    /// load and always did surface. Only the restore case was silenced — the case where the owner
+    /// most needs to know something happened to his settings.
+    ///
+    /// Remembering it here rather than threading a parameter through <c>App</c> keeps the fix at
+    /// the source: any caller that discards the warning still leaves the trace, including ones
+    /// added later.
+    /// </remarks>
+    public static string? TakeRememberedWarning() => Interlocked.Exchange(ref _rememberedWarning, null);
 
     public static void Save(AppSettings settings) => Save(settings, AppPaths.SettingsPath);
 

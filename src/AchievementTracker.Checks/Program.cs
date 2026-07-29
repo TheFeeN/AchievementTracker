@@ -152,6 +152,7 @@ internal static partial class Program
             ("A stale PlayStation activity page never regresses the cached row", CheckPsnStaleActivityNeverRegressesRowAsync),
             ("Stats follows the settings reloaded by the Settings window", CheckStatsFollowsReloadedSettingsAsync),
             ("A degraded Xbox cache re-fetches instead of serving itself forever", CheckXboxDegradedCacheRefetchesAsync),
+            ("A settings restore still reaches the owner after the startup load", CheckSettingsRestoreWarningSurvivesFirstLoadAsync),
             ("PSN presence re-sorts the playing game to the top", CheckPsnPresenceResortAsync),
             ("Now-playing toast fires once per session and opens the game", CheckNowPlayingToastAsync),
             ("Now-playing toast names and illustrates a game the library has not loaded", CheckNowPlayingCacheFallbackAsync),
