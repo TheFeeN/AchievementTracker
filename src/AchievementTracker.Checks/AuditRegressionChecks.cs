@@ -1193,6 +1193,51 @@ internal static partial class Program
     // monotonically (so live sorting re-orders the library in-session), persist the refreshed
     // titles so cached ordering survives a restart, and never move a row backwards from a stale
     // page. PsnGame upserts never remove rows, which is what makes persisting a partial page safe.
+    // CR-16 (audit 2026-07 finding #3): PsnViewModel.OnTitlesRefreshed has a staleness gate, but
+    // PsnWatcher.RunAsync writes the SAME full list to UpsertPsnGames unconditionally a few
+    // statements after raising TitlesRefreshed — so the gate was inert and an eventually-consistent
+    // activity page could regress last_updated, progress and the eight e_*/d_* columns. This upsert
+    // is their only writer (SavePsnSnapshot touches state_synced/defs_complete only).
+    //
+    // Pinned at the SINK, and both directions are asserted: the existing
+    // CheckPsnActivityRefreshAsync passes today only because it drives the view model with no
+    // PsnWatcher present, which is exactly the isolation blind spot the audit found in nine of its
+    // ten defects. Writing straight through the cache here is deliberate — it is the shape the
+    // production co-writer uses, and it holds no matter which caller is added later.
+    private static async Task CheckPsnStaleActivityNeverRegressesRowAsync()
+    {
+        await WithCacheAsync(cache =>
+        {
+            const string account = "account-a";
+            const string id = "NPWR00001_00";
+            static PsnGame Page(long updatedUnix, int progress, int earnedBronze) => new(
+                id, "trophy2", "Game A", null, "PS5",
+                DateTimeOffset.FromUnixTimeSeconds(updatedUnix), progress,
+                new PsnTrophyCounts(earnedBronze, 0, 0, 0), new PsnTrophyCounts(60, 0, 0, 0));
+
+            // Sony's activity summary reports the title at T2 with 47 bronze.
+            cache.UpsertPsnGames(account, [Page(2_000_000, progress: 80, earnedBronze: 47)]);
+
+            // The next poll returns an eventually-consistent older view of the same title. The
+            // watcher writes it unconditionally; nothing above the cache can stop it.
+            cache.UpsertPsnGames(account, [Page(1_000_000, progress: 78, earnedBronze: 46)]);
+
+            var stored = cache.GetPsnGames(account).First(g => g.NpCommunicationId == id);
+            Equal(2_000_000, stored.LastUpdated?.ToUnixTimeSeconds() ?? 0); // and so keeps its sort position
+            Equal(47, stored.Earned.Total);
+            Equal(80, stored.ProgressPercent);
+
+            // Genuine progress must still land, or the guard would be a freeze rather than a floor.
+            cache.UpsertPsnGames(account, [Page(3_000_000, progress: 82, earnedBronze: 48)]);
+            var advanced = cache.GetPsnGames(account).First(g => g.NpCommunicationId == id);
+            Equal(3_000_000, advanced.LastUpdated?.ToUnixTimeSeconds() ?? 0);
+            Equal(48, advanced.Earned.Total);
+            Equal(82, advanced.ProgressPercent);
+
+            return Task.CompletedTask;
+        });
+    }
+
     private static async Task CheckPsnActivityRefreshAsync()
     {
         await WithCacheAsync(async cache =>

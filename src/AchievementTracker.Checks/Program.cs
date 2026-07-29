@@ -149,6 +149,7 @@ internal static partial class Program
             ("Xbox system shells never surface as active titles", CheckXboxSystemShellFilterAsync),
             ("Xbox and PlayStation reconfigure clear stale presence", CheckPresenceClearsOnReconfigureAsync),
             ("PSN activity poll re-sorts and persists refreshed titles", CheckPsnActivityRefreshAsync),
+            ("A stale PlayStation activity page never regresses the cached row", CheckPsnStaleActivityNeverRegressesRowAsync),
             ("PSN presence re-sorts the playing game to the top", CheckPsnPresenceResortAsync),
             ("Now-playing toast fires once per session and opens the game", CheckNowPlayingToastAsync),
             ("Now-playing toast names and illustrates a game the library has not loaded", CheckNowPlayingCacheFallbackAsync),

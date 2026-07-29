@@ -1264,17 +1264,41 @@ public sealed class CacheDb
                                   e_bronze, e_silver, e_gold, e_platinum, d_bronze, d_silver, d_gold, d_platinum, last_synced)
             VALUES ($account, $id, $service, $name, $icon, $platform, $updated, $progress,
                     $eb, $es, $eg, $ep, $db, $ds, $dg, $dp, $now)
+            -- CR-16 (audit 2026-07 finding #3): the activity columns merge MONOTONICALLY, the same
+            -- rule Xbox library rows have had since CR-M01/0.38.2. This upsert is the SOLE writer
+            -- of last_updated, progress and the eight e_*/d_* columns -- SavePsnSnapshot only
+            -- touches state_synced/defs_complete -- and it used to assign them straight from
+            -- excluded, so an eventually-consistent activity page reporting an OLDER timestamp and
+            -- a LOWER earned count regressed the stored row. GetPsnGames orders BY last_updated
+            -- DESC, so the title also fell down the recently-played list.
+            --
+            -- The guard lives here rather than in the caller on purpose: PsnViewModel.OnTitlesRefreshed
+            -- had a staleness gate, but PsnWatcher.RunAsync writes the SAME full list unconditionally
+            -- a few statements after raising TitlesRefreshed, so the view model's filtered write was
+            -- a strict subset of a write that happened anyway and the gate could prevent nothing.
+            -- A rule enforced at the sink cannot be bypassed by adding another caller.
+            --
+            -- Per-column MAX, deliberately NOT a row-level "skip if the page is older" WHERE clause:
+            -- a single bogus-high timestamp would then block every later update forever, which is
+            -- the stale-forever lock shape that got two earlier designs refuted. Metadata
+            -- (service/name/icon/platform) and last_synced still overwrite -- they carry no
+            -- ordering meaning. Accepted cost, matching the Xbox precedent: if a trophy list is
+            -- genuinely deleted or reduced, the row keeps its high-water values.
             ON CONFLICT(account_id, np_comm_id) DO UPDATE SET
                 service = excluded.service,
                 name = excluded.name,
                 icon_url = excluded.icon_url,
                 platform = excluded.platform,
-                last_updated = excluded.last_updated,
-                progress = excluded.progress,
-                e_bronze = excluded.e_bronze, e_silver = excluded.e_silver,
-                e_gold = excluded.e_gold, e_platinum = excluded.e_platinum,
-                d_bronze = excluded.d_bronze, d_silver = excluded.d_silver,
-                d_gold = excluded.d_gold, d_platinum = excluded.d_platinum,
+                last_updated = MAX(COALESCE(psn_games.last_updated, 0), COALESCE(excluded.last_updated, 0)),
+                progress = MAX(COALESCE(psn_games.progress, 0), COALESCE(excluded.progress, 0)),
+                e_bronze = MAX(COALESCE(psn_games.e_bronze, 0), COALESCE(excluded.e_bronze, 0)),
+                e_silver = MAX(COALESCE(psn_games.e_silver, 0), COALESCE(excluded.e_silver, 0)),
+                e_gold = MAX(COALESCE(psn_games.e_gold, 0), COALESCE(excluded.e_gold, 0)),
+                e_platinum = MAX(COALESCE(psn_games.e_platinum, 0), COALESCE(excluded.e_platinum, 0)),
+                d_bronze = MAX(COALESCE(psn_games.d_bronze, 0), COALESCE(excluded.d_bronze, 0)),
+                d_silver = MAX(COALESCE(psn_games.d_silver, 0), COALESCE(excluded.d_silver, 0)),
+                d_gold = MAX(COALESCE(psn_games.d_gold, 0), COALESCE(excluded.d_gold, 0)),
+                d_platinum = MAX(COALESCE(psn_games.d_platinum, 0), COALESCE(excluded.d_platinum, 0)),
                 last_synced = excluded.last_synced;
             """;
         var pId = cmd.Parameters.Add("$id", SqliteType.Text);

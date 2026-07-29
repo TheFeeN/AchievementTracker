@@ -819,8 +819,12 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
                 g.NpCommunicationId.Equals(title.NpCommunicationId, StringComparison.OrdinalIgnoreCase));
             if (row is not null)
             {
-                // Persist only titles whose activity genuinely advanced: the PSN upsert
-                // overwrites last_updated, so a stale partial page must not reach it.
+                // Persist only titles whose activity genuinely advanced. This is now an
+                // optimisation, NOT the protection: CR-16 moved the real rule into
+                // CacheDb.UpsertPsnGames, whose activity columns merge monotonically. This gate
+                // could never enforce anything on its own, because PsnWatcher.RunAsync writes the
+                // same full list — stale entries included — a few statements after raising
+                // TitlesRefreshed. Do not restore the belief that filtering here protects the cache.
                 var advanced = (title.LastUpdated?.ToUnixTimeSeconds() ?? 0) > row.LastPlayedUnix;
                 row.SetCounts(title.Earned.Total, title.Defined.Total);
                 row.HasPlatinum = title.Earned.Platinum > 0;
