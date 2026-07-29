@@ -63,7 +63,7 @@ decrypt them, and each credential is sent only to its corresponding service.
 - `src/AchievementTracker.App` — WPF desktop UI (.NET 10).
 - `src/AchievementTracker.Checks` — offline fixture checks for all platforms.
 
-Current source is v0.48.15; the latest owner-confirmed milestone is v0.48.0
+Current source is v0.48.17; the latest owner-confirmed milestone is v0.48.0
 (26 July 2026): Xbox real-time unlocks with ~1-second toasts on PC and console, live
 achievement progress, the new-progress highlight, the Stats latest-unlocks block, hours
 played on Xbox and PlayStation rows, and cleaned service names. Since that milestone and
@@ -71,8 +71,9 @@ awaiting the next roll: compact achievement rows, a now-playing toast that names
 before the library loads, and the Steam unlock history showing every unlock rather than only
 those whose achievement name happened to be cached.
 
-The local cache is at **schema v9**. A published build older than that cannot open it, so
-owner testing uses the Debug build until the next milestone publish.
+The local cache is at **schema v9** — it migrated on 28 July 2026, on the first launch of a
+v0.48.14-or-later build. A published build older than that cannot open it, so owner testing
+uses the Debug build until the next milestone publish.
 
 The previous milestone was v0.47.0
 (25 July 2026): the playing game moves to the top of its list on all three platforms,
