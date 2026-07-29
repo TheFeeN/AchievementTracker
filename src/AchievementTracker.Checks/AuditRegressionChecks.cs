@@ -1204,6 +1204,38 @@ internal static partial class Program
     // PsnWatcher present, which is exactly the isolation blind spot the audit found in nine of its
     // ten defects. Writing straight through the cache here is deliberate — it is the shape the
     // production co-writer uses, and it holds no matter which caller is added later.
+    // CR-20 (audit 2026-07 finding #7): OnTitlesRefreshed judged a page stale for the TIMESTAMP and
+    // then applied that same page's NUMBERS unclamped, on the same call and the same row — so an
+    // eventually-consistent summary visibly took a trophy and the platinum glyph away, re-sorted
+    // (the completion keys are live-sorting), and gave them back on the next good poll.
+    private static async Task CheckPsnStalePageNeverLowersRowCountsAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            static PsnGame Page(long updatedUnix, int earnedBronze, int platinum) => new(
+                "NPWR00001_00", "trophy2", "Game A", null, "PS5",
+                DateTimeOffset.FromUnixTimeSeconds(updatedUnix), 50,
+                new PsnTrophyCounts(earnedBronze, 0, 0, platinum), new PsnTrophyCounts(60, 0, 0, 1));
+
+            await using var psn = new PsnViewModel();
+            await psn.InitializeAsync(new AppSettings { PsnAccountId = "account-a" }, cache);
+
+            psn.OnTitlesRefreshed([Page(2_000_000, earnedBronze: 47, platinum: 1)]);
+            var row = psn.Games.Single(g => g.NpCommunicationId == "NPWR00001_00");
+            Equal(48, row.EarnedTotal);    // 47 bronze + 1 platinum
+            True(row.HasPlatinum);
+
+            // The stale page: older timestamp, fewer trophies, no platinum.
+            psn.OnTitlesRefreshed([Page(1_000_000, earnedBronze: 46, platinum: 0)]);
+            Equal(48, row.EarnedTotal);    // never lowered
+            True(row.HasPlatinum);         // and the glyph must not blink out
+
+            // A genuinely newer page still moves the row forward, or the guard would be a freeze.
+            psn.OnTitlesRefreshed([Page(3_000_000, earnedBronze: 49, platinum: 1)]);
+            Equal(50, row.EarnedTotal);
+        });
+    }
+
     // CR-19 (audit 2026-07 finding #5): the app loads settings TWICE per launch — App.OnStartup
     // first, to theme the app before any window exists, discarding its warning — and a restore
     // REPAIRS settings.json in place, so the second load found a clean file and reported nothing.

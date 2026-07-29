@@ -115,6 +115,30 @@ public partial class PsnGameItemViewModel : ObservableObject
         DefinedTotal = total;
     }
 
+    /// <summary>
+    /// Monotonic counts for the activity page: raises the trophy numbers, never lowers them.
+    /// </summary>
+    /// <remarks>
+    /// CR-20 (audit 2026-07 finding #7). <c>PsnViewModel.OnTitlesRefreshed</c> judged a page stale
+    /// for the TIMESTAMP — <see cref="AdvanceActivity"/> is monotonic and says so — and then, on the
+    /// same call and the same object, applied that page's NUMBERS through the unclamped
+    /// <see cref="SetCounts"/> and a plain <c>HasPlatinum</c> assignment that could go true→false.
+    /// One page was therefore untrusted and fully trusted at once, so an eventually-consistent
+    /// summary made a row visibly lose a trophy and its platinum glyph, re-sort (the completion
+    /// keys are live-sorting), and then regain them on the next good poll.
+    ///
+    /// Deliberately a SEPARATE entry point rather than a clamp inside <see cref="SetCounts"/>:
+    /// that method's other caller, <c>OnStateRefreshed</c>, applies a full trophy snapshot, and
+    /// silently changing a shared method's meaning to fix one caller is the `0.48.11` mistake this
+    /// audit exists to find. (That caller's own missing clamp is a separately recorded item and
+    /// still needs its own decision — this method is the tool it will want.)
+    /// </remarks>
+    public void RaiseCounts(int earned, int total)
+    {
+        if (earned > EarnedTotal) EarnedTotal = earned;
+        if (total > DefinedTotal) DefinedTotal = total;
+    }
+
     /// <summary>Monotonic: a stale partial activity page must never move a row backwards.</summary>
     public void AdvanceActivity(long unix)
     {

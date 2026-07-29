@@ -826,8 +826,14 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
                 // same full list — stale entries included — a few statements after raising
                 // TitlesRefreshed. Do not restore the belief that filtering here protects the cache.
                 var advanced = (title.LastUpdated?.ToUnixTimeSeconds() ?? 0) > row.LastPlayedUnix;
-                row.SetCounts(title.Earned.Total, title.Defined.Total);
-                row.HasPlatinum = title.Earned.Platinum > 0;
+                // CR-20 (audit finding #7): these two lines used to trust the page completely
+                // while the line below judged it stale. Raising rather than assigning keeps them
+                // consistent with AdvanceActivity — and is used INSTEAD of moving them inside
+                // `advanced`, because presence advances LastPlayedUnix from a session clock, so
+                // `advanced` reads false for the very title currently earning trophies and gating
+                // on it would stop live updates exactly when they matter most.
+                row.RaiseCounts(title.Earned.Total, title.Defined.Total);
+                if (title.Earned.Platinum > 0) row.HasPlatinum = true;
                 row.AdvanceActivity(title.LastUpdated?.ToUnixTimeSeconds() ?? 0);
                 if (advanced) (refreshed ??= []).Add(title);
             }
