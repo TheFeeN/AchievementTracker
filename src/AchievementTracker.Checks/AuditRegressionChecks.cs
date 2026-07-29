@@ -3738,6 +3738,57 @@ internal static partial class Program
         });
     }
 
+    // CR-15 (audit 2026-07 finding #2): the background walk's empty-response arm called
+    // UpdateGameCounts(…, 0, 0), whose complete branch ASSIGNS ach_total = 0 over a known total and
+    // stamps ach_checked_last_played = last_played — sealing the game against
+    // LibrarySyncPlanner.ShouldSync until it is played again. A real game therefore read as
+    // "No achievements" from one empty-but-successful response.
+    //
+    // Both directions are asserted deliberately, and the assertions are COMPOSED (cache write +
+    // planner verdict together) because the audit's central lesson is that nine of ten defects
+    // survived precisely by being checked one unit at a time.
+    private static async Task CheckSteamSyncEmptyResponseKeepsKnownTotalAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            const string account = "76561198000000001";
+            const uint knownGame = 42;   // has achievements already stored
+            const uint emptyGame = 43;   // never had any
+            const long playedEarly = 1_700_000_000;
+            const long playedLater = 1_700_009_999;
+
+            cache.UpsertOwnedGames(account, [
+                new OwnedGame(knownGame, "Known Game", 0, null, playedEarly),
+                new OwnedGame(emptyGame, "Empty Game", 0, null, playedLater)]);
+
+            // The known game was checked once and really does have two achievements...
+            cache.UpdateGameCounts(account, knownGame, 1, 2);
+            // ...and has since been played again, so the walk legitimately re-checks it.
+            cache.UpsertOwnedGames(account, [new OwnedGame(knownGame, "Known Game", 0, null, playedLater)]);
+
+            // Steam answers both with a body carrying no achievements at all.
+            var handler = new SteamFixtureHandler(playerUnlocked: false) { PlayerStatsMissing = true };
+            await using var sync = new LibrarySyncService(
+                new SteamWebApiClient(new HttpClient(handler), "key"), cache, account,
+                new LibrarySyncOptions(TimeSpan.Zero, TimeSpan.Zero, 3));
+            sync.Start([knownGame, emptyGame]);
+            await WaitUntilAsync(() => !sync.IsRunning);
+
+            var info = cache.GetGameSyncInfo(account);
+            var now = DateTimeOffset.UtcNow;
+
+            // The known total survives, and the game is NOT sealed away from the walk.
+            Equal(2, info[knownGame].Total);
+            True(LibrarySyncPlanner.ShouldSync(info[knownGame], now));
+
+            // A game with nothing stored to contradict the answer is still recorded as having no
+            // achievements and still stops being re-checked — the behaviour that stops the walk
+            // re-asking about ~109 achievement-less titles every pass.
+            Equal(0, info[emptyGame].Total);
+            True(!LibrarySyncPlanner.ShouldSync(info[emptyGame], now));
+        });
+    }
+
     private static async Task CheckSteamSyncCircuitBreakerAsync()
     {
         await WithCacheAsync(async cache =>

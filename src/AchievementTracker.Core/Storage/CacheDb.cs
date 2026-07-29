@@ -403,10 +403,60 @@ public sealed class CacheDb
         WriteGameCounts(conn, accountId, appId, unlocked, total);
     }
 
+    /// <summary>
+    /// Records a background player-state check that came back carrying NO achievements.
+    /// </summary>
+    /// <remarks>
+    /// CR-15 (audit 2026-07 finding #2). "The response listed none" is a weaker claim than "this
+    /// game has none", and the walk cannot tell them apart: <c>GetPlayerAchievementsAsync</c>
+    /// returns an empty list for a genuine no-stats title AND for a 200 whose <c>playerstats</c>
+    /// object simply carries no <c>achievements</c> array — the empty-but-successful shape
+    /// <c>0.48.7</c> had to handle at the library level. Feeding both into
+    /// <see cref="UpdateGameCounts"/> hard-overwrote <c>ach_total</c> with 0 (the complete branch
+    /// assigns rather than MAXes) and stamped <c>ach_checked_last_played = last_played</c>, which
+    /// makes <c>LibrarySyncPlanner.ShouldSync</c> return false until the owner plays the game
+    /// again — so a real game silently read as "No achievements" and the walk would not revisit
+    /// it to find out otherwise.
+    ///
+    /// So: seal the row as "no achievements" only when nothing already stored contradicts it. If a
+    /// positive total IS stored, the response is contradicted by better evidence — keep the total,
+    /// do NOT mark the game checked, and stamp only the attempt so the retry schedule still
+    /// applies. Withholding the freshness stamp on an unusable answer follows the 0.48.13 rule.
+    /// Note the sibling writer in <c>UpdatePlayerState</c> already guards its own call with
+    /// <c>if (total > 0)</c>; this path was the one that did not.
+    /// </remarks>
+    public void RecordEmptyPlayerStateCheck(string accountId, uint appId)
+    {
+        using var conn = Open();
+
+        long storedTotal;
+        using (var probe = conn.CreateCommand())
+        {
+            probe.CommandText =
+                "SELECT COALESCE(ach_total, 0) FROM steam_games_v2 WHERE account_id = $account AND app_id = $id";
+            probe.Parameters.AddWithValue("$account", accountId);
+            probe.Parameters.AddWithValue("$id", (long)appId);
+            storedTotal = probe.ExecuteScalar() is long l ? l : 0;
+        }
+
+        if (storedTotal > 0)
+        {
+            MarkSyncAttempt(conn, accountId, appId);
+            return;
+        }
+
+        WriteGameCounts(conn, accountId, appId, 0, 0);
+    }
+
     /// <summary>Marks a failed/indeterminate achievement check so it is retried on a schedule, not every launch.</summary>
     public void MarkSyncAttempt(string accountId, uint appId)
     {
         using var conn = Open();
+        MarkSyncAttempt(conn, accountId, appId);
+    }
+
+    private static void MarkSyncAttempt(SqliteConnection conn, string accountId, uint appId)
+    {
         using var cmd = conn.CreateCommand();
         cmd.CommandText = "UPDATE steam_games_v2 SET ach_attempted = $now WHERE account_id = $account AND app_id = $id";
         cmd.Parameters.AddWithValue("$account", accountId);

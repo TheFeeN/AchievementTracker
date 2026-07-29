@@ -218,7 +218,13 @@ public sealed class LibrarySyncService : IAsyncDisposable
                 }
                 else
                 {
-                    _cache.UpdateGameCounts(_steamId64, appId, 0, 0);
+                    // CR-15 (audit finding #2): this used to call UpdateGameCounts(…, 0, 0), whose
+                    // complete branch ASSIGNS ach_total = 0 over a known total and marks the game
+                    // checked at its current last_played — so an empty-but-successful response for
+                    // a game that really has achievements relabelled it "No achievements" and kept
+                    // the walk away until it was played again. RecordEmptyPlayerStateCheck seals
+                    // the row only when nothing stored contradicts the answer.
+                    _cache.RecordEmptyPlayerStateCheck(_steamId64, appId);
                 }
                 _provisionalUnlocks.Confirm(appId, state);
                 StateRefreshed?.Invoke(appId, state);
