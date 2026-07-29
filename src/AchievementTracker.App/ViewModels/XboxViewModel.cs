@@ -653,7 +653,17 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
             if (!forceRefresh)
             {
                 snapshot = _cache.TryLoadXboxSnapshot(_settings.XboxXuid!, game.TitleId);
-                if (snapshot is not null && snapshot.Defs.Count < game.AchievementTotal)
+                // CR-18 (audit 2026-07 finding #4): the count test alone cannot see a degraded
+                // cache, because since 0.48.16 ach_total means "at least N" after an incomplete
+                // save — SaveXboxSnapshot raises it to MAX(ach_total, parsed count), deliberately,
+                // since that raise is what arms the 360 truncation detector (gating it is REFUTED,
+                // see the comment on that write). So a title whose history reported no total saved
+                // 30 of its 50 definitions, ach_total became 30, and `30 < 30` was false forever:
+                // the promise in the line below never happened and re-opening the game — the
+                // obvious remedy — provably made no request. The persisted completeness flag is
+                // the honest input, and it is already on the snapshot we just loaded.
+                if (snapshot is not null && XboxAchievementTotal.NeedsRefetch(
+                        snapshot.Defs.Count, game.AchievementTotal, snapshot.IsComplete))
                     snapshot = null; // incomplete — re-fetch
                 fromCache = snapshot is not null;
             }

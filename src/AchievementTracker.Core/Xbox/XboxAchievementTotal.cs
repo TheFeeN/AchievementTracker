@@ -63,4 +63,29 @@ public static class XboxAchievementTotal
     /// </summary>
     public const string PartialTotalNote =
         "Some achievements couldn't be read — the real total may be higher";
+
+    /// <summary>
+    /// Whether a cached snapshot is too incomplete to serve, so opening the game must re-fetch.
+    /// </summary>
+    /// <remarks>
+    /// CR-18 (audit 2026-07 finding #4). The view model used to ask only
+    /// <c>cachedDefs &lt; rowTotal</c>, which reads <c>ach_total</c> as EXACT — the one thing this
+    /// file exists to say it is not. After a degraded save the row's total was itself authored from
+    /// the parsed count (<c>MAX(ach_total, parsed)</c>), so a title whose history reported no total
+    /// stored 30 of its 50 definitions, <c>ach_total</c> became 30, and <c>30 &lt; 30</c> was false
+    /// forever: the cache-sufficiency test could never fire again and re-opening the game — the
+    /// obvious remedy, and what the code's own comment promised — made no request at all.
+    ///
+    /// <paramref name="cachedComplete"/> is the persisted <c>defs_complete</c> flag (schema v9,
+    /// <c>0.48.14</c>) carried on the loaded snapshot, and it is the honest input: it records
+    /// whether the response behind those definitions was read in full, independently of any count.
+    /// Both producers of a false flag are real — the modern parser's dropped-row path and the 360
+    /// leg's <c>earned with { IsComplete = false }</c>.
+    ///
+    /// Cost, accepted: while a title keeps coming back degraded, every open spends one OpenXBL
+    /// request. That is owner-initiated and bounded by his own clicks, and it is strictly what the
+    /// "incomplete — re-fetch" comment always claimed to do.
+    /// </remarks>
+    public static bool NeedsRefetch(int cachedDefs, int rowTotal, bool cachedComplete) =>
+        !cachedComplete || cachedDefs < rowTotal;
 }

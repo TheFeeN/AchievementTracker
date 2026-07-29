@@ -1204,6 +1204,39 @@ internal static partial class Program
     // PsnWatcher present, which is exactly the isolation blind spot the audit found in nine of its
     // ten defects. Writing straight through the cache here is deliberate — it is the shape the
     // production co-writer uses, and it holds no matter which caller is added later.
+    // CR-18 (audit 2026-07 finding #4): the cache-sufficiency test read ach_total as EXACT, but
+    // since 0.48.16 it is a LOWER BOUND after a degraded save — and it is authored from the same
+    // parsed count that produced the short cache, so `cachedDefs < rowTotal` compared a number
+    // against itself and was false forever. Re-opening the game, which the code's own comment
+    // promised would re-fetch, made no request. The persisted defs_complete flag is the honest
+    // input. Both directions asserted: a fix that always re-fetched would destroy the cache-first
+    // promise and must fail leg 3.
+    private static Task CheckXboxDegradedCacheRefetchesAsync()
+    {
+        // The defect exactly: a degraded save stored 30 of 50 definitions and raised ach_total to
+        // that same 30, so the count test sees 30 < 30 and serves the short list forever.
+        True(XboxAchievementTotal.NeedsRefetch(cachedDefs: 30, rowTotal: 30, cachedComplete: false));
+
+        // The pre-existing reason still stands on its own: title history knows about more
+        // achievements than the cache holds, even for a snapshot that was read in full.
+        True(XboxAchievementTotal.NeedsRefetch(cachedDefs: 30, rowTotal: 50, cachedComplete: true));
+
+        // ...and a complete cache is still served without a request. This is the leg that stops
+        // "just always re-fetch" from passing: cache-first is the whole point of the branch.
+        True(!XboxAchievementTotal.NeedsRefetch(cachedDefs: 50, rowTotal: 50, cachedComplete: true));
+        True(!XboxAchievementTotal.NeedsRefetch(cachedDefs: 50, rowTotal: 0, cachedComplete: true));
+
+        // The view model must actually route through the rule, and must feed it the snapshot's own
+        // persisted flag — reading completeness off anything else is how this drifted in the first
+        // place.
+        var xboxVm = File.ReadAllText(Path.Combine(
+            FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels", "XboxViewModel.cs"));
+        True(xboxVm.Contains("XboxAchievementTotal.NeedsRefetch(", StringComparison.Ordinal));
+        True(xboxVm.Contains("snapshot.Defs.Count, game.AchievementTotal, snapshot.IsComplete",
+            StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
     // CR-17 (audit 2026-07 finding #6): MainViewModel.OpenSettings reloads AppSettings (a FRESH
     // instance — AppSettings is a class and SettingsStore.Load never mutates in place) and opens a
     // NEW CacheDb, then re-pushes both into every consumer... except Stats, whose Configure was
