@@ -155,6 +155,7 @@ internal static partial class Program
             ("A settings restore still reaches the owner after the startup load", CheckSettingsRestoreWarningSurvivesFirstLoadAsync),
             ("A stale PlayStation page never lowers a row's trophy counts", CheckPsnStalePageNeverLowersRowCountsAsync),
             ("Steam completion ignores unlocks whose definition is gone", CheckSteamCompletionIgnoresOrphanUnlocksAsync),
+            ("The OpenXBL hourly budget is shared across rebuilt clients", CheckXboxBudgetIsSharedAcrossClientsAsync),
             ("PSN presence re-sorts the playing game to the top", CheckPsnPresenceResortAsync),
             ("Now-playing toast fires once per session and opens the game", CheckNowPlayingToastAsync),
             ("Now-playing toast names and illustrates a game the library has not loaded", CheckNowPlayingCacheFallbackAsync),

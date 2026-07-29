@@ -307,7 +307,8 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
         }
         IsAutoSyncPaused = _settings.XboxAutoSyncPaused;
         ConnectionAlert = ""; // a fresh (re)configuration clears the renew prompt
-        _client = new OpenXblClient(App.Http, apiKey);
+        // CR-22: the shared bucket, never a fresh one — this runs again on every settings save.
+        _client = new OpenXblClient(App.Http, apiKey, App.XboxRequests);
         Gamertag = _settings.XboxGamertag ?? "";
         Gamerscore = _settings.XboxGamerscore;
         IsConfigured = true;

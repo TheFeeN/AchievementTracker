@@ -420,7 +420,9 @@ public partial class SettingsWindow : Window
             Core.Xbox.XboxAccount? xboxAccount = null;
             if (selectedTab == 2 && xboxKey.Length > 0)
             {
-                var xboxClient = new Core.Xbox.OpenXblClient(App.Http, xboxKey);
+                // CR-22: paced by the same bucket as the watcher — this dialog is modal and the
+                // old client is still alive behind it, so its own bucket would be invisible to it.
+                var xboxClient = new Core.Xbox.OpenXblClient(App.Http, xboxKey, App.XboxRequests);
                 xboxAccount = await xboxClient.GetAccountAsync();
             }
 

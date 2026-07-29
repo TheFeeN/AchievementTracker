@@ -15,6 +15,27 @@ public partial class App : Application
     /// <summary>Separate no-auto-redirect pipeline for untrusted external image locations.</summary>
     public static readonly SafeImageDownloader Images = SafeImageDownloader.CreateDefault();
 
+    /// <summary>
+    /// The one OpenXBL token bucket for this process. Every <see cref="Core.Xbox.OpenXblClient"/>
+    /// the app builds must be given THIS instance.
+    /// </summary>
+    /// <remarks>
+    /// CR-22 (audit 2026-07 finding #9). The scheduler's own doc comment claims "one shared client
+    /// therefore budgets watcher, library, and manual requests together", but nothing shared it:
+    /// the client's constructor falls back to <c>new XboxRequestScheduler()</c>, which starts at
+    /// full burst (10 tokens). The process builds more than one client — <c>XboxViewModel.Configure</c>
+    /// rebuilds it on EVERY settings save and immediately loads the library, and the Settings
+    /// test-connection button constructs its own — so saving Settings silently refilled the bucket
+    /// that paces a 150/hour allowance, and during a Settings session two buckets were live at once
+    /// (the dialog is modal; the old watcher is disposed only after it closes).
+    ///
+    /// Deliberately here rather than as a static default inside the Core scheduler: the Core
+    /// default must stay per-instance so the deterministic checks keep their own isolated pacing —
+    /// a process-wide default would let one check drain the bucket and make the next one wait out a
+    /// 135/hour refill.
+    /// </remarks>
+    public static readonly Core.Xbox.XboxRequestScheduler XboxRequests = new();
+
     private SingleInstanceCoordinator? _singleInstance;
     private bool _handlingFatalDispatcherException;
 

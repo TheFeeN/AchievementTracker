@@ -1204,6 +1204,54 @@ internal static partial class Program
     // PsnWatcher present, which is exactly the isolation blind spot the audit found in nine of its
     // ten defects. Writing straight through the cache here is deliberate — it is the shape the
     // production co-writer uses, and it holds no matter which caller is added later.
+    // CR-22 (audit 2026-07 finding #9): XboxRequestScheduler's doc comment promises that one shared
+    // client "budgets watcher, library, and manual requests together", but nothing shared it — the
+    // OpenXblClient constructor falls back to a NEW bucket at full burst. XboxViewModel.Configure
+    // rebuilds the client on every settings save (then immediately loads the library), and the
+    // Settings test-connection button builds its own, so saving Settings refilled the bucket that
+    // paces a 150/hour allowance.
+    private static async Task CheckXboxBudgetIsSharedAcrossClientsAsync()
+    {
+        long milliseconds = 0;
+        var waits = 0;
+        var shared = new XboxRequestScheduler(
+            burstCapacity: 2,
+            requestsPerHour: 135,
+            getTimestamp: () => Volatile.Read(ref milliseconds),
+            timestampFrequency: 1000,
+            delay: (wait, ct) =>
+            {
+                ct.ThrowIfCancellationRequested();
+                Interlocked.Increment(ref waits);
+                Interlocked.Add(ref milliseconds, Math.Max(1, (long)Math.Ceiling(wait.TotalMilliseconds)));
+                return Task.CompletedTask;
+            });
+
+        const string account = """{"content":{"profileUsers":[{"id":"1","settings":[]}]},"code":200}""";
+        var first = new OpenXblClient(new HttpClient(new StatusJsonHandler(HttpStatusCode.OK, account)),
+            "key", shared);
+        var second = new OpenXblClient(new HttpClient(new StatusJsonHandler(HttpStatusCode.OK, account)),
+            "key", shared);
+
+        // The first client spends the whole burst...
+        await first.GetAccountAsync();
+        await first.GetAccountAsync();
+        Equal(0, waits);
+
+        // ...so a client built afterwards — as every settings save does — must wait for a refill
+        // rather than starting from a full bucket of its own.
+        await second.GetAccountAsync();
+        True(waits > 0);
+
+        // Both App construction sites must hand over the shared instance. The Settings one is
+        // written fully qualified, which is why a naive "new OpenXblClient" grep missed it.
+        var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var xboxVm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "XboxViewModel.cs"));
+        var settingsWindow = File.ReadAllText(Path.Combine(appRoot, "Views", "SettingsWindow.xaml.cs"));
+        True(xboxVm.Contains("new OpenXblClient(App.Http, apiKey, App.XboxRequests)", StringComparison.Ordinal));
+        True(settingsWindow.Contains("OpenXblClient(App.Http, xboxKey, App.XboxRequests)", StringComparison.Ordinal));
+    }
+
     // CR-21 (audit 2026-07 finding #8): the Steam completion test counted every unlocked player row
     // against the cached definition count. The definitions table is rebuilt on every complete save;
     // the player-state table is never pruned. An api_name that left the schema kept contributing an
