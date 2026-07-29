@@ -507,6 +507,13 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         HideInactiveGames = _settings.SteamHideInactiveGames;
         foreach (var row in Achievements) row.ShowHiddenName = _settings.SteamShowHiddenNames;
         ApplyNotificationPreferences();
+        // CR-17 (audit 2026-07 finding #6): Stats must be re-pointed at the SAME new instances every
+        // other consumer just received. SettingsStore.Load returns a FRESH AppSettings object and the
+        // line above opens a NEW CacheDb, but Configure was only ever called once, from
+        // InitializeAsync — so StatsViewModel went on reading the startup objects for the rest of the
+        // session. Its RefreshAsync runs on every visit to the tab, so re-selecting the tab
+        // reproduced the stale numbers instead of clearing them.
+        Stats.Configure(_settings, _cache);
         await Xbox.ReconfigureAsync(_settings);
         await Psn.ReconfigureAsync(_settings);
 

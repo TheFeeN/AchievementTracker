@@ -1204,6 +1204,42 @@ internal static partial class Program
     // PsnWatcher present, which is exactly the isolation blind spot the audit found in nine of its
     // ten defects. Writing straight through the cache here is deliberate — it is the shape the
     // production co-writer uses, and it holds no matter which caller is added later.
+    // CR-17 (audit 2026-07 finding #6): MainViewModel.OpenSettings reloads AppSettings (a FRESH
+    // instance — AppSettings is a class and SettingsStore.Load never mutates in place) and opens a
+    // NEW CacheDb, then re-pushes both into every consumer... except Stats, whose Configure was
+    // called once at startup. StatsViewModel therefore read the startup objects for the rest of the
+    // session, and because RefreshAsync re-runs on every visit to the tab, re-selecting it
+    // reproduced the stale numbers rather than clearing them.
+    private static async Task CheckStatsFollowsReloadedSettingsAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            const string xuid = "2533274800000001";
+            cache.UpsertXboxGames(xuid, [new XboxGame("1234", "Xbox Game", null, null, 5, 10, 100, 200)]);
+
+            var stats = new StatsViewModel();
+
+            // Startup settings: no Xbox account, so the Xbox leg is not queried at all.
+            stats.Configure(new AppSettings(), cache);
+            await stats.RefreshAsync();
+            True(!stats.TotalRows.Any(r => r.Name == "Xbox"));
+
+            // The owner connects Xbox in Settings. OpenSettings hands every consumer a NEW
+            // AppSettings instance; Stats must be re-pointed at it like everyone else.
+            stats.Configure(new AppSettings { XboxXuid = xuid }, cache);
+            await stats.RefreshAsync();
+            True(stats.TotalRows.Any(r => r.Name == "Xbox"));
+        });
+
+        // ...and the re-push must actually be wired into OpenSettings. Configure working in
+        // isolation is exactly what made this defect invisible: the unit was correct and simply
+        // never called again.
+        var mainVm = File.ReadAllText(Path.Combine(
+            FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
+        var openSettings = mainVm[mainVm.IndexOf("_settings = SettingsStore.Load();", StringComparison.Ordinal)..];
+        True(openSettings.IndexOf("Stats.Configure(_settings, _cache);", StringComparison.Ordinal) >= 0);
+    }
+
     private static async Task CheckPsnStaleActivityNeverRegressesRowAsync()
     {
         await WithCacheAsync(cache =>
