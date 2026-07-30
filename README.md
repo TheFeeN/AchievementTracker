@@ -63,19 +63,21 @@ decrypt them, and each credential is sent only to its corresponding service.
 - `src/AchievementTracker.App` — WPF desktop UI (.NET 10).
 - `src/AchievementTracker.Checks` — offline fixture checks for all platforms.
 
-Current source is v0.48.17; the latest owner-confirmed milestone is v0.48.0
-(26 July 2026): Xbox real-time unlocks with ~1-second toasts on PC and console, live
-achievement progress, the new-progress highlight, the Stats latest-unlocks block, hours
-played on Xbox and PlayStation rows, and cleaned service names. Since that milestone and
-awaiting the next roll: compact achievement rows, a now-playing toast that names the game
-before the library loads, and the Steam unlock history showing every unlock rather than only
-those whose achievement name happened to be cached.
+Current source is v0.49.0, which is also the latest owner-confirmed milestone
+(30 July 2026): the restored invisible Steam unlock history, the library walk keeping the
+achievement names it already receives, compact achievement rows, and a now-playing toast
+that names the game before the library loads. The `publish-test` single-file artifact was
+cut from it and smoke-verified against the live cache — day-to-day use runs that artifact,
+with the Debug build only needed for post-milestone patch candidates.
 
 The local cache is at **schema v9** — it migrated on 28 July 2026, on the first launch of a
-v0.48.14-or-later build. A published build older than that cannot open it, so owner testing
-uses the Debug build until the next milestone publish.
+v0.48.14-or-later build. The v0.49.0 artifact opens it, ending the Debug-only owner-testing
+window that ran 28–30 July.
 
-The previous milestone was v0.47.0
+Before that, milestone v0.48.0
+(26 July 2026): Xbox real-time unlocks with ~1-second toasts on PC and console, live
+achievement progress, the new-progress highlight, the Stats latest-unlocks block, hours
+played on Xbox and PlayStation rows, and cleaned service names. The previous milestone was v0.47.0
 (25 July 2026): the playing game moves to the top of its list on all three platforms,
 a silent click-to-view "Now playing" toast, the Xbox 360 Dashboard hidden from
 presence, the "Xbox Series X" device label, the raise-on-unlock toggle, seconds-level
@@ -88,13 +90,11 @@ platform logos, data backup, and more; v0.45.0 hidden-name toggles + hidden Stea
 reveal; v0.44.0 the Steam cached-first game view; v0.43.0 the toast position
 picker/unlock-detection re-read/auto-resume; v0.42.0 the search-box clear buttons, skip
 list, and themed disabled buttons; v0.41.0 the unlock ping; v0.40.0 the Xbox
-PlayStation-session filter; v0.39.0 the Codex-review remediation. Confirmed and riding
-to the next milestone: the PlayStation trophy level in hover/Stats (`0.47.1`), the
-OpenXBL remaining-calls display (`0.47.3`), and the settings-tab "?" help-glyph
-cleanup (`0.47.4`). In Testing: the Stats "Latest unlocks" block + full-width monthly
-chart (`0.47.2`/`0.47.5`), plus the
-event-dependent retry-banner counter, PSN expiry reminder, and cache-interference
-message. The deterministic suite is 137/137
+PlayStation-session filter; v0.39.0 the Codex-review remediation. In Testing: the
+`0.48.2`–`0.48.33` candidates riding in the v0.49.0 artifact (mostly event-dependent
+hardening from the July audit and review — see `FeatureRequests.md` for each one's
+confirm/disconfirm signature), plus the long-carried retry-banner counter, PSN expiry
+reminder, and cache-interference message. The deterministic suite is 210/210
 with clean Debug and Release warnings-as-errors builds, run as one command via
 `tools/validate.ps1`; the check-suite convention (including the deterministic
 watcher-clock harness) is documented in
