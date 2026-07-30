@@ -420,7 +420,12 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
             await FetchPlaytimesAsync(live, operation.Token);
             if (!operation.IsCurrent) return;
             ReplaceGames(_cache.GetPsnGames(_settings.PsnAccountId!));
-            UpdateTrophyCounts(SumTrophyCounts(live.Select(title => title.Earned)));
+            // ReplaceGames just reseeded _earnedByTitle from the cache rows the live walk was
+            // MAX-merged into, so the dictionary IS the reconciled view. Summing the raw live
+            // list here re-introduced the un-merged page values: a walk that under-reported one
+            // title (or whose earnedTrophies node failed to parse) lowered the persisted account
+            // totals that the watcher had just published correctly (verify-psn finding 3).
+            PublishAccountTrophyTotals();
             await RefreshAccountSummaryAsync(operation.Token);
             if (!operation.IsCurrent) return;
             MarkAccountRefreshed();
@@ -814,7 +819,15 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
         List<PsnGame>? refreshed = null;
         foreach (var title in titles)
         {
-            _earnedByTitle[title.NpCommunicationId] = title.Earned;
+            // verify-psn finding 1 (30 July 2026, 0.48.31): this page is the same eventually-
+            // consistent source CR-20 (0.48.24) declares untrustworthy for the ROW — but this
+            // dictionary feeds the ACCOUNT roll-up persisted to settings.json, and the raw
+            // assignment let one stale page lower the owner's stored trophy totals with nothing
+            // to repair them. Per-tier MAX is RaiseCounts' rule applied to the roll-up's input.
+            _earnedByTitle[title.NpCommunicationId] =
+                _earnedByTitle.TryGetValue(title.NpCommunicationId, out var known)
+                    ? PsnTrophyCounts.Max(known, title.Earned)
+                    : title.Earned;
             var row = Games.FirstOrDefault(g =>
                 g.NpCommunicationId.Equals(title.NpCommunicationId, StringComparison.OrdinalIgnoreCase));
             if (row is not null)
@@ -845,8 +858,18 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
         }
         if (refreshed is not null && _cache is not null && _settings.PsnAccountId is { } accountId)
             _cache.UpsertPsnGames(accountId, refreshed);
-        UpdateTrophyCounts(SumTrophyCounts(_earnedByTitle.Values));
+        PublishAccountTrophyTotals();
     }
+
+    /// <summary>
+    /// The only way the account trophy totals are published (verify-psn finding 3, 0.48.31):
+    /// summing the cache-reconciled per-title view keeps Sync and the watcher on ONE source.
+    /// LoadLibraryAsync previously summed the raw live list while this dictionary held the
+    /// cache's high-water values, so the two writers could disagree and take turns rewriting
+    /// settings.json.
+    /// </summary>
+    private void PublishAccountTrophyTotals() =>
+        UpdateTrophyCounts(SumTrophyCounts(_earnedByTitle.Values));
 
     private PsnTrophyCounts? LoadStoredTrophyCounts()
     {

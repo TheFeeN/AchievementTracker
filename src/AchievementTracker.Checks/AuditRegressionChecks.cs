@@ -1319,6 +1319,41 @@ internal static partial class Program
         });
     }
 
+    // verify-psn finding 1 (30 July 2026, CONFIRMED medium — 0.48.31): OnTitlesRefreshed assigned
+    // _earnedByTitle[id] = title.Earned UNCLAMPED, then summed the dictionary into the account
+    // trophy totals persisted to settings.json — so the exact page CR-20 (0.48.24) declares
+    // untrustworthy for the ROW was fully trusted for the ACCOUNT, a lower page value was a
+    // strict regression against the cache-seeded high-water values, and nothing repaired it
+    // (RefreshAccountSummaryAsync deliberately discards Sony's own earned totals). The check
+    // above reproduced this defect for three sessions while asserting only the row — this one
+    // asserts the roll-up through the same composed drive.
+    private static async Task CheckPsnStalePageNeverLowersAccountTotalsAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            static PsnGame Page(long updatedUnix, int earnedBronze, int platinum) => new(
+                "NPWR00001_00", "trophy2", "Game A", null, "PS5",
+                DateTimeOffset.FromUnixTimeSeconds(updatedUnix), 50,
+                new PsnTrophyCounts(earnedBronze, 0, 0, platinum), new PsnTrophyCounts(60, 0, 0, 1));
+
+            await using var psn = new PsnViewModel();
+            await psn.InitializeAsync(new AppSettings { PsnAccountId = "account-a" }, cache);
+
+            psn.OnTitlesRefreshed([Page(2_000_000, earnedBronze: 47, platinum: 1)]);
+            Equal(48, psn.EarnedTrophies?.Total ?? 0);
+
+            // The stale page: fewer trophies, no platinum. The row already holds (0.48.24);
+            // the persisted account totals must hold WITH it, per tier.
+            psn.OnTitlesRefreshed([Page(1_000_000, earnedBronze: 46, platinum: 0)]);
+            Equal(48, psn.EarnedTrophies?.Total ?? 0);
+            Equal(1, psn.EarnedTrophies?.Platinum ?? 0); // the platinum must not blink out here either
+
+            // Genuine progress still lands, or the clamp would be a freeze rather than a floor.
+            psn.OnTitlesRefreshed([Page(3_000_000, earnedBronze: 49, platinum: 1)]);
+            Equal(50, psn.EarnedTrophies?.Total ?? 0);
+        });
+    }
+
     // CR-19 (audit 2026-07 finding #5): the app loads settings TWICE per launch — App.OnStartup
     // first, to theme the app before any window exists, discarding its warning — and a restore
     // REPAIRS settings.json in place, so the second load found a clean file and reported nothing.

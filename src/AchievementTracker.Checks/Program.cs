@@ -156,6 +156,7 @@ internal static partial class Program
             ("A degraded Xbox cache re-fetches instead of serving itself forever", CheckXboxDegradedCacheRefetchesAsync),
             ("A settings restore still reaches the owner after the startup load", CheckSettingsRestoreWarningSurvivesFirstLoadAsync),
             ("A stale PlayStation page never lowers a row's trophy counts", CheckPsnStalePageNeverLowersRowCountsAsync),
+            ("A stale PlayStation page never lowers the account trophy totals", CheckPsnStalePageNeverLowersAccountTotalsAsync),
             ("Steam completion ignores unlocks whose definition is gone", CheckSteamCompletionIgnoresOrphanUnlocksAsync),
             ("The OpenXBL hourly budget is shared across rebuilt clients", CheckXboxBudgetIsSharedAcrossClientsAsync),
             ("PSN presence re-sorts the playing game to the top", CheckPsnPresenceResortAsync),

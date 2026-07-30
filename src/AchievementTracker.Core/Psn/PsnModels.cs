@@ -18,6 +18,18 @@ public sealed record PsnTrophyCounts(int Bronze, int Silver, int Gold, int Plati
 {
     public int Total => Bronze + Silver + Gold + Platinum;
     public static PsnTrophyCounts Zero { get; } = new(0, 0, 0, 0);
+
+    /// <summary>
+    /// Per-tier maximum — the merge rule for Sony's eventually-consistent trophy pages. Earned
+    /// trophies never decrease, so the higher value per tier is always the truer one: the record
+    /// analogue of the cache's per-column MAX and the row's RaiseCounts (verify-psn finding 1,
+    /// 0.48.31).
+    /// </summary>
+    public static PsnTrophyCounts Max(PsnTrophyCounts a, PsnTrophyCounts b) => new(
+        Math.Max(a.Bronze, b.Bronze),
+        Math.Max(a.Silver, b.Silver),
+        Math.Max(a.Gold, b.Gold),
+        Math.Max(a.Platinum, b.Platinum));
 }
 
 /// <summary>A title from the account's trophy list ("games with trophy data").</summary>
