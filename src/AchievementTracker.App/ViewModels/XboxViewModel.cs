@@ -708,12 +708,16 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
         var inactive = _cache is not null && _settings.XboxXuid is { } xuid
             ? _cache.GetInactiveXboxTitleIds(xuid)
             : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var unseenBatches = _cache is not null && _settings.XboxXuid is { } unseenXuid
+            ? _cache.GetXboxTitlesWithUnseenBatches(unseenXuid)
+            : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         Games.Clear();
         foreach (var game in games)
         {
             var item = new XboxGameItemViewModel(game);
             if (unread.TryGetValue(game.TitleId, out var count)) item.UnreadUnlockCount = count;
             item.IsInactive = inactive.Contains(game.TitleId);
+            item.HasUnseenContentBatch = unseenBatches.Contains(game.TitleId);
             Games.Add(item);
         }
     }
@@ -833,6 +837,16 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
             }
 
             if (SelectedGame?.TitleId != game.TitleId) return; // user moved on
+
+            // Opening the game acknowledges its content batches: the durable
+            // glow clears here, not on the toast (which can be missed).
+            if (game.HasUnseenContentBatch && _settings.XboxXuid is { } seenXuid)
+            {
+                game.HasUnseenContentBatch = false;
+                var seenCache = _cache;
+                await Task.Run(() => seenCache.MarkXboxContentBatchesSeen(seenXuid, game.TitleId));
+                if (!operation.IsCurrent) return;
+            }
 
             // DLC separation Phase 4: an offline import attempt on EVERY open —
             // the 0.49.6 once-per-process throttle meant an attempt that ran

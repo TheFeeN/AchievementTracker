@@ -132,6 +132,11 @@ public partial class XboxGameItemViewModel : ObservableObject
     [ObservableProperty]
     private bool isInactive;
 
+    // A dated content batch the owner has not yet viewed (mirrors
+    // GameItemViewModel); drives the row glow and clears on open.
+    [ObservableProperty]
+    private bool hasUnseenContentBatch;
+
     public void SetCounts(int unlocked, int total)
     {
         AchievementUnlocked = unlocked;

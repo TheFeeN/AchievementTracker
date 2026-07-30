@@ -113,6 +113,7 @@ internal static partial class Program
             ("PSN group import names cross-platform siblings conservatively", CheckContentGroupImportAsync),
             ("Content batch toasts stay silent and renames become manual", CheckContentBatchAnnounceRenameAsync),
             ("Steam store suggestions stay bounded and confirm-only", CheckSteamStoreSuggestionAsync),
+            ("Unseen content batches glow until the game is opened", CheckUnseenBatchGlowAsync),
             ("PSN game-list played titles parse and page tolerantly", CheckPsnPlayedTitlesParseAsync),
             ("PSN playtime matches trophy rows conservatively", CheckPsnPlaytimeMatcherAsync),
             ("PSN playtime cache updates are monotonic and account-scoped", CheckPsnPlaytimeCacheAsync),
@@ -3406,6 +3407,73 @@ internal static partial class Program
             StringComparison.Ordinal));
         True(mainVm.Contains("SuggestDlcNameAsync(", StringComparison.Ordinal));
         return Task.CompletedTask;
+    }
+
+    // DLC separation follow-up (owner: "what happens if i miss the toast?"):
+    // the durable signal is the row glow, driven by a per-batch seen flag —
+    // v11. A DELTA batch is born unseen; an import names existing content and
+    // never glows; opening the game (or renaming the batch) acknowledges.
+    private static async Task CheckUnseenBatchGlowAsync()
+    {
+        static GameAchievementSnapshot Steam(uint appId, string[] apiNames) => new(
+            appId,
+            [.. apiNames.Select(a => new AchievementDef(a, $"Name {a}", "", false, "", ""))],
+            new Dictionary<string, PlayerAchievement>(),
+            new Dictionary<string, double>(),
+            DateTimeOffset.UtcNow, true);
+        static XboxSnapshot Xbox(string titleId, string[] ids) => new(
+            titleId,
+            [.. ids.Select(i => new XboxAchievementDef(i, "scid-1", $"Ach {i}", "", "", false, "", 50, null))],
+            new Dictionary<string, XboxAchievementState>(StringComparer.OrdinalIgnoreCase),
+            DateTimeOffset.UtcNow, true);
+
+        await WithCacheAsync(async cache =>
+        {
+            // Steam: a delta glows, opening clears it.
+            cache.SaveSnapshot("acct", Steam(42, ["A"]));
+            cache.SaveSnapshot("acct", Steam(42, ["A", "B"]));
+            True(cache.GetSteamAppsWithUnseenBatches("acct").Contains(42u));
+            cache.MarkSteamContentBatchesSeen("acct", 42);
+            Equal(0, cache.GetSteamAppsWithUnseenBatches("acct").Count);
+
+            // A rename is an acknowledgement too.
+            cache.SaveSnapshot("acct", Steam(42, ["A", "B", "C"]));
+            True(cache.GetSteamAppsWithUnseenBatches("acct").Contains(42u));
+            var batchId = cache.GetSteamDefBatchIds("acct", 42)["C"];
+            cache.RenameSteamContentBatch("acct", 42, batchId, "Named Pack");
+            Equal(0, cache.GetSteamAppsWithUnseenBatches("acct").Count);
+
+            // An import batch names EXISTING content — it never glows.
+            cache.SaveSnapshot("acct", Steam(77, ["X", "Y"]));
+            True(cache.ApplySteamImportBatches("acct", 77,
+                [("Sony Pack", (IReadOnlyList<string>)["Y"])]));
+            Equal(0, cache.GetSteamAppsWithUnseenBatches("acct").Count);
+
+            // Xbox mirror.
+            cache.SaveXboxSnapshot("acct", Xbox("title-1", ["1"]));
+            cache.SaveXboxSnapshot("acct", Xbox("title-1", ["1", "2"]));
+            True(cache.GetXboxTitlesWithUnseenBatches("acct").Contains("title-1"));
+            cache.MarkXboxContentBatchesSeen("acct", "title-1");
+            Equal(0, cache.GetXboxTitlesWithUnseenBatches("acct").Count);
+            await Task.CompletedTask;
+        });
+
+        // Wiring: both game-row VMs carry the flag, the shared row template
+        // glows on it, both view models load the sets at library build and
+        // clear on open, and the live event sets the flag as the toast shows.
+        var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        foreach (var vm in new[] { "GameItemViewModel.cs", "XboxGameItemViewModel.cs" })
+            True(File.ReadAllText(Path.Combine(appRoot, "ViewModels", vm))
+                .Contains("private bool hasUnseenContentBatch;", StringComparison.Ordinal));
+        True(File.ReadAllText(Path.Combine(appRoot, "App.xaml"))
+            .Contains("Binding HasUnseenContentBatch", StringComparison.Ordinal));
+        var glowMainVm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"));
+        True(glowMainVm.Contains("GetSteamAppsWithUnseenBatches(", StringComparison.Ordinal));
+        True(glowMainVm.Contains("MarkSteamContentBatchesSeen(", StringComparison.Ordinal));
+        True(glowMainVm.Contains("row.HasUnseenContentBatch = true", StringComparison.Ordinal));
+        var glowXboxVm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "XboxViewModel.cs"));
+        True(glowXboxVm.Contains("GetXboxTitlesWithUnseenBatches(", StringComparison.Ordinal));
+        True(glowXboxVm.Contains("MarkXboxContentBatchesSeen(", StringComparison.Ordinal));
     }
 
     private static async Task CheckPsnPresenceAsync()

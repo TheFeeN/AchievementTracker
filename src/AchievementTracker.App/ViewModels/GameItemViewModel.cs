@@ -45,6 +45,12 @@ public partial class GameItemViewModel : ObservableObject
     [ObservableProperty]
     private bool isInactive;
 
+    // A dated content batch the owner has not yet viewed (the durable answer to
+    // "what if I miss the toast?"); drives the same row glow as unread unlocks
+    // and clears when the game is opened.
+    [ObservableProperty]
+    private bool hasUnseenContentBatch;
+
     [ObservableProperty]
     private int? achievementUnlocked;
 

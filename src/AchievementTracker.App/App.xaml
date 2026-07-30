@@ -416,6 +416,17 @@
                                         </Setter.Value>
                                     </Setter>
                                 </DataTrigger>
+                                <!-- DLC separation: an unviewed content batch glows the same way
+                                     unread unlocks do — the durable signal behind the 7 s toast. -->
+                                <DataTrigger Binding="{Binding HasUnseenContentBatch}" Value="True">
+                                    <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+                                    <Setter Property="Background" Value="{DynamicResource BgControl}" />
+                                    <Setter Property="Effect">
+                                        <Setter.Value>
+                                            <DropShadowEffect Color="#F28C28" BlurRadius="10" ShadowDepth="0" Opacity="0.8" />
+                                        </Setter.Value>
+                                    </Setter>
+                                </DataTrigger>
                             </Style.Triggers>
                         </Style>
                     </Border.Style>

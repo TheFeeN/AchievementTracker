@@ -638,10 +638,12 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
             if (_cache is not null && _settings.SteamId64 is { } countsAccount)
             {
                 var counts = _cache.GetGameSyncInfo(countsAccount);
+                var unseenBatches = _cache.GetSteamAppsWithUnseenBatches(countsAccount);
                 foreach (var game in Games)
                 {
                     if (counts.TryGetValue(game.AppId, out var c) && c.Total is { } total)
                         game.SetCounts(c.Unlocked, total);
+                    game.HasUnseenContentBatch = unseenBatches.Contains(game.AppId);
                 }
             }
             if (result.IsLive)
@@ -705,6 +707,16 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
             // its cached achievements instantly, matching the Xbox/PlayStation presentation.
             // The live re-check below still always runs and repaints when it returns; the
             // cached paint stamps no freshness and makes no API request.
+            // Opening the game acknowledges its content batches: the durable
+            // glow clears here, not on the toast (which can be missed).
+            if (game.HasUnseenContentBatch && _cache is { } seenCache &&
+                _settings.SteamId64 is { } seenAccount)
+            {
+                game.HasUnseenContentBatch = false;
+                await Task.Run(() => seenCache.MarkSteamContentBatchesSeen(seenAccount, game.AppId));
+                if (!operation.IsCurrent) return;
+            }
+
             // DLC separation Phase 4: an offline import attempt on EVERY open
             // (see XboxViewModel — the once-per-process throttle starved a
             // title whose PSN sibling grouped later; the import is cheap,
@@ -792,15 +804,21 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     {
         RunOnUi(() =>
         {
-            string? gameName = platform switch
+            string? gameName = null;
+            if (platform == "steam" && uint.TryParse(titleKey, out var appId))
             {
-                "steam" when uint.TryParse(titleKey, out var appId) =>
-                    Games.FirstOrDefault(g => g.AppId == appId)?.Name
-                        ?? (_settings.SteamId64 is { } account
-                            ? _cache?.GetOwnedGame(account, appId)?.Name : null),
-                "xbox" => Xbox.FindGameName(titleKey),
-                _ => null,
-            };
+                var row = Games.FirstOrDefault(g => g.AppId == appId);
+                if (row is not null) row.HasUnseenContentBatch = true; // durable glow behind the 7 s toast
+                gameName = row?.Name ?? (_settings.SteamId64 is { } account
+                    ? _cache?.GetOwnedGame(account, appId)?.Name : null);
+            }
+            else if (platform == "xbox")
+            {
+                var row = Xbox.Games.FirstOrDefault(g =>
+                    g.TitleId.Equals(titleKey, StringComparison.OrdinalIgnoreCase));
+                if (row is not null) row.HasUnseenContentBatch = true;
+                gameName = row?.Name;
+            }
             var rows = rowCount == 1 ? "1 new achievement" : $"{rowCount} new achievements";
             ContentBatchToastPresenter(
                 gameName ?? "A game in your library",

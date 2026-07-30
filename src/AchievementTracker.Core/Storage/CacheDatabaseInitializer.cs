@@ -29,7 +29,7 @@ internal sealed record CacheDatabaseInitialization(
 /// </summary>
 internal static class CacheDatabaseInitializer
 {
-    internal const int CurrentSchemaVersion = 10;
+    internal const int CurrentSchemaVersion = 11;
     internal const int BusyTimeoutMilliseconds = 5_000;
 
     private static readonly string[] RequiredTables =
@@ -233,6 +233,9 @@ internal static class CacheDatabaseInitializer
                     case 10:
                         AddContentGrouping(connection, transaction);
                         break;
+                    case 11:
+                        AddContentBatchSeen(connection, transaction);
+                        break;
                     default:
                         throw new CacheDatabaseException(
                             $"No cache migration is registered for schema version {targetVersion}.");
@@ -252,6 +255,7 @@ internal static class CacheDatabaseInitializer
                     8 => "PRAGMA user_version = 8;",
                     9 => "PRAGMA user_version = 9;",
                     10 => "PRAGMA user_version = 10;",
+                    11 => "PRAGMA user_version = 11;",
                     _ => throw new CacheDatabaseException(
                         $"No cache version pragma is registered for schema version {targetVersion}."),
                 };
@@ -673,6 +677,29 @@ internal static class CacheDatabaseInitializer
         AddColumnIfMissing(connection, transaction, "steam_achievement_defs_v2", "batch_id", "INTEGER");
     }
 
+    private static void AddContentBatchSeen(
+        SqliteConnection connection,
+        SqliteTransaction transaction)
+    {
+        // DLC separation follow-up (owner question, 30 July 2026: "what happens
+        // if i miss the toast?"): a durable per-batch `seen` flag drives the
+        // game-row glow. Backfilled to 1 on upgrade — batches that already
+        // existed before the glow shipped must not light up the whole library
+        // retroactively; only batches CREATED unseen (new deltas) glow. The
+        // unseen predicate everywhere is COALESCE(seen, 1) != 1, so only an
+        // explicit 0 ever glows.
+        if (AddColumnIfMissing(connection, transaction, "steam_content_batches", "seen", "INTEGER"))
+        {
+            Execute(connection, transaction,
+                "UPDATE steam_content_batches SET seen = 1 WHERE seen IS NULL;");
+        }
+        if (AddColumnIfMissing(connection, transaction, "xbox_content_batches", "seen", "INTEGER"))
+        {
+            Execute(connection, transaction,
+                "UPDATE xbox_content_batches SET seen = 1 WHERE seen IS NULL;");
+        }
+    }
+
     private static bool AddColumnIfMissing(
         SqliteConnection connection,
         SqliteTransaction transaction,
@@ -768,6 +795,8 @@ internal static class CacheDatabaseInitializer
             ("psn_trophy_defs", "group_id"),
             ("xbox_achievement_defs_v2", "batch_id"),
             ("steam_achievement_defs_v2", "batch_id"),
+            ("steam_content_batches", "seen"),
+            ("xbox_content_batches", "seen"),
         })
         {
             if (!HasColumn(connection, null, table, column))

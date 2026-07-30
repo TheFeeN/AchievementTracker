@@ -293,10 +293,11 @@ public sealed class CacheDb
     {
         using var cmd = conn.CreateCommand();
         cmd.Transaction = tx;
+        // seen = 0: a delta batch is BORN unseen — that is what drives the row glow.
         cmd.CommandText = """
-            INSERT INTO steam_content_batches(account_id, app_id, batch_id, label, source, observed_at)
+            INSERT INTO steam_content_batches(account_id, app_id, batch_id, label, source, observed_at, seen)
             SELECT $account, $id, COALESCE(MAX(batch_id), 0) + 1,
-                   'Title Update ' || (COALESCE(MAX(batch_id), 0) + 1), 'delta', $now
+                   'Title Update ' || (COALESCE(MAX(batch_id), 0) + 1), 'delta', $now, 0
             FROM steam_content_batches WHERE account_id = $account AND app_id = $id
             RETURNING batch_id;
             """;
@@ -380,17 +381,68 @@ public sealed class CacheDb
         return changed;
     }
 
+    /// <summary>Steam app ids with at least one batch born unseen (the row glow).
+    /// Only an explicit seen = 0 counts — backfilled/import/manual rows never glow.</summary>
+    public IReadOnlySet<uint> GetSteamAppsWithUnseenBatches(string accountId)
+    {
+        var apps = new HashSet<uint>();
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT DISTINCT app_id FROM steam_content_batches WHERE account_id = $account AND COALESCE(seen, 1) != 1";
+        cmd.Parameters.AddWithValue("$account", accountId);
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read()) apps.Add((uint)reader.GetInt64(0));
+        return apps;
+    }
+
+    /// <summary>Xbox title ids with at least one batch born unseen (the row glow).</summary>
+    public IReadOnlySet<string> GetXboxTitlesWithUnseenBatches(string accountId)
+    {
+        var titles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT DISTINCT title_id FROM xbox_content_batches WHERE account_id = $account AND COALESCE(seen, 1) != 1";
+        cmd.Parameters.AddWithValue("$account", accountId);
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read()) titles.Add(reader.GetString(0));
+        return titles;
+    }
+
+    /// <summary>Opening the game acknowledges its batches; the glow clears.</summary>
+    public void MarkSteamContentBatchesSeen(string accountId, uint appId)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "UPDATE steam_content_batches SET seen = 1 WHERE account_id = $account AND app_id = $id";
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$id", (long)appId);
+        cmd.ExecuteNonQuery();
+    }
+
+    /// <summary>Xbox mirror of <see cref="MarkSteamContentBatchesSeen"/>.</summary>
+    public void MarkXboxContentBatchesSeen(string accountId, string titleId)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "UPDATE xbox_content_batches SET seen = 1 WHERE account_id = $account AND title_id = $id";
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$id", titleId);
+        cmd.ExecuteNonQuery();
+    }
+
     /// <summary>
     /// The owner renames a batch (Phase 3c). The label becomes his and the
     /// source becomes 'manual' — the top of the precedence ladder, which no
     /// import or delta may ever overwrite, and DisplayLabel stops dating it.
+    /// Renaming is also the strongest possible acknowledgement, so it marks
+    /// the batch seen.
     /// </summary>
     public void RenameSteamContentBatch(string accountId, uint appId, long batchId, string label)
     {
         using var conn = Open();
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
-            UPDATE steam_content_batches SET label = $label, source = 'manual'
+            UPDATE steam_content_batches SET label = $label, source = 'manual', seen = 1
             WHERE account_id = $account AND app_id = $id AND batch_id = $batch
             """;
         cmd.Parameters.AddWithValue("$label", label);
@@ -406,7 +458,7 @@ public sealed class CacheDb
         using var conn = Open();
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
-            UPDATE xbox_content_batches SET label = $label, source = 'manual'
+            UPDATE xbox_content_batches SET label = $label, source = 'manual', seen = 1
             WHERE account_id = $account AND title_id = $id AND batch_id = $batch
             """;
         cmd.Parameters.AddWithValue("$label", label);
@@ -435,9 +487,10 @@ public sealed class CacheDb
         }
         using var create = conn.CreateCommand();
         create.Transaction = tx;
+        // seen = 1: an import names existing content, it is not a new-content event.
         create.CommandText =
-            $"INSERT INTO {table}(account_id, {keyColumn}, batch_id, label, source, observed_at) " +
-            $"SELECT $account, $id, COALESCE(MAX(batch_id), 0) + 1, $label, 'psn-import', $now " +
+            $"INSERT INTO {table}(account_id, {keyColumn}, batch_id, label, source, observed_at, seen) " +
+            $"SELECT $account, $id, COALESCE(MAX(batch_id), 0) + 1, $label, 'psn-import', $now, 1 " +
             $"FROM {table} WHERE account_id = $account AND {keyColumn} = $id RETURNING batch_id;";
         create.Parameters.AddWithValue("$account", accountId);
         create.Parameters.AddWithValue("$id", titleKey);
@@ -2206,10 +2259,11 @@ public sealed class CacheDb
     {
         using var cmd = conn.CreateCommand();
         cmd.Transaction = tx;
+        // seen = 0: a delta batch is BORN unseen — that is what drives the row glow.
         cmd.CommandText = """
-            INSERT INTO xbox_content_batches(account_id, title_id, batch_id, label, source, observed_at)
+            INSERT INTO xbox_content_batches(account_id, title_id, batch_id, label, source, observed_at, seen)
             SELECT $account, $id, COALESCE(MAX(batch_id), 0) + 1,
-                   'Title Update ' || (COALESCE(MAX(batch_id), 0) + 1), 'delta', $now
+                   'Title Update ' || (COALESCE(MAX(batch_id), 0) + 1), 'delta', $now, 0
             FROM xbox_content_batches WHERE account_id = $account AND title_id = $id
             RETURNING batch_id;
             """;
