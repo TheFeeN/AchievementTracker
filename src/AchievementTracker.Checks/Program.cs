@@ -154,6 +154,8 @@ internal static partial class Program
             ("Stats follows the settings reloaded by the Settings window", CheckStatsFollowsReloadedSettingsAsync),
             ("A settings round trip repaints the Stats tab it re-points", CheckStatsReconfigureRepaintsAsync),
             ("A degraded Xbox cache re-fetches instead of serving itself forever", CheckXboxDegradedCacheRefetchesAsync),
+            ("An OpenXBL outage cannot masquerade as an empty Xbox 360 list", CheckXbox360OutageDoesNotMasqueradeAsEmptyAsync),
+            ("Cached Xbox definitions veto an empty live answer", CheckXboxEmptyLiveAnswerVetoedByCacheAsync),
             ("A settings restore still reaches the owner after the startup load", CheckSettingsRestoreWarningSurvivesFirstLoadAsync),
             ("A stale PlayStation page never lowers a row's trophy counts", CheckPsnStalePageNeverLowersRowCountsAsync),
             ("A stale PlayStation page never lowers the account trophy totals", CheckPsnStalePageNeverLowersAccountTotalsAsync),

@@ -363,6 +363,7 @@ public sealed class OpenXblClient : IXboxDataSource
         }
 
         XboxSnapshot? earned = null;
+        XboxApiException? earnedFailure = null;
         try
         {
             using var earnedDoc = await GetPagedAsync(
@@ -372,7 +373,11 @@ public sealed class OpenXblClient : IXboxDataSource
         }
         catch (XboxApiException ex) when (!ex.Unauthorized)
         {
-            // Earned overlay unavailable — definitions still render as locked.
+            // Earned overlay unavailable — definitions still render as locked. The failure is
+            // KEPT: if the definitions leg also came back empty there is nothing to render at
+            // all, and swallowing it would publish the outage as data (verify-xbox-cache
+            // finding 2, 0.48.32).
+            earnedFailure = ex;
         }
 
         if (fullDefs.Defs.Count == 0)
@@ -383,10 +388,21 @@ public sealed class OpenXblClient : IXboxDataSource
             // carried the default complete flag, so saving it deleted every definition it does
             // not list. Marking it incomplete is safe from round 1's fatal lock precisely because
             // the judgement comes from which endpoint answered, never from ach_total.
-            //
-            // The `: modern` fallback stays untouched on purpose: reaching it requires
+            if (earned is { Defs.Count: > 0 }) return earned with { IsComplete = false };
+
+            // verify-xbox-cache finding 2 (30 July 2026, 0.48.32): every leg is empty AND the
+            // x360 leg actually FAILED — the observed shape of the 28 July envelope-503 wobble.
+            // Swallowing that error returned the empty modern parse as a SUCCESS, which the view
+            // model rendered as "{game} has no Xbox achievements", blanking the pane and dropping
+            // the row's counts while the cache sat intact and unused (its own catch never ran).
+            // Rethrow instead — symmetric with the fullDefs guard above (`when
+            // (modern.Defs.Count > 0)`): a failure is only swallowed while something better
+            // remains to show.
+            if (earnedFailure is not null && modern.Defs.Count == 0) throw earnedFailure;
+
+            // The `: modern` fallback stays for the no-error case: reaching it requires
             // looksTruncated, whose input IS ach_total, and forcing that false is the lock.
-            return earned is { Defs.Count: > 0 } ? earned with { IsComplete = false } : modern;
+            return modern;
         }
 
         var merged = MergeLegacy(titleId, fullDefs, earned);

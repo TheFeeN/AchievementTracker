@@ -725,8 +725,35 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
                         var toSave = snapshot;
                         await Task.Run(() => _cache.SaveXboxSnapshot(_settings.XboxXuid!, toSave));
                         if (!operation.IsCurrent) return;
+                        MarkAchievementsRefreshed();
                     }
-                    MarkAchievementsRefreshed();
+                    else if (_cache.TryLoadXboxSnapshot(_settings.XboxXuid!, game.TitleId) is
+                             { } cached && XboxAchievementTotal.EmptyLiveContradicted(
+                                 snapshot.Defs.Count, cached.Defs.Count))
+                    {
+                        // verify-xbox-cache finding 2 (30 July 2026, 0.48.32): an empty LIVE
+                        // answer for a title whose cache holds definitions is an outage shape,
+                        // not data — see EmptyLiveContradicted's remarks. Publishing it as a
+                        // success blanked the pane, dropped the row to 0/N and stamped
+                        // freshness, all while the cache sat intact (this method's own catch
+                        // never ran, because nothing threw). Cached definitions veto the empty
+                        // answer; the freshness stamp is withheld (0.48.13) so the cached age
+                        // keeps climbing.
+                        DiagnosticLog.Current.WriteException(
+                            "Xbox", "Achievements.Load.EmptyContradictedByCache",
+                            new XboxApiException(
+                                $"OpenXBL answered {game.TitleId} with no achievements while " +
+                                $"{cached.Defs.Count} definitions are cached; serving the cache."),
+                            severity: "Warning");
+                        snapshot = cached;
+                        fromCache = true;
+                    }
+                    else
+                    {
+                        // A genuinely achievement-less title: nothing cached contradicts the
+                        // empty answer, so it is data and the check counts as fresh.
+                        MarkAchievementsRefreshed();
+                    }
                 }
                 catch (XboxApiException ex)
                 {

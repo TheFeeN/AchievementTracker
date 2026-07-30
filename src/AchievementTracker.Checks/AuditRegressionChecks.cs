@@ -1439,6 +1439,76 @@ internal static partial class Program
         return Task.CompletedTask;
     }
 
+    // verify-xbox-cache finding 2 (30 July 2026, CONFIRMED medium — 0.48.32), client leg: when
+    // the Xbox 360 fallback's definitions leg came back empty AND its x360 earned leg FAILED with
+    // a non-401, the failure was swallowed and the EMPTY modern parse returned as a SUCCESS —
+    // ParseModernAchievements marks an empty response complete (dropped == 0), so the view model
+    // rendered "no achievements", blanked the pane and dropped the row's counts while its own
+    // cache-fallback catch never ran. The trigger is documented-live: the 28 July envelope-503
+    // wobble answered a healthy 360 title exactly this way. The failure now rethrows when there
+    // is nothing better to show, symmetric with the definitions-leg guard.
+    private static async Task CheckXbox360OutageDoesNotMasqueradeAsEmptyAsync()
+    {
+        // Leg 1 — modern empty, definitions empty, x360 dies with an upstream 503 envelope:
+        // the fetch must FAIL (transiently — it is an outage), not succeed with nothing.
+        var outage = new PathRoutedJsonHandler(static path =>
+            path.Contains("/x360/", StringComparison.OrdinalIgnoreCase)
+                ? """{"content":{},"code":503}"""
+                : """{"content":{"achievements":[]},"code":200}""");
+        var client = new OpenXblClient(new HttpClient(outage), "not-a-real-key");
+        try
+        {
+            await client.GetAchievementsAsync("acct", "42");
+            True(false); // must not be reached — an outage returned as an empty success
+        }
+        catch (XboxApiException ex)
+        {
+            True(!ex.Unauthorized);
+            True(ex.IsTransient); // the 503's classification survives the rethrow
+        }
+
+        // Leg 2 — same empty modern and definitions legs, but the x360 leg ANSWERS with earned
+        // records: the earned-only path must still return them, marked incomplete (CR-12), or
+        // the rethrow would have traded one blanking for another.
+        var earnedOnly = new PathRoutedJsonHandler(static path =>
+            path.Contains("/x360/", StringComparison.OrdinalIgnoreCase)
+                ? """
+                  {"content":{"achievements":[
+                    {"id":10,"name":"Kept 360","unlocked":true,"timeUnlocked":"2023-11-14T22:13:20Z",
+                     "gamerscore":100,"description":"d","lockedDescription":"l","imageId":1}
+                  ]},"code":200}
+                  """
+                : """{"content":{"achievements":[]},"code":200}""");
+        var survivor = new OpenXblClient(new HttpClient(earnedOnly), "not-a-real-key");
+        var snapshot = await survivor.GetAchievementsAsync("acct", "42");
+        Equal(1, snapshot.Defs.Count);
+        True(!snapshot.IsComplete);
+    }
+
+    // verify-xbox-cache finding 2, view-model leg: an all-legs-empty fetch that FAILS nothing
+    // reaches the view model as a success (at the client layer it is indistinguishable from a
+    // title with no achievements) — only the layer holding the cache can tell an outage from
+    // data. Cached definitions veto the empty answer; the freshness stamp is withheld. The rule
+    // is Core and behavioural; the pins prove the view model routes through it with the honest
+    // inputs, the same shape as the NeedsRefetch check above.
+    private static Task CheckXboxEmptyLiveAnswerVetoedByCacheAsync()
+    {
+        // An empty live answer against cached definitions is contradicted...
+        True(XboxAchievementTotal.EmptyLiveContradicted(liveDefs: 0, cachedDefs: 12));
+        // ...but with nothing cached it is data (a genuinely achievement-less title stays one)...
+        True(!XboxAchievementTotal.EmptyLiveContradicted(liveDefs: 0, cachedDefs: 0));
+        // ...and a non-empty live answer is never vetoed, short or full: short lists are the
+        // truncation/defs_complete machinery's concern, not this rule's.
+        True(!XboxAchievementTotal.EmptyLiveContradicted(liveDefs: 12, cachedDefs: 12));
+        True(!XboxAchievementTotal.EmptyLiveContradicted(liveDefs: 5, cachedDefs: 12));
+
+        var xboxVm = File.ReadAllText(Path.Combine(
+            FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels", "XboxViewModel.cs"));
+        True(xboxVm.Contains("XboxAchievementTotal.EmptyLiveContradicted(", StringComparison.Ordinal));
+        True(xboxVm.Contains("snapshot.Defs.Count, cached.Defs.Count", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
     // CR-17 (audit 2026-07 finding #6): MainViewModel.OpenSettings reloads AppSettings (a FRESH
     // instance — AppSettings is a class and SettingsStore.Load never mutates in place) and opens a
     // NEW CacheDb, then re-pushes both into every consumer... except Stats, whose Configure was

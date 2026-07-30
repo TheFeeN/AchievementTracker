@@ -88,4 +88,21 @@ public static class XboxAchievementTotal
     /// </remarks>
     public static bool NeedsRefetch(int cachedDefs, int rowTotal, bool cachedComplete) =>
         !cachedComplete || cachedDefs < rowTotal;
+
+    /// <summary>
+    /// Cached definitions veto an empty LIVE answer (verify-xbox-cache finding 2, 0.48.32).
+    /// </summary>
+    /// <remarks>
+    /// OpenXBL was observed (28 July 2026 probe, RESIDENT EVIL 5) answering a healthy Xbox 360
+    /// title with a 200-empty envelope mid-wobble — and an all-legs-empty fetch reaches the view
+    /// model as a SUCCESS, because at the client layer that shape is indistinguishable from a
+    /// title that genuinely has no achievements. The consumer holding the cache is the only layer
+    /// that can tell them apart: definitions already stored are direct evidence the game HAS
+    /// achievements, so an empty live answer for it is an outage shape, not data — the same rule
+    /// <c>CacheDb.RecordEmptyPlayerStateCheck</c> applies on the Steam side (0.48.29). Serving
+    /// the cache instead must pair with WITHHOLDING the freshness stamp (the 0.48.13 rule), so
+    /// the cached age keeps climbing.
+    /// </remarks>
+    public static bool EmptyLiveContradicted(int liveDefs, int cachedDefs) =>
+        liveDefs == 0 && cachedDefs > 0;
 }
