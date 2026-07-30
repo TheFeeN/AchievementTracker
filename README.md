@@ -63,16 +63,21 @@ decrypt them, and each credential is sent only to its corresponding service.
 - `src/AchievementTracker.App` — WPF desktop UI (.NET 10).
 - `src/AchievementTracker.Checks` — offline fixture checks for all platforms.
 
-Current source is v0.49.0, which is also the latest owner-confirmed milestone
+Current source is v0.49.12; the latest owner-confirmed milestone is v0.49.0
 (30 July 2026): the restored invisible Steam unlock history, the library walk keeping the
 achievement names it already receives, compact achievement rows, and a now-playing toast
-that names the game before the library loads. The `publish-test` single-file artifact was
-cut from it and smoke-verified against the live cache — day-to-day use runs that artifact,
-with the Debug build only needed for post-milestone patch candidates.
+that names the game before the library loads. The twelve v0.49.x candidates add the
+game-deselect button and the **DLC-separated achievement/trophy structure**
+([`docs/DLC-SEPARATION-PLAN.md`](docs/DLC-SEPARATION-PLAN.md)): PlayStation lists group by
+Sony's real trophy groups, Xbox splits base game from post-launch content on the exact-1,000 G
+certification rule, newly added achievements form dated renameable "Title Update" batches with
+a toast and a persistent row glow, Sony's DLC names import onto Xbox/Steam versions of
+cross-platform games, and Settings offers a one-time paced full-library PSN sync.
 
-The local cache is at **schema v9** — it migrated on 28 July 2026, on the first launch of a
-v0.48.14-or-later build. The v0.49.0 artifact opens it, ending the Debug-only owner-testing
-window that ran 28–30 July.
+The local cache is at **schema v11** (v10 added the grouping storage, v11 the batch seen
+flag; both migrated 30 July 2026, each rehearsed twice on copies first). The v0.49.0
+`publish-test` artifact cannot open a v11 cache, so owner testing is **Debug-only until the
+next milestone publish** (the v5/v6/v8/v9 precedent).
 
 Before that, milestone v0.48.0
 (26 July 2026): Xbox real-time unlocks with ~1-second toasts on PC and console, live
@@ -91,10 +96,10 @@ reveal; v0.44.0 the Steam cached-first game view; v0.43.0 the toast position
 picker/unlock-detection re-read/auto-resume; v0.42.0 the search-box clear buttons, skip
 list, and themed disabled buttons; v0.41.0 the unlock ping; v0.40.0 the Xbox
 PlayStation-session filter; v0.39.0 the Codex-review remediation. In Testing: the
-`0.48.2`–`0.48.33` candidates riding in the v0.49.0 artifact (mostly event-dependent
-hardening from the July audit and review — see `FeatureRequests.md` for each one's
-confirm/disconfirm signature), plus the long-carried retry-banner counter, PSN expiry
-reminder, and cache-interference message. The deterministic suite is 210/210
+`0.49.1`–`0.49.12` deselect + DLC-separation candidates, the `0.48.2`–`0.48.33` candidates
+(mostly event-dependent hardening from the July audit and review — see `FeatureRequests.md`
+for each one's confirm/disconfirm signature), plus the long-carried retry-banner counter,
+PSN expiry reminder, and cache-interference message. The deterministic suite is 220/220
 with clean Debug and Release warnings-as-errors builds, run as one command via
 `tools/validate.ps1`; the check-suite convention (including the deterministic
 watcher-clock harness) is documented in
@@ -118,6 +123,6 @@ owner-accepted as of the v0.47.0 milestone (L-05 closed by owner decision).
 the owner's keep-the-runner decision
 ([`docs/CHECKS-CONVENTION.md`](docs/CHECKS-CONVENTION.md)) — the audit has no unbuilt
 work remaining; every Phase 3 package is now fully owner-accepted. There is no
-published build: root
-`publish/` is empty, and `publish-test/` contains only the owner-test milestone artifact at
-0.47.0.0, which opens the current v6 cache.
+published build: root `publish/` is empty, and `publish-test/` contains only the owner-test
+milestone artifact at 0.49.0.0 — which cannot open the current v11 cache, hence the
+Debug-only testing window until the next milestone refreshes it.
