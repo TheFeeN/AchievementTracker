@@ -2996,6 +2996,14 @@ internal static partial class Program
         True(!PsnTrophyGrouping.NeedsGroupFetch(grouped, ["001"]));
         True(!PsnTrophyGrouping.NeedsGroupFetch([grouped[0], grouped[1]], [])); // default-only never fetches
 
+        // 0.49.9 self-heal (owner report): only an ENTIRELY groupless cached
+        // snapshot earns the one live re-fetch — mixed or grouped never heals.
+        True(PsnTrophyGrouping.NeedsGroupHeal(
+            [grouped[0] with { GroupId = null }, grouped[1] with { GroupId = null }]));
+        True(!PsnTrophyGrouping.NeedsGroupHeal(grouped));
+        True(!PsnTrophyGrouping.NeedsGroupHeal([grouped[0] with { GroupId = null }, grouped[2]]));
+        True(!PsnTrophyGrouping.NeedsGroupHeal([]));
+
         // 4) Composed persistence: group ids round-trip, and an incomplete
         //    group-less save cannot erase a known group.
         await WithCacheAsync(async cache =>
@@ -3027,6 +3035,7 @@ internal static partial class Program
         var psnVm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "PsnViewModel.cs"));
         True(psnVm.Contains("PsnTrophyGrouping.ShouldGroup(", StringComparison.Ordinal));
         True(psnVm.Contains("PsnTrophyGrouping.NeedsGroupFetch(", StringComparison.Ordinal));
+        True(psnVm.Contains("PsnTrophyGrouping.NeedsGroupHeal(", StringComparison.Ordinal));
         True(psnVm.Contains(
             "new SortDescription(nameof(AchievementItemViewModel.ContentGroupRank)",
             StringComparison.Ordinal));

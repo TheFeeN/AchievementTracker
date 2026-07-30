@@ -53,6 +53,24 @@ public static class PsnTrophyGrouping
     }
 
     /// <summary>
+    /// True when a CACHED snapshot predates the v10 group storage entirely
+    /// (every def groupless) — the one shape worth one self-healing live
+    /// re-fetch on open, because it cannot say whether the title has DLC
+    /// groups at all. Owner-reported 30 July 2026: legacy titles rendering
+    /// flat until a manual Refresh read as "not working". A mixed or fully
+    /// grouped snapshot never heals — it already carries its answer.
+    /// </summary>
+    public static bool NeedsGroupHeal(IReadOnlyList<PsnTrophyDef> defs)
+    {
+        if (defs.Count == 0) return false;
+        foreach (var def in defs)
+        {
+            if (!string.IsNullOrEmpty(def.GroupId)) return false;
+        }
+        return true;
+    }
+
+    /// <summary>
     /// Group sort order: base first, then Sony's numeric group order. An
     /// unparseable id sinks to the end rather than guessing a position.
     /// </summary>

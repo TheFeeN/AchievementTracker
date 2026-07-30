@@ -39,6 +39,11 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
     /// </summary>
     private readonly HashSet<string> _groupNamesFetchAttempted =
         new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Titles whose pre-v10 groupless cache already got its one
+    /// self-healing re-fetch this process (0.49.9).</summary>
+    private readonly HashSet<string> _groupHealAttempted =
+        new(StringComparer.OrdinalIgnoreCase);
     private bool _disposed;
 
     /// <summary>Test seam: the presence-activity timestamp source (deterministic in checks).</summary>
@@ -562,7 +567,20 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
             {
                 snapshot = _cache.TryLoadPsnSnapshot(_settings.PsnAccountId!, game.NpCommunicationId);
                 if (snapshot is not null && snapshot.Defs.Count < game.DefinedTotal)
+                {
                     snapshot = null; // incomplete — re-fetch
+                }
+                else if (snapshot is not null &&
+                         PsnTrophyGrouping.NeedsGroupHeal(snapshot.Defs) &&
+                         _groupHealAttempted.Add(game.NpCommunicationId))
+                {
+                    // Pre-v10 cache: one self-healing live re-fetch per title per
+                    // process writes the group ids (owner report, 30 July 2026 —
+                    // a flat legacy title read as "not working"). The throttle
+                    // keeps a title Sony ships groupless from re-fetching on
+                    // every open.
+                    snapshot = null;
+                }
                 fromCache = snapshot is not null;
             }
 
