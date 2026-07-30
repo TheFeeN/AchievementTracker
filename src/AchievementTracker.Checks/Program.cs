@@ -112,6 +112,7 @@ internal static partial class Program
             ("Content deltas batch at the defs sink and never on first sight", CheckContentDeltaBatchesAsync),
             ("PSN group import names cross-platform siblings conservatively", CheckContentGroupImportAsync),
             ("Content batch toasts stay silent and renames become manual", CheckContentBatchAnnounceRenameAsync),
+            ("Steam store suggestions stay bounded and confirm-only", CheckSteamStoreSuggestionAsync),
             ("PSN game-list played titles parse and page tolerantly", CheckPsnPlayedTitlesParseAsync),
             ("PSN playtime matches trophy rows conservatively", CheckPsnPlaytimeMatcherAsync),
             ("PSN playtime cache updates are monotonic and account-scoped", CheckPsnPlaytimeCacheAsync),
@@ -3337,11 +3338,62 @@ internal static partial class Program
         True(mainVm.Contains("= Views.NotificationWindow.ShowContentBatch;", StringComparison.Ordinal));
         True(File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml.cs"))
             .Contains("ContentBatchViewRequested +=", StringComparison.Ordinal));
-        foreach (var vm in new[] { "MainViewModel.cs", "XboxViewModel.cs", "PsnViewModel.cs" })
+        // Steam's rename is async (it awaits the store suggestion); the others stay void.
+        True(File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"))
+            .Contains("private async Task RenameContentGroup(", StringComparison.Ordinal));
+        foreach (var vm in new[] { "XboxViewModel.cs", "PsnViewModel.cs" })
             True(File.ReadAllText(Path.Combine(appRoot, "ViewModels", vm))
                 .Contains("private void RenameContentGroup(", StringComparison.Ordinal));
         True(File.ReadAllText(Path.Combine(appRoot, "App.xaml"))
             .Contains("RenameContentGroupCommand", StringComparison.Ordinal));
+    }
+
+    // DLC separation Phase 3c part 2 (owner decision B): the Steam store lookup
+    // is a SUGGESTION layer — fetched automatically, bounded, offered only when
+    // a DLC's release date sits near the batch's observation, and never applied
+    // without the owner's confirm (the dialog owns that; here we pin the picker
+    // never guessing and the wiring fetching only for dated delta batches).
+    private static Task CheckSteamStoreSuggestionAsync()
+    {
+        const string baseJson = """
+            {"42":{"success":true,"data":{"name":"Base Game","dlc":[100,200,300]}}}
+            """;
+        var ids = AchievementTracker.Core.Steam.SteamStoreCatalog.ParseDlcIds(baseJson, 42);
+        Equal(3, ids.Count);
+        Equal(300u, ids[2]);
+        Equal(0, AchievementTracker.Core.Steam.SteamStoreCatalog.ParseDlcIds(
+            """{"42":{"success":false}}""", 42).Count);
+
+        const string dlcJson = """
+            {"300":{"success":true,"data":{"name":"Bounty Pack\n","release_date":{"date":"12 Aug, 2026"}}}}
+            """;
+        var parsed = AchievementTracker.Core.Steam.SteamStoreCatalog.ParseNameAndDate(dlcJson, 300);
+        Equal("Bounty Pack", parsed!.Value.Name); // service junk cleaned
+        True(parsed.Value.Released?.Month == 8);
+
+        var observed = new DateTimeOffset(2026, 8, 14, 0, 0, 0, TimeSpan.Zero);
+        var candidates = new List<(string, DateTimeOffset?)>
+        {
+            ("Old Pack", new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero)),
+            ("Bounty Pack", new DateTimeOffset(2026, 8, 12, 0, 0, 0, TimeSpan.Zero)),
+            ("Undated Pack", null),
+        };
+        Equal("Bounty Pack",
+            AchievementTracker.Core.Steam.SteamStoreCatalog.PickSuggestion(candidates, observed));
+        // Nothing near the observation window → NO suggestion, never a guess.
+        True(AchievementTracker.Core.Steam.SteamStoreCatalog.PickSuggestion(
+            [("Old Pack", new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero))], observed) is null);
+        True(AchievementTracker.Core.Steam.SteamStoreCatalog.PickSuggestion(
+            [("Undated Pack", null)], observed) is null);
+
+        // Wiring: only a dated delta batch fetches; the dialog owns the confirm.
+        var mainVm = File.ReadAllText(Path.Combine(
+            FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
+        True(mainVm.Contains(
+            "if (batch.Source.Equals(\"delta\", StringComparison.OrdinalIgnoreCase))",
+            StringComparison.Ordinal));
+        True(mainVm.Contains("SuggestDlcNameAsync(", StringComparison.Ordinal));
+        return Task.CompletedTask;
     }
 
     private static async Task CheckPsnPresenceAsync()

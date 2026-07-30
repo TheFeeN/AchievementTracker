@@ -467,14 +467,22 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     private void ClearSelectedGame() => SelectedGame = null;
 
     /// <summary>Test seam: checks must never open the modal rename dialog.
-    /// The third argument is the Steam store suggestion (0.49.8 fills it).</summary>
-    internal Func<string, string, string?> RenameGroupDialog { get; set; }
-        = (game, current) => Views.RenameGroupWindow.Prompt(game, current, suggestion: null);
+    /// Third argument: the Steam store suggestion, or null.</summary>
+    internal Func<string, string, string?, string?> RenameGroupDialog { get; set; }
+        = Views.RenameGroupWindow.Prompt;
+
+    /// <summary>Test seam: the store suggestion lookup (decision B — fetched
+    /// automatically, applied only when the owner confirms in the dialog).</summary>
+    internal Func<uint, DateTimeOffset, Task<string?>> StoreSuggestionFetcher { get; set; }
+        = (appId, observedAt) =>
+            new SteamStoreCatalog(App.Http).SuggestDlcNameAsync(appId, observedAt);
 
     /// <summary>Header right-click (Phase 3c): Steam batches rename; "Base
-    /// game" is the unbatched remainder and has nothing durable to label.</summary>
+    /// game" is the unbatched remainder and has nothing durable to label. A
+    /// dated delta batch auto-fetches a store suggestion first (Steam has no
+    /// request budget) — shown, never applied without the owner's confirm.</summary>
     [RelayCommand]
-    private void RenameContentGroup(string? groupHeader)
+    private async Task RenameContentGroup(string? groupHeader)
     {
         if (groupHeader is not { Length: > 0 } || SelectedGame is not { } game ||
             _cache is null || _settings.SteamId64 is not { } account)
@@ -487,7 +495,10 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
                 "Only \"Title Update\" groups can be renamed — \"Base game\" is everything else.";
             return;
         }
-        if (RenameGroupDialog(game.Name, batch.Label) is not { } newLabel) return;
+        string? suggestion = null;
+        if (batch.Source.Equals("delta", StringComparison.OrdinalIgnoreCase))
+            suggestion = await StoreSuggestionFetcher(game.AppId, batch.ObservedAt);
+        if (RenameGroupDialog(game.Name, batch.Label, suggestion) is not { } newLabel) return;
         _cache.RenameSteamContentBatch(account, game.AppId, batch.BatchId, newLabel);
         _ = LoadAchievementsAsync(game); // repaint under the owner's label
     }
