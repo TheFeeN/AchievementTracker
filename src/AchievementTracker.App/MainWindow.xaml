@@ -209,6 +209,11 @@
                                 </Grid.RowDefinitions>
 
                                 <DockPanel Grid.Row="0" Margin="0,0,0,10">
+                                    <Button DockPanel.Dock="Right" Content="✕" Style="{StaticResource ActionButton}"
+                                            VerticalAlignment="Top" Margin="8,0,0,0"
+                                            Command="{Binding ClearSelectedGameCommand}"
+                                            AutomationProperties.Name="Deselect game"
+                                            ToolTip="Close this game's achievement list" />
                                     <Button DockPanel.Dock="Right" Content="Refresh" Style="{StaticResource ActionButton}"
                                             VerticalAlignment="Top" Command="{Binding RefreshGameCommand}" />
                                     <StackPanel>
@@ -412,6 +417,11 @@
                                     </Grid.RowDefinitions>
 
                                     <DockPanel Grid.Row="0" Margin="0,0,0,10">
+                                        <Button DockPanel.Dock="Right" Content="✕" Style="{StaticResource ActionButton}"
+                                                VerticalAlignment="Top" Margin="8,0,0,0"
+                                                Command="{Binding ClearSelectedGameCommand}"
+                                                AutomationProperties.Name="Deselect game"
+                                                ToolTip="Close this game's achievement list" />
                                         <Button DockPanel.Dock="Right" Content="Refresh" Style="{StaticResource ActionButton}"
                                                 VerticalAlignment="Top" Command="{Binding RefreshGameCommand}" />
                                         <StackPanel>
@@ -630,6 +640,11 @@
                                 </Grid.RowDefinitions>
 
                                 <DockPanel Grid.Row="0" Margin="0,0,0,10">
+                                    <Button DockPanel.Dock="Right" Content="✕" Style="{StaticResource ActionButton}"
+                                            VerticalAlignment="Top" Margin="8,0,0,0"
+                                            Command="{Binding ClearSelectedGameCommand}"
+                                            AutomationProperties.Name="Deselect game"
+                                            ToolTip="Close this game's trophy list" />
                                     <Button DockPanel.Dock="Right" Content="Refresh" Style="{StaticResource ActionButton}"
                                             VerticalAlignment="Top" Command="{Binding RefreshGameCommand}" />
                                     <StackPanel>

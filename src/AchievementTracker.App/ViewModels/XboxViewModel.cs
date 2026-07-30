@@ -527,6 +527,12 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
     [RelayCommand]
     private void ClearLibrarySearch() => SearchText = "";
 
+    /// <summary>Owner request (30 July 2026): the pane had no way back to its
+    /// placeholder. Null rides the same load path as selection, so the open
+    /// rows clear and any in-flight foreground load is cancelled.</summary>
+    [RelayCommand]
+    private void ClearSelectedGame() => SelectedGame = null;
+
     [RelayCommand]
     private void ViewRunningGame()
     {

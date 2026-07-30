@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
+using AchievementTracker.App.ViewModels;
 using AchievementTracker.Core.Models;
 using AchievementTracker.Core.Psn;
 using AchievementTracker.Core.Services;
@@ -252,6 +253,7 @@ internal static partial class Program
             ("Cached definitions stop an empty Steam response sealing a real game", CheckSteamSyncCachedDefsBlockEmptySealAsync),
             ("Platform sync activity separates account and achievement timestamps", CheckSyncActivityTimestampsAsync),
             ("Platform terminology keeps PlayStation trophies distinct", CheckPlatformTerminologyAsync),
+            ("Deselecting a game returns every platform pane to its placeholder", CheckDeselectGameAsync),
         };
 
         foreach (var check in checks)
@@ -3344,6 +3346,49 @@ internal static partial class Program
         {
             await Task.Delay(10, timeout.Token);
         }
+    }
+
+    // Owner request (30 July 2026): a selected game had no way back to the
+    // placeholder. The command must ride the same null path selection uses —
+    // composed here through the real view models so the pane state (rows, busy
+    // flag) provably clears. MainViewModel owns the whole app and is not cheaply
+    // constructible offline, so Steam is pinned textually with the XAML wiring:
+    // the command in all three view models and exactly three ✕ bindings.
+    private static async Task CheckDeselectGameAsync()
+    {
+        await using (var xbox = new XboxViewModel())
+        {
+            xbox.SelectedGame = new XboxGameItemViewModel(
+                new XboxGame("title-1", "Game", null, null, 1, 10, 15, 1000));
+            True(xbox.SelectedGame is not null);
+            xbox.ClearSelectedGameCommand.Execute(null);
+            True(xbox.SelectedGame is null);
+            Equal(0, xbox.Achievements.Count);
+            True(!xbox.IsBusy);
+        }
+
+        await using (var psn = new PsnViewModel())
+        {
+            psn.SelectedGame = new PsnGameItemViewModel(new PsnGame(
+                "NPWR00001_00", "trophy2", "Game", null, "PS5", null, 0,
+                PsnTrophyCounts.Zero, PsnTrophyCounts.Zero));
+            True(psn.SelectedGame is not null);
+            psn.ClearSelectedGameCommand.Execute(null);
+            True(psn.SelectedGame is null);
+            Equal(0, psn.Achievements.Count);
+            True(!psn.IsBusy);
+        }
+
+        var root = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        foreach (var vm in new[] { "MainViewModel.cs", "XboxViewModel.cs", "PsnViewModel.cs" })
+        {
+            var source = File.ReadAllText(Path.Combine(root, "ViewModels", vm));
+            True(source.Contains(
+                "private void ClearSelectedGame() => SelectedGame = null;",
+                StringComparison.Ordinal));
+        }
+        var xaml = File.ReadAllText(Path.Combine(root, "MainWindow.xaml"));
+        Equal(3, xaml.Split("ClearSelectedGameCommand").Length - 1);
     }
 
     private static void Equal<T>(T expected, T actual)
