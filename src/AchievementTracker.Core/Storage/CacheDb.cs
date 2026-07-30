@@ -306,6 +306,110 @@ public sealed class CacheDb
         return (long)cmd.ExecuteScalar()!;
     }
 
+    /// <summary>
+    /// Applies a PSN group import plan to one Steam title (Phase 4). Per label:
+    /// find-or-create a 'psn-import' batch, then stamp ONLY rows whose batch_id
+    /// is NULL — a dated delta stamp or a future manual label always survives.
+    /// Idempotent: a re-run creates nothing and stamps nothing new.
+    /// </summary>
+    public bool ApplySteamImportBatches(
+        string accountId, uint appId,
+        IReadOnlyList<(string Label, IReadOnlyList<string> Keys)> plan)
+    {
+        using var conn = Open();
+        using var tx = conn.BeginTransaction();
+        var changed = false;
+        foreach (var (label, keys) in plan)
+        {
+            var batchId = FindOrCreateImportBatch(
+                conn, tx, "steam_content_batches", "app_id", (long)appId, accountId, label);
+            using var stamp = conn.CreateCommand();
+            stamp.Transaction = tx;
+            stamp.CommandText = """
+                UPDATE steam_achievement_defs_v2 SET batch_id = $batch
+                WHERE account_id = $account AND app_id = $id AND api_name = $api AND batch_id IS NULL
+                """;
+            stamp.Parameters.AddWithValue("$batch", batchId);
+            stamp.Parameters.AddWithValue("$account", accountId);
+            stamp.Parameters.AddWithValue("$id", (long)appId);
+            var pApi = stamp.Parameters.Add("$api", SqliteType.Text);
+            foreach (var key in keys)
+            {
+                pApi.Value = key;
+                changed |= stamp.ExecuteNonQuery() > 0;
+            }
+        }
+        tx.Commit();
+        return changed;
+    }
+
+    /// <summary>Xbox mirror of <see cref="ApplySteamImportBatches"/>; keys are "{scid}:{id}".</summary>
+    public bool ApplyXboxImportBatches(
+        string accountId, string titleId,
+        IReadOnlyList<(string Label, IReadOnlyList<string> Keys)> plan)
+    {
+        using var conn = Open();
+        using var tx = conn.BeginTransaction();
+        var changed = false;
+        foreach (var (label, keys) in plan)
+        {
+            var batchId = FindOrCreateImportBatch(
+                conn, tx, "xbox_content_batches", "title_id", titleId, accountId, label);
+            using var stamp = conn.CreateCommand();
+            stamp.Transaction = tx;
+            stamp.CommandText = """
+                UPDATE xbox_achievement_defs_v2 SET batch_id = $batch
+                WHERE account_id = $account AND title_id = $id AND scid = $scid
+                  AND achievement_id = $ach AND batch_id IS NULL
+                """;
+            stamp.Parameters.AddWithValue("$batch", batchId);
+            stamp.Parameters.AddWithValue("$account", accountId);
+            stamp.Parameters.AddWithValue("$id", titleId);
+            var pScid = stamp.Parameters.Add("$scid", SqliteType.Text);
+            var pAch = stamp.Parameters.Add("$ach", SqliteType.Text);
+            foreach (var key in keys)
+            {
+                var separator = key.IndexOf(':', StringComparison.Ordinal);
+                if (separator <= 0) continue;
+                pScid.Value = key[..separator];
+                pAch.Value = key[(separator + 1)..];
+                changed |= stamp.ExecuteNonQuery() > 0;
+            }
+        }
+        tx.Commit();
+        return changed;
+    }
+
+    [SuppressMessage("Security", "CA2100", Justification =
+        "Table/column names are private compile-time constants; values are parameterized.")]
+    private static long FindOrCreateImportBatch(
+        SqliteConnection conn, SqliteTransaction tx,
+        string table, string keyColumn, object titleKey, string accountId, string label)
+    {
+        using (var find = conn.CreateCommand())
+        {
+            find.Transaction = tx;
+            find.CommandText =
+                $"SELECT batch_id FROM {table} WHERE account_id = $account AND {keyColumn} = $id " +
+                "AND source = 'psn-import' AND label = $label";
+            find.Parameters.AddWithValue("$account", accountId);
+            find.Parameters.AddWithValue("$id", titleKey);
+            find.Parameters.AddWithValue("$label", label);
+            if (find.ExecuteScalar() is long existing) return existing;
+        }
+        using var create = conn.CreateCommand();
+        create.Transaction = tx;
+        create.CommandText =
+            $"INSERT INTO {table}(account_id, {keyColumn}, batch_id, label, source, observed_at) " +
+            $"SELECT $account, $id, COALESCE(MAX(batch_id), 0) + 1, $label, 'psn-import', $now " +
+            $"FROM {table} WHERE account_id = $account AND {keyColumn} = $id RETURNING batch_id;";
+        create.Parameters.AddWithValue("$account", accountId);
+        create.Parameters.AddWithValue("$id", titleKey);
+        create.Parameters.AddWithValue("$label", label);
+        create.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        return (long)create.ExecuteScalar()!;
+    }
+
     /// <summary>Dated content batches for one Steam title, keyed by batch id.</summary>
     public IReadOnlyDictionary<long, ContentBatch> GetSteamContentBatches(string accountId, uint appId)
     {

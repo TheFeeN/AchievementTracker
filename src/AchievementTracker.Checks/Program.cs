@@ -110,6 +110,7 @@ internal static partial class Program
             ("PSN trophy groups parse, persist, and label base-first", CheckPsnTrophyGroupingAsync),
             ("Xbox launch boundary splits only on an exact 1000G crossing", CheckXboxLaunchBoundaryAsync),
             ("Content deltas batch at the defs sink and never on first sight", CheckContentDeltaBatchesAsync),
+            ("PSN group import names cross-platform siblings conservatively", CheckContentGroupImportAsync),
             ("PSN game-list played titles parse and page tolerantly", CheckPsnPlayedTitlesParseAsync),
             ("PSN playtime matches trophy rows conservatively", CheckPsnPlaytimeMatcherAsync),
             ("PSN playtime cache updates are monotonic and account-scoped", CheckPsnPlaytimeCacheAsync),
@@ -3162,6 +3163,125 @@ internal static partial class Program
             StringComparison.Ordinal));
         var xboxVm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "XboxViewModel.cs"));
         True(xboxVm.Contains("GetXboxDefBatchIds(", StringComparison.Ordinal));
+    }
+
+    // DLC separation Phase 4 (docs/DLC-SEPARATION-PLAN.md): Sony's named groups
+    // import onto Xbox/Steam siblings from CACHED data only. The ruling rule is
+    // "ambiguity credits nobody" — an unresolvable name, an ambiguous title
+    // match, the platinum, and the base group all import NOTHING — and a row
+    // that already carries a batch stamp is never re-stamped.
+    private static async Task CheckContentGroupImportAsync()
+    {
+        static AchievementTracker.Core.Psn.PsnTrophyDef Trophy(
+            int id, string name, string group, string type = "bronze", string detail = "") =>
+            new(id, type, name, detail, "", false, null, group);
+        static AchievementTracker.Core.Psn.PsnGame PsnTitle(string commId, string name) => new(
+            commId, "trophy2", name, null, "PS5", null, 0,
+            AchievementTracker.Core.Psn.PsnTrophyCounts.Zero,
+            new AchievementTracker.Core.Psn.PsnTrophyCounts(10, 0, 0, 1));
+
+        // Title matching: exact, unique containment, and both ambiguity shapes.
+        var library = new List<AchievementTracker.Core.Psn.PsnGame>
+        {
+            PsnTitle("NPWR1_00", "Minecraft: PlayStation®5 Edition"),
+            PsnTitle("NPWR2_00", "Borderlands 3"),
+            PsnTitle("NPWR3_00", "Gran Turismo 7"),
+            PsnTitle("NPWR4_00", "Gran Turismo 7 Spec II"),
+        };
+        Equal("NPWR2_00", ContentGroupImport.FindPsnSibling("Borderlands 3", library)!.NpCommunicationId);
+        Equal("NPWR1_00", ContentGroupImport.FindPsnSibling("Minecraft", library)!.NpCommunicationId);
+        True(ContentGroupImport.FindPsnSibling("Gran Turismo", library) is null); // two containers
+        True(ContentGroupImport.FindPsnSibling("Elden Ring", library) is null);
+
+        // Trophy matching: ™/® survive normalization, the platinum and base
+        // group never import, duplicate names need the description tie-break.
+        var trophies = new List<AchievementTracker.Core.Psn.PsnTrophyDef>
+        {
+            Trophy(0, "Ultimate Champion", "default", type: "platinum"),
+            Trophy(1, "Base Win", "default"),
+            Trophy(2, "Bounty Hunter™", "001"),
+            Trophy(3, "Twin", "001", detail: "First twin"),
+            Trophy(4, "Twin", "001", detail: "Second twin"),
+            Trophy(5, "Nowhere Match", "001"),
+        };
+        var groupNames = new Dictionary<string, AchievementTracker.Core.Psn.PsnTrophyGroup>(
+            StringComparer.OrdinalIgnoreCase)
+        { ["001"] = new("001", "Bounty Pack", "") };
+        var rows = new List<ContentGroupImport.ImportRow>
+        {
+            new("k1", "Base Win", ""),
+            new("k2", "Bounty Hunter®", ""),
+            new("k3", "Twin", "First twin"),
+            new("k4", "Twin", "Second twin"),
+        };
+        var plan = ContentGroupImport.Plan(rows, trophies, groupNames);
+        Equal(1, plan.Count);
+        Equal("Bounty Pack", plan[0].Label);
+        True(plan[0].Keys.Contains("k2") && plan[0].Keys.Contains("k3") && plan[0].Keys.Contains("k4"));
+        True(!plan[0].Keys.Contains("k1"));
+
+        // Composed end-to-end on the real cache: import stamps only NULL rows,
+        // is idempotent, and never moves a delta-stamped row.
+        await WithCacheAsync(async cache =>
+        {
+            cache.UpsertPsnGames("psn-acct", [PsnTitle("NPWR9_00", "Borderlands 3")]);
+            cache.SavePsnSnapshot("psn-acct", new AchievementTracker.Core.Psn.PsnSnapshot(
+                "NPWR9_00",
+                [Trophy(0, "Plat", "default", type: "platinum"),
+                 Trophy(1, "Base Win", "default"),
+                 Trophy(2, "Handsome Deal", "001")],
+                new Dictionary<int, AchievementTracker.Core.Psn.PsnTrophyState>(),
+                DateTimeOffset.UtcNow));
+            cache.UpsertPsnTrophyGroups("psn-acct", "NPWR9_00",
+                [new AchievementTracker.Core.Psn.PsnTrophyGroup("001", "Moxxi Pack", "")]);
+
+            XboxSnapshot XboxSnap(string[] ids, string[] names) => new(
+                "title-9",
+                [.. ids.Zip(names, (i, n) => new XboxAchievementDef(i, "scid-9", n, "", "", false, "", 50, null))],
+                new Dictionary<string, XboxAchievementState>(StringComparer.OrdinalIgnoreCase),
+                DateTimeOffset.UtcNow, true);
+            cache.SaveXboxSnapshot("xb-acct", XboxSnap(["1", "2"], ["Base Win", "Handsome Deal"]));
+
+            True(ContentGroupImport.ImportForXbox(cache, "xb-acct", "title-9", "Borderlands 3", "psn-acct"));
+            var stamps = cache.GetXboxDefBatchIds("xb-acct", "title-9");
+            Equal(1, stamps.Count);
+            True(stamps.ContainsKey("scid-9:2"));
+            var batches = cache.GetXboxContentBatches("xb-acct", "title-9");
+            Equal("Moxxi Pack", batches[stamps["scid-9:2"]].Label);
+            Equal("psn-import", batches[stamps["scid-9:2"]].Source);
+            Equal("Moxxi Pack", batches[stamps["scid-9:2"]].DisplayLabel); // imports carry no date
+
+            // Idempotent re-run: nothing new.
+            True(!ContentGroupImport.ImportForXbox(cache, "xb-acct", "title-9", "Borderlands 3", "psn-acct"));
+            Equal(1, cache.GetXboxContentBatches("xb-acct", "title-9").Count);
+
+            // Precedence: a delta-stamped row is NEVER re-stamped by the import.
+            // "Extra Deal" arrives as a delta batch first; when Sony later names
+            // it, the dated observation survives.
+            cache.SaveXboxSnapshot("xb-acct",
+                XboxSnap(["1", "2", "3"], ["Base Win", "Handsome Deal", "Extra Deal"]));
+            var deltaBatch = cache.GetXboxDefBatchIds("xb-acct", "title-9")["scid-9:3"];
+            Equal("delta", cache.GetXboxContentBatches("xb-acct", "title-9")[deltaBatch].Source);
+            cache.SavePsnSnapshot("psn-acct", new AchievementTracker.Core.Psn.PsnSnapshot(
+                "NPWR9_00",
+                [Trophy(0, "Plat", "default", type: "platinum"),
+                 Trophy(1, "Base Win", "default"),
+                 Trophy(2, "Handsome Deal", "001"),
+                 Trophy(3, "Extra Deal", "001")],
+                new Dictionary<int, AchievementTracker.Core.Psn.PsnTrophyState>(),
+                DateTimeOffset.UtcNow));
+            ContentGroupImport.ImportForXbox(cache, "xb-acct", "title-9", "Borderlands 3", "psn-acct");
+            Equal(deltaBatch, cache.GetXboxDefBatchIds("xb-acct", "title-9")["scid-9:3"]);
+            await Task.CompletedTask;
+        });
+
+        // Wiring: both view models attempt the offline import behind the
+        // per-process throttle.
+        var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        True(File.ReadAllText(Path.Combine(appRoot, "ViewModels", "XboxViewModel.cs"))
+            .Contains("ContentGroupImport.ImportForXbox(", StringComparison.Ordinal));
+        True(File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"))
+            .Contains("ContentGroupImport.ImportForSteam(", StringComparison.Ordinal));
     }
 
     private static async Task CheckPsnPresenceAsync()

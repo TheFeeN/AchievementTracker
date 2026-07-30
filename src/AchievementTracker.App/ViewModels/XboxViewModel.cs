@@ -30,6 +30,11 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
     private XboxRtaWatcher? _rtaWatcher;
     private readonly LatestOperationCoordinator _foregroundLoad = new();
     private readonly ProgressBaselines _progressBaselines = new();
+
+    /// <summary>Titles whose offline PSN group import ran this process (the
+    /// lazy-attempt throttle shape shared with the PSN group-names fetch).</summary>
+    private readonly HashSet<string> _contentImportAttempted =
+        new(StringComparer.OrdinalIgnoreCase);
     private string? _activeTitleId;
     // Kept alongside the id so an RTA coverage change can repaint the status line without waiting
     // for the next presence tick to hand them over again.
@@ -789,6 +794,19 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
             }
 
             if (SelectedGame?.TitleId != game.TitleId) return; // user moved on
+
+            // DLC separation Phase 4: one offline attempt per title per process
+            // to import Sony's named groups from a cached PSN sibling (only
+            // NULL-stamped rows ever change; ambiguity imports nothing).
+            if (_settings.PsnAccountId is { Length: > 0 } psnAccount &&
+                _contentImportAttempted.Add(game.TitleId))
+            {
+                var cache = _cache;
+                var xuid = _settings.XboxXuid!;
+                await Task.Run(() => ContentGroupImport.ImportForXbox(
+                    cache, xuid, game.TitleId, game.Name, psnAccount));
+                if (!operation.IsCurrent) return;
+            }
 
             // DLC separation Phases 2+3: the launch/post-launch split is computed
             // from the defs every time (display-only, self-heals as defs change),
