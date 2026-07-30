@@ -588,6 +588,18 @@
                                            ToolTip="Hidden trophies show their real name in the list. Their details stay hidden until you click the row to reveal them." />
                             </StackPanel>
                         </CheckBox>
+
+                        <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                            <Button x:Name="FullTrophySyncButton" Content="Sync all trophy lists"
+                                    Style="{StaticResource ActionButton}" Padding="12,6"
+                                    Click="FullTrophySyncButton_Click"
+                                    AutomationProperties.Name="Sync all trophy lists" />
+                            <TextBlock Style="{StaticResource HelpGlyph}" VerticalAlignment="Center"
+                                       ToolTip="One-time full-library walk: fetches every game's trophy list (about 1,000 requests paced over roughly 90 minutes) so DLC groups are known everywhere and Xbox/Steam versions pick up Sony's DLC names. Runs in the background — watch the PlayStation tab's status line. Safe to cancel any time by closing the app or disconnecting; re-running resumes where it left off." />
+                        </StackPanel>
+                        <TextBlock x:Name="FullTrophySyncStartedText" Foreground="{StaticResource UnlockGreen}"
+                                   FontSize="12" Margin="0,6,0,0" Visibility="Collapsed"
+                                   Text="Started — progress shows in the PlayStation tab's status line." />
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>

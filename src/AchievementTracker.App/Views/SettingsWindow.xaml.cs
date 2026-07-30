@@ -14,6 +14,21 @@ public partial class SettingsWindow : Window
     private readonly AppSettings _settings;
     private readonly Func<IReadOnlyList<SteamUnresolvedGame>>? _listUnresolvedSteamGames;
     private readonly Action<uint, bool>? _setSteamAchievementSkip;
+    private readonly Action? _requestFullTrophySync;
+
+    /// <summary>
+    /// The one-time full trophy sync (DLC separation follow-up, 30 July 2026).
+    /// The walk runs in PsnViewModel; this button only requests it, so closing
+    /// Settings never touches it. Feedback here is one line — the live tally
+    /// lives in the PlayStation tab's status bar.
+    /// </summary>
+    private void FullTrophySyncButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_requestFullTrophySync is null) return;
+        _requestFullTrophySync();
+        FullTrophySyncStartedText.Visibility = Visibility.Visible;
+        FullTrophySyncButton.IsEnabled = false;
+    }
     private readonly (System.Windows.Controls.RadioButton Radio, string Key)[] _toastPositionOptions;
     public bool HasSaved { get; private set; }
 
@@ -25,10 +40,12 @@ public partial class SettingsWindow : Window
     public SettingsWindow(
         AppSettings settings,
         Func<IReadOnlyList<SteamUnresolvedGame>>? listUnresolvedSteamGames = null,
-        Action<uint, bool>? setSteamAchievementSkip = null)
+        Action<uint, bool>? setSteamAchievementSkip = null,
+        Action? requestFullTrophySync = null)
     {
         _listUnresolvedSteamGames = listUnresolvedSteamGames;
         _setSteamAchievementSkip = setSteamAchievementSkip;
+        _requestFullTrophySync = requestFullTrophySync;
         InitializeComponent();
         // WPF's Slider starts with Maximum=10. Set the shared maximum before
         // raising Minimum to 100, otherwise RangeBase rejects the range while

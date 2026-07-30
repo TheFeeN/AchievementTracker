@@ -118,6 +118,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         };
         Xbox.InAppAchievementUnlocked += info => RunOnUi(() => RecordInAppUnlock(info));
         Psn.InAppAchievementUnlocked += info => RunOnUi(() => RecordInAppUnlock(info));
+        Psn.FullTrophySyncCompleted += () => _ = RunContentImportSweepAsync();
     }
 
     /// <summary>
@@ -544,7 +545,8 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     private async Task OpenSettings()
     {
         var window = new Views.SettingsWindow(
-            _settings, ListUnresolvedSteamGames, SetSteamAchievementSkip)
+            _settings, ListUnresolvedSteamGames, SetSteamAchievementSkip,
+            requestFullTrophySync: Psn.RequestFullTrophySync)
         {
             Owner = Application.Current.MainWindow,
         };
@@ -826,6 +828,52 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
                 null,
                 () => ContentBatchViewRequested?.Invoke(platform, titleKey));
         });
+    }
+
+    /// <summary>
+    /// After the one-time full trophy sync, sweep the WHOLE Xbox and Steam
+    /// libraries through the offline PSN group import once, so every
+    /// cross-platform game gets Sony's DLC names without being opened
+    /// (entirely cached-data work — zero API calls; per-game failures are
+    /// individually harmless and the sweep is idempotent).
+    /// </summary>
+    private async Task RunContentImportSweepAsync()
+    {
+        if (_cache is not { } cache || _settings.PsnAccountId is not { } psnAccount) return;
+        var steamAccount = _settings.SteamId64;
+        var xuid = _settings.XboxXuid;
+        var steamTargets = new List<(uint AppId, string Name)>();
+        if (steamAccount is not null)
+            steamTargets.AddRange(Games.Select(g => (g.AppId, g.Name)));
+        var xboxTargets = new List<(string TitleId, string Name)>();
+        if (xuid is not null)
+            xboxTargets.AddRange(Xbox.Games.Select(g => (g.TitleId, g.Name)));
+
+        try
+        {
+            var named = await Task.Run(() =>
+            {
+                var count = 0;
+                foreach (var (appId, name) in steamTargets)
+                {
+                    if (ContentGroupImport.ImportForSteam(cache, steamAccount!, appId, name, psnAccount))
+                        count++;
+                }
+                foreach (var (titleId, name) in xboxTargets)
+                {
+                    if (ContentGroupImport.ImportForXbox(cache, xuid!, titleId, name, psnAccount))
+                        count++;
+                }
+                return count;
+            });
+            if (named > 0)
+                RunOnUi(() => StatusMessage =
+                    $"PlayStation DLC names applied to {named} Xbox/Steam game{(named == 1 ? "" : "s")}.");
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            DiagnosticLog.Current.WriteException("App", "ContentImport.Sweep", ex, severity: "Warning");
+        }
     }
 
     /// <summary>Toast click: show this Steam game (mirrors ViewRunningGame's shape).</summary>

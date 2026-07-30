@@ -114,6 +114,7 @@ internal static partial class Program
             ("Content batch toasts stay silent and renames become manual", CheckContentBatchAnnounceRenameAsync),
             ("Steam store suggestions stay bounded and confirm-only", CheckSteamStoreSuggestionAsync),
             ("Unseen content batches glow until the game is opened", CheckUnseenBatchGlowAsync),
+            ("The full trophy sync paces, skips, retries, and stops on dead auth", CheckFullTrophySyncAsync),
             ("PSN game-list played titles parse and page tolerantly", CheckPsnPlayedTitlesParseAsync),
             ("PSN playtime matches trophy rows conservatively", CheckPsnPlaytimeMatcherAsync),
             ("PSN playtime cache updates are monotonic and account-scoped", CheckPsnPlaytimeCacheAsync),
@@ -3474,6 +3475,115 @@ internal static partial class Program
         var glowXboxVm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "XboxViewModel.cs"));
         True(glowXboxVm.Contains("GetXboxTitlesWithUnseenBatches(", StringComparison.Ordinal));
         True(glowXboxVm.Contains("MarkXboxContentBatchesSeen(", StringComparison.Ordinal));
+    }
+
+    // The one-time full trophy sync (owner: "the safe 90 minute version").
+    // The load-bearing rules: already-grouped titles cost ZERO requests (that
+    // is both the budget bound and the resume mechanism), pacing waits sit
+    // between fetches only, a rate-limited title retries once after the
+    // clamped wait, a failing title is skipped with an honest tally, and dead
+    // credentials abort the whole walk.
+    private static async Task CheckFullTrophySyncAsync()
+    {
+        static AchievementTracker.Core.Psn.PsnTrophyDef Trophy(int id, string group) =>
+            new(id, "bronze", $"T{id}", "", "", false, null, group);
+        static AchievementTracker.Core.Psn.PsnGame Title(string commId, string name, int defined) => new(
+            commId, "trophy2", name, null, "PS5", null, 0,
+            AchievementTracker.Core.Psn.PsnTrophyCounts.Zero,
+            new AchievementTracker.Core.Psn.PsnTrophyCounts(defined, 0, 0, 0));
+        static AchievementTracker.Core.Psn.PsnSnapshot Snap(string commId, params AchievementTracker.Core.Psn.PsnTrophyDef[] defs) => new(
+            commId, defs, new Dictionary<int, AchievementTracker.Core.Psn.PsnTrophyState>(),
+            DateTimeOffset.UtcNow);
+
+        await WithCacheAsync(async cache =>
+        {
+            cache.UpsertPsnGames("acct", [
+                Title("NPWR-A_00", "Already Grouped", 2),
+                Title("NPWR-B_00", "Fetch With DLC", 2),
+                Title("NPWR-C_00", "Fetch Base Only", 1),
+                Title("NPWR-D_00", "Rate Limited Once", 1)]);
+            // A is already grouped in the cache — the walk must not spend on it.
+            cache.SavePsnSnapshot("acct", Snap("NPWR-A_00",
+                Trophy(0, "default"), Trophy(1, "001")));
+
+            var delays = new List<TimeSpan>();
+            var groupFetches = new List<string>();
+            var rateLimited = false;
+            Task<AchievementTracker.Core.Psn.PsnSnapshot> FetchRateLimitedOnce(string commId)
+            {
+                if (rateLimited) return Task.FromResult(Snap(commId, Trophy(0, "default")));
+                rateLimited = true;
+                throw new AchievementTracker.Core.Psn.PsnApiException(
+                    "slow down", retryAfter: TimeSpan.FromSeconds(9));
+            }
+            var walk = new AchievementTracker.Core.Services.PsnFullTrophySync
+            {
+                FetchTrophies = (commId, _, _) => commId switch
+                {
+                    "NPWR-B_00" => Task.FromResult(Snap(commId, Trophy(0, "default"), Trophy(1, "001"))),
+                    "NPWR-C_00" => Task.FromResult(Snap(commId, Trophy(0, "default"))),
+                    "NPWR-D_00" => FetchRateLimitedOnce(commId),
+                    _ => throw new InvalidOperationException($"unexpected fetch {commId}"),
+                },
+                FetchGroups = (commId, _, _) =>
+                {
+                    groupFetches.Add(commId);
+                    return Task.FromResult<IReadOnlyList<AchievementTracker.Core.Psn.PsnTrophyGroup>>(
+                        [new("001", "Pack", "")]);
+                },
+                Delay = (interval, _) => { delays.Add(interval); return Task.CompletedTask; },
+                TitleInterval = TimeSpan.FromSeconds(12),
+            };
+
+            var tallies = new List<AchievementTracker.Core.Services.PsnFullTrophySync.Tally>();
+            var result = await walk.RunAsync(cache, "acct", tallies.Add, CancellationToken.None);
+
+            Equal(4, result.Done);
+            Equal(3, result.Synced);
+            Equal(1, result.Skipped);
+            Equal(0, result.Failed);
+            Equal(4, tallies.Count);
+            // Pacing: B fetches first with NO wait, C waits one interval, D
+            // waits one interval and then its 9 s Retry-After before the one
+            // retry. A skip never waits.
+            Equal(2, delays.Count(d => d == TimeSpan.FromSeconds(12)));
+            Equal(1, delays.Count(d => d == TimeSpan.FromSeconds(9)));
+            // Only the DLC-bearing title fetched group names.
+            Equal(1, groupFetches.Count);
+            Equal("NPWR-B_00", groupFetches[0]);
+            // The saves landed: B is grouped in the cache now, so a RE-RUN
+            // skips everything — the resume property, proven end to end.
+            var rerun = await walk.RunAsync(cache, "acct", null, CancellationToken.None);
+            Equal(4, rerun.Skipped);
+            Equal(0, rerun.Synced);
+
+            // Dead credentials abort the walk.
+            cache.UpsertPsnGames("acct2", [Title("NPWR-X_00", "Auth Dead", 1)]);
+            var authWalk = new AchievementTracker.Core.Services.PsnFullTrophySync
+            {
+                FetchTrophies = (_, _, _) => throw new AchievementTracker.Core.Psn.PsnApiException(
+                    "expired", unauthorized: true),
+                FetchGroups = (_, _, _) => Task.FromResult<IReadOnlyList<AchievementTracker.Core.Psn.PsnTrophyGroup>>([]),
+                Delay = (_, _) => Task.CompletedTask,
+            };
+            var authStopped = false;
+            try { await authWalk.RunAsync(cache, "acct2", null, CancellationToken.None); }
+            catch (AchievementTracker.Core.Psn.PsnApiException ex) when (ex.Unauthorized) { authStopped = true; }
+            True(authStopped);
+            await Task.CompletedTask;
+        });
+
+        // Wiring: the Settings button requests, the PSN view model runs and
+        // cancels with its client, and completion triggers the offline sweep.
+        var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        True(File.ReadAllText(Path.Combine(appRoot, "Views", "SettingsWindow.xaml"))
+            .Contains("FullTrophySyncButton", StringComparison.Ordinal));
+        var psnVm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "PsnViewModel.cs"));
+        True(psnVm.Contains("internal void RequestFullTrophySync()", StringComparison.Ordinal));
+        Equal(3, psnVm.Split("_fullSyncCts?.Cancel()").Length - 1); // dispose + both reconfigure branches
+        var syncMainVm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"));
+        True(syncMainVm.Contains("requestFullTrophySync: Psn.RequestFullTrophySync", StringComparison.Ordinal));
+        True(syncMainVm.Contains("Psn.FullTrophySyncCompleted += () => _ = RunContentImportSweepAsync();", StringComparison.Ordinal));
     }
 
     private static async Task CheckPsnPresenceAsync()

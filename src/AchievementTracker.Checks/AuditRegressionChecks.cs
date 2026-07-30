@@ -7235,15 +7235,19 @@ internal static partial class Program
         True(psn.Contains("await Task.Run(() => _cache.SavePsnSnapshot", StringComparison.Ordinal));
 
         // The library upsert and membership marking sit inside one awaited hop.
+        // The hop measured is the NEAREST one before the upsert (0.49.12: the
+        // view models gained earlier unrelated Task.Run hops, which the old
+        // first-occurrence anchor mistook for this one).
         foreach (var (source, upsertCall) in new[]
         {
             (xbox, "_cache.UpsertXboxGames"),
             (psn, "_cache.UpsertPsnGames"),
         })
         {
-            var hop = source.IndexOf("await Task.Run(() =>", StringComparison.Ordinal);
             var upsert = source.IndexOf(upsertCall, StringComparison.Ordinal);
-            True(hop >= 0 && upsert > hop && upsert - hop < 500);
+            True(upsert >= 0);
+            var hop = source.LastIndexOf("await Task.Run(() =>", upsert, StringComparison.Ordinal);
+            True(hop >= 0 && upsert - hop < 500);
         }
         return Task.CompletedTask;
     }
