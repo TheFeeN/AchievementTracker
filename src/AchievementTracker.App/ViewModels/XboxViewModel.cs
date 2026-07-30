@@ -36,6 +36,10 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
     private string? _activeTitleName;
     private int _activeTitleCount = 1;
     private readonly HashSet<string> _activeTitleIds = new(StringComparer.OrdinalIgnoreCase);
+    // Session memo for NeedsRefetch's flag-only reason (verify-xbox-cache finding 3, 0.48.33):
+    // titles already re-fetched this process because their defs_complete flag reads 0. Cleared
+    // on reconfigure so an account switch cannot inherit another account's throttle.
+    private readonly HashSet<string> _degradedRefetchedTitles = new(StringComparer.OrdinalIgnoreCase);
     private bool _disposed;
 
     /// <summary>Test seam: the presence-activity timestamp source (deterministic in checks).</summary>
@@ -311,6 +315,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
         }
         IsAutoSyncPaused = _settings.XboxAutoSyncPaused;
         ConnectionAlert = ""; // a fresh (re)configuration clears the renew prompt
+        _degradedRefetchedTitles.Clear(); // the refetch throttle never outlives a (re)configuration
         // CR-22: the shared bucket, never a fresh one — this runs again on every settings save.
         _client = new OpenXblClient(App.Http, apiKey, App.XboxRequests);
         Gamertag = _settings.XboxGamertag ?? "";
@@ -706,8 +711,16 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
                 // obvious remedy — provably made no request. The persisted completeness flag is
                 // the honest input, and it is already on the snapshot we just loaded.
                 if (snapshot is not null && XboxAchievementTotal.NeedsRefetch(
-                        snapshot.Defs.Count, game.AchievementTotal, snapshot.IsComplete))
+                        snapshot.Defs.Count, game.AchievementTotal, snapshot.IsComplete,
+                        _degradedRefetchedTitles.Contains(game.TitleId)))
+                {
+                    // verify-xbox-cache finding 3 (0.48.33): the flag-only reason re-fetches
+                    // once per title per process (see NeedsRefetch's remarks) — the memo below
+                    // is what stops a permanently-degraded title paying a metered request on
+                    // every open. The count reason and explicit Refresh are unthrottled.
+                    if (!snapshot.IsComplete) _degradedRefetchedTitles.Add(game.TitleId);
                     snapshot = null; // incomplete — re-fetch
+                }
                 fromCache = snapshot is not null;
             }
 
@@ -772,8 +785,13 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
                 Achievements.Add(item);
             RecalculateCounts();
             // A truncated (earned-only) Xbox 360 list must not shrink the
-            // known total from title history.
-            game.SetCounts(UnlockedCount, Math.Max(TotalCount, game.AchievementTotal));
+            // known total from title history — and CR-10's rule applies to the unlocked side
+            // too (verify-xbox-cache findings 2+3, 0.48.33): the pane may honestly render a
+            // degraded response's fewer rows, but the library row must never move backwards
+            // because of it. OnStateRefreshed already merges exactly this way; this was the
+            // one raw caller.
+            game.SetCounts(Math.Max(UnlockedCount, game.AchievementUnlocked),
+                Math.Max(TotalCount, game.AchievementTotal));
             // CR-12 §8.5c: same mirror as OnStateRefreshed. Without it, opening a degraded game
             // repaints the row from the cached snapshot and the '+' marker silently drops off
             // the one surface the owner is actually looking at.

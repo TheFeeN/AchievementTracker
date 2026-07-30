@@ -86,8 +86,23 @@ public static class XboxAchievementTotal
     /// request. That is owner-initiated and bounded by his own clicks, and it is strictly what the
     /// "incomplete — re-fetch" comment always claimed to do.
     /// </remarks>
-    public static bool NeedsRefetch(int cachedDefs, int rowTotal, bool cachedComplete) =>
-        !cachedComplete || cachedDefs < rowTotal;
+    /// <param name="retriedThisSession">
+    /// verify-xbox-cache finding 3 (30 July 2026, 0.48.33): <c>defs_complete</c> records whether
+    /// the last SAVE was readable in full — NOT whether the cached list is short. A degraded save
+    /// prunes nothing (the DELETE is gated on completeness), so the store frequently still holds
+    /// the full prior list while the flag says 0, and nothing but a clean response clears it —
+    /// re-fetching on the flag alone therefore paid the OpenXBL request on EVERY open of a
+    /// permanently-degraded title, forever. Changing the WRITE is not available: the flag is the
+    /// common precondition <c>XboxUnlockCompletion</c> uses to suppress three constructed false
+    /// 100% celebrations, and it arms the "+" lower-bound marker everywhere else. So the
+    /// CONSUMER throttles: the flag-only reason re-fetches at most once per title per process
+    /// (this parameter is the caller's session memo), while the count reason — title history
+    /// knows more than the cache holds — always re-fetches, and an explicit owner Refresh
+    /// bypasses this method entirely.
+    /// </param>
+    public static bool NeedsRefetch(
+        int cachedDefs, int rowTotal, bool cachedComplete, bool retriedThisSession = false) =>
+        cachedDefs < rowTotal || (!cachedComplete && !retriedThisSession);
 
     /// <summary>
     /// Cached definitions veto an empty LIVE answer (verify-xbox-cache finding 2, 0.48.32).

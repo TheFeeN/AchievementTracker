@@ -1509,6 +1509,55 @@ internal static partial class Program
         return Task.CompletedTask;
     }
 
+    // verify-xbox-cache finding 3 (30 July 2026, CONFIRMED medium — 0.48.33): defs_complete
+    // records whether the last SAVE was readable in full, but NeedsRefetch read it as "the
+    // cached list is short". A degraded save prunes nothing, so the store frequently still held
+    // the full prior list while the flag said 0 — and because only a clean response writes 1, a
+    // permanently-degraded title paid a metered OpenXBL request on EVERY open, forever. The
+    // WRITE cannot change (the flag suppresses three constructed false-100% celebrations via
+    // XboxUnlockCompletion and arms the '+' marker), so the CONSUMER throttles the flag-only
+    // reason to once per title per process. The count reason is never throttled: title history
+    // knowing more than the cache holds is always worth a request.
+    private static Task CheckXboxDegradedRefetchThrottledAsync()
+    {
+        // First encounter this session: the 0.48.22 behaviour, unchanged.
+        True(XboxAchievementTotal.NeedsRefetch(cachedDefs: 30, rowTotal: 30, cachedComplete: false));
+        // Second encounter: the flag-only reason is spent — serve the cache.
+        True(!XboxAchievementTotal.NeedsRefetch(30, 30, cachedComplete: false, retriedThisSession: true));
+        // The count reason survives the throttle in every flag state...
+        True(XboxAchievementTotal.NeedsRefetch(30, 50, cachedComplete: false, retriedThisSession: true));
+        True(XboxAchievementTotal.NeedsRefetch(30, 50, cachedComplete: true, retriedThisSession: true));
+        // ...and a complete cache is still served without a request.
+        True(!XboxAchievementTotal.NeedsRefetch(50, 50, cachedComplete: true, retriedThisSession: true));
+
+        // The view model must feed the throttle its own session memo, and mark it only when the
+        // flag (not the count) is what triggered the fetch.
+        var xboxVm = File.ReadAllText(Path.Combine(
+            FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels", "XboxViewModel.cs"));
+        True(xboxVm.Contains("_degradedRefetchedTitles.Contains(game.TitleId)", StringComparison.Ordinal));
+        True(xboxVm.Contains("if (!snapshot.IsComplete) _degradedRefetchedTitles.Add(game.TitleId);",
+            StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
+    // The cross-cutting root findings 2 and 3 share: LoadAchievementsAsync assigned the row's
+    // unlocked count RAW while OnStateRefreshed merges with Math.Max under a comment stating the
+    // rule (CR-10) — so a degraded response's fewer rendered rows dragged a healthy row's count
+    // backwards in-session. Both SetCounts call sites must obey the monotonic rule; the DB
+    // already does (ach_unlocked is MAX-merged).
+    private static Task CheckXboxLoadPathRowMonotonicAsync()
+    {
+        var xboxVm = File.ReadAllText(Path.Combine(
+            FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels", "XboxViewModel.cs"));
+        // The load path (the one raw caller until 0.48.33)...
+        True(xboxVm.Contains("game.SetCounts(Math.Max(UnlockedCount, game.AchievementUnlocked),",
+            StringComparison.Ordinal));
+        // ...and the watcher path (the rule's original home) both merge monotonically.
+        True(xboxVm.Contains("row?.SetCounts(Math.Max(unlocked, row.AchievementUnlocked),",
+            StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
     // CR-17 (audit 2026-07 finding #6): MainViewModel.OpenSettings reloads AppSettings (a FRESH
     // instance — AppSettings is a class and SettingsStore.Load never mutates in place) and opens a
     // NEW CacheDb, then re-pushes both into every consumer... except Stats, whose Configure was
