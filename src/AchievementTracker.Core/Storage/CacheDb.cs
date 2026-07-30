@@ -1468,16 +1468,20 @@ public sealed class CacheDb
 
         using (var cmd = conn.CreateCommand())
         {
+            // group_id fills but never erases: a response without group ids (or a
+            // legacy shape) must not blank a stored group — NULL renders flat, so
+            // erasing would silently un-group a healthy title (v10, Phase 1).
             cmd.CommandText = """
-                INSERT INTO psn_trophy_defs(account_id, np_comm_id, trophy_id, type, name, detail, icon_url, hidden, progress_target)
-                VALUES ($account, $comm, $id, $type, $name, $detail, $icon, $hidden, $target)
+                INSERT INTO psn_trophy_defs(account_id, np_comm_id, trophy_id, type, name, detail, icon_url, hidden, progress_target, group_id)
+                VALUES ($account, $comm, $id, $type, $name, $detail, $icon, $hidden, $target, $group)
                 ON CONFLICT(account_id, np_comm_id, trophy_id) DO UPDATE SET
                     type = excluded.type,
                     name = excluded.name,
                     detail = excluded.detail,
                     icon_url = excluded.icon_url,
                     hidden = excluded.hidden,
-                    progress_target = COALESCE(excluded.progress_target, psn_trophy_defs.progress_target);
+                    progress_target = COALESCE(excluded.progress_target, psn_trophy_defs.progress_target),
+                    group_id = COALESCE(excluded.group_id, psn_trophy_defs.group_id);
                 """;
             var pId = cmd.Parameters.Add("$id", SqliteType.Integer);
             var pType = cmd.Parameters.Add("$type", SqliteType.Text);
@@ -1486,6 +1490,7 @@ public sealed class CacheDb
             var pIcon = cmd.Parameters.Add("$icon", SqliteType.Text);
             var pHidden = cmd.Parameters.Add("$hidden", SqliteType.Integer);
             var pTarget = cmd.Parameters.Add("$target", SqliteType.Real);
+            var pGroup = cmd.Parameters.Add("$group", SqliteType.Text);
             cmd.Parameters.AddWithValue("$account", accountId);
             cmd.Parameters.AddWithValue("$comm", snapshot.NpCommunicationId);
 
@@ -1498,6 +1503,7 @@ public sealed class CacheDb
                 pIcon.Value = d.IconUrl;
                 pHidden.Value = d.Hidden ? 1 : 0;
                 pTarget.Value = (object?)d.ProgressTarget ?? DBNull.Value;
+                pGroup.Value = (object?)d.GroupId ?? DBNull.Value;
                 cmd.ExecuteNonQuery();
             }
         }
@@ -1560,6 +1566,62 @@ public sealed class CacheDb
         tx.Commit();
     }
 
+    /// <summary>
+    /// Stores Sony's trophy-group names/icons for one title (v10, Phase 1).
+    /// Sony is authoritative for these, so rows update in place; rows for
+    /// groups Sony no longer reports are left alone (harmless — labels only).
+    /// </summary>
+    public void UpsertPsnTrophyGroups(
+        string accountId, string npCommunicationId, IReadOnlyList<Psn.PsnTrophyGroup> groups)
+    {
+        using var conn = Open();
+        using var tx = conn.BeginTransaction();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO psn_trophy_groups(account_id, np_comm_id, group_id, name, icon_url)
+            VALUES ($account, $comm, $group, $name, $icon)
+            ON CONFLICT(account_id, np_comm_id, group_id) DO UPDATE SET
+                name = excluded.name,
+                icon_url = excluded.icon_url;
+            """;
+        var pGroup = cmd.Parameters.Add("$group", SqliteType.Text);
+        var pName = cmd.Parameters.Add("$name", SqliteType.Text);
+        var pIcon = cmd.Parameters.Add("$icon", SqliteType.Text);
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$comm", npCommunicationId);
+        foreach (var group in groups)
+        {
+            pGroup.Value = group.GroupId;
+            pName.Value = group.Name;
+            pIcon.Value = group.IconUrl;
+            cmd.ExecuteNonQuery();
+        }
+        tx.Commit();
+    }
+
+    /// <summary>Cached trophy-group metadata for one title, keyed by group id.</summary>
+    public IReadOnlyDictionary<string, Psn.PsnTrophyGroup> GetPsnTrophyGroups(
+        string accountId, string npCommunicationId)
+    {
+        var groups = new Dictionary<string, Psn.PsnTrophyGroup>(StringComparer.OrdinalIgnoreCase);
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT group_id, name, icon_url FROM psn_trophy_groups
+            WHERE account_id = $account AND np_comm_id = $id
+            """;
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$id", npCommunicationId);
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            var group = new Psn.PsnTrophyGroup(
+                reader.GetString(0), reader.GetString(1), reader.GetString(2));
+            groups[group.GroupId] = group;
+        }
+        return groups;
+    }
+
     public Psn.PsnSnapshot? TryLoadPsnSnapshot(string accountId, string npCommunicationId)
     {
         using var conn = Open();
@@ -1568,7 +1630,7 @@ public sealed class CacheDb
         using (var cmd = conn.CreateCommand())
         {
             cmd.CommandText = """
-                SELECT trophy_id, type, name, detail, icon_url, hidden, progress_target
+                SELECT trophy_id, type, name, detail, icon_url, hidden, progress_target, group_id
                 FROM psn_trophy_defs WHERE account_id = $account AND np_comm_id = $id
                 """;
             cmd.Parameters.AddWithValue("$account", accountId);
@@ -1579,7 +1641,8 @@ public sealed class CacheDb
                 defs.Add(new Psn.PsnTrophyDef(
                     reader.GetInt32(0), reader.GetString(1), reader.GetString(2),
                     reader.GetString(3), reader.GetString(4), reader.GetInt32(5) == 1,
-                    reader.IsDBNull(6) ? null : reader.GetDouble(6)));
+                    reader.IsDBNull(6) ? null : reader.GetDouble(6),
+                    reader.IsDBNull(7) ? null : reader.GetString(7)));
             }
         }
         if (defs.Count == 0) return null;

@@ -80,7 +80,17 @@ public sealed record PsnTrophyDef(
     string Detail,
     string IconUrl,
     bool Hidden,
-    double? ProgressTarget);  // PS5 titles may define a numeric target
+    double? ProgressTarget,   // PS5 titles may define a numeric target
+    string? GroupId = null);  // Sony's trophyGroupId ("default" = base, "001"… = DLC);
+                              // null = fetched before v10 stored it — renders flat until re-fetched
+
+/// <summary>
+/// One of Sony's trophy groups for a title — the base set ("default") or a DLC
+/// group ("001", "002", …). Names/icons come from the trophyGroups endpoint,
+/// fetched lazily only for titles that actually have non-default groups
+/// (owner decision A, 30 July 2026) and cached forever.
+/// </summary>
+public sealed record PsnTrophyGroup(string GroupId, string Name, string IconUrl);
 
 public sealed record PsnTrophyState(
     int TrophyId,

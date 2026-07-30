@@ -340,6 +340,52 @@
                 </Style.Triggers>
             </Style>
 
+            <!-- DLC-separation content groups (Phase 1, docs/DLC-SEPARATION-PLAN.md):
+                 one shared GroupStyle for every platform's achievement/trophy list.
+                 Groups default EXPANDED (owner decision C); the toggle is a themed
+                 glyph because the stock Expander chrome is unreadable on the dark
+                 palette (the dark-ComboBox precedent). -->
+            <GroupStyle x:Key="ContentGroupStyle">
+                <GroupStyle.ContainerStyle>
+                    <Style TargetType="GroupItem">
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="GroupItem">
+                                    <StackPanel>
+                                        <ToggleButton x:Name="GroupToggle" IsChecked="True" Cursor="Hand"
+                                                      AutomationProperties.Name="{Binding Name}">
+                                            <ToggleButton.Template>
+                                                <ControlTemplate TargetType="ToggleButton">
+                                                    <Border Background="Transparent" Padding="2,8,2,4">
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <TextBlock x:Name="Glyph" Text="▾" FontSize="12" Margin="0,0,6,0"
+                                                                       Foreground="{StaticResource TextMuted}" VerticalAlignment="Center" />
+                                                            <TextBlock FontSize="13" FontWeight="SemiBold"
+                                                                       Foreground="{StaticResource TextPrimary}"
+                                                                       VerticalAlignment="Center" Text="{Binding Name, Mode=OneWay}" />
+                                                            <TextBlock FontSize="12" Foreground="{StaticResource TextMuted}"
+                                                                       Margin="6,0,0,0" VerticalAlignment="Center"
+                                                                       Text="{Binding ItemCount, Mode=OneWay, StringFormat=({0})}" />
+                                                        </StackPanel>
+                                                    </Border>
+                                                    <ControlTemplate.Triggers>
+                                                        <Trigger Property="IsChecked" Value="False">
+                                                            <Setter TargetName="Glyph" Property="Text" Value="▸" />
+                                                        </Trigger>
+                                                    </ControlTemplate.Triggers>
+                                                </ControlTemplate>
+                                            </ToggleButton.Template>
+                                        </ToggleButton>
+                                        <ItemsPresenter Visibility="{Binding IsChecked, ElementName=GroupToggle,
+                                                                     Converter={StaticResource BoolToVis}}" />
+                                    </StackPanel>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </GroupStyle.ContainerStyle>
+            </GroupStyle>
+
             <!-- Library row: shared by Steam and Xbox (property names match). -->
             <DataTemplate x:Key="GameRowTemplate">
                 <Border CornerRadius="5" Padding="2" Margin="0,1">

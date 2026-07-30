@@ -30,6 +30,15 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
     private string? _activePresencePlatform;
     private readonly Dictionary<string, PsnTrophyCounts> _earnedByTitle =
         new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Titles whose lazy group-names fetch was already attempted this process —
+    /// success or failure, one spend each (the 0.48.33 throttle shape). A fresh
+    /// launch re-arms failures; a success never needs re-arming because the
+    /// names land in the cache.
+    /// </summary>
+    private readonly HashSet<string> _groupNamesFetchAttempted =
+        new(StringComparer.OrdinalIgnoreCase);
     private bool _disposed;
 
     /// <summary>Test seam: the presence-activity timestamp source (deterministic in checks).</summary>
@@ -111,6 +120,10 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
             return stateMatches && AchievementTextFilter.Matches(
                 AchievementSearchText, item.DisplayNameText, item.DescriptionText);
         };
+        // Group rank leads so content groups order base-first with rows sorting
+        // by the existing buckets INSIDE their group; on an ungrouped title every
+        // rank is 0 and ordering is byte-identical to the pre-grouping list.
+        AchievementsView.SortDescriptions.Add(new SortDescription(nameof(AchievementItemViewModel.ContentGroupRank), ListSortDirection.Ascending));
         AchievementsView.SortDescriptions.Add(new SortDescription(nameof(AchievementItemViewModel.SortBucket), ListSortDirection.Ascending));
         AchievementsView.SortDescriptions.Add(new SortDescription(nameof(AchievementItemViewModel.SortRank), ListSortDirection.Descending));
         if (AchievementsView is ICollectionViewLiveShaping liveAch)
@@ -577,7 +590,47 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
 
             if (SelectedGame?.NpCommunicationId != game.NpCommunicationId) return; // user moved on
 
-            foreach (var item in BuildItems(snapshot, game.Name))
+            // DLC separation Phase 1: group only when every def carries a group id
+            // and there are at least two groups — anything else renders flat, as
+            // always. Group NAMES are fetched at most once per title per process
+            // (0.48.33's throttle shape), only when the defs name a group the
+            // cache has no metadata for, and never straight after a live failure.
+            var grouped = PsnTrophyGrouping.ShouldGroup(snapshot.Defs);
+            IReadOnlyDictionary<string, PsnTrophyGroup> groups =
+                new Dictionary<string, PsnTrophyGroup>();
+            if (grouped)
+            {
+                groups = await Task.Run(() =>
+                    _cache.GetPsnTrophyGroups(_settings.PsnAccountId!, game.NpCommunicationId));
+                if (!operation.IsCurrent) return;
+                if (liveFailure is null &&
+                    PsnTrophyGrouping.NeedsGroupFetch(snapshot.Defs, groups.Keys) &&
+                    _groupNamesFetchAttempted.Add(game.NpCommunicationId))
+                {
+                    try
+                    {
+                        var live = await _client.GetTrophyGroupsAsync(
+                            game.NpCommunicationId, game.NpServiceName, operation.Token);
+                        if (!operation.IsCurrent) return;
+                        await Task.Run(() => _cache.UpsertPsnTrophyGroups(
+                            _settings.PsnAccountId!, game.NpCommunicationId, live));
+                        if (!operation.IsCurrent) return;
+                        groups = await Task.Run(() => _cache.GetPsnTrophyGroups(
+                            _settings.PsnAccountId!, game.NpCommunicationId));
+                        if (!operation.IsCurrent) return;
+                    }
+                    catch (PsnApiException ex)
+                    {
+                        // Fail-soft: generic "DLC n" labels this session; the next
+                        // app launch re-arms the single attempt.
+                        DiagnosticLog.Current.WriteException(
+                            "PlayStation", "TrophyGroups.Fetch", ex, severity: "Warning");
+                    }
+                }
+            }
+            ApplyContentGrouping(grouped);
+
+            foreach (var item in BuildItems(snapshot, game.Name, grouped, groups))
                 Achievements.Add(item);
             RecalculateCounts();
             game.SetCounts(UnlockedCount, Math.Max(TotalCount, game.DefinedTotal));
@@ -626,7 +679,26 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
             ConnectionAlert = PsnApiException.AuthRequiredMessage(ex.Message);
     }
 
-    private IEnumerable<AchievementItemViewModel> BuildItems(PsnSnapshot snapshot, string gameName)
+    /// <summary>
+    /// Toggles the trophy list between flat and content-grouped presentation.
+    /// The group description is added once and removed whole — never stacked.
+    /// </summary>
+    private void ApplyContentGrouping(bool grouped)
+    {
+        if (grouped && AchievementsView.GroupDescriptions.Count == 0)
+        {
+            AchievementsView.GroupDescriptions.Add(new PropertyGroupDescription(
+                nameof(AchievementItemViewModel.ContentGroupName)));
+        }
+        else if (!grouped && AchievementsView.GroupDescriptions.Count > 0)
+        {
+            AchievementsView.GroupDescriptions.Clear();
+        }
+    }
+
+    private IEnumerable<AchievementItemViewModel> BuildItems(
+        PsnSnapshot snapshot, string gameName,
+        bool grouped, IReadOnlyDictionary<string, PsnTrophyGroup> groups)
     {
         var pins = _cache?.GetPsnPins(_settings.PsnAccountId!, snapshot.NpCommunicationId) ?? new HashSet<int>();
         foreach (var def in snapshot.Defs)
@@ -646,6 +718,8 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
                 TrophyTier = def.Type,
                 IsPinned = pins.Contains(def.TrophyId),
                 ShowHiddenName = _settings.PsnShowHiddenNames,
+                ContentGroupName = grouped ? PsnTrophyGrouping.Label(def.GroupId, groups) : "",
+                ContentGroupRank = grouped ? PsnTrophyGrouping.Rank(def.GroupId) : 0,
                 ProgressBaseline = state?.ProgressCurrent is { } progressNow
                     ? _progressBaselines.Observe(
                         snapshot.NpCommunicationId, $"psn:{def.TrophyId}", progressNow)

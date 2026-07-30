@@ -414,8 +414,40 @@ public sealed class PsnClient : IPsnDataSource, IDisposable
             FlexString(trophy, "trophyDetail") ?? "",
             FlexString(trophy, "trophyIconUrl") ?? "",
             trophy.TryGetProperty("trophyHidden", out var hidden) && hidden.ValueKind == JsonValueKind.True,
-            FlexNullableDouble(trophy, "trophyProgressTargetValue"));
+            FlexNullableDouble(trophy, "trophyProgressTargetValue"),
+            // Sony sends the owning group on every trophy of the /all walk for
+            // free; absent (older shapes) stays null and the title renders flat.
+            FlexString(trophy, "trophyGroupId"));
     }
+
+    /// <summary>
+    /// Sony's trophy-group metadata for one title (group names/icons). One
+    /// request; called lazily only when cached defs name a group the cache
+    /// has no metadata for (owner decision A, docs/DLC-SEPARATION-PLAN.md).
+    /// </summary>
+    public Task<IReadOnlyList<PsnTrophyGroup>> GetTrophyGroupsAsync(
+        string npCommunicationId, string npServiceName, CancellationToken ct = default) =>
+        ParseGuardAsync("TrophyGroups", async () =>
+        {
+            using var doc = await GetAsync(
+                $"{TrophyBaseUrl}/v1/npCommunicationIds/{npCommunicationId}/trophyGroups" +
+                $"?npServiceName={npServiceName}", ct).ConfigureAwait(false);
+
+            var groups = new List<PsnTrophyGroup>();
+            if (doc.RootElement.TryGetProperty("trophyGroups", out var array) &&
+                array.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var group in array.EnumerateArray())
+                {
+                    if (FlexString(group, "trophyGroupId") is not { Length: > 0 } id) continue;
+                    groups.Add(new PsnTrophyGroup(
+                        id,
+                        DisplayName.Clean(FlexString(group, "trophyGroupName")),
+                        FlexString(group, "trophyGroupIconUrl") ?? ""));
+                }
+            }
+            return (IReadOnlyList<PsnTrophyGroup>)groups;
+        });
 
     private static PsnTrophyState? ParseState(JsonElement trophy)
     {

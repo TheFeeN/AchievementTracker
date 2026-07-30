@@ -107,6 +107,7 @@ internal static partial class Program
             ("PSN basic presence parses current game", CheckPsnPresenceAsync),
             ("PSN account summary parses earned trophy tiers", CheckPsnAccountSummaryAsync),
             ("PSN trophy defs and earned state merge with rarity", CheckPsnTrophyMergeAsync),
+            ("PSN trophy groups parse, persist, and label base-first", CheckPsnTrophyGroupingAsync),
             ("PSN game-list played titles parse and page tolerantly", CheckPsnPlayedTitlesParseAsync),
             ("PSN playtime matches trophy rows conservatively", CheckPsnPlaytimeMatcherAsync),
             ("PSN playtime cache updates are monotonic and account-scoped", CheckPsnPlaytimeCacheAsync),
@@ -2925,6 +2926,111 @@ internal static partial class Program
         True(gold.ProgressCurrent == 32);
         True(snapshot.Defs.First(d => d.TrophyId == 1).ProgressTarget == 50);
         True(snapshot.Defs.First(d => d.TrophyId == 2).Hidden);
+    }
+
+    // DLC separation Phase 1 (docs/DLC-SEPARATION-PLAN.md): Sony's trophyGroupId
+    // rides the walk the app already makes, group names arrive from one lazy
+    // request, and everything uncertain renders FLAT. Composed through the real
+    // client parse and the real cache save/load because the columns are new and
+    // the fill-only rule (a group, once known, survives a group-less save) is
+    // the part a unit check would miss.
+    private static async Task CheckPsnTrophyGroupingAsync()
+    {
+        // 1) The defs walk carries each trophy's owning group.
+        const string defsJson = """
+            {"totalItemCount":3,"trophies":[
+              {"trophyId":0,"trophyHidden":false,"trophyType":"platinum","trophyName":"All Done","trophyDetail":"Everything","trophyIconUrl":"https://img/p.png","trophyGroupId":"default"},
+              {"trophyId":1,"trophyHidden":false,"trophyType":"gold","trophyName":"Base Gold","trophyDetail":"Base","trophyIconUrl":"https://img/g.png","trophyGroupId":"default"},
+              {"trophyId":2,"trophyHidden":false,"trophyType":"bronze","trophyName":"DLC Bronze","trophyDetail":"Add-on","trophyIconUrl":"https://img/b.png","trophyGroupId":"001"}
+            ]}
+            """;
+        const string earnedJson = """
+            {"totalItemCount":3,"trophies":[
+              {"trophyId":0,"earned":false},{"trophyId":1,"earned":true,"earnedDateTime":"2026-07-01T18:30:00Z"},{"trophyId":2,"earned":false}
+            ]}
+            """;
+        var auth = new AchievementTracker.Core.Psn.PsnAuthenticator("fake", new HttpClient(PsnAuthResponses()));
+        var api = new PsnResponseHandler(
+            PsnResponseHandler.Json(defsJson),
+            PsnResponseHandler.Json(earnedJson));
+        var client = new AchievementTracker.Core.Psn.PsnClient(new HttpClient(api), auth);
+        var snapshot = await client.GetTrophiesAsync("NPWR12345_00", "trophy2");
+        Equal("default", snapshot.Defs.First(d => d.TrophyId == 0).GroupId);
+        Equal("001", snapshot.Defs.First(d => d.TrophyId == 2).GroupId);
+
+        // 2) The groups endpoint parses and cleans Sony's names (trailing \n is
+        //    the live-observed junk that motivated DisplayName.Clean).
+        const string groupsJson = """
+            {"trophyTitleName":"Game","trophyGroups":[
+              {"trophyGroupId":"default","trophyGroupName":"Game\n","trophyGroupIconUrl":"https://img/d.png"},
+              {"trophyGroupId":"001","trophyGroupName":"Bounty Pack\n","trophyGroupIconUrl":"https://img/1.png"}
+            ]}
+            """;
+        var groupsAuth = new AchievementTracker.Core.Psn.PsnAuthenticator("fake", new HttpClient(PsnAuthResponses()));
+        var groupsApi = new PsnResponseHandler(PsnResponseHandler.Json(groupsJson));
+        var groupsClient = new AchievementTracker.Core.Psn.PsnClient(new HttpClient(groupsApi), groupsAuth);
+        var groups = await groupsClient.GetTrophyGroupsAsync("NPWR12345_00", "trophy2");
+        Equal(2, groups.Count);
+        Equal("Bounty Pack", groups.First(g => g.GroupId == "001").Name);
+
+        // 3) Pure policy: flat on any unknown, base-first ordering, honest labels.
+        var grouped = snapshot.Defs;
+        True(PsnTrophyGrouping.ShouldGroup(grouped));
+        True(!PsnTrophyGrouping.ShouldGroup([grouped[0] with { GroupId = null }, grouped[2]]));
+        True(!PsnTrophyGrouping.ShouldGroup([grouped[0], grouped[1]])); // single group = flat
+        True(PsnTrophyGrouping.Rank("default") < PsnTrophyGrouping.Rank("001"));
+        True(PsnTrophyGrouping.Rank("001") < PsnTrophyGrouping.Rank("002"));
+        var names = new Dictionary<string, AchievementTracker.Core.Psn.PsnTrophyGroup>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["001"] = new("001", "Bounty Pack", ""),
+        };
+        Equal("Base game", PsnTrophyGrouping.Label("default", names));
+        Equal("Bounty Pack", PsnTrophyGrouping.Label("001", names));
+        Equal("DLC 2", PsnTrophyGrouping.Label("002", names));
+        True(PsnTrophyGrouping.NeedsGroupFetch(grouped, []));
+        True(!PsnTrophyGrouping.NeedsGroupFetch(grouped, ["001"]));
+        True(!PsnTrophyGrouping.NeedsGroupFetch([grouped[0], grouped[1]], [])); // default-only never fetches
+
+        // 4) Composed persistence: group ids round-trip, and an incomplete
+        //    group-less save cannot erase a known group.
+        await WithCacheAsync(async cache =>
+        {
+            cache.SavePsnSnapshot("acct", snapshot);
+            var loaded = cache.TryLoadPsnSnapshot("acct", "NPWR12345_00");
+            Equal("001", loaded!.Defs.First(d => d.TrophyId == 2).GroupId);
+
+            var degraded = new AchievementTracker.Core.Psn.PsnSnapshot(
+                "NPWR12345_00",
+                [snapshot.Defs.First(d => d.TrophyId == 2) with { GroupId = null }],
+                new Dictionary<int, AchievementTracker.Core.Psn.PsnTrophyState>(),
+                DateTimeOffset.UtcNow, IsComplete: false);
+            cache.SavePsnSnapshot("acct", degraded);
+            var reloaded = cache.TryLoadPsnSnapshot("acct", "NPWR12345_00");
+            Equal("001", reloaded!.Defs.First(d => d.TrophyId == 2).GroupId);
+
+            cache.UpsertPsnTrophyGroups("acct", "NPWR12345_00", [.. groups]);
+            var cached = cache.GetPsnTrophyGroups("acct", "NPWR12345_00");
+            Equal("Bounty Pack", cached["001"].Name);
+            await Task.CompletedTask;
+        });
+
+        // 5) Wiring: the PlayStation view model consumes ONLY the Core policy,
+        //    the group rank leads its sort, the shared row VM carries the group
+        //    fields, and the shared GroupStyle is defined once and applied to
+        //    the PlayStation list.
+        var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var psnVm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "PsnViewModel.cs"));
+        True(psnVm.Contains("PsnTrophyGrouping.ShouldGroup(", StringComparison.Ordinal));
+        True(psnVm.Contains("PsnTrophyGrouping.NeedsGroupFetch(", StringComparison.Ordinal));
+        True(psnVm.Contains(
+            "new SortDescription(nameof(AchievementItemViewModel.ContentGroupRank)",
+            StringComparison.Ordinal));
+        var rowVm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "AchievementItemViewModel.cs"));
+        True(rowVm.Contains("ContentGroupName { get; init; }", StringComparison.Ordinal));
+        var appXaml = File.ReadAllText(Path.Combine(appRoot, "App.xaml"));
+        True(appXaml.Contains("x:Key=\"ContentGroupStyle\"", StringComparison.Ordinal));
+        var mainXaml = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml"));
+        True(mainXaml.Contains("ContentGroupStyle", StringComparison.Ordinal));
     }
 
     private static async Task CheckPsnPresenceAsync()

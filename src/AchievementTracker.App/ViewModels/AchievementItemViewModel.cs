@@ -52,6 +52,16 @@ public partial class AchievementItemViewModel : ObservableObject
 
     /// <summary>Provider-specific state identity. Xbox uses SCID:ID; Steam uses ApiName.</summary>
     public string StateKey { get; init; } = "";
+
+    /// <summary>
+    /// DLC-separation group header and its sort position (0 = base game first).
+    /// Defaults mean "ungrouped" — the flat list every platform renders when the
+    /// title has no known content groups. Null-equivalent by design, following
+    /// the <see cref="Gamerscore"/> precedent for platform-optional concepts;
+    /// immutable for a row's lifetime, so the grouped view never live-reshapes.
+    /// </summary>
+    public string ContentGroupName { get; init; } = "";
+    public int ContentGroupRank { get; init; }
     public string DisplayName { get; }
     public string Description { get; }
     public bool Hidden { get; }
