@@ -108,6 +108,7 @@ internal static partial class Program
             ("PSN account summary parses earned trophy tiers", CheckPsnAccountSummaryAsync),
             ("PSN trophy defs and earned state merge with rarity", CheckPsnTrophyMergeAsync),
             ("PSN trophy groups parse, persist, and label base-first", CheckPsnTrophyGroupingAsync),
+            ("Xbox launch boundary splits only on an exact 1000G crossing", CheckXboxLaunchBoundaryAsync),
             ("PSN game-list played titles parse and page tolerantly", CheckPsnPlayedTitlesParseAsync),
             ("PSN playtime matches trophy rows conservatively", CheckPsnPlaytimeMatcherAsync),
             ("PSN playtime cache updates are monotonic and account-scoped", CheckPsnPlaytimeCacheAsync),
@@ -3031,6 +3032,53 @@ internal static partial class Program
         True(appXaml.Contains("x:Key=\"ContentGroupStyle\"", StringComparison.Ordinal));
         var mainXaml = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml"));
         True(mainXaml.Contains("ContentGroupStyle", StringComparison.Ordinal));
+    }
+
+    // DLC separation Phase 2 (docs/DLC-SEPARATION-PLAN.md): Xbox cert's exactly-
+    // 1,000 G launch rule is the ONLY split the platform's data supports
+    // (productId/groupIds probe-refuted 30 July 2026). The fail-safe is the
+    // point of most of these cases: anything inexact, non-numeric, 360-era, or
+    // launch-only must return null and render flat — the Gears-of-War:-Reloaded
+    // shape (cumulative jumps 1000 → 1035) is the live case that demanded it.
+    private static Task CheckXboxLaunchBoundaryAsync()
+    {
+        static XboxAchievementDef Def(string id, int gamerscore, string scid = "scid-1") =>
+            new(id, scid, $"Ach {id}", "", "", false, "", gamerscore, null);
+
+        // Exact boundary, ids deliberately out of order to prove numeric sorting;
+        // a post-launch 0 G row rides with its id's side.
+        var split = XboxLaunchBoundary.LaunchSet([
+            Def("3", 500), Def("1", 300), Def("2", 200),
+            Def("11", 250), Def("10", 0)]);
+        True(split is not null);
+        Equal(3, split!.Count);
+        True(split.Contains("1") && split.Contains("2") && split.Contains("3"));
+        True(!split.Contains("10") && !split.Contains("11"));
+
+        // No exact crossing (1000 is jumped) — flat.
+        True(XboxLaunchBoundary.LaunchSet([
+            Def("1", 600), Def("2", 435), Def("3", 250)]) is null);
+        // Launch-only titles — nothing to split, flat.
+        True(XboxLaunchBoundary.LaunchSet([Def("1", 500), Def("2", 500)]) is null);
+        True(XboxLaunchBoundary.LaunchSet([Def("1", 400), Def("2", 400)]) is null);
+        // A non-numeric id or an Xbox 360 title — the rule cannot apply, flat.
+        True(XboxLaunchBoundary.LaunchSet([
+            Def("one", 1000), Def("2", 200)]) is null);
+        True(XboxLaunchBoundary.LaunchSet([
+            Def("1", 1000, "x360"), Def("2", 200, "x360")]) is null);
+
+        // Wiring: the Xbox view model consumes only the Core policy, its group
+        // rank leads the sort, and the shared style is applied to the Xbox list
+        // as well as the PlayStation one.
+        var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var xboxVm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "XboxViewModel.cs"));
+        True(xboxVm.Contains("XboxLaunchBoundary.LaunchSet(", StringComparison.Ordinal));
+        True(xboxVm.Contains(
+            "new SortDescription(nameof(AchievementItemViewModel.ContentGroupRank)",
+            StringComparison.Ordinal));
+        var mainXaml = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml"));
+        Equal(2, mainXaml.Split("ContentGroupStyle").Length - 1);
+        return Task.CompletedTask;
     }
 
     private static async Task CheckPsnPresenceAsync()

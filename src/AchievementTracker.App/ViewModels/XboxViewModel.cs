@@ -122,6 +122,9 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
             return stateMatches && AchievementTextFilter.Matches(
                 AchievementSearchText, item.DisplayNameText, item.DescriptionText);
         };
+        // Group rank leads (see PsnViewModel): base-first content groups, with
+        // rows keeping their buckets inside each group; all-zero when flat.
+        AchievementsView.SortDescriptions.Add(new SortDescription(nameof(AchievementItemViewModel.ContentGroupRank), ListSortDirection.Ascending));
         AchievementsView.SortDescriptions.Add(new SortDescription(nameof(AchievementItemViewModel.SortBucket), ListSortDirection.Ascending));
         AchievementsView.SortDescriptions.Add(new SortDescription(nameof(AchievementItemViewModel.SortRank), ListSortDirection.Descending));
         if (AchievementsView is ICollectionViewLiveShaping liveAch)
@@ -787,7 +790,13 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
 
             if (SelectedGame?.TitleId != game.TitleId) return; // user moved on
 
-            foreach (var item in BuildItems(snapshot, game.Name))
+            // DLC separation Phase 2: the launch/post-launch split is computed
+            // from the defs every time (display-only, nothing persisted, so it
+            // self-heals as definitions change); null = no honest split = flat.
+            var launchSet = XboxLaunchBoundary.LaunchSet(snapshot.Defs);
+            ApplyContentGrouping(launchSet is not null);
+
+            foreach (var item in BuildItems(snapshot, game.Name, launchSet))
                 Achievements.Add(item);
             RecalculateCounts();
             // A truncated (earned-only) Xbox 360 list must not shrink the
@@ -911,7 +920,8 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
             game.SetCounts(snapshot.Defs.Count, snapshot.Defs.Count);
     }
 
-    private IEnumerable<AchievementItemViewModel> BuildItems(XboxSnapshot snapshot, string gameName)
+    private IEnumerable<AchievementItemViewModel> BuildItems(
+        XboxSnapshot snapshot, string gameName, IReadOnlySet<string>? launchSet)
     {
         var pins = _cache?.GetXboxPins(_settings.XboxXuid!, snapshot.TitleId) ?? new HashSet<string>();
         foreach (var def in snapshot.Defs)
@@ -938,6 +948,11 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
                     : null,
                 IsPinned = pins.Contains(stateKey),
                 ShowHiddenName = _settings.XboxShowHiddenNames,
+                ContentGroupName = launchSet is null ? ""
+                    : launchSet.Contains(def.Id)
+                        ? XboxLaunchBoundary.BaseLabel
+                        : XboxLaunchBoundary.PostLaunchLabel,
+                ContentGroupRank = launchSet is null || launchSet.Contains(def.Id) ? 0 : 1,
                 // A locked secret row shows the teaser as its Description; the explicit
                 // click-to-reveal shows the genuine text, which Xbox supplies up front.
                 RevealedDescription = !unlocked && def.Secret && def.Description.Length > 0
@@ -1240,6 +1255,23 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
     {
         AchievementSearchText = "";
         _ = LoadAchievementsAsync(value);
+    }
+
+    /// <summary>
+    /// Toggles the achievement list between flat and content-grouped
+    /// presentation (mirrors PsnViewModel.ApplyContentGrouping).
+    /// </summary>
+    private void ApplyContentGrouping(bool grouped)
+    {
+        if (grouped && AchievementsView.GroupDescriptions.Count == 0)
+        {
+            AchievementsView.GroupDescriptions.Add(new PropertyGroupDescription(
+                nameof(AchievementItemViewModel.ContentGroupName)));
+        }
+        else if (!grouped && AchievementsView.GroupDescriptions.Count > 0)
+        {
+            AchievementsView.GroupDescriptions.Clear();
+        }
     }
 
     private static void RunOnUi(Action action)

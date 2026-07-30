@@ -483,6 +483,11 @@
                                              HorizontalContentAlignment="Stretch"
                                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                              VirtualizingPanel.ScrollUnit="Pixel">
+                                        <!-- DLC separation: headers appear only when the view model
+                                             applies its group description (launch/post-launch split). -->
+                                        <ListBox.GroupStyle>
+                                            <StaticResource ResourceKey="ContentGroupStyle" />
+                                        </ListBox.GroupStyle>
                                         <!-- M-07: Enter reveals the selected row for keyboard users. -->
                                         <ListBox.InputBindings>
                                             <KeyBinding Key="Enter" Command="{Binding SelectedAchievement.RevealCommand}" />
