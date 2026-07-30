@@ -73,6 +73,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         };
         // Pinned first, then locked by closeness to unlocking, then untracked
         // locked, then unlocked (newest first). Live so pins/unlocks re-sort.
+        // Group rank leads (see PsnViewModel): all-zero when flat, so ordering
+        // is unchanged for ungrouped titles.
+        AchievementsView.SortDescriptions.Add(new SortDescription(nameof(AchievementItemViewModel.ContentGroupRank), ListSortDirection.Ascending));
         AchievementsView.SortDescriptions.Add(new SortDescription(nameof(AchievementItemViewModel.SortBucket), ListSortDirection.Ascending));
         AchievementsView.SortDescriptions.Add(new SortDescription(nameof(AchievementItemViewModel.SortRank), ListSortDirection.Descending));
         if (AchievementsView is ICollectionViewLiveShaping liveAch)
@@ -667,8 +670,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
             if (cachedPaint is { } cachedSnapshot && cachedSnapshot.Defs.Count > 0 &&
                 SelectedGame?.AppId == game.AppId)
             {
-                foreach (var item in BuildItems(cachedSnapshot))
-                    Achievements.Add(item);
+                AddContentGroupedItems(cachedSnapshot);
                 RecalculateCounts();
                 AchievementsView.Refresh();
                 StatusMessage = $"{game.Name}: showing cached achievements while re-checking with Steam…";
@@ -684,8 +686,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
             if (SelectedGame?.AppId != game.AppId) return; // user moved on while we were loading
 
             Achievements.Clear(); // replace the cached paint with the live result
-            foreach (var item in BuildItems(snapshot))
-                Achievements.Add(item);
+            // Batches re-resolve here rather than reusing the cached paint's —
+            // the live fetch's save may have just created one.
+            AddContentGroupedItems(snapshot);
             if (_latestSteamStateAppId == game.AppId && _latestSteamState is { } latest)
                 ApplySteamStateToVisibleList(game.AppId, latest);
             RecalculateCounts();
@@ -718,8 +721,47 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
-    private IEnumerable<AchievementItemViewModel> BuildItems(GameAchievementSnapshot snapshot)
+    /// <summary>
+    /// DLC separation Phase 3 (Steam): resolves the title's dated content
+    /// batches, toggles the grouped presentation, and adds the rows. Steam has
+    /// no launch split (no point values to anchor one), so a title groups only
+    /// once a delta batch exists; everything unbatched is "Base game".
+    /// </summary>
+    private void AddContentGroupedItems(GameAchievementSnapshot snapshot)
     {
+        IReadOnlyDictionary<string, long> batchIds = new Dictionary<string, long>();
+        IReadOnlyDictionary<long, ContentBatch> batches = new Dictionary<long, ContentBatch>();
+        if (_cache is not null && _settings.SteamId64 is { } account)
+        {
+            batchIds = _cache.GetSteamDefBatchIds(account, snapshot.AppId);
+            if (batchIds.Count > 0)
+                batches = _cache.GetSteamContentBatches(account, snapshot.AppId);
+        }
+        ApplyContentGrouping(batchIds.Count > 0);
+        foreach (var item in BuildItems(snapshot, batchIds, batches))
+            Achievements.Add(item);
+    }
+
+    /// <summary>Mirror of PsnViewModel.ApplyContentGrouping.</summary>
+    private void ApplyContentGrouping(bool grouped)
+    {
+        if (grouped && AchievementsView.GroupDescriptions.Count == 0)
+        {
+            AchievementsView.GroupDescriptions.Add(new PropertyGroupDescription(
+                nameof(AchievementItemViewModel.ContentGroupName)));
+        }
+        else if (!grouped && AchievementsView.GroupDescriptions.Count > 0)
+        {
+            AchievementsView.GroupDescriptions.Clear();
+        }
+    }
+
+    private IEnumerable<AchievementItemViewModel> BuildItems(
+        GameAchievementSnapshot snapshot,
+        IReadOnlyDictionary<string, long> batchIds,
+        IReadOnlyDictionary<long, ContentBatch> batches)
+    {
+        var grouped = batchIds.Count > 0;
         var pins = _cache?.GetPins(_settings.SteamId64!, snapshot.AppId) ?? new HashSet<string>();
         _hiddenDetailsByApp.TryGetValue(snapshot.AppId, out var hiddenDetails);
         foreach (var def in snapshot.Defs)
@@ -743,6 +785,14 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
                     : null,
                 IsProvisional = overlaid.IsProvisional,
                 ShowHiddenName = _settings.SteamShowHiddenNames,
+                ContentGroupName = !grouped ? ""
+                    : batchIds.TryGetValue(def.ApiName, out var batchId) &&
+                      batches.TryGetValue(batchId, out var batch)
+                        ? batch.DisplayLabel
+                        : "Base game",
+                ContentGroupRank = grouped && batchIds.TryGetValue(def.ApiName, out var rankBatch)
+                    ? (int)Math.Min(rankBatch, int.MaxValue - 1)
+                    : 0,
                 RevealedDescription = knownDescription,
                 HiddenDetailsResolver = needsHiddenDetails
                     ? item => ResolveHiddenDetailsAsync(snapshot.AppId, item)

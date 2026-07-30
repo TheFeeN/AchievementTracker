@@ -109,6 +109,7 @@ internal static partial class Program
             ("PSN trophy defs and earned state merge with rarity", CheckPsnTrophyMergeAsync),
             ("PSN trophy groups parse, persist, and label base-first", CheckPsnTrophyGroupingAsync),
             ("Xbox launch boundary splits only on an exact 1000G crossing", CheckXboxLaunchBoundaryAsync),
+            ("Content deltas batch at the defs sink and never on first sight", CheckContentDeltaBatchesAsync),
             ("PSN game-list played titles parse and page tolerantly", CheckPsnPlayedTitlesParseAsync),
             ("PSN playtime matches trophy rows conservatively", CheckPsnPlaytimeMatcherAsync),
             ("PSN playtime cache updates are monotonic and account-scoped", CheckPsnPlaytimeCacheAsync),
@@ -3077,8 +3078,90 @@ internal static partial class Program
             "new SortDescription(nameof(AchievementItemViewModel.ContentGroupRank)",
             StringComparison.Ordinal));
         var mainXaml = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml"));
-        Equal(2, mainXaml.Split("ContentGroupStyle").Length - 1);
+        // All three platform lists apply the shared style (PSN in Phase 1,
+        // Xbox in Phase 2, Steam in Phase 3).
+        Equal(3, mainXaml.Split("ContentGroupStyle").Length - 1);
         return Task.CompletedTask;
+    }
+
+    // DLC separation Phase 3 (docs/DLC-SEPARATION-PLAN.md): dated batches are
+    // created ONLY at the defs-merge sink, only for titles the cache already
+    // knew (first-ever defs are baseline seeding), and only from complete
+    // responses. Composed through the REAL save paths because the dangerous
+    // cases are all interactions: the complete-save delete must not lose
+    // stamps, the fill-only walk sink must batch too, and a degraded save must
+    // never invent history.
+    private static async Task CheckContentDeltaBatchesAsync()
+    {
+        static GameAchievementSnapshot Steam(uint appId, string[] apiNames, bool complete) => new(
+            appId,
+            [.. apiNames.Select(a => new AchievementDef(a, $"Name {a}", "", false, "", ""))],
+            new Dictionary<string, PlayerAchievement>(),
+            new Dictionary<string, double>(),
+            DateTimeOffset.UtcNow, complete);
+
+        static XboxSnapshot Xbox(string titleId, string[] ids, bool complete) => new(
+            titleId,
+            [.. ids.Select(i => new XboxAchievementDef(i, "scid-1", $"Ach {i}", "", "", false, "", 100, null))],
+            new Dictionary<string, XboxAchievementState>(StringComparer.OrdinalIgnoreCase),
+            DateTimeOffset.UtcNow, complete);
+
+        await WithCacheAsync(async cache =>
+        {
+            var created = new List<(string Platform, string Key, long Batch, int Rows)>();
+            cache.ContentBatchCreated += (p, k, b, r) => created.Add((p, k, b, r));
+
+            // Steam: seed, delta, stamp-preserving re-save, degraded no-batch,
+            // and the fill-only walk sink.
+            cache.SaveSnapshot("acct", Steam(42, ["A", "B"], complete: true));
+            Equal(0, created.Count);
+            Equal(0, cache.GetSteamDefBatchIds("acct", 42).Count);
+
+            cache.SaveSnapshot("acct", Steam(42, ["A", "B", "C", "D"], complete: true));
+            Equal(1, created.Count);
+            Equal(("steam", "42", 1L, 2), created[0]);
+            var steamIds = cache.GetSteamDefBatchIds("acct", 42);
+            Equal(2, steamIds.Count);
+            True(steamIds["C"] == 1 && steamIds["D"] == 1);
+            Equal("Title Update 1", cache.GetSteamContentBatches("acct", 42)[1].Label);
+
+            cache.SaveSnapshot("acct", Steam(42, ["A", "B", "C", "D"], complete: true));
+            Equal(1, created.Count); // re-save: stamps survive the delete+reinsert
+            Equal(2, cache.GetSteamDefBatchIds("acct", 42).Count);
+
+            cache.SaveSnapshot("acct", Steam(42, ["A", "B", "C", "D", "E"], complete: false));
+            Equal(1, created.Count); // degraded: row lands, no history invented
+            True(!cache.GetSteamDefBatchIds("acct", 42).ContainsKey("E"));
+
+            cache.FillMissingAchievementNames("acct", 42,
+                [new PlayerAchievement("F", false, null, DisplayName: "Name F")]);
+            Equal(2, created.Count); // the walk sink batches too
+            Equal(2L, cache.GetSteamDefBatchIds("acct", 42)["F"]);
+
+            // Xbox mirror: seed, delta, degraded no-batch.
+            cache.SaveXboxSnapshot("acct", Xbox("title-1", ["1", "2"], complete: true));
+            Equal(2, created.Count);
+            cache.SaveXboxSnapshot("acct", Xbox("title-1", ["1", "2", "3"], complete: true));
+            Equal(3, created.Count);
+            Equal(("xbox", "title-1", 1L, 1), created[2]);
+            Equal(1L, cache.GetXboxDefBatchIds("acct", "title-1")["scid-1:3"]);
+            Equal("Title Update 1", cache.GetXboxContentBatches("acct", "title-1")[1].Label);
+            cache.SaveXboxSnapshot("acct", Xbox("title-1", ["1", "2", "3", "4"], complete: false));
+            Equal(3, created.Count);
+            True(!cache.GetXboxDefBatchIds("acct", "title-1").ContainsKey("scid-1:4"));
+            await Task.CompletedTask;
+        });
+
+        // Wiring: the Steam and Xbox view models resolve batches and toggle the
+        // grouped view; batch rows beat the launch split on Xbox.
+        var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var mainVm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"));
+        True(mainVm.Contains("GetSteamDefBatchIds(", StringComparison.Ordinal));
+        True(mainVm.Contains(
+            "new SortDescription(nameof(AchievementItemViewModel.ContentGroupRank)",
+            StringComparison.Ordinal));
+        var xboxVm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "XboxViewModel.cs"));
+        True(xboxVm.Contains("GetXboxDefBatchIds(", StringComparison.Ordinal));
     }
 
     private static async Task CheckPsnPresenceAsync()

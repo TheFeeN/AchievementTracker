@@ -790,13 +790,19 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
 
             if (SelectedGame?.TitleId != game.TitleId) return; // user moved on
 
-            // DLC separation Phase 2: the launch/post-launch split is computed
-            // from the defs every time (display-only, nothing persisted, so it
-            // self-heals as definitions change); null = no honest split = flat.
+            // DLC separation Phases 2+3: the launch/post-launch split is computed
+            // from the defs every time (display-only, self-heals as defs change),
+            // while dated delta batches come from the cache stamps the save sink
+            // wrote. A batch stamp beats the launch split for its rows; anything
+            // unmatched while grouped is base; no signal at all renders flat.
             var launchSet = XboxLaunchBoundary.LaunchSet(snapshot.Defs);
-            ApplyContentGrouping(launchSet is not null);
+            var batchIds = _cache.GetXboxDefBatchIds(_settings.XboxXuid!, game.TitleId);
+            var batches = batchIds.Count > 0
+                ? _cache.GetXboxContentBatches(_settings.XboxXuid!, game.TitleId)
+                : new Dictionary<long, ContentBatch>();
+            ApplyContentGrouping(launchSet is not null || batchIds.Count > 0);
 
-            foreach (var item in BuildItems(snapshot, game.Name, launchSet))
+            foreach (var item in BuildItems(snapshot, game.Name, launchSet, batchIds, batches))
                 Achievements.Add(item);
             RecalculateCounts();
             // A truncated (earned-only) Xbox 360 list must not shrink the
@@ -921,14 +927,37 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
     }
 
     private IEnumerable<AchievementItemViewModel> BuildItems(
-        XboxSnapshot snapshot, string gameName, IReadOnlySet<string>? launchSet)
+        XboxSnapshot snapshot, string gameName, IReadOnlySet<string>? launchSet,
+        IReadOnlyDictionary<string, long> batchIds,
+        IReadOnlyDictionary<long, ContentBatch> batches)
     {
+        var grouped = launchSet is not null || batchIds.Count > 0;
         var pins = _cache?.GetXboxPins(_settings.XboxXuid!, snapshot.TitleId) ?? new HashSet<string>();
         foreach (var def in snapshot.Defs)
         {
             var stateKey = $"{def.Scid}:{def.Id}";
             snapshot.PlayerState.TryGetValue(stateKey, out var state);
             var unlocked = state?.Unlocked ?? false;
+
+            // Precedence: dated batch stamp → launch split → base. Rank keeps
+            // base 0, the launch split's remainder 1, then batches in creation
+            // order after it.
+            var groupName = "";
+            var groupRank = 0;
+            if (batchIds.TryGetValue(stateKey, out var batchId) &&
+                batches.TryGetValue(batchId, out var batch))
+            {
+                groupName = batch.DisplayLabel;
+                groupRank = 1 + (int)Math.Min(batchId, int.MaxValue - 2);
+            }
+            else if (grouped)
+            {
+                var postLaunch = launchSet is not null && !launchSet.Contains(def.Id);
+                groupName = postLaunch
+                    ? XboxLaunchBoundary.PostLaunchLabel
+                    : XboxLaunchBoundary.BaseLabel;
+                groupRank = postLaunch ? 1 : 0;
+            }
             // Xbox supplies a separate pre-unlock description; use it while locked.
             var description = unlocked
                 ? def.Description
@@ -948,11 +977,8 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
                     : null,
                 IsPinned = pins.Contains(stateKey),
                 ShowHiddenName = _settings.XboxShowHiddenNames,
-                ContentGroupName = launchSet is null ? ""
-                    : launchSet.Contains(def.Id)
-                        ? XboxLaunchBoundary.BaseLabel
-                        : XboxLaunchBoundary.PostLaunchLabel,
-                ContentGroupRank = launchSet is null || launchSet.Contains(def.Id) ? 0 : 1,
+                ContentGroupName = groupName,
+                ContentGroupRank = groupRank,
                 // A locked secret row shows the teaser as its Description; the explicit
                 // click-to-reveal shows the genuine text, which Xbox supplies up front.
                 RevealedDescription = !unlocked && def.Secret && def.Description.Length > 0

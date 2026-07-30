@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using AchievementTracker.Core.Models;
 using AchievementTracker.Core.Services;
 using Microsoft.Data.Sqlite;
@@ -172,6 +173,21 @@ public sealed class CacheDb
         using var conn = Open();
         using var tx = conn.BeginTransaction();
 
+        // DLC separation Phase 3: batch state is read BEFORE the complete-save
+        // delete below, because that delete would otherwise erase every stamp.
+        // A new dated batch is created only when this title already had defs
+        // (first-ever defs are baseline seeding, never "new content") and the
+        // response is COMPLETE (a degraded partial must not invent history).
+        var priorBatches = ReadSteamDefBatchMap(conn, tx, accountId, snapshot.AppId);
+        long? newBatch = null;
+        var newRows = 0;
+        if (priorBatches.Count > 0 && snapshot.IsComplete)
+        {
+            newRows = snapshot.Defs.Count(d => !priorBatches.ContainsKey(d.ApiName));
+            if (newRows > 0)
+                newBatch = CreateSteamDeltaBatch(conn, tx, accountId, snapshot.AppId);
+        }
+
         if (snapshot.IsComplete)
         {
             using var del = conn.CreateCommand();
@@ -183,10 +199,13 @@ public sealed class CacheDb
 
         using (var cmd = conn.CreateCommand())
         {
+            // batch_id is set on INSERT only (prior stamp or the new batch) and
+            // deliberately absent from the conflict clause: a later save must
+            // never move an existing row between batches.
             cmd.CommandText = """
                 INSERT INTO steam_achievement_defs_v2
-                    (account_id, app_id, api_name, display_name, description, hidden, icon_url, icon_gray_url, global_percent)
-                VALUES ($account, $id, $api, $name, $desc, $hidden, $icon, $gray, $pct)
+                    (account_id, app_id, api_name, display_name, description, hidden, icon_url, icon_gray_url, global_percent, batch_id)
+                VALUES ($account, $id, $api, $name, $desc, $hidden, $icon, $gray, $pct, $batch)
                 ON CONFLICT(account_id, app_id, api_name) DO UPDATE SET
                     display_name = excluded.display_name,
                     description = excluded.description,
@@ -202,6 +221,7 @@ public sealed class CacheDb
             var pIcon = cmd.Parameters.Add("$icon", SqliteType.Text);
             var pGray = cmd.Parameters.Add("$gray", SqliteType.Text);
             var pPct = cmd.Parameters.Add("$pct", SqliteType.Real);
+            var pBatch = cmd.Parameters.Add("$batch", SqliteType.Integer);
             cmd.Parameters.AddWithValue("$id", (long)snapshot.AppId);
             cmd.Parameters.AddWithValue("$account", accountId);
 
@@ -214,6 +234,9 @@ public sealed class CacheDb
                 pIcon.Value = d.IconUrl;
                 pGray.Value = d.IconGrayUrl;
                 pPct.Value = snapshot.GlobalPercent.TryGetValue(d.ApiName, out var pct) ? pct : DBNull.Value;
+                pBatch.Value = priorBatches.TryGetValue(d.ApiName, out var stamped)
+                    ? (object?)stamped ?? DBNull.Value
+                    : (object?)newBatch ?? DBNull.Value;
                 cmd.ExecuteNonQuery();
             }
         }
@@ -230,6 +253,8 @@ public sealed class CacheDb
         }
 
         tx.Commit();
+        if (newBatch is { } createdBatch)
+            ContentBatchCreated?.Invoke("steam", snapshot.AppId.ToString(CultureInfo.InvariantCulture), createdBatch, newRows);
     }
 
     public void UpdatePlayerState(string accountId, uint appId, IEnumerable<PlayerAchievement> state)
@@ -238,6 +263,80 @@ public sealed class CacheDb
         using var tx = conn.BeginTransaction();
         WritePlayerState(conn, accountId, appId, state, isComplete: true);
         tx.Commit();
+    }
+
+    /// <summary>
+    /// Raised AFTER a commit that created a new dated content batch (platform
+    /// "steam"/"xbox", the title key, the batch id, and how many rows landed in
+    /// it). Display/announcement layers subscribe; storage never depends on it.
+    /// </summary>
+    public event Action<string, string, long, int>? ContentBatchCreated;
+
+    /// <summary>api_name → stamped batch id (null = base/unassigned) for one Steam title.</summary>
+    private static Dictionary<string, long?> ReadSteamDefBatchMap(
+        SqliteConnection conn, SqliteTransaction tx, string accountId, uint appId)
+    {
+        var map = new Dictionary<string, long?>(StringComparer.OrdinalIgnoreCase);
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "SELECT api_name, batch_id FROM steam_achievement_defs_v2 WHERE account_id = $account AND app_id = $id";
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$id", (long)appId);
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+            map[reader.GetString(0)] = reader.IsDBNull(1) ? null : reader.GetInt64(1);
+        return map;
+    }
+
+    private static long CreateSteamDeltaBatch(
+        SqliteConnection conn, SqliteTransaction tx, string accountId, uint appId)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = """
+            INSERT INTO steam_content_batches(account_id, app_id, batch_id, label, source, observed_at)
+            SELECT $account, $id, COALESCE(MAX(batch_id), 0) + 1,
+                   'Title Update ' || (COALESCE(MAX(batch_id), 0) + 1), 'delta', $now
+            FROM steam_content_batches WHERE account_id = $account AND app_id = $id
+            RETURNING batch_id;
+            """;
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$id", (long)appId);
+        cmd.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        return (long)cmd.ExecuteScalar()!;
+    }
+
+    /// <summary>Dated content batches for one Steam title, keyed by batch id.</summary>
+    public IReadOnlyDictionary<long, ContentBatch> GetSteamContentBatches(string accountId, uint appId)
+    {
+        var batches = new Dictionary<long, ContentBatch>();
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT batch_id, label, source, observed_at FROM steam_content_batches WHERE account_id = $account AND app_id = $id";
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$id", (long)appId);
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            batches[reader.GetInt64(0)] = new ContentBatch(
+                reader.GetInt64(0), reader.GetString(1), reader.GetString(2),
+                DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(3)));
+        }
+        return batches;
+    }
+
+    /// <summary>api_name → batch id for one Steam title (stamped rows only).</summary>
+    public IReadOnlyDictionary<string, long> GetSteamDefBatchIds(string accountId, uint appId)
+    {
+        var map = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT api_name, batch_id FROM steam_achievement_defs_v2 WHERE account_id = $account AND app_id = $id AND batch_id IS NOT NULL";
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$id", (long)appId);
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read()) map[reader.GetString(0)] = reader.GetInt64(1);
+        return map;
     }
 
     /// <summary>
@@ -262,40 +361,63 @@ public sealed class CacheDb
     public void FillMissingAchievementNames(
         string accountId, uint appId, IEnumerable<PlayerAchievement> state)
     {
+        var usable = state.Where(item =>
+            !string.IsNullOrWhiteSpace(item.ApiName) &&
+            !string.IsNullOrWhiteSpace(item.DisplayName)).ToList();
+        if (usable.Count == 0) return;
+
         using var conn = Open();
         using var tx = conn.BeginTransaction();
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = """
-            INSERT INTO steam_achievement_defs_v2
-                (account_id, app_id, api_name, display_name, description, hidden, icon_url, icon_gray_url)
-            VALUES ($account, $id, $api, $name, $desc, 0, '', '')
-            ON CONFLICT(account_id, app_id, api_name) DO UPDATE SET
-                display_name = CASE
-                    WHEN IFNULL(TRIM(steam_achievement_defs_v2.display_name), '') = ''
-                    THEN excluded.display_name ELSE steam_achievement_defs_v2.display_name END,
-                description = CASE
-                    WHEN IFNULL(TRIM(steam_achievement_defs_v2.description), '') = ''
-                    THEN excluded.description ELSE steam_achievement_defs_v2.description END;
-            """;
-        cmd.Parameters.AddWithValue("$account", accountId);
-        cmd.Parameters.AddWithValue("$id", (long)appId);
-        var pApi = cmd.Parameters.Add("$api", SqliteType.Text);
-        var pName = cmd.Parameters.Add("$name", SqliteType.Text);
-        var pDesc = cmd.Parameters.Add("$desc", SqliteType.Text);
 
-        foreach (var item in state)
+        // Phase 3: this walk sees every achievement (locked included), so an
+        // api name the cache has never stored for an already-known game IS new
+        // content — the delta detector must cover this sink too, or rows sneak
+        // in unbatched here and the later schema fetch treats them as old.
+        var priorBatches = ReadSteamDefBatchMap(conn, tx, accountId, appId);
+        long? newBatch = null;
+        var newRows = 0;
+        if (priorBatches.Count > 0)
         {
-            if (string.IsNullOrWhiteSpace(item.ApiName) ||
-                string.IsNullOrWhiteSpace(item.DisplayName))
+            newRows = usable.Count(item => !priorBatches.ContainsKey(item.ApiName));
+            if (newRows > 0)
+                newBatch = CreateSteamDeltaBatch(conn, tx, accountId, appId);
+        }
+
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = """
+                INSERT INTO steam_achievement_defs_v2
+                    (account_id, app_id, api_name, display_name, description, hidden, icon_url, icon_gray_url, batch_id)
+                VALUES ($account, $id, $api, $name, $desc, 0, '', '', $batch)
+                ON CONFLICT(account_id, app_id, api_name) DO UPDATE SET
+                    display_name = CASE
+                        WHEN IFNULL(TRIM(steam_achievement_defs_v2.display_name), '') = ''
+                        THEN excluded.display_name ELSE steam_achievement_defs_v2.display_name END,
+                    description = CASE
+                        WHEN IFNULL(TRIM(steam_achievement_defs_v2.description), '') = ''
+                        THEN excluded.description ELSE steam_achievement_defs_v2.description END;
+                """;
+            cmd.Parameters.AddWithValue("$account", accountId);
+            cmd.Parameters.AddWithValue("$id", (long)appId);
+            var pApi = cmd.Parameters.Add("$api", SqliteType.Text);
+            var pName = cmd.Parameters.Add("$name", SqliteType.Text);
+            var pDesc = cmd.Parameters.Add("$desc", SqliteType.Text);
+            var pBatch = cmd.Parameters.Add("$batch", SqliteType.Integer);
+
+            foreach (var item in usable)
             {
-                continue;
+                pApi.Value = item.ApiName;
+                pName.Value = item.DisplayName;
+                pDesc.Value = item.Description ?? "";
+                pBatch.Value = priorBatches.TryGetValue(item.ApiName, out var stamped)
+                    ? (object?)stamped ?? DBNull.Value
+                    : (object?)newBatch ?? DBNull.Value;
+                cmd.ExecuteNonQuery();
             }
-            pApi.Value = item.ApiName;
-            pName.Value = item.DisplayName;
-            pDesc.Value = item.Description ?? "";
-            cmd.ExecuteNonQuery();
         }
         tx.Commit();
+        if (newBatch is { } createdBatch)
+            ContentBatchCreated?.Invoke("steam", appId.ToString(CultureInfo.InvariantCulture), createdBatch, newRows);
     }
 
     /// <summary>
@@ -1735,10 +1857,27 @@ public sealed class CacheDb
         return pins;
     }
 
+    /// <summary>"{scid}:{id}" — the same composite the view models use as StateKey.</summary>
+    private static string XboxDefKey(string scid, string id) => $"{scid}:{id}";
+
     public void SaveXboxSnapshot(string accountId, Xbox.XboxSnapshot snapshot)
     {
         using var conn = Open();
         using var tx = conn.BeginTransaction();
+
+        // DLC separation Phase 3 — mirror of SaveSnapshot's delta detector: read
+        // before the delete, batch only complete responses on already-known
+        // titles. Rows a DEGRADED save introduces stay unassigned forever (a
+        // later complete save sees them as existing) — the flat, harmless side.
+        var priorBatches = ReadXboxDefBatchMap(conn, tx, accountId, snapshot.TitleId);
+        long? newBatch = null;
+        var newRows = 0;
+        if (priorBatches.Count > 0 && snapshot.IsComplete)
+        {
+            newRows = snapshot.Defs.Count(d => !priorBatches.ContainsKey(XboxDefKey(d.Scid, d.Id)));
+            if (newRows > 0)
+                newBatch = CreateXboxDeltaBatch(conn, tx, accountId, snapshot.TitleId);
+        }
 
         if (snapshot.IsComplete)
         {
@@ -1751,10 +1890,12 @@ public sealed class CacheDb
 
         using (var cmd = conn.CreateCommand())
         {
+            // batch_id set on INSERT only, absent from the conflict clause —
+            // saves never move an existing row between batches.
             cmd.CommandText = """
                 INSERT INTO xbox_achievement_defs_v2
-                    (account_id, title_id, achievement_id, scid, name, description, locked_description, secret, icon_url, gamerscore, rarity)
-                VALUES ($account, $title, $id, $scid, $name, $desc, $locked, $secret, $icon, $score, $rarity)
+                    (account_id, title_id, achievement_id, scid, name, description, locked_description, secret, icon_url, gamerscore, rarity, batch_id)
+                VALUES ($account, $title, $id, $scid, $name, $desc, $locked, $secret, $icon, $score, $rarity, $batch)
                 ON CONFLICT(account_id, title_id, achievement_id, scid) DO UPDATE SET
                     name = excluded.name,
                     description = excluded.description,
@@ -1773,6 +1914,7 @@ public sealed class CacheDb
             var pIcon = cmd.Parameters.Add("$icon", SqliteType.Text);
             var pScore = cmd.Parameters.Add("$score", SqliteType.Integer);
             var pRarity = cmd.Parameters.Add("$rarity", SqliteType.Real);
+            var pBatch = cmd.Parameters.Add("$batch", SqliteType.Integer);
             cmd.Parameters.AddWithValue("$title", snapshot.TitleId);
             cmd.Parameters.AddWithValue("$account", accountId);
 
@@ -1787,6 +1929,9 @@ public sealed class CacheDb
                 pIcon.Value = d.IconUrl;
                 pScore.Value = d.Gamerscore;
                 pRarity.Value = (object?)d.RarityPercent ?? DBNull.Value;
+                pBatch.Value = priorBatches.TryGetValue(XboxDefKey(d.Scid, d.Id), out var stamped)
+                    ? (object?)stamped ?? DBNull.Value
+                    : (object?)newBatch ?? DBNull.Value;
                 cmd.ExecuteNonQuery();
             }
         }
@@ -1895,6 +2040,77 @@ public sealed class CacheDb
         }
 
         tx.Commit();
+        if (newBatch is { } createdBatch)
+            ContentBatchCreated?.Invoke("xbox", snapshot.TitleId, createdBatch, newRows);
+    }
+
+    /// <summary>"{scid}:{id}" → stamped batch id (null = base/unassigned) for one Xbox title.</summary>
+    private static Dictionary<string, long?> ReadXboxDefBatchMap(
+        SqliteConnection conn, SqliteTransaction tx, string accountId, string titleId)
+    {
+        var map = new Dictionary<string, long?>(StringComparer.OrdinalIgnoreCase);
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "SELECT scid, achievement_id, batch_id FROM xbox_achievement_defs_v2 WHERE account_id = $account AND title_id = $id";
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$id", titleId);
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+            map[XboxDefKey(reader.GetString(0), reader.GetString(1))] =
+                reader.IsDBNull(2) ? null : reader.GetInt64(2);
+        return map;
+    }
+
+    private static long CreateXboxDeltaBatch(
+        SqliteConnection conn, SqliteTransaction tx, string accountId, string titleId)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = """
+            INSERT INTO xbox_content_batches(account_id, title_id, batch_id, label, source, observed_at)
+            SELECT $account, $id, COALESCE(MAX(batch_id), 0) + 1,
+                   'Title Update ' || (COALESCE(MAX(batch_id), 0) + 1), 'delta', $now
+            FROM xbox_content_batches WHERE account_id = $account AND title_id = $id
+            RETURNING batch_id;
+            """;
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$id", titleId);
+        cmd.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        return (long)cmd.ExecuteScalar()!;
+    }
+
+    /// <summary>Dated content batches for one Xbox title, keyed by batch id.</summary>
+    public IReadOnlyDictionary<long, ContentBatch> GetXboxContentBatches(string accountId, string titleId)
+    {
+        var batches = new Dictionary<long, ContentBatch>();
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT batch_id, label, source, observed_at FROM xbox_content_batches WHERE account_id = $account AND title_id = $id";
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$id", titleId);
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            batches[reader.GetInt64(0)] = new ContentBatch(
+                reader.GetInt64(0), reader.GetString(1), reader.GetString(2),
+                DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(3)));
+        }
+        return batches;
+    }
+
+    /// <summary>"{scid}:{id}" → batch id for one Xbox title (stamped rows only).</summary>
+    public IReadOnlyDictionary<string, long> GetXboxDefBatchIds(string accountId, string titleId)
+    {
+        var map = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT scid, achievement_id, batch_id FROM xbox_achievement_defs_v2 WHERE account_id = $account AND title_id = $id AND batch_id IS NOT NULL";
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$id", titleId);
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+            map[XboxDefKey(reader.GetString(0), reader.GetString(1))] = reader.GetInt64(2);
+        return map;
     }
 
     public Xbox.XboxSnapshot? TryLoadXboxSnapshot(string accountId, string titleId)
