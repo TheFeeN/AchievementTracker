@@ -31,10 +31,6 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
     private readonly LatestOperationCoordinator _foregroundLoad = new();
     private readonly ProgressBaselines _progressBaselines = new();
 
-    /// <summary>Titles whose offline PSN group import ran this process (the
-    /// lazy-attempt throttle shape shared with the PSN group-names fetch).</summary>
-    private readonly HashSet<string> _contentImportAttempted =
-        new(StringComparer.OrdinalIgnoreCase);
     private string? _activeTitleId;
     // Kept alongside the id so an RTA coverage change can repaint the status line without waiting
     // for the next presence tick to hand them over again.
@@ -838,11 +834,13 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
 
             if (SelectedGame?.TitleId != game.TitleId) return; // user moved on
 
-            // DLC separation Phase 4: one offline attempt per title per process
-            // to import Sony's named groups from a cached PSN sibling (only
-            // NULL-stamped rows ever change; ambiguity imports nothing).
-            if (_settings.PsnAccountId is { Length: > 0 } psnAccount &&
-                _contentImportAttempted.Add(game.TitleId))
+            // DLC separation Phase 4: an offline import attempt on EVERY open —
+            // the 0.49.6 once-per-process throttle meant an attempt that ran
+            // before the PSN sibling had grouped defs never retried, which is
+            // exactly what the owner hit with Destiny (30 July 2026). The
+            // import is cached-data-only and idempotent, so re-running is
+            // cheap and only NULL-stamped rows can ever change.
+            if (_settings.PsnAccountId is { Length: > 0 } psnAccount)
             {
                 var cache = _cache;
                 var xuid = _settings.XboxXuid!;

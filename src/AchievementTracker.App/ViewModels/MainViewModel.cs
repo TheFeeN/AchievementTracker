@@ -27,9 +27,6 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     private readonly SteamProvisionalUnlocks _provisionalSteamUnlocks = new();
     private readonly ProgressBaselines _progressBaselines = new();
 
-    /// <summary>Games whose offline PSN group import ran this process
-    /// (mirrors XboxViewModel's throttle).</summary>
-    private readonly HashSet<uint> _contentImportAttempted = [];
     private uint? _runningAppId;
     private uint? _latestSteamStateAppId;
     private IReadOnlyList<PlayerAchievement>? _latestSteamState;
@@ -708,11 +705,12 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
             // its cached achievements instantly, matching the Xbox/PlayStation presentation.
             // The live re-check below still always runs and repaints when it returns; the
             // cached paint stamps no freshness and makes no API request.
-            // DLC separation Phase 4: one offline attempt per game per process
-            // to import Sony's named groups from a cached PSN sibling.
+            // DLC separation Phase 4: an offline import attempt on EVERY open
+            // (see XboxViewModel — the once-per-process throttle starved a
+            // title whose PSN sibling grouped later; the import is cheap,
+            // cached-data-only, and idempotent).
             if (_cache is { } importCache && _settings.SteamId64 is { Length: > 0 } steamAccount &&
-                _settings.PsnAccountId is { Length: > 0 } psnAccount &&
-                _contentImportAttempted.Add(game.AppId))
+                _settings.PsnAccountId is { Length: > 0 } psnAccount)
             {
                 await Task.Run(() => ContentGroupImport.ImportForSteam(
                     importCache, steamAccount, game.AppId, game.Name, psnAccount));

@@ -3286,13 +3286,16 @@ internal static partial class Program
             await Task.CompletedTask;
         });
 
-        // Wiring: both view models attempt the offline import behind the
-        // per-process throttle.
+        // Wiring: both view models attempt the offline import on EVERY open —
+        // 0.49.10 removed the once-per-process throttle after it starved a
+        // title whose PSN sibling only grouped later (owner-hit, Destiny).
         var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
-        True(File.ReadAllText(Path.Combine(appRoot, "ViewModels", "XboxViewModel.cs"))
-            .Contains("ContentGroupImport.ImportForXbox(", StringComparison.Ordinal));
-        True(File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"))
-            .Contains("ContentGroupImport.ImportForSteam(", StringComparison.Ordinal));
+        var importXboxVm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "XboxViewModel.cs"));
+        True(importXboxVm.Contains("ContentGroupImport.ImportForXbox(", StringComparison.Ordinal));
+        True(!importXboxVm.Contains("_contentImportAttempted", StringComparison.Ordinal));
+        var importMainVm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"));
+        True(importMainVm.Contains("ContentGroupImport.ImportForSteam(", StringComparison.Ordinal));
+        True(!importMainVm.Contains("_contentImportAttempted", StringComparison.Ordinal));
     }
 
     // DLC separation Phase 3c (docs/DLC-SEPARATION-PLAN.md): a new batch is
