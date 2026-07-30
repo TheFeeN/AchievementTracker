@@ -353,7 +353,15 @@
                                 <ControlTemplate TargetType="GroupItem">
                                     <StackPanel>
                                         <ToggleButton x:Name="GroupToggle" IsChecked="True" Cursor="Hand"
-                                                      AutomationProperties.Name="{Binding Name}">
+                                                      AutomationProperties.Name="{Binding Name}"
+                                                      Tag="{Binding DataContext, RelativeSource={RelativeSource AncestorType=ListBox}}">
+                                            <ToggleButton.ContextMenu>
+                                                <ContextMenu>
+                                                    <MenuItem Header="Rename this group…"
+                                                              Command="{Binding PlacementTarget.Tag.RenameContentGroupCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                                              CommandParameter="{Binding PlacementTarget.DataContext.Name, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                                                </ContextMenu>
+                                            </ToggleButton.ContextMenu>
                                             <ToggleButton.Template>
                                                 <ControlTemplate TargetType="ToggleButton">
                                                     <Border Background="Transparent" Padding="2,8,2,4">

@@ -111,6 +111,7 @@ internal static partial class Program
             ("Xbox launch boundary splits only on an exact 1000G crossing", CheckXboxLaunchBoundaryAsync),
             ("Content deltas batch at the defs sink and never on first sight", CheckContentDeltaBatchesAsync),
             ("PSN group import names cross-platform siblings conservatively", CheckContentGroupImportAsync),
+            ("Content batch toasts stay silent and renames become manual", CheckContentBatchAnnounceRenameAsync),
             ("PSN game-list played titles parse and page tolerantly", CheckPsnPlayedTitlesParseAsync),
             ("PSN playtime matches trophy rows conservatively", CheckPsnPlaytimeMatcherAsync),
             ("PSN playtime cache updates are monotonic and account-scoped", CheckPsnPlaytimeCacheAsync),
@@ -3282,6 +3283,65 @@ internal static partial class Program
             .Contains("ContentGroupImport.ImportForXbox(", StringComparison.Ordinal));
         True(File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"))
             .Contains("ContentGroupImport.ImportForSteam(", StringComparison.Ordinal));
+    }
+
+    // DLC separation Phase 3c (docs/DLC-SEPARATION-PLAN.md): a new batch is
+    // announced through the toast vocabulary (silent, no raise), and a rename
+    // makes the label the owner's — source 'manual', top of the precedence
+    // ladder, undated.
+    private static async Task CheckContentBatchAnnounceRenameAsync()
+    {
+        // Renames flip source to manual and DisplayLabel stops dating.
+        await WithCacheAsync(async cache =>
+        {
+            static GameAchievementSnapshot Steam(uint appId, string[] apiNames) => new(
+                appId,
+                [.. apiNames.Select(a => new AchievementDef(a, $"Name {a}", "", false, "", ""))],
+                new Dictionary<string, PlayerAchievement>(),
+                new Dictionary<string, double>(),
+                DateTimeOffset.UtcNow, true);
+            cache.SaveSnapshot("acct", Steam(7, ["A"]));
+            cache.SaveSnapshot("acct", Steam(7, ["A", "B"]));
+            var batch = cache.GetSteamContentBatches("acct", 7).Values.Single();
+            True(batch.DisplayLabel.Contains("· added", StringComparison.Ordinal));
+            cache.RenameSteamContentBatch("acct", 7, batch.BatchId, "Definitive DLC");
+            var renamed = cache.GetSteamContentBatches("acct", 7).Values.Single();
+            Equal("Definitive DLC", renamed.Label);
+            Equal("manual", renamed.Source);
+            Equal("Definitive DLC", renamed.DisplayLabel); // the owner's label is undated
+            await Task.CompletedTask;
+        });
+
+        // The PlayStation command answers honestly instead of pretending.
+        await using (var psn = new PsnViewModel())
+        {
+            psn.RenameContentGroupCommand.Execute("Bounty Pack");
+            True(psn.StatusMessage.Contains("come from Sony", StringComparison.Ordinal));
+        }
+
+        // Wiring: the toast is silent (no ping, no raise), the view model
+        // subscribes at BOTH cache-open sites and defaults to the real toast,
+        // the window routes clicks, all three view models answer the header
+        // menu, and the shared style carries it.
+        var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var toast = File.ReadAllText(Path.Combine(appRoot, "Views", "NotificationWindow.xaml.cs"));
+        var show = toast.IndexOf("public static void ShowContentBatch", StringComparison.Ordinal);
+        var next = toast.IndexOf("public static void", show + 1, StringComparison.Ordinal);
+        True(show >= 0 && next > show);
+        var body = toast[show..next];
+        True(!body.Contains("UnlockSound.Play", StringComparison.Ordinal));
+        True(!body.Contains("UnlockWindowRaise.Raise", StringComparison.Ordinal));
+
+        var mainVm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"));
+        Equal(2, mainVm.Split("ContentBatchCreated += OnContentBatchCreated").Length - 1);
+        True(mainVm.Contains("= Views.NotificationWindow.ShowContentBatch;", StringComparison.Ordinal));
+        True(File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml.cs"))
+            .Contains("ContentBatchViewRequested +=", StringComparison.Ordinal));
+        foreach (var vm in new[] { "MainViewModel.cs", "XboxViewModel.cs", "PsnViewModel.cs" })
+            True(File.ReadAllText(Path.Combine(appRoot, "ViewModels", vm))
+                .Contains("private void RenameContentGroup(", StringComparison.Ordinal));
+        True(File.ReadAllText(Path.Combine(appRoot, "App.xaml"))
+            .Contains("RenameContentGroupCommand", StringComparison.Ordinal));
     }
 
     private static async Task CheckPsnPresenceAsync()

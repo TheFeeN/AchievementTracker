@@ -541,6 +541,49 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
     [RelayCommand]
     private void ClearSelectedGame() => SelectedGame = null;
 
+    /// <summary>Test seam: checks must never open the modal rename dialog.</summary>
+    internal Func<string, string, string?> RenameGroupDialog { get; set; }
+        = (game, current) => Views.RenameGroupWindow.Prompt(game, current, suggestion: null);
+
+    /// <summary>
+    /// Header right-click (Phase 3c): only BATCHES rename — the launch split is
+    /// computed per open and has nothing durable to write a label onto.
+    /// </summary>
+    [RelayCommand]
+    private void RenameContentGroup(string? groupHeader)
+    {
+        if (groupHeader is not { Length: > 0 } || SelectedGame is not { } game ||
+            _cache is null || _settings.XboxXuid is null)
+            return;
+        var batches = _cache.GetXboxContentBatches(_settings.XboxXuid, game.TitleId);
+        if (batches.Values.FirstOrDefault(b => b.DisplayLabel.Equals(
+                groupHeader, StringComparison.Ordinal)) is not { } batch)
+        {
+            StatusMessage =
+                "Only \"Title Update\" groups can be renamed — the launch split is computed, not stored.";
+            return;
+        }
+        if (RenameGroupDialog(game.Name, batch.Label) is not { } newLabel) return;
+        _cache.RenameXboxContentBatch(_settings.XboxXuid, game.TitleId, batch.BatchId, newLabel);
+        _ = LoadAchievementsAsync(game); // repaint under the owner's label
+    }
+
+    /// <summary>The library row's name for a title id, for the batch toast
+    /// (null when the library has not loaded that far — the toast falls back
+    /// to generic wording rather than showing a raw title id).</summary>
+    internal string? FindGameName(string titleId) =>
+        Games.FirstOrDefault(g => g.TitleId.Equals(titleId, StringComparison.OrdinalIgnoreCase))?.Name;
+
+    /// <summary>Toast click: show this Xbox title (mirrors ViewRunningGame's shape).</summary>
+    internal void ShowGameByTitleId(string titleId)
+    {
+        if (Games.FirstOrDefault(g =>
+                g.TitleId.Equals(titleId, StringComparison.OrdinalIgnoreCase)) is not { } game)
+            return;
+        SearchText = "";
+        SelectedGame = game;
+    }
+
     [RelayCommand]
     private void ViewRunningGame()
     {

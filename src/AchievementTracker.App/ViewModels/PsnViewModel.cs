@@ -388,6 +388,14 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
     [RelayCommand]
     private void ClearSelectedGame() => SelectedGame = null;
 
+    /// <summary>
+    /// The shared group-header menu reaches every platform (Phase 3c); on
+    /// PlayStation the honest answer is that Sony owns these names.
+    /// </summary>
+    [RelayCommand]
+    private void RenameContentGroup(string? groupHeader) =>
+        StatusMessage = "PlayStation trophy group names come from Sony and can't be renamed here.";
+
     [RelayCommand]
     private void ViewRunningGame()
     {

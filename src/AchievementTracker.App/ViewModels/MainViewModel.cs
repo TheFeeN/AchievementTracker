@@ -307,6 +307,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         // earlier load left behind.
         SettingsLoadWarning = settingsWarning ?? SettingsStore.TakeRememberedWarning();
         _cache = new CacheDb(AppPaths.CacheDbPath, _settings.SteamId64);
+        _cache.ContentBatchCreated += OnContentBatchCreated;
         CacheLoadWarning = _cache.RecoveryWarning;
         ShowOnlyAchievementGames = _settings.SteamShowOnlyAchievementGames;
         HideInactiveGames = _settings.SteamHideInactiveGames;
@@ -465,6 +466,32 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     [RelayCommand]
     private void ClearSelectedGame() => SelectedGame = null;
 
+    /// <summary>Test seam: checks must never open the modal rename dialog.
+    /// The third argument is the Steam store suggestion (0.49.8 fills it).</summary>
+    internal Func<string, string, string?> RenameGroupDialog { get; set; }
+        = (game, current) => Views.RenameGroupWindow.Prompt(game, current, suggestion: null);
+
+    /// <summary>Header right-click (Phase 3c): Steam batches rename; "Base
+    /// game" is the unbatched remainder and has nothing durable to label.</summary>
+    [RelayCommand]
+    private void RenameContentGroup(string? groupHeader)
+    {
+        if (groupHeader is not { Length: > 0 } || SelectedGame is not { } game ||
+            _cache is null || _settings.SteamId64 is not { } account)
+            return;
+        var batches = _cache.GetSteamContentBatches(account, game.AppId);
+        if (batches.Values.FirstOrDefault(b => b.DisplayLabel.Equals(
+                groupHeader, StringComparison.Ordinal)) is not { } batch)
+        {
+            StatusMessage =
+                "Only \"Title Update\" groups can be renamed — \"Base game\" is everything else.";
+            return;
+        }
+        if (RenameGroupDialog(game.Name, batch.Label) is not { } newLabel) return;
+        _cache.RenameSteamContentBatch(account, game.AppId, batch.BatchId, newLabel);
+        _ = LoadAchievementsAsync(game); // repaint under the owner's label
+    }
+
     [RelayCommand(CanExecute = nameof(CanViewRunningGame))]
     private void ViewRunningGame()
     {
@@ -521,6 +548,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         // Re-open storage so a Steam account validated in this settings session
         // can immediately adopt an unmigrated legacy cache without an app restart.
         _cache = new CacheDb(AppPaths.CacheDbPath, _settings.SteamId64);
+        _cache.ContentBatchCreated += OnContentBatchCreated;
         ShowOnlyAchievementGames = _settings.SteamShowOnlyAchievementGames;
         HideInactiveGames = _settings.SteamHideInactiveGames;
         foreach (var row in Achievements) row.ShowHiddenName = _settings.SteamShowHiddenNames;
@@ -734,6 +762,51 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         {
             if (operation.IsCurrent) IsBusy = false;
         }
+    }
+
+    /// <summary>Test seam mirroring NowPlayingToastPresenter: checks must never
+    /// construct a real toast window (game name, detail line, icon URL, click).</summary>
+    internal Action<string, string, string?, Action> ContentBatchToastPresenter { get; set; }
+        = Views.NotificationWindow.ShowContentBatch;
+
+    /// <summary>Raised when the owner clicks a new-achievements toast; MainWindow
+    /// activates itself, selects the platform tab, and shows the game.</summary>
+    public event Action<string, string>? ContentBatchViewRequested;
+
+    /// <summary>
+    /// DLC separation Phase 3c: a save just created a dated content batch (the
+    /// event fires on whatever thread saved — the background walk included), so
+    /// announce it once, non-blockingly, in the app's toast vocabulary. The
+    /// batch itself is already durable; this is only the messenger.
+    /// </summary>
+    private void OnContentBatchCreated(string platform, string titleKey, long batchId, int rowCount)
+    {
+        RunOnUi(() =>
+        {
+            string? gameName = platform switch
+            {
+                "steam" when uint.TryParse(titleKey, out var appId) =>
+                    Games.FirstOrDefault(g => g.AppId == appId)?.Name
+                        ?? (_settings.SteamId64 is { } account
+                            ? _cache?.GetOwnedGame(account, appId)?.Name : null),
+                "xbox" => Xbox.FindGameName(titleKey),
+                _ => null,
+            };
+            var rows = rowCount == 1 ? "1 new achievement" : $"{rowCount} new achievements";
+            ContentBatchToastPresenter(
+                gameName ?? "A game in your library",
+                $"{rows} found — shown as a new group in the game's list.",
+                null,
+                () => ContentBatchViewRequested?.Invoke(platform, titleKey));
+        });
+    }
+
+    /// <summary>Toast click: show this Steam game (mirrors ViewRunningGame's shape).</summary>
+    internal void ShowGameByAppId(uint appId)
+    {
+        if (Games.FirstOrDefault(g => g.AppId == appId) is not { } game) return;
+        SearchText = "";
+        SelectedGame = game;
     }
 
     /// <summary>

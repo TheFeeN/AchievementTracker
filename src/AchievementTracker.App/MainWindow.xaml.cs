@@ -48,6 +48,26 @@ public partial class MainWindow : Window
         viewModel.Psn.NowPlayingViewRequested += () =>
             OpenRunningGame(2, viewModel.Psn.ViewRunningGameCommand);
 
+        // Clicking a "New achievements" batch toast opens the app at that game
+        // (DLC separation Phase 3c) — same user-initiated activation rules as
+        // the now-playing click above.
+        viewModel.ContentBatchViewRequested += (platform, titleKey) =>
+        {
+            if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+            Show();
+            Activate();
+            if (platform == "xbox")
+            {
+                PlatformTabs.SelectedIndex = 1;
+                viewModel.Xbox.ShowGameByTitleId(titleKey);
+            }
+            else if (uint.TryParse(titleKey, out var appId))
+            {
+                PlatformTabs.SelectedIndex = 0;
+                viewModel.ShowGameByAppId(appId);
+            }
+        };
+
         // M-07: the status bar is a polite live region. WPF never raises LiveRegionChanged
         // by itself, so each platform's status TextBlock announces its own text changes —
         // only while it is the visible one, so a background tab's sync chatter stays silent.

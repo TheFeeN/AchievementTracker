@@ -45,6 +45,19 @@ public partial class NotificationWindow : Window
         new NotificationWindow(gameName, detailText, iconUrl, _position, openGame).Show();
     }
 
+    /// <summary>
+    /// DLC separation Phase 3c: a silent, informational toast for a newly
+    /// detected content batch ("Title Update N"). Deliberately not gated by the
+    /// now-playing toggle (a different, far rarer event), and — like the
+    /// now-playing toast — no ping and no window raise.
+    /// </summary>
+    public static void ShowContentBatch(string gameName, string detailText, string? iconUrl,
+        Action openGame)
+    {
+        new NotificationWindow(gameName, detailText, iconUrl, _position, openGame,
+            header: "NEW ACHIEVEMENTS", headerBrushKey: "Accent").Show();
+    }
+
     public static void ShowUnlock(UnlockedAchievement unlock, bool provisional = false,
         string celebration = "")
     {
@@ -109,24 +122,30 @@ public partial class NotificationWindow : Window
     }
 
     private NotificationWindow(string gameName, string detailText, string? iconUrl,
-        string position, Action openGame)
+        string position, Action openGame,
+        string header = "NOW PLAYING", string headerBrushKey = "PlayingGreen")
     {
         InitializeComponent();
         _toastPosition = position;
         _openGame = openGame;
 
-        HeaderText.Text = "NOW PLAYING";
+        HeaderText.Text = header;
         // Presence colour convention: all now-playing indicators share PlayingGreen
-        // (a reward colour like the celebration gold would be wrong here).
+        // (a reward colour like the celebration gold would be wrong here). The
+        // content-batch variant uses the neutral Accent — new content is neither
+        // presence nor a reward.
         HeaderText.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty,
-            "PlayingGreen");
+            headerBrushKey);
         NameText.Text = gameName;
         DescText.Text = detailText;
         IconImage.Url = iconUrl ?? "";
         ToastBorder.ToolTip = "Click to view the game in Achievement Tracker";
 
-        AutomationProperties.SetName(this,
-            ComposeAnnouncement("Now playing", gameName, detailText));
+        // Sentence-case the shouty visual header for the announcement, keeping
+        // the pre-existing "Now playing …" screen-reader text byte-identical.
+        AutomationProperties.SetName(this, ComposeAnnouncement(
+            char.ToUpperInvariant(header[0]) + header[1..].ToLowerInvariant(),
+            gameName, detailText));
 
         WireToastLifetime();
     }

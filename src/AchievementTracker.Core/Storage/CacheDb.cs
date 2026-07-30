@@ -380,6 +380,42 @@ public sealed class CacheDb
         return changed;
     }
 
+    /// <summary>
+    /// The owner renames a batch (Phase 3c). The label becomes his and the
+    /// source becomes 'manual' — the top of the precedence ladder, which no
+    /// import or delta may ever overwrite, and DisplayLabel stops dating it.
+    /// </summary>
+    public void RenameSteamContentBatch(string accountId, uint appId, long batchId, string label)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            UPDATE steam_content_batches SET label = $label, source = 'manual'
+            WHERE account_id = $account AND app_id = $id AND batch_id = $batch
+            """;
+        cmd.Parameters.AddWithValue("$label", label);
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$id", (long)appId);
+        cmd.Parameters.AddWithValue("$batch", batchId);
+        cmd.ExecuteNonQuery();
+    }
+
+    /// <summary>Xbox mirror of <see cref="RenameSteamContentBatch"/>.</summary>
+    public void RenameXboxContentBatch(string accountId, string titleId, long batchId, string label)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            UPDATE xbox_content_batches SET label = $label, source = 'manual'
+            WHERE account_id = $account AND title_id = $id AND batch_id = $batch
+            """;
+        cmd.Parameters.AddWithValue("$label", label);
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$id", titleId);
+        cmd.Parameters.AddWithValue("$batch", batchId);
+        cmd.ExecuteNonQuery();
+    }
+
     [SuppressMessage("Security", "CA2100", Justification =
         "Table/column names are private compile-time constants; values are parameterized.")]
     private static long FindOrCreateImportBatch(
