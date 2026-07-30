@@ -4070,6 +4070,61 @@ internal static partial class Program
         });
     }
 
+    // 0.48.29 (self-review of 0.48.19, 29 July 2026): the guard above was INERT in its main case.
+    // It probed only ach_total — but the routine trigger (a title whose per-user stats Steam has
+    // not materialised) produces a SaveSnapshot with N definitions and an EMPTY player state, and
+    // WritePlayerState's `if (total > 0)` gate then skips WriteGameCounts, so ach_total stays NULL.
+    // The probe read 0 and sealed the row as "No achievements" anyway, with N cached definition
+    // rows — evidence the game plainly has achievements — invisible to it.
+    //
+    // This check is deliberately COMPOSED: the real SaveSnapshot (defs, empty state) followed by
+    // the real walk arm, in sequence. A unit check on RecordEmptyPlayerStateCheck alone, seeded
+    // via UpdateGameCounts, is exactly what missed the defect — the seeding wrote the ach_total
+    // the trigger condition guarantees is never written.
+    private static async Task CheckSteamSyncCachedDefsBlockEmptySealAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            const string account = "76561198000000001";
+            const uint appId = 42;
+
+            cache.UpsertOwnedGames(account, [new OwnedGame(appId, "Game", 0, null)]);
+
+            // The game was opened once: Steam's schema shipped two definitions, but the per-user
+            // stats were not materialised, so the player state is empty. The provider computes
+            // IsComplete = (Defs.Count == PlayerState.Count) = false and still saves, because
+            // Defs.Count > 0. WriteGameCounts is skipped — ach_total stays NULL.
+            cache.SaveSnapshot(account, new GameAchievementSnapshot(
+                appId,
+                [new AchievementDef("one", "One", "", false, "", ""),
+                 new AchievementDef("two", "Two", "", false, "", "")],
+                new Dictionary<string, PlayerAchievement>(),
+                new Dictionary<string, double>(), DateTimeOffset.UtcNow, IsComplete: false));
+
+            // The background walk then gets the same empty answer from Steam.
+            var handler = new SteamFixtureHandler(playerUnlocked: false) { PlayerStatsMissing = true };
+            await using var sync = new LibrarySyncService(
+                new SteamWebApiClient(new HttpClient(handler), "key"), cache, account,
+                new LibrarySyncOptions(TimeSpan.Zero, TimeSpan.Zero, 3));
+            sync.Start([appId]);
+            await WaitUntilAsync(() => !sync.IsRunning);
+
+            var info = cache.GetGameSyncInfo(account);
+            var now = DateTimeOffset.UtcNow;
+
+            // The cached definitions contradict the empty answer: the row must NOT be sealed as
+            // "No achievements" (the seal assigns ach_total = 0; the fix leaves it unknown)...
+            True(info[appId].Total is null);
+            // ...only the attempt is stamped, so the answer is retried on a schedule rather than
+            // every launch...
+            True(!LibrarySyncPlanner.ShouldSync(info[appId], now));
+            // ...and the walk DOES come back to ask again. Under the seal it never would have:
+            // ach_checked_last_played = last_played keeps ShouldSync false until the game is
+            // played again, which for an unplayed title is forever.
+            True(LibrarySyncPlanner.ShouldSync(info[appId], now + LibrarySyncPlanner.UnknownRetry));
+        });
+    }
+
     private static async Task CheckSteamSyncCircuitBreakerAsync()
     {
         await WithCacheAsync(async cache =>

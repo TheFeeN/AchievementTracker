@@ -243,6 +243,7 @@ internal static partial class Program
             ("Steam provisional unlocks survive stale rebuilds without duplicate confirmation", CheckSteamProvisionalUnlockPersistenceAsync),
             ("Steam background sync publishes and persists player state", CheckSteamSyncPublishesStateAsync),
             ("An empty Steam response never erases a known achievement total", CheckSteamSyncEmptyResponseKeepsKnownTotalAsync),
+            ("Cached definitions stop an empty Steam response sealing a real game", CheckSteamSyncCachedDefsBlockEmptySealAsync),
             ("Platform sync activity separates account and achievement timestamps", CheckSyncActivityTimestampsAsync),
             ("Platform terminology keeps PlayStation trophies distinct", CheckPlatformTerminologyAsync),
         };

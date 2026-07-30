@@ -424,22 +424,37 @@ public sealed class CacheDb
     /// applies. Withholding the freshness stamp on an unusable answer follows the 0.48.13 rule.
     /// Note the sibling writer in <c>UpdatePlayerState</c> already guards its own call with
     /// <c>if (total > 0)</c>; this path was the one that did not.
+    ///
+    /// 0.48.29 (self-review, 29 July 2026): <c>ach_total</c> alone is NOT enough evidence, because
+    /// the routine trigger for this path guarantees it was never written. A title whose per-user
+    /// stats Steam has not materialised gets a <see cref="SaveSnapshot"/> with N definitions and an
+    /// EMPTY player state — and <c>WritePlayerState</c>'s <c>if (total > 0)</c> gate then skips
+    /// <c>WriteGameCounts</c>, so <c>ach_total</c> stays NULL while N definition rows sit in
+    /// <c>steam_achievement_defs_v2</c> saying the game plainly has achievements. Probing only
+    /// <c>ach_total</c> read 0 and sealed the row anyway — byte-for-byte the outcome this method
+    /// exists to prevent, with the contradicting evidence invisible to it. Cached definitions are
+    /// therefore the second contradiction signal: if EITHER says the game has achievements, skip
+    /// the seal.
     /// </remarks>
     public void RecordEmptyPlayerStateCheck(string accountId, uint appId)
     {
         using var conn = Open();
 
-        long storedTotal;
+        bool contradicted;
         using (var probe = conn.CreateCommand())
         {
-            probe.CommandText =
-                "SELECT COALESCE(ach_total, 0) FROM steam_games_v2 WHERE account_id = $account AND app_id = $id";
+            probe.CommandText = """
+                SELECT COALESCE((SELECT ach_total FROM steam_games_v2
+                                 WHERE account_id = $account AND app_id = $id), 0) > 0
+                    OR EXISTS (SELECT 1 FROM steam_achievement_defs_v2
+                               WHERE account_id = $account AND app_id = $id)
+                """;
             probe.Parameters.AddWithValue("$account", accountId);
             probe.Parameters.AddWithValue("$id", (long)appId);
-            storedTotal = probe.ExecuteScalar() is long l ? l : 0;
+            contradicted = probe.ExecuteScalar() is long l && l != 0;
         }
 
-        if (storedTotal > 0)
+        if (contradicted)
         {
             MarkSyncAttempt(conn, accountId, appId);
             return;
