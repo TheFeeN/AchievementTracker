@@ -29,7 +29,7 @@ internal sealed record CacheDatabaseInitialization(
 /// </summary>
 internal static class CacheDatabaseInitializer
 {
-    internal const int CurrentSchemaVersion = 9;
+    internal const int CurrentSchemaVersion = 10;
     internal const int BusyTimeoutMilliseconds = 5_000;
 
     private static readonly string[] RequiredTables =
@@ -55,6 +55,9 @@ internal static class CacheDatabaseInitializer
         "psn_player_trophies",
         "psn_unlock_history",
         "psn_pinned_trophies",
+        "psn_trophy_groups",
+        "xbox_content_batches",
+        "steam_content_batches",
     ];
 
     internal static CacheDatabaseInitialization Initialize(
@@ -227,6 +230,9 @@ internal static class CacheDatabaseInitializer
                     case 9:
                         AddSnapshotCompleteness(connection, transaction);
                         break;
+                    case 10:
+                        AddContentGrouping(connection, transaction);
+                        break;
                     default:
                         throw new CacheDatabaseException(
                             $"No cache migration is registered for schema version {targetVersion}.");
@@ -245,6 +251,7 @@ internal static class CacheDatabaseInitializer
                     7 => "PRAGMA user_version = 7;",
                     8 => "PRAGMA user_version = 8;",
                     9 => "PRAGMA user_version = 9;",
+                    10 => "PRAGMA user_version = 10;",
                     _ => throw new CacheDatabaseException(
                         $"No cache version pragma is registered for schema version {targetVersion}."),
                 };
@@ -614,6 +621,58 @@ internal static class CacheDatabaseInitializer
         AddColumnIfMissing(connection, transaction, "psn_games", "state_synced", "INTEGER");
     }
 
+    private static void AddContentGrouping(
+        SqliteConnection connection,
+        SqliteTransaction transaction)
+    {
+        // DLC-separated achievement/trophy structure, Phase 0 (owner-directed
+        // 30 July 2026; design record docs/DLC-SEPARATION-PLAN.md). Storage only —
+        // nothing writes or reads these yet; later phases fill them layer by layer.
+        //
+        // psn_trophy_defs.group_id is Sony's per-trophy trophyGroupId ("default",
+        // "001", …). NULL — deliberately not backfilled — means "not yet observed":
+        // the value arrives free in the trophy walk the app already makes, so rows
+        // heal as titles are re-fetched, and a NULL row renders exactly as today
+        // (flat, ungrouped). psn_trophy_groups carries Sony's group names/icons,
+        // fetched lazily per the resolved plan decision A.
+        //
+        // The batch tables give Xbox/Steam their dated content groups (source:
+        // launch-split | delta | psn-import | manual). batch_id is per-title and
+        // referenced by the defs tables' nullable batch_id; NULL = unassigned =
+        // display flat, which IS the fail-safe the plan requires, so no backfill.
+        Execute(connection, transaction, """
+            CREATE TABLE IF NOT EXISTS psn_trophy_groups(
+                account_id TEXT NOT NULL,
+                np_comm_id TEXT NOT NULL,
+                group_id   TEXT NOT NULL,
+                name       TEXT NOT NULL DEFAULT '',
+                icon_url   TEXT NOT NULL DEFAULT '',
+                PRIMARY KEY(account_id, np_comm_id, group_id)
+            );
+            CREATE TABLE IF NOT EXISTS xbox_content_batches(
+                account_id  TEXT NOT NULL,
+                title_id    TEXT NOT NULL,
+                batch_id    INTEGER NOT NULL,
+                label       TEXT NOT NULL DEFAULT '',
+                source      TEXT NOT NULL,
+                observed_at INTEGER NOT NULL,
+                PRIMARY KEY(account_id, title_id, batch_id)
+            );
+            CREATE TABLE IF NOT EXISTS steam_content_batches(
+                account_id  TEXT NOT NULL,
+                app_id      INTEGER NOT NULL,
+                batch_id    INTEGER NOT NULL,
+                label       TEXT NOT NULL DEFAULT '',
+                source      TEXT NOT NULL,
+                observed_at INTEGER NOT NULL,
+                PRIMARY KEY(account_id, app_id, batch_id)
+            );
+            """);
+        AddColumnIfMissing(connection, transaction, "psn_trophy_defs", "group_id", "TEXT");
+        AddColumnIfMissing(connection, transaction, "xbox_achievement_defs_v2", "batch_id", "INTEGER");
+        AddColumnIfMissing(connection, transaction, "steam_achievement_defs_v2", "batch_id", "INTEGER");
+    }
+
     private static bool AddColumnIfMissing(
         SqliteConnection connection,
         SqliteTransaction transaction,
@@ -706,6 +765,9 @@ internal static class CacheDatabaseInitializer
             ("psn_games", "inactive_since"),
             ("xbox_games_v2", "defs_complete"),
             ("psn_games", "defs_complete"),
+            ("psn_trophy_defs", "group_id"),
+            ("xbox_achievement_defs_v2", "batch_id"),
+            ("steam_achievement_defs_v2", "batch_id"),
         })
         {
             if (!HasColumn(connection, null, table, column))
@@ -736,15 +798,20 @@ internal static class CacheDatabaseInitializer
                        ach_synced, ach_attempted)
                 SELECT $account, app_id, name, playtime_minutes, icon_hash, last_synced,
                        last_played, ach_unlocked, ach_total, ach_synced, ach_attempted FROM games",
-            @"INSERT OR IGNORE INTO steam_achievement_defs_v2
+            // Explicit column lists, no positional inserts: the v10 batch_id column
+            // proved (30 July 2026, red suite) that a positional SELECT breaks the
+            // moment a later migration widens the target table.
+            @"INSERT OR IGNORE INTO steam_achievement_defs_v2(account_id, app_id, api_name,
+                       display_name, description, hidden, icon_url, icon_gray_url, global_percent)
                 SELECT $account, app_id, api_name, display_name, description, hidden,
                        icon_url, icon_gray_url, global_percent FROM achievement_defs",
-            @"INSERT OR IGNORE INTO steam_player_achievements_v2
+            @"INSERT OR IGNORE INTO steam_player_achievements_v2(account_id, app_id, api_name,
+                       unlocked, unlock_time, progress_current, progress_target)
                 SELECT $account, app_id, api_name, unlocked, unlock_time,
                        progress_current, progress_target FROM player_achievements",
             @"INSERT OR IGNORE INTO steam_unlock_history_v2(account_id, app_id, api_name, unlocked_at)
                 SELECT $account, app_id, api_name, unlocked_at FROM unlock_history",
-            @"INSERT OR IGNORE INTO steam_pinned_achievements_v2
+            @"INSERT OR IGNORE INTO steam_pinned_achievements_v2(account_id, app_id, api_name)
                 SELECT $account, app_id, api_name FROM pinned_achievements",
         })
         {

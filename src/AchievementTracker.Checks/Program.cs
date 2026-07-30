@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Net;
 using System.Net.Http;
 using System.Text;
@@ -124,6 +126,7 @@ internal static partial class Program
             ("Settings save atomically and recover from corruption", CheckSettingsAtomicSaveRecoveryAsync),
             ("SQLite schema versions adopt legacy caches and reject future builds", CheckCacheSchemaPolicyAsync),
             ("SQLite migrations roll back their schema version on failure", CheckCacheMigrationRollbackAsync),
+            ("Cache v10 grouping tables and columns round-trip and default flat", CheckContentGroupingSchemaAsync),
             ("SQLite busy policy waits through a brief writer overlap", CheckCacheBusyTimeoutAsync),
             ("SQLite cache restores backups and preserves corrupt evidence", CheckCacheRecoveryAsync),
             ("Cache recovery names external interference when the main file re-appears", CheckCacheRecoveryInterferenceAsync),
@@ -3345,6 +3348,83 @@ internal static partial class Program
         while (!condition())
         {
             await Task.Delay(10, timeout.Token);
+        }
+    }
+
+    // DLC separation Phase 0 (30 July 2026, docs/DLC-SEPARATION-PLAN.md): schema
+    // v10 adds the grouping storage and NOTHING may read or write it yet. The
+    // check proves the three tables and three columns are real and usable, and —
+    // the load-bearing half — that ordinary defs writes leave the new columns
+    // NULL, because NULL is the fail-safe "display flat" state every later layer
+    // builds on. No backfill is the design, not an omission.
+    [SuppressMessage("Security", "CA2100", Justification =
+        "All SQL in this check is compile-time constant; only values are parameterized.")]
+    private static Task CheckContentGroupingSchemaAsync()
+    {
+        var dir = Path.Combine(
+            Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(dir, "cache.db");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            _ = new CacheDb(path);
+            SqliteConnection.ClearAllPools();
+            using var connection = OpenUnpooledCache(path);
+
+            using (var version = connection.CreateCommand())
+            {
+                version.CommandText = "PRAGMA user_version;";
+                Equal(CacheDb.CurrentSchemaVersion,
+                    Convert.ToInt32(version.ExecuteScalar(), CultureInfo.InvariantCulture));
+            }
+
+            using (var write = connection.CreateCommand())
+            {
+                write.CommandText = """
+                    INSERT INTO psn_trophy_groups(account_id, np_comm_id, group_id, name, icon_url)
+                    VALUES ('acct', 'NPWR00001_00', '001', 'Expansion One', '');
+                    INSERT INTO xbox_content_batches(account_id, title_id, batch_id, label, source, observed_at)
+                    VALUES ('acct', 'title-1', 1, 'Added after launch', 'launch-split', 1000);
+                    INSERT INTO steam_content_batches(account_id, app_id, batch_id, label, source, observed_at)
+                    VALUES ('acct', 42, 1, 'Title Update 1', 'delta', 1000);
+                    INSERT INTO psn_trophy_defs(account_id, np_comm_id, trophy_id, type, name)
+                    VALUES ('acct', 'NPWR00001_00', 1, 'bronze', 'Plain trophy');
+                    INSERT INTO xbox_achievement_defs_v2(account_id, title_id, achievement_id, scid, name)
+                    VALUES ('acct', 'title-1', '1', 'scid-1', 'Plain achievement');
+                    INSERT INTO steam_achievement_defs_v2(account_id, app_id, api_name, display_name)
+                    VALUES ('acct', 42, 'ACH_1', 'Plain achievement');
+                    UPDATE psn_trophy_defs SET group_id = 'default'
+                    WHERE account_id = 'acct' AND np_comm_id = 'NPWR00001_00' AND trophy_id = 1;
+                    """;
+                write.ExecuteNonQuery();
+            }
+
+            using (var read = connection.CreateCommand())
+            {
+                read.CommandText = """
+                    SELECT
+                        (SELECT name FROM psn_trophy_groups WHERE group_id = '001'),
+                        (SELECT source FROM xbox_content_batches WHERE batch_id = 1),
+                        (SELECT label FROM steam_content_batches WHERE batch_id = 1),
+                        (SELECT group_id FROM psn_trophy_defs WHERE trophy_id = 1),
+                        (SELECT batch_id IS NULL FROM xbox_achievement_defs_v2 WHERE achievement_id = '1'),
+                        (SELECT batch_id IS NULL FROM steam_achievement_defs_v2 WHERE api_name = 'ACH_1');
+                    """;
+                using var reader = read.ExecuteReader();
+                True(reader.Read());
+                Equal("Expansion One", reader.GetString(0));
+                Equal("launch-split", reader.GetString(1));
+                Equal("Title Update 1", reader.GetString(2));
+                Equal("default", reader.GetString(3));
+                Equal(1, reader.GetInt32(4));
+                Equal(1, reader.GetInt32(5));
+            }
+            return Task.CompletedTask;
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(dir, true);
         }
     }
 
