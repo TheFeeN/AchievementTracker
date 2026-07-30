@@ -1425,9 +1425,11 @@ internal static partial class Program
             True(!stats.TotalRows.Any(r => r.Name == "Xbox"));
 
             // The owner connects Xbox in Settings. OpenSettings hands every consumer a NEW
-            // AppSettings instance; Stats must be re-pointed at it like everyone else.
+            // AppSettings instance; Stats must be re-pointed at it like everyone else. Since
+            // 0.48.30 the re-configure fires its own repaint — await THAT task, because a manual
+            // RefreshAsync here would early-return on the loading guard and race the disposal.
             stats.Configure(new AppSettings { XboxXuid = xuid }, cache);
-            await stats.RefreshAsync();
+            await stats.ReconfigureRefresh!;
             True(stats.TotalRows.Any(r => r.Name == "Xbox"));
         });
 
@@ -1438,6 +1440,42 @@ internal static partial class Program
             FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
         var openSettings = mainVm[mainVm.IndexOf("_settings = SettingsStore.Load();", StringComparison.Ordinal)..];
         True(openSettings.IndexOf("Stats.Configure(_settings, _cache);", StringComparison.Ordinal) >= 0);
+    }
+
+    // verify-settings-stats finding 1 (30 July 2026, CONFIRMED medium — 0.48.30): 0.48.21
+    // re-pointed Stats at the reloaded settings and cache, but nothing RE-RAN it, so when the
+    // Stats tab was the selected tab during the Settings round trip the visible numbers stayed
+    // stale — exactly the scenario the candidate was written for. Configure now repaints on a
+    // RE-configure (the startup call keeps its do-nothing shape; the first tab visit refreshes).
+    // This check MEASURES the trigger instead of pinning source text: OpenSettings calls
+    // Configure and only Configure (pinned by the check above), so Configure itself repainting is
+    // the composed guarantee.
+    private static async Task CheckStatsReconfigureRepaintsAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            const string xuid = "2533274800000001";
+            cache.UpsertXboxGames(xuid, [new XboxGame("1234", "Xbox Game", null, null, 5, 10, 100, 200)]);
+
+            var stats = new StatsViewModel();
+            stats.Configure(new AppSettings(), cache);
+            await stats.RefreshAsync(); // the first tab visit
+            True(!stats.TotalRows.Any(r => r.Name == "Xbox"));
+
+            // The owner connects Xbox in Settings while the Stats tab is selected. OpenSettings
+            // hands Stats the new objects through Configure alone — so Configure must repaint.
+            // ReconfigureRefresh is awaited rather than polling the collection: the poll would
+            // race the refresh's completion and the cache disposal below.
+            stats.Configure(new AppSettings { XboxXuid = xuid }, cache);
+            await stats.ReconfigureRefresh!;
+            True(stats.TotalRows.Any(r => r.Name == "Xbox"));
+
+            // The disconnect direction — the review's scenario in reverse: the row must leave
+            // without a manual refresh too, not linger as a stale account.
+            stats.Configure(new AppSettings(), cache);
+            await stats.ReconfigureRefresh!;
+            True(!stats.TotalRows.Any(r => r.Name == "Xbox"));
+        });
     }
 
     private static async Task CheckPsnStaleActivityNeverRegressesRowAsync()

@@ -152,6 +152,7 @@ internal static partial class Program
             ("PSN activity poll re-sorts and persists refreshed titles", CheckPsnActivityRefreshAsync),
             ("A stale PlayStation activity page never regresses the cached row", CheckPsnStaleActivityNeverRegressesRowAsync),
             ("Stats follows the settings reloaded by the Settings window", CheckStatsFollowsReloadedSettingsAsync),
+            ("A settings round trip repaints the Stats tab it re-points", CheckStatsReconfigureRepaintsAsync),
             ("A degraded Xbox cache re-fetches instead of serving itself forever", CheckXboxDegradedCacheRefetchesAsync),
             ("A settings restore still reaches the owner after the startup load", CheckSettingsRestoreWarningSurvivesFirstLoadAsync),
             ("A stale PlayStation page never lowers a row's trophy counts", CheckPsnStalePageNeverLowersRowCountsAsync),

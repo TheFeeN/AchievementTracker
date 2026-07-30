@@ -64,9 +64,25 @@ public sealed partial class StatsViewModel : ObservableObject
 
     public void Configure(AppSettings settings, CacheDb cache)
     {
+        // CR-17's second half (verify-settings-stats finding 1, 30 July 2026): re-pointing alone
+        // is not enough when the Stats tab is the SELECTED tab during a Settings round trip —
+        // nothing re-ran the queries, so the visible numbers stayed stale. The only production
+        // triggers (the tab SelectionChanged lambda and the platform-filter setter) do not fire
+        // across OpenSettings, and the first-run overlay keys on Steam's IsConfigured, so a
+        // PlayStation disconnect never repainted. A RE-configure therefore repaints itself; the
+        // startup call keeps its original do-nothing shape (the first tab visit refreshes).
+        var reconfigured = _cache is not null;
         _settings = settings;
         _cache = cache;
+        if (reconfigured) ReconfigureRefresh = RefreshAsync();
     }
+
+    /// <summary>
+    /// The repaint the latest re-configure fired; null until one runs. Fire-and-forget for the
+    /// app, awaitable for the checks — polling a collection instead would race the refresh's own
+    /// completion (the 0.46.10 lesson: a wall-clock race in the check itself).
+    /// </summary>
+    public Task? ReconfigureRefresh { get; private set; }
 
     public async Task RefreshAsync()
     {
