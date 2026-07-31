@@ -4481,9 +4481,13 @@ internal static partial class Program
         // Scrim and Esc both route through the panel's cancel path, never a direct close.
         Equal(2, code.Split("RequestCancel();").Length - 1);
         True(code.Contains("e.Key == Key.Escape", StringComparison.Ordinal));
-        // The dimmed app is disabled while the drawer is open, and re-enabled on close.
-        True(code.Contains("child.IsEnabled = false;", StringComparison.Ordinal));
-        True(code.Contains("child.IsEnabled = true;", StringComparison.Ordinal));
+        // The dimmed app is blocked WITHOUT IsEnabled (owner-reported 0.49.21: WPF's
+        // disabled chrome painted the game lists white): hit-testing off plus keyboard
+        // navigation closed while open, both restored on close.
+        True(code.Contains("child.IsHitTestVisible = !blocked;", StringComparison.Ordinal));
+        True(code.Contains("KeyboardNavigation.TabNavigationProperty, KeyboardNavigationMode.None", StringComparison.Ordinal));
+        True(code.Contains("child.ClearValue(KeyboardNavigation.TabNavigationProperty);", StringComparison.Ordinal));
+        True(!code.Contains("child.IsEnabled", StringComparison.Ordinal));
 
         var vm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"));
         True(vm.Contains("await host(panel)", StringComparison.Ordinal));

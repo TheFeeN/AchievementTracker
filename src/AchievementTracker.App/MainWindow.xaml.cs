@@ -34,11 +34,7 @@ public partial class MainWindow : Window
             TaskCreationOptions.RunContinuationsAsynchronously);
         panel.CloseRequested += CloseSettingsDrawer;
         SettingsDrawerHost.Content = panel;
-        foreach (UIElement child in RootGrid.Children)
-        {
-            if (child != SettingsOverlay) child.IsEnabled = false;
-        }
-
+        SetBackgroundBlocked(true);
         SettingsOverlay.Visibility = Visibility.Visible;
         SettingsDrawerSlide.BeginAnimation(TranslateTransform.XProperty,
             new DoubleAnimation(SettingsDrawer.Width + 10, 0, TimeSpan.FromMilliseconds(180))
@@ -68,10 +64,7 @@ public partial class MainWindow : Window
             SettingsDrawerHost.Content = null;
         };
         SettingsDrawerSlide.BeginAnimation(TranslateTransform.XProperty, slideOut);
-        foreach (UIElement child in RootGrid.Children)
-        {
-            if (child != SettingsOverlay) child.IsEnabled = true;
-        }
+        SetBackgroundBlocked(false);
 
         // However the drawer closes, the panel teardown must run (L-04 theme revert).
         panel.OnHostClosed();
@@ -80,6 +73,35 @@ public partial class MainWindow : Window
 
     private void SettingsScrim_MouseLeftButtonDown(object sender, MouseButtonEventArgs e) =>
         _settingsPanel?.RequestCancel();
+
+    /// <summary>
+    /// Blocks the dimmed app behind the drawer WITHOUT WPF's disabled look
+    /// (owner-reported 31 July 2026: IsEnabled=false repainted the game lists
+    /// with the system's white disabled chrome — the 0.41.11 lesson at pane
+    /// scale). Hit-testing off blocks the mouse beyond the scrim, and closing
+    /// keyboard navigation makes every background subtree unreachable to
+    /// Tab/Ctrl+Tab/arrow navigation while the drawer is open.
+    /// </summary>
+    private void SetBackgroundBlocked(bool blocked)
+    {
+        foreach (UIElement child in RootGrid.Children)
+        {
+            if (child == SettingsOverlay) continue;
+            child.IsHitTestVisible = !blocked;
+            if (blocked)
+            {
+                child.SetValue(KeyboardNavigation.TabNavigationProperty, KeyboardNavigationMode.None);
+                child.SetValue(KeyboardNavigation.ControlTabNavigationProperty, KeyboardNavigationMode.None);
+                child.SetValue(KeyboardNavigation.DirectionalNavigationProperty, KeyboardNavigationMode.None);
+            }
+            else
+            {
+                child.ClearValue(KeyboardNavigation.TabNavigationProperty);
+                child.ClearValue(KeyboardNavigation.ControlTabNavigationProperty);
+                child.ClearValue(KeyboardNavigation.DirectionalNavigationProperty);
+            }
+        }
+    }
 
     private static void HookStatusAnnouncement(TextBlock status) =>
         DependencyPropertyDescriptor.FromProperty(TextBlock.TextProperty, typeof(TextBlock))
