@@ -464,6 +464,16 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
     [RelayCommand]
     private void ClearSelectedGame() => SelectedGame = null;
 
+    // Same visible-count rule as the Xbox/PlayStation messages (0.45.20);
+    // counted against the backing list, never the live-shaped view.
+    private string LoadedSummaryLine()
+    {
+        var visible = Games.Count(IsGameVisible);
+        return visible < Games.Count
+            ? $"Loaded {visible} games ({Games.Count - visible} hidden by your filters). Select one to see its achievements."
+            : $"Loaded {visible} games. Select one to see its achievements.";
+    }
+
     /// <summary>Test seam: checks must never open the modal rename dialog.
     /// Third argument: the Steam store suggestion, or null.</summary>
     internal Func<string, string, string?, string?> RenameGroupDialog { get; set; }
@@ -651,12 +661,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
             if (result.IsLive)
             {
                 MarkSteamAccountRefreshed();
-                // Same visible-count rule as the Xbox/PlayStation messages (0.45.20);
-                // counted against the backing list, never the live-shaped view.
-                var visible = Games.Count(IsGameVisible);
-                StatusMessage = visible < Games.Count
-                    ? $"Loaded {visible} games ({Games.Count - visible} hidden by your filters). Select one to see its achievements."
-                    : $"Loaded {visible} games. Select one to see its achievements.";
+                StatusMessage = LoadedSummaryLine();
             }
             else
             {
@@ -694,8 +699,14 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         CompletionPercent = 0;
         if (game is null || _provider is null)
         {
+            var wasBusy = IsBusy;
             _foregroundLoad.CancelCurrent();
             IsBusy = false;
+            // Owner-reported (31 July 2026): deselecting a game left its status line
+            // standing until the next repaint. Same rule as the Xbox pane; the
+            // wasBusy and Games.Count gates have the same reasons there.
+            if (game is null && !wasBusy && Games.Count > 0)
+                StatusMessage = LoadedSummaryLine();
             return;
         }
 

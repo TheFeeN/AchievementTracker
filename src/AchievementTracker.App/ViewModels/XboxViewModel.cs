@@ -551,6 +551,32 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
     [RelayCommand]
     private void ClearSelectedGame() => SelectedGame = null;
 
+    /// <summary>
+    /// The status line for "no game selected": the tracked running title's real
+    /// cadence when presence holds one (mirroring OnRtaCoverageChanged), else
+    /// the loaded-library summary.
+    /// </summary>
+    private string NeutralStatusLine() =>
+        _activeTitleId is { } active && _activeTitleName is { Length: > 0 } name
+            ? XboxPollStatus.Line(name, _settings.XboxPollIntervalSeconds,
+                IsRtaCovering(active), _watcherOptions.RtaCoveredAchievementInterval,
+                _activeTitleCount,
+                (int)_watcherOptions.MinimumAchievementInterval.TotalSeconds)
+            : LoadedSummaryLine();
+
+    // The loaded count reflects what the list actually shows: with the
+    // no-achievement/inactive filters on, counting every cached title-history
+    // row reads as wrong (owner-reported: "Loaded 995" vs ~796 real games).
+    // Counted against the backing list — enumerating a live-shaped view
+    // mid-rebuild can return 0 rows (Steam incident, 23 July 2026).
+    private string LoadedSummaryLine()
+    {
+        var visible = Games.Count(IsGameVisible);
+        return visible < Games.Count
+            ? $"Loaded {visible} Xbox titles ({Games.Count - visible} hidden by your filters)."
+            : $"Loaded {visible} Xbox titles (games you've played on this account).";
+    }
+
     /// <summary>Test seam: checks must never open the modal rename dialog.</summary>
     internal Func<string, string, string?> RenameGroupDialog { get; set; }
         = (game, current) => Views.RenameGroupWindow.Prompt(game, current, suggestion: null);
@@ -646,15 +672,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
             await RefreshAccountSummaryAsync(operation.Token);
             if (!operation.IsCurrent) return;
             MarkAccountRefreshed();
-            // The loaded count reflects what the list actually shows: with the
-            // no-achievement/inactive filters on, counting every cached title-history
-            // row reads as wrong (owner-reported: "Loaded 995" vs ~796 real games).
-            // Counted against the backing list — enumerating a live-shaped view
-            // mid-rebuild can return 0 rows (Steam incident, 23 July 2026).
-            var visible = Games.Count(IsGameVisible);
-            StatusMessage = visible < Games.Count
-                ? $"Loaded {visible} Xbox titles ({Games.Count - visible} hidden by your filters)."
-                : $"Loaded {visible} Xbox titles (games you've played on this account).";
+            StatusMessage = LoadedSummaryLine();
             DiagnosticLog.Current.WritePerf("Xbox", "Library.Sync", perf.Elapsed, $"{Games.Count} titles");
         }
         catch (OperationCanceledException) when (operation.Token.IsCancellationRequested)
@@ -757,8 +775,16 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
         CompletionPercent = 0;
         if (game is null || _client is null || _cache is null)
         {
+            var wasBusy = IsBusy;
             _foregroundLoad.CancelCurrent();
             IsBusy = false;
+            // Owner-reported (31 July 2026): deselecting a game left its status line
+            // standing until the next repaint. A deliberate deselect restores the
+            // neutral line; a mid-operation coerced null must not stomp the
+            // operation's own status (wasBusy), and an unconfigured pane keeps its
+            // not-connected message (Games is empty there).
+            if (game is null && !wasBusy && Games.Count > 0)
+                StatusMessage = NeutralStatusLine();
             return;
         }
 

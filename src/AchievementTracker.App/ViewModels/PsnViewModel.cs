@@ -396,6 +396,17 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
     [RelayCommand]
     private void ClearSelectedGame() => SelectedGame = null;
 
+    // Mirrors the Xbox rule: the count states what the list shows, and names
+    // how many rows the owner's filters hide. Counted against the backing
+    // list — a live-shaped view mid-rebuild can enumerate 0 rows.
+    private string LoadedSummaryLine()
+    {
+        var visible = Games.Count(IsGameVisible);
+        return visible < Games.Count
+            ? $"Loaded {visible} PlayStation titles ({Games.Count - visible} hidden by your filters)."
+            : $"Loaded {visible} PlayStation titles (games with trophy data on this account).";
+    }
+
     /// <summary>
     /// The shared group-header menu reaches every platform (Phase 3c); on
     /// PlayStation the honest answer is that Sony owns these names.
@@ -529,13 +540,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
             await RefreshAccountSummaryAsync(operation.Token);
             if (!operation.IsCurrent) return;
             MarkAccountRefreshed();
-            // Mirrors the Xbox rule: the count states what the list shows, and names
-            // how many rows the owner's filters hide. Counted against the backing
-            // list — a live-shaped view mid-rebuild can enumerate 0 rows.
-            var visible = Games.Count(IsGameVisible);
-            StatusMessage = visible < Games.Count
-                ? $"Loaded {visible} PlayStation titles ({Games.Count - visible} hidden by your filters)."
-                : $"Loaded {visible} PlayStation titles (games with trophy data on this account).";
+            StatusMessage = LoadedSummaryLine();
             DiagnosticLog.Current.WritePerf("PlayStation", "Library.Sync", perf.Elapsed, $"{Games.Count} titles");
         }
         catch (OperationCanceledException) when (operation.Token.IsCancellationRequested)
@@ -617,8 +622,14 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
         CompletionPercent = 0;
         if (game is null || _client is null || _cache is null)
         {
+            var wasBusy = IsBusy;
             _foregroundLoad.CancelCurrent();
             IsBusy = false;
+            // Owner-reported (31 July 2026): deselecting a game left its status line
+            // standing until the next repaint. Same rule as the Xbox pane; the
+            // wasBusy and Games.Count gates have the same reasons there.
+            if (game is null && !wasBusy && Games.Count > 0)
+                StatusMessage = LoadedSummaryLine();
             return;
         }
 

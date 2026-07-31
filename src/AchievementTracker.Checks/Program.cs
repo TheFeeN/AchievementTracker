@@ -274,6 +274,7 @@ internal static partial class Program
             ("Platform sync activity separates account and achievement timestamps", CheckSyncActivityTimestampsAsync),
             ("Platform terminology keeps PlayStation trophies distinct", CheckPlatformTerminologyAsync),
             ("Deselecting a game returns every platform pane to its placeholder", CheckDeselectGameAsync),
+            ("Deselecting a game restores the platform's neutral status line", CheckDeselectRestoresNeutralStatusAsync),
         };
 
         foreach (var check in checks)
@@ -4422,6 +4423,47 @@ internal static partial class Program
     // flag) provably clears. MainViewModel owns the whole app and is not cheaply
     // constructible offline, so Steam is pinned textually with the XAML wiring:
     // the command in all three view models and exactly three ✕ bindings.
+    // Owner-reported 31 July 2026: deselecting a game left the old game's status line
+    // ("Destiny: 21/60 unlocked. Tracking unlocks in real time.") standing until the next
+    // account sync repainted it. A deliberate deselect now restores the neutral line; a
+    // mid-operation coerced null and an unconfigured pane deliberately do not repaint.
+    private static async Task CheckDeselectRestoresNeutralStatusAsync()
+    {
+        await using (var xbox = new XboxViewModel())
+        {
+            xbox.Games.Add(new XboxGameItemViewModel(
+                new XboxGame("title-1", "Game One", null, null, 1, 10, 15, 1000)));
+            xbox.Games.Add(new XboxGameItemViewModel(
+                new XboxGame("title-2", "Game Two", null, null, 0, 5, 0, 1000)));
+            xbox.SelectedGame = xbox.Games[0];
+            xbox.StatusMessage = "Game One: 1/10 unlocked. Tracking unlocks in real time.";
+            xbox.ClearSelectedGameCommand.Execute(null);
+            Equal("Loaded 2 Xbox titles (games you've played on this account).", xbox.StatusMessage);
+        }
+
+        await using (var psn = new PsnViewModel())
+        {
+            psn.Games.Add(new PsnGameItemViewModel(new PsnGame(
+                "NPWR00001_00", "trophy2", "Game", null, "PS5", null, 0,
+                PsnTrophyCounts.Zero, PsnTrophyCounts.Zero)));
+            psn.SelectedGame = psn.Games[0];
+            psn.StatusMessage = "Game: 3/10 trophies earned.";
+            psn.ClearSelectedGameCommand.Execute(null);
+            Equal("Loaded 1 PlayStation titles (games with trophy data on this account).", psn.StatusMessage);
+        }
+
+        // The Steam pane carries the identical arm (constructing MainViewModel drags the
+        // whole unlock centre, so it is pinned at source like CheckDeselectGameAsync does),
+        // and the Xbox arm routes through NeutralStatusLine so a tracked running title
+        // reports its real cadence instead of the library summary.
+        var root = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var main = File.ReadAllText(Path.Combine(root, "ViewModels", "MainViewModel.cs"));
+        True(main.Contains("if (game is null && !wasBusy && Games.Count > 0)", StringComparison.Ordinal));
+        True(main.Contains("StatusMessage = LoadedSummaryLine();", StringComparison.Ordinal));
+        var xboxSource = File.ReadAllText(Path.Combine(root, "ViewModels", "XboxViewModel.cs"));
+        True(xboxSource.Contains("StatusMessage = NeutralStatusLine();", StringComparison.Ordinal));
+    }
+
     private static async Task CheckDeselectGameAsync()
     {
         await using (var xbox = new XboxViewModel())
