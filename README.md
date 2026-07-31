@@ -63,21 +63,27 @@ decrypt them, and each credential is sent only to its corresponding service.
 - `src/AchievementTracker.App` — WPF desktop UI (.NET 10).
 - `src/AchievementTracker.Checks` — offline fixture checks for all platforms.
 
-Current source is v0.49.12; the latest owner-confirmed milestone is v0.49.0
-(30 July 2026): the restored invisible Steam unlock history, the library walk keeping the
-achievement names it already receives, compact achievement rows, and a now-playing toast
-that names the game before the library loads. The twelve v0.49.x candidates add the
-game-deselect button and the **DLC-separated achievement/trophy structure**
-([`docs/DLC-SEPARATION-PLAN.md`](docs/DLC-SEPARATION-PLAN.md)): PlayStation lists group by
-Sony's real trophy groups, Xbox splits base game from post-launch content on the exact-1,000 G
-certification rule, newly added achievements form dated renameable "Title Update" batches with
-a toast and a persistent row glow, Sony's DLC names import onto Xbox/Steam versions of
-cross-platform games, and Settings offers a one-time paced full-library PSN sync.
+Current source is v0.50.8; the latest owner-confirmed milestone is **v0.50.0
+(31 July 2026) — twenty-one features in one roll**, the project's largest: the whole
+DLC-separated achievement/trophy structure
+([`docs/DLC-SEPARATION-PLAN.md`](docs/DLC-SEPARATION-PLAN.md) — PSN trophy grouping, the
+Xbox 1,000 G launch split, Sony's DLC names imported onto Xbox/Steam siblings, the
+full-library trophy sync), the game-deselect button with its status-line restore, the
+OpenXBL budget overhaul (one shared balance-aware scheduler, interactive requests
+outranking background polls, honest "waiting for budget" lines, real multi-title cadence),
+the Settings **drawer** (slides from the top right — the modal window is gone), the
+📌 Pinned filter, the versionless Achievement/Trophy Tracker header, the last-backup label,
+and the removal of fake "0 / 100" and "0 / 1" progress bars (the Xbox pseudo-requirement
+probe-settled on Buckshot Roulette). The **v0.50.0 `publish-test` artifact opens the v11
+cache**, so day-to-day owner use is the Release artifact again; the eight post-milestone
+`0.50.x` candidates (per-group completion counts, the staged backup restore, the Stats
+unlock calendar with opt-in streaks, the Health tab, the decoded-image memo that ended the
+Xbox tab-switch freeze, 30-second presence while RTA pays the bill, and the session recap +
+"While you were away" cards with PNG export) are Debug-only until the next roll.
 
-The local cache is at **schema v11** (v10 added the grouping storage, v11 the batch seen
-flag; both migrated 30 July 2026, each rehearsed twice on copies first). The v0.49.0
-`publish-test` artifact cannot open a v11 cache, so owner testing is **Debug-only until the
-next milestone publish** (the v5/v6/v8/v9 precedent).
+The local cache is at **schema v11** (v10 grouping storage, v11 batch seen flag, both
+30 July 2026). The next planned migration is **v12** (achievement flags + hunting goals,
+approved and designed 31 July 2026 — see `FeatureRequests.md`).
 
 Before that, milestone v0.48.0
 (26 July 2026): Xbox real-time unlocks with ~1-second toasts on PC and console, live
@@ -95,15 +101,14 @@ platform logos, data backup, and more; v0.45.0 hidden-name toggles + hidden Stea
 reveal; v0.44.0 the Steam cached-first game view; v0.43.0 the toast position
 picker/unlock-detection re-read/auto-resume; v0.42.0 the search-box clear buttons, skip
 list, and themed disabled buttons; v0.41.0 the unlock ping; v0.40.0 the Xbox
-PlayStation-session filter; v0.39.0 the Codex-review remediation. Nine candidates were
-owner-confirmed 31 July 2026 and ride to the next milestone: the ✕ deselect, PSN trophy
-grouping, the Xbox launch split, the PSN group import onto Xbox/Steam siblings, the
-full-library trophy sync, and four hardening/QoL fixes (`0.48.30`/`0.48.28`/`0.48.2`/
-`0.48.26`). In Testing: the new-content event candidates
-(`0.49.5`/`0.49.7`/`0.49.8`/`0.49.11`), the remaining `0.48.x` candidates (mostly
-event-dependent hardening from the July audit and review — see `FeatureRequests.md`
-for each one's confirm/disconfirm signature), plus the long-carried retry-banner counter,
-PSN expiry reminder, and cache-interference message. The deterministic suite is 220/220
+PlayStation-session filter; v0.39.0 the Codex-review remediation. One confirmation rides
+to the next milestone: `0.50.5` (the tab-switch freeze fix, confirmed 31 July 2026).
+In Testing: the seven other `0.50.x` post-milestone candidates, the new-content event
+candidates (`0.49.5`/`0.49.7`/`0.49.8`/`0.49.11`), the remaining `0.48.x` candidates
+(mostly event-dependent hardening from the July audit and review — see
+`FeatureRequests.md` for each one's confirm/disconfirm signature), plus the long-carried
+retry-banner counter, PSN expiry reminder, and cache-interference message. The
+deterministic suite is 244/244
 with clean Debug and Release warnings-as-errors builds, run as one command via
 `tools/validate.ps1`; the check-suite convention (including the deterministic
 watcher-clock harness) is documented in
@@ -128,5 +133,5 @@ the owner's keep-the-runner decision
 ([`docs/CHECKS-CONVENTION.md`](docs/CHECKS-CONVENTION.md)) — the audit has no unbuilt
 work remaining; every Phase 3 package is now fully owner-accepted. There is no
 published build: root `publish/` is empty, and `publish-test/` contains only the owner-test
-milestone artifact at 0.49.0.0 — which cannot open the current v11 cache, hence the
-Debug-only testing window until the next milestone refreshes it.
+milestone artifact at 0.50.0 — which opens the current v11 cache, so day-to-day owner use
+runs the Release artifact and Debug is only needed for post-milestone patch candidates.
