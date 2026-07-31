@@ -190,6 +190,10 @@ public sealed class SteamAchievementProvider : IAchievementProvider
         var matched = new List<AchievementProgress>();
         foreach (var (displayName, (current, target)) in byDisplayName)
         {
+            // A one-step counter says nothing "Locked" doesn't (owner request,
+            // 31 July 2026) — the same target > 1 threshold as the Xbox
+            // requirement rule, so the cache stops accumulating them.
+            if (target <= 1) continue;
             if (apiNameByDisplay.TryGetValue(displayName, out var apiName))
                 matched.Add(new AchievementProgress(apiName, current, target));
         }

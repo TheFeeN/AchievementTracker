@@ -80,6 +80,7 @@ internal static partial class Program
             ("Budget wait estimates mirror grants without consuming them", CheckXboxEstimateWaitAsync),
             ("OpenXBL title and achievement pagination is complete", CheckXboxPaginationAsync),
             ("Fake percent-shaped Xbox progress never renders a bar", CheckXboxFakeProgressFilteredAsync),
+            ("One-step progress counters never render a bar", CheckOneStepProgressHiddenAsync),
             ("OpenXBL MinutesPlayed stats parse tolerantly", CheckXboxPlaytimeStatsParseAsync),
             ("Xbox playtime cache updates are monotonic and account-scoped", CheckXboxPlaytimeCacheAsync),
             ("Playtime tooltip wording matches the pinned table", CheckPlaytimeTextWordingAsync),
@@ -2042,6 +2043,40 @@ internal static partial class Program
             .Contains("XboxProgressRequirements.IsRealProgress", StringComparison.Ordinal));
         True(File.ReadAllText(Path.Combine(core, "XboxLive", "XboxRtaWatcher.cs"))
             .Contains("XboxProgressRequirements.IsRealProgress", StringComparison.Ordinal));
+    }
+
+    // Owner request 31 July 2026 (census follow-up): a one-step "0 / 1" counter says
+    // nothing "Locked" doesn't. The display gate (target > 1) hides them on every
+    // platform including the 121 already-cached Steam rows, and the Steam community
+    // picker stops persisting them — the same threshold the Xbox requirement rule uses.
+    private static Task CheckOneStepProgressHiddenAsync()
+    {
+        var oneStep = new AchievementItemViewModel(
+            "a", "Binary", "", hidden: false, "", "", 10.0,
+            unlocked: false, null, 0, 1, gamerscore: null, isPinnable: true);
+        True(!oneStep.HasProgress);
+        Equal(-1d, oneStep.ProgressFraction);
+        Equal(2, oneStep.SortBucket); // untracked bucket, rarity-ranked like its binary peers
+        Equal("", oneStep.ProgressText);
+
+        // The smallest real counter stays a counter…
+        var twoStep = new AchievementItemViewModel(
+            "b", "Counter", "", hidden: false, "", "", 10.0,
+            unlocked: false, null, 1, 2, gamerscore: null, isPinnable: true);
+        True(twoStep.HasProgress);
+        Equal(1, twoStep.SortBucket);
+
+        // …and genuine hundred-counters are untouched.
+        var hundred = new AchievementItemViewModel(
+            "c", "Hundred", "", hidden: false, "", "", 10.0,
+            unlocked: false, null, 0, 100, gamerscore: null, isPinnable: true);
+        True(hundred.HasProgress);
+
+        // The Steam source stops persisting one-step counters at all.
+        var provider = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.Core",
+            "Providers", "SteamAchievementProvider.cs");
+        True(File.ReadAllText(provider).Contains("if (target <= 1) continue;", StringComparison.Ordinal));
+        return Task.CompletedTask;
     }
 
     private static OpenXblClient ClientFor(string json) =>

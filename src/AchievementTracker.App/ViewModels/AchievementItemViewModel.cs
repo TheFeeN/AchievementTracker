@@ -156,9 +156,15 @@ public partial class AchievementItemViewModel : ObservableObject
 
     public string PinText => IsPinned ? "📌 Unpin" : "📌 Pin";
 
-    /// <summary>0..1 completion fraction, or -1 when the game exposes no tracking.</summary>
+    /// <summary>
+    /// 0..1 completion fraction, or -1 when the game exposes no tracking.
+    /// Target must exceed 1 (owner request, 31 July 2026): a one-step "0 / 1"
+    /// counter says nothing "Locked" doesn't — the same threshold the Xbox
+    /// requirement rule applies at parse time, enforced here for every
+    /// platform so already-cached one-step rows stop rendering bars too.
+    /// </summary>
     public double ProgressFraction =>
-        ProgressTarget is > 0 && ProgressCurrent is not null
+        ProgressTarget is > 1 && ProgressCurrent is not null
             ? Math.Min(1, ProgressCurrent.Value / ProgressTarget.Value)
             : -1;
 
@@ -214,7 +220,7 @@ public partial class AchievementItemViewModel : ObservableObject
     /// <summary>Under 10% of players — worth calling out as rare.</summary>
     public bool IsRare => GlobalPercent is < 10;
 
-    public bool HasProgress => !Unlocked && ProgressTarget is > 0 && ProgressCurrent is not null;
+    public bool HasProgress => !Unlocked && ProgressTarget is > 1 && ProgressCurrent is not null;
 
     public double ProgressPercent => HasProgress
         ? Math.Min(100, ProgressCurrent!.Value / ProgressTarget!.Value * 100)
