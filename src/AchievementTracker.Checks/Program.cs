@@ -286,6 +286,7 @@ internal static partial class Program
             ("The Health page reports local state without service traffic", CheckHealthReportAsync),
             ("Decoded images re-present from a bounded memo on tab re-entry", CheckDecodedImageMemoAsync),
             ("Covered RTA sessions poll presence faster and snap back", CheckRtaFastPresenceAsync),
+            ("The away digest covers exactly the closed period", CheckAwayDigestAsync),
             ("Settings opens as a top-right drawer inside the main window", CheckSettingsDrawerAsync),
             ("A Pinned filter shows only pinned rows on every platform", CheckPinnedFilterAsync),
         };
@@ -1400,6 +1401,8 @@ internal static partial class Program
         True(defaults?.LastManualBackupAt is null);
         // The calendar's streaks are opt-in (owner decision, 31 July 2026).
         True(defaults?.StatsShowStreaks == false);
+        // No digest before the first-ever close.
+        True(defaults?.LastSeenUnlockAt is null);
 
         var json = JsonSerializer.Serialize(new AppSettings
         {
@@ -1420,6 +1423,7 @@ internal static partial class Program
             LastAutoBackupAt = DateTimeOffset.FromUnixTimeSeconds(1_753_000_000),
             LastManualBackupAt = DateTimeOffset.FromUnixTimeSeconds(1_753_100_000),
             StatsShowStreaks = true,
+            LastSeenUnlockAt = DateTimeOffset.FromUnixTimeSeconds(1_753_200_000),
         });
         var restored = JsonSerializer.Deserialize<AppSettings>(json);
         True(restored?.XboxAutoSyncPaused == true);
@@ -1430,6 +1434,7 @@ internal static partial class Program
         Equal(DateTimeOffset.FromUnixTimeSeconds(1_753_000_000), restored?.LastAutoBackupAt);
         Equal(DateTimeOffset.FromUnixTimeSeconds(1_753_100_000), restored?.LastManualBackupAt);
         True(restored?.StatsShowStreaks == true);
+        Equal(DateTimeOffset.FromUnixTimeSeconds(1_753_200_000), restored?.LastSeenUnlockAt);
         Equal("https://steamcommunity.com/id/example", restored?.SteamAccountInput);
         Equal(24, restored?.UnlockBannerSeconds);
         Equal(135, restored?.UiScalePercent);
@@ -2476,6 +2481,31 @@ internal static partial class Program
             await clock.PumpAsync();
             Equal(presence + 2, Volatile.Read(ref source.PresenceCalls));
         });
+    }
+
+    // Owner request 31 July 2026 (recap arc, digest half): the "While you were away" card
+    // shows unlocks DATED inside the closed period — console play the app could not toast
+    // live. The window freezes at launch (a console unlock syncing in minutes later still
+    // appears on the next Stats refresh), the watermark advances only at app close, and
+    // the first-ever launch shows nothing rather than dumping all history.
+    private static Task CheckAwayDigestAsync()
+    {
+        Equal("", AwayDigest.Title(null, 5));
+        Equal("", AwayDigest.Title(DateTimeOffset.UtcNow, 0));
+        var localOffset = TimeZoneInfo.Local.GetUtcOffset(new DateTime(2026, 7, 30, 21, 4, 0));
+        var since = new DateTimeOffset(2026, 7, 30, 21, 4, 0, localOffset);
+        Equal("While you were away — since 30 Jul 21:04: 4 unlocked", AwayDigest.Title(since, 4));
+
+        // Wiring: the watermark stamps at close, the window freezes at configure, and
+        // the Stats card binds the title.
+        var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var mainVm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"));
+        True(mainVm.Contains("_settings.LastSeenUnlockAt = DateTimeOffset.Now;", StringComparison.Ordinal));
+        var statsVm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "StatsViewModel.cs"));
+        True(statsVm.Contains("_digestWindowSet = true;", StringComparison.Ordinal));
+        var xaml = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml"));
+        True(xaml.Contains("Stats.AwayTitle", StringComparison.Ordinal));
+        return Task.CompletedTask;
     }
 
     private static OpenXblClient ClientFor(string json) =>

@@ -75,6 +75,14 @@ public sealed class AppSettings
     /// <summary>Unlock-calendar streaks opt-in (owner decision, 31 July 2026: off by default).</summary>
     public bool StatsShowStreaks { get; set; }
 
+    /// <summary>
+    /// The away-digest watermark (0.50.7): stamped at app close, so the next
+    /// launch's "While you were away" window covers exactly the closed period.
+    /// Null until the first close — the first-ever launch shows no digest
+    /// rather than dumping all history.
+    /// </summary>
+    public DateTimeOffset? LastSeenUnlockAt { get; set; }
+
     /// <summary>Hide Steam games not confirmed to have achievements from the library list.</summary>
     public bool SteamShowOnlyAchievementGames { get; set; }
 

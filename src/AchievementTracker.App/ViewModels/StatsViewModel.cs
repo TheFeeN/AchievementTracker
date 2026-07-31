@@ -88,6 +88,17 @@ public sealed partial class StatsViewModel : ObservableObject
     private (string? Steam, string? Xbox, string? Psn) _calendarScope;
     private bool _configuringStreaks;
 
+    // The away digest (0.50.7): the window is captured ONCE at startup and
+    // frozen — see AwayDigest's remarks for why it must not advance mid-session.
+    public ObservableCollection<UnlockFeedItemViewModel> AwayUnlocks { get; } = [];
+
+    [ObservableProperty]
+    private string awayTitle = "";
+
+    private DateTimeOffset? _digestSince;
+    private DateTimeOffset _digestUntil;
+    private bool _digestWindowSet;
+
     partial void OnShowStreaksChanged(bool value)
     {
         // Owner decision: streaks are opt-in, off by default, persisted — but a
@@ -145,6 +156,13 @@ public sealed partial class StatsViewModel : ObservableObject
         var reconfigured = _cache is not null;
         _settings = settings;
         _cache = cache;
+        if (!_digestWindowSet)
+        {
+            _digestWindowSet = true;
+            _digestSince = settings.LastSeenUnlockAt;
+            _digestUntil = DateTimeOffset.Now;
+        }
+
         // Guarded so loading the persisted value does not re-save it through the
         // OnShowStreaksChanged hook.
         _configuringStreaks = true;
@@ -250,6 +268,19 @@ public sealed partial class StatsViewModel : ObservableObject
             SelectedDayTitle = "";
             SelectedDayUnlocks.Clear();
             UpdateStreakText();
+
+            // The away digest: account scope is deliberately GLOBAL — a catch-up
+            // for the closed period ignores the platform filter.
+            if (_digestSince is { } digestSince)
+            {
+                var awayRows = await Task.Run(() => cache.GetUnlockHistoryRange(
+                    _settings.SteamId64, _settings.XboxXuid, _settings.PsnAccountId,
+                    digestSince.ToUnixTimeSeconds(), _digestUntil.ToUnixTimeSeconds()));
+                AwayUnlocks.Clear();
+                foreach (var row in awayRows)
+                    AwayUnlocks.Add(new UnlockFeedItemViewModel(row));
+                AwayTitle = AwayDigest.Title(digestSince, awayRows.Count);
+            }
 
             Months.Clear();
             var filled = StatsOverview.FillMonths(

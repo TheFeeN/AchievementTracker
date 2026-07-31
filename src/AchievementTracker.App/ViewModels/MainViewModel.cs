@@ -347,6 +347,19 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     {
         if (_disposed) return;
         _disposed = true;
+        // The away-digest watermark (0.50.7): everything earned while the app
+        // was OPEN was observable live, so the next launch's "while you were
+        // away" window starts here. Fail-soft — a save failure must never
+        // block shutdown.
+        try
+        {
+            _settings.LastSeenUnlockAt = DateTimeOffset.Now;
+            SettingsStore.Save(_settings);
+        }
+        catch (System.IO.IOException)
+        {
+        }
+
         _refreshClock.Stop();
         _unlockBannerTimer.Stop();
         _foregroundLoad.CancelCurrent();
