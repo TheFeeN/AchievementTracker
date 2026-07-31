@@ -551,17 +551,22 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
             _cache.SetSteamAchievementSkip(accountId, appId, skip);
     }
 
+    /// <summary>
+    /// Shows the settings panel; MainWindow supplies the top-right drawer
+    /// (owner request, 31 July 2026 — replaced the modal Settings window).
+    /// The task completes with true when Test &amp; Save closed the panel.
+    /// </summary>
+    internal Func<Views.SettingsPanel, Task<bool>>? SettingsHost { get; set; }
+
     [RelayCommand]
     private async Task OpenSettings()
     {
-        var window = new Views.SettingsWindow(
+        if (SettingsHost is not { } host) return;
+        var panel = new Views.SettingsPanel(
             _settings, ListUnresolvedSteamGames, SetSteamAchievementSkip,
-            requestFullTrophySync: Psn.RequestFullTrophySync)
-        {
-            Owner = Application.Current.MainWindow,
-        };
-        var result = window.ShowDialog();
-        if (result != true && !window.HasSaved) return;
+            requestFullTrophySync: Psn.RequestFullTrophySync);
+        var saved = await host(panel);
+        if (!saved && !panel.HasSaved) return;
 
         _foregroundLoad.CancelCurrent();
         _settings = SettingsStore.Load();

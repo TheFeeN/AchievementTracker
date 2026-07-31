@@ -277,6 +277,7 @@ internal static partial class Program
             ("Deselecting a game restores the platform's neutral status line", CheckDeselectRestoresNeutralStatusAsync),
             ("The app header is versionless and names achievements and trophies", CheckAppHeaderTitleAsync),
             ("Settings names the newest backup and how it was made", CheckLastBackupLabelAsync),
+            ("Settings opens as a top-right drawer inside the main window", CheckSettingsDrawerAsync),
         };
 
         foreach (var check in checks)
@@ -4455,6 +4456,38 @@ internal static partial class Program
         var code = File.ReadAllText(Path.Combine(root, "Views", "SettingsPanel.xaml.cs"));
         True(code.Contains("_settings.LastManualBackupAt = DateTimeOffset.Now;", StringComparison.Ordinal));
         True(!code.Contains("LastAutoBackupAt =", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
+    // Owner request 31 July 2026: Settings opens as a full-height drawer sliding in from
+    // the top right of the main window — no separate modal window exists any more. The
+    // scrim and Esc cancel exactly like the old Cancel button, the app behind is dimmed
+    // AND disabled (a scrim alone blocks the mouse but not keyboard tabbing), and the
+    // view model reaches the drawer only through its injectable host seam.
+    private static Task CheckSettingsDrawerAsync()
+    {
+        var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+
+        // The old window is gone in both forms — thin host and original.
+        True(!File.Exists(Path.Combine(appRoot, "Views", "SettingsWindow.cs")));
+        True(!File.Exists(Path.Combine(appRoot, "Views", "SettingsWindow.xaml")));
+
+        var xaml = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml"));
+        True(xaml.Contains("x:Name=\"SettingsOverlay\"", StringComparison.Ordinal));
+        True(xaml.Contains("MouseLeftButtonDown=\"SettingsScrim_MouseLeftButtonDown\"", StringComparison.Ordinal));
+        True(xaml.Contains("x:Name=\"SettingsDrawerHost\"", StringComparison.Ordinal));
+
+        var code = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml.cs"));
+        // Scrim and Esc both route through the panel's cancel path, never a direct close.
+        Equal(2, code.Split("RequestCancel();").Length - 1);
+        True(code.Contains("e.Key == Key.Escape", StringComparison.Ordinal));
+        // The dimmed app is disabled while the drawer is open, and re-enabled on close.
+        True(code.Contains("child.IsEnabled = false;", StringComparison.Ordinal));
+        True(code.Contains("child.IsEnabled = true;", StringComparison.Ordinal));
+
+        var vm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"));
+        True(vm.Contains("await host(panel)", StringComparison.Ordinal));
+        True(!vm.Contains("new Views.SettingsWindow", StringComparison.Ordinal));
         return Task.CompletedTask;
     }
 

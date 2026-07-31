@@ -1110,11 +1110,13 @@ internal static partial class Program
             StringComparison.Ordinal));
         // Since the panel extraction (0.49.19) the close-time revert is a pair: the
         // panel exposes the teardown hook, and every host must call it on close —
-        // otherwise cancelling from that host leaks the previewed theme (L-04).
+        // otherwise cancelling from that host leaks the previewed theme (L-04). The
+        // host is the main-window drawer (0.49.20), whose close path runs the hook
+        // however the drawer closed (buttons, scrim, Esc).
         True(code.Contains("internal void OnHostClosed() => RevertThemeToSaved();", StringComparison.Ordinal));
         var host = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
-            "src", "AchievementTracker.App", "Views", "SettingsWindow.cs"));
-        True(host.Contains("Closed += (_, _) => _panel.OnHostClosed();", StringComparison.Ordinal));
+            "src", "AchievementTracker.App", "MainWindow.xaml.cs"));
+        True(host.Contains("panel.OnHostClosed();", StringComparison.Ordinal));
         Equal(2, CountOf(code, "ThemeManager.TryApplyAccent"));      // PreviewTheme + Revert only
         Equal(2, CountOf(code, "ThemeManager.TryApplyBackground"));
         Equal(2, CountOf(code, "_savedAccent = _settings.AccentColor ?? ThemeManager.DefaultAccent;"));
@@ -3009,16 +3011,12 @@ internal static partial class Program
         var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
         var csproj = File.ReadAllText(Path.Combine(appRoot, "AchievementTracker.App.csproj"));
         var mainWindow = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml"));
-        var settingsHost = File.ReadAllText(
-            Path.Combine(appRoot, "Views", "SettingsWindow.cs"));
-
-        // The icon must be embedded as a WPF resource and set explicitly on both user-facing
-        // windows. WPF documents Window.Icon for title-bar, taskbar-button, and Alt-Tab imagery.
-        // Since 0.49.19 the Settings UI is a panel inside a thin host window, which sets the
-        // icon in code (a UserControl has no Icon property).
+        // The icon must be embedded as a WPF resource and set explicitly on the app's
+        // user-facing window. WPF documents Window.Icon for title-bar, taskbar-button, and
+        // Alt-Tab imagery. Since the drawer conversion (0.49.20) the main window is the
+        // ONLY window with a taskbar presence — Settings is a panel hosted inside it.
         True(csproj.Contains(@"<Resource Include=""Assets\app.ico"" />", StringComparison.Ordinal));
         True(mainWindow.Contains(@"Icon=""/Assets/app.ico""", StringComparison.Ordinal));
-        True(settingsHost.Contains(@"pack://application:,,,/Assets/app.ico", StringComparison.Ordinal));
 
         // The exe must also carry a Win32 icon resource for shell surfaces that
         // read the file rather than the window.

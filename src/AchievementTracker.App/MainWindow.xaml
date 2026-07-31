@@ -9,7 +9,7 @@
         Title="Achievement Tracker" Icon="/Assets/app.ico" Height="800" Width="1260"
         WindowStartupLocation="CenterScreen"
         Background="{DynamicResource BgDark}">
-    <Grid LayoutTransform="{DynamicResource UiScaleTransform}">
+    <Grid x:Name="RootGrid" LayoutTransform="{DynamicResource UiScaleTransform}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
@@ -1280,5 +1280,23 @@
                 </StackPanel>
             </Border>
         </Border>
+
+        <!-- Settings drawer (owner request, 31 July 2026): the settings panel slides
+             in from the top right instead of opening a separate modal window. The
+             scrim dims and blocks the app behind it; clicking it (or Esc) cancels,
+             exactly like the old window's Cancel button. -->
+        <Grid x:Name="SettingsOverlay" Grid.Row="0" Grid.RowSpan="3" Visibility="Collapsed">
+            <Border x:Name="SettingsScrim" Background="#A0000000"
+                    MouseLeftButtonDown="SettingsScrim_MouseLeftButtonDown" />
+            <Border x:Name="SettingsDrawer" HorizontalAlignment="Right" Width="650"
+                    Background="{DynamicResource BgPanel}"
+                    BorderBrush="{DynamicResource BorderMuted}" BorderThickness="1,0,0,0"
+                    RenderTransformOrigin="1,0">
+                <Border.RenderTransform>
+                    <TranslateTransform x:Name="SettingsDrawerSlide" X="660" />
+                </Border.RenderTransform>
+                <ContentControl x:Name="SettingsDrawerHost" Focusable="False" />
+            </Border>
+        </Grid>
     </Grid>
 </Window>

@@ -3,6 +3,9 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Automation.Peers;
 using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
 using AchievementTracker.App.ViewModels;
 using AchievementTracker.Core.Services;
 
@@ -13,6 +16,70 @@ public partial class MainWindow : Window
     private static readonly TimeSpan CloseTimeout = TimeSpan.FromSeconds(3);
     private bool _cleanupStarted;
     private bool _cleanupFinished;
+    private Views.SettingsPanel? _settingsPanel;
+    private TaskCompletionSource<bool>? _settingsResult;
+
+    /// <summary>
+    /// Hosts the settings panel as a drawer sliding in from the top right
+    /// (owner request, 31 July 2026 — replaces the modal Settings window).
+    /// The scrim blocks the mouse and the other root children are disabled so
+    /// keyboard focus cannot tab into the dimmed app. The returned task
+    /// completes with the Test &amp; Save result, exactly as ShowDialog did.
+    /// </summary>
+    internal Task<bool> ShowSettingsDrawerAsync(Views.SettingsPanel panel)
+    {
+        if (_settingsResult is not null) return _settingsResult.Task; // already open
+        _settingsPanel = panel;
+        _settingsResult = new TaskCompletionSource<bool>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        panel.CloseRequested += CloseSettingsDrawer;
+        SettingsDrawerHost.Content = panel;
+        foreach (UIElement child in RootGrid.Children)
+        {
+            if (child != SettingsOverlay) child.IsEnabled = false;
+        }
+
+        SettingsOverlay.Visibility = Visibility.Visible;
+        SettingsDrawerSlide.BeginAnimation(TranslateTransform.XProperty,
+            new DoubleAnimation(SettingsDrawer.Width + 10, 0, TimeSpan.FromMilliseconds(180))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+            });
+        panel.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
+        return _settingsResult.Task;
+    }
+
+    private void CloseSettingsDrawer(bool saved)
+    {
+        if (_settingsResult is null || _settingsPanel is null) return;
+        var panel = _settingsPanel;
+        var result = _settingsResult;
+        _settingsPanel = null;
+        _settingsResult = null;
+        panel.CloseRequested -= CloseSettingsDrawer;
+
+        var slideOut = new DoubleAnimation(0, SettingsDrawer.Width + 10, TimeSpan.FromMilliseconds(150))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn },
+        };
+        slideOut.Completed += (_, _) =>
+        {
+            SettingsOverlay.Visibility = Visibility.Collapsed;
+            SettingsDrawerHost.Content = null;
+        };
+        SettingsDrawerSlide.BeginAnimation(TranslateTransform.XProperty, slideOut);
+        foreach (UIElement child in RootGrid.Children)
+        {
+            if (child != SettingsOverlay) child.IsEnabled = true;
+        }
+
+        // However the drawer closes, the panel teardown must run (L-04 theme revert).
+        panel.OnHostClosed();
+        result.TrySetResult(saved);
+    }
+
+    private void SettingsScrim_MouseLeftButtonDown(object sender, MouseButtonEventArgs e) =>
+        _settingsPanel?.RequestCancel();
 
     private static void HookStatusAnnouncement(TextBlock status) =>
         DependencyPropertyDescriptor.FromProperty(TextBlock.TextProperty, typeof(TextBlock))
@@ -38,6 +105,17 @@ public partial class MainWindow : Window
         Title = $"Achievement Tracker {versionText}";
         var viewModel = new MainViewModel();
         DataContext = viewModel;
+        // The settings drawer (owner request, 31 July 2026): the view model owns
+        // when settings open and what happens after; this window owns the how.
+        viewModel.SettingsHost = ShowSettingsDrawerAsync;
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape && _settingsPanel is { } open)
+            {
+                open.RequestCancel();
+                e.Handled = true;
+            }
+        };
 
         // Clicking a "Now playing" toast opens the app at the running game (owner
         // request, 25 July 2026). The click is user-initiated, so activating and
