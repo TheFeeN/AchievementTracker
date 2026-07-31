@@ -33,8 +33,14 @@ public partial class App : Application
     /// default must stay per-instance so the deterministic checks keep their own isolated pacing —
     /// a process-wide default would let one check drain the bucket and make the next one wait out a
     /// 135/hour refill.
+    ///
+    /// The balance source (0.49.13) feeds the scheduler the key's real X-RateLimit-Remaining,
+    /// captured from every response, so a drained local bucket cannot slow a spend the service
+    /// itself still allows — startup syncs stop crawling behind a blind 135/hour model while the
+    /// real hourly balance sits near 150. The reserve floors keep headroom for the watcher.
     /// </remarks>
-    public static readonly Core.Xbox.XboxRequestScheduler XboxRequests = new();
+    public static readonly Core.Xbox.XboxRequestScheduler XboxRequests =
+        new(balanceSource: static () => Core.Xbox.XboxRateLimit.Latest);
 
     private SingleInstanceCoordinator? _singleInstance;
     private bool _handlingFatalDispatcherException;

@@ -69,6 +69,10 @@ internal static partial class Program
             ("Xbox 360 fallback engages on truncated earned-only lists", CheckX360FallbackAsync),
             ("Known Xbox 360 title uses one physical poll request", CheckXbox360PhysicalRequestCostAsync),
             ("Xbox physical scheduler stays below the hourly allowance", CheckXboxHourlyBudgetAsync),
+            ("A fat observed OpenXBL balance overrides a drained bucket", CheckXboxBalanceOverridesDrainedBucketAsync),
+            ("Balance grants stop at the reserve floor and fall back to pacing", CheckXboxBalanceReserveFloorAsync),
+            ("The OpenXBL hard floor slows spending to probe cadence", CheckXboxBalanceHardFloorProbeAsync),
+            ("A fresh balance observation resets the scheduler's spend count", CheckXboxBalanceObservationResetAsync),
             ("OpenXBL title and achievement pagination is complete", CheckXboxPaginationAsync),
             ("OpenXBL MinutesPlayed stats parse tolerantly", CheckXboxPlaytimeStatsParseAsync),
             ("Xbox playtime cache updates are monotonic and account-scoped", CheckXboxPlaytimeCacheAsync),
@@ -1629,6 +1633,147 @@ internal static partial class Program
             await clock.PumpAsync();
             Equal(baseline + 1, Volatile.Read(ref source.AchievementCalls)); // 65 s ≥ base
         });
+    }
+
+    // 0.49.13: the scheduler trusts the key's real observed balance (X-RateLimit-Remaining,
+    // captured from every response) over its own blind 135/hour model. A drained local bucket
+    // must not slow a spend the service itself still allows; the reserve floors keep watcher
+    // headroom and the probe cadence keeps the observation refreshing near exhaustion.
+    private static async Task CheckXboxBalanceOverridesDrainedBucketAsync()
+    {
+        long milliseconds = 0;
+        var waits = 0;
+        XboxRateLimitObservation? observation = null;
+        var scheduler = new XboxRequestScheduler(
+            burstCapacity: 2,
+            requestsPerHour: 135,
+            getTimestamp: () => Volatile.Read(ref milliseconds),
+            timestampFrequency: 1000,
+            delay: (wait, ct) =>
+            {
+                ct.ThrowIfCancellationRequested();
+                Interlocked.Increment(ref waits);
+                Interlocked.Add(ref milliseconds, Math.Max(1, (long)Math.Ceiling(wait.TotalMilliseconds)));
+                return Task.CompletedTask;
+            },
+            balanceSource: () => Volatile.Read(ref observation));
+
+        // App startup's first requests: no observation yet, the burst carries them.
+        await scheduler.WaitAsync();
+        await scheduler.WaitAsync();
+        Equal(0, waits);
+
+        // The first response reports a fat real balance: fifty more requests grant
+        // immediately despite the empty bucket.
+        Volatile.Write(ref observation, new XboxRateLimitObservation(150, DateTimeOffset.UnixEpoch));
+        for (var i = 0; i < 50; i++) await scheduler.WaitAsync();
+        Equal(0, waits);
+
+        // The production seam: the app's one shared scheduler reads the captured header.
+        var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var appXaml = File.ReadAllText(Path.Combine(appRoot, "App.xaml.cs"));
+        True(appXaml.Contains(
+            "balanceSource: static () => Core.Xbox.XboxRateLimit.Latest", StringComparison.Ordinal));
+    }
+
+    private static async Task CheckXboxBalanceReserveFloorAsync()
+    {
+        long milliseconds = 0;
+        var waits = 0;
+        var observation = new XboxRateLimitObservation(33, DateTimeOffset.UnixEpoch);
+        var scheduler = new XboxRequestScheduler(
+            burstCapacity: 1,
+            requestsPerHour: 135,
+            getTimestamp: () => Volatile.Read(ref milliseconds),
+            timestampFrequency: 1000,
+            delay: (wait, ct) =>
+            {
+                ct.ThrowIfCancellationRequested();
+                Interlocked.Increment(ref waits);
+                Interlocked.Add(ref milliseconds, Math.Max(1, (long)Math.Ceiling(wait.TotalMilliseconds)));
+                return Task.CompletedTask;
+            },
+            balanceSource: () => observation);
+
+        // 33 observed: three fast grants ride the balance down to the 30-reserve floor…
+        for (var i = 0; i < 3; i++) await scheduler.WaitAsync();
+        Equal(0, waits);
+
+        // …the fourth falls back to the bucket (its one burst token is untouched)…
+        await scheduler.WaitAsync();
+        Equal(0, waits);
+
+        // …and the fifth must wait out a real refill: the fast lane is closed at the floor.
+        await scheduler.WaitAsync();
+        True(waits > 0);
+    }
+
+    private static async Task CheckXboxBalanceHardFloorProbeAsync()
+    {
+        long milliseconds = 0;
+        var observation = new XboxRateLimitObservation(10, DateTimeOffset.UnixEpoch);
+        var scheduler = new XboxRequestScheduler(
+            // A full bucket must NOT let the last few requests spend at bucket speed.
+            burstCapacity: 5,
+            requestsPerHour: 135,
+            getTimestamp: () => Volatile.Read(ref milliseconds),
+            timestampFrequency: 1000,
+            delay: (wait, ct) =>
+            {
+                ct.ThrowIfCancellationRequested();
+                Interlocked.Add(ref milliseconds, Math.Max(1, (long)Math.Ceiling(wait.TotalMilliseconds)));
+                return Task.CompletedTask;
+            },
+            balanceSource: () => observation,
+            probeInterval: TimeSpan.FromMinutes(5));
+
+        // The first request at the hard floor grants immediately — the floor must
+        // never deadlock the scheduler, or nothing could refresh the observation.
+        await scheduler.WaitAsync();
+        var first = Volatile.Read(ref milliseconds);
+
+        // The next waits the full probe interval despite five bucket tokens.
+        await scheduler.WaitAsync();
+        var second = Volatile.Read(ref milliseconds);
+        True(second - first >= 300_000);
+    }
+
+    private static async Task CheckXboxBalanceObservationResetAsync()
+    {
+        long milliseconds = 0;
+        var waits = 0;
+        XboxRateLimitObservation? observation = null;
+        var scheduler = new XboxRequestScheduler(
+            burstCapacity: 1,
+            requestsPerHour: 135,
+            getTimestamp: () => Volatile.Read(ref milliseconds),
+            timestampFrequency: 1000,
+            delay: (wait, ct) =>
+            {
+                ct.ThrowIfCancellationRequested();
+                Interlocked.Increment(ref waits);
+                Interlocked.Add(ref milliseconds, Math.Max(1, (long)Math.Ceiling(wait.TotalMilliseconds)));
+                return Task.CompletedTask;
+            },
+            balanceSource: () => Volatile.Read(ref observation));
+
+        // Drain the single burst token before any observation exists.
+        await scheduler.WaitAsync();
+        Equal(0, waits);
+
+        // 31 remaining: one fast grant reaches the reserve floor…
+        Volatile.Write(ref observation, new XboxRateLimitObservation(31, DateTimeOffset.UnixEpoch));
+        await scheduler.WaitAsync();
+        Equal(0, waits);
+
+        // …a FRESH observation (same value, new response) resets the spend count…
+        Volatile.Write(ref observation, new XboxRateLimitObservation(31, DateTimeOffset.UnixEpoch));
+        await scheduler.WaitAsync();
+        Equal(0, waits);
+
+        // …while under the now-stale observation the floor holds: bucket empty, so wait.
+        await scheduler.WaitAsync();
+        True(waits > 0);
     }
 
     private static OpenXblClient ClientFor(string json) =>
