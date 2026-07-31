@@ -981,17 +981,10 @@ public sealed class CacheDb
     /// The GAMES join stays inner deliberately: no code path deletes a game row, and a row with
     /// no game name has no context to show.
     /// </summary>
-    public IReadOnlyList<UnlockHistoryEntry> GetUnlockHistoryFeed(
-        string? steamAccountId, string? xboxAccountId, string? psnAccountId,
-        int limit, int offset)
-    {
-        var results = new List<UnlockHistoryEntry>();
-        using var conn = Open();
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = """
-            SELECT platform, game_name, item_name, unlocked_at, rarity, gamerscore, trophy_type,
-                   identifier
-            FROM (
+    /// <summary>The three-platform dated-unlock union shared by the feed, the calendar's
+    /// day view, and the day-count aggregate (0.50.3) — one copy so they can never
+    /// disagree about what counts as a dated unlock.</summary>
+    private const string UnlockFeedUnion = """
                 SELECT 'Steam' AS platform, g.name AS game_name, d.display_name AS item_name,
                        p.unlock_time AS unlocked_at, d.global_percent AS rarity,
                        NULL AS gamerscore, NULL AS trophy_type, p.api_name AS identifier
@@ -1019,7 +1012,18 @@ public sealed class CacheDb
                  AND d.trophy_id = p.trophy_id
                 JOIN psn_games g ON g.account_id = p.account_id AND g.np_comm_id = p.np_comm_id
                 WHERE p.account_id = $psn AND p.earned = 1 AND IFNULL(p.earned_at, 0) > 0
-            )
+        """;
+
+    public IReadOnlyList<UnlockHistoryEntry> GetUnlockHistoryFeed(
+        string? steamAccountId, string? xboxAccountId, string? psnAccountId,
+        int limit, int offset)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = $"""
+            SELECT platform, game_name, item_name, unlocked_at, rarity, gamerscore, trophy_type,
+                   identifier
+            FROM ({UnlockFeedUnion})
             ORDER BY unlocked_at DESC, platform, game_name, item_name
             LIMIT $limit OFFSET $offset
             """;
@@ -1028,6 +1032,64 @@ public sealed class CacheDb
         cmd.Parameters.AddWithValue("$psn", psnAccountId ?? "");
         cmd.Parameters.AddWithValue("$limit", limit);
         cmd.Parameters.AddWithValue("$offset", offset);
+        return ReadFeedRows(cmd);
+    }
+
+    /// <summary>Dated unlocks inside [from, to) — the calendar's click-a-day view (0.50.3).</summary>
+    public IReadOnlyList<UnlockHistoryEntry> GetUnlockHistoryRange(
+        string? steamAccountId, string? xboxAccountId, string? psnAccountId,
+        long fromUnix, long toUnixExclusive)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = $"""
+            SELECT platform, game_name, item_name, unlocked_at, rarity, gamerscore, trophy_type,
+                   identifier
+            FROM ({UnlockFeedUnion})
+            WHERE unlocked_at >= $from AND unlocked_at < $to
+            ORDER BY unlocked_at, platform, game_name, item_name
+            """;
+        cmd.Parameters.AddWithValue("$steam", steamAccountId ?? "");
+        cmd.Parameters.AddWithValue("$xbox", xboxAccountId ?? "");
+        cmd.Parameters.AddWithValue("$psn", psnAccountId ?? "");
+        cmd.Parameters.AddWithValue("$from", fromUnix);
+        cmd.Parameters.AddWithValue("$to", toUnixExclusive);
+        return ReadFeedRows(cmd);
+    }
+
+    /// <summary>
+    /// Per-day per-platform dated-unlock counts since a cutoff, days rendered in
+    /// LOCAL time as yyyy-MM-dd — a calendar is a wall-clock artefact (0.50.3).
+    /// </summary>
+    public IReadOnlyList<UnlockDayCount> GetUnlockDayCounts(
+        string? steamAccountId, string? xboxAccountId, string? psnAccountId, long fromUnix)
+    {
+        var results = new List<UnlockDayCount>();
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = $"""
+            SELECT platform, date(unlocked_at, 'unixepoch', 'localtime') AS day, COUNT(*)
+            FROM ({UnlockFeedUnion})
+            WHERE unlocked_at >= $from
+            GROUP BY platform, day
+            """;
+        cmd.Parameters.AddWithValue("$steam", steamAccountId ?? "");
+        cmd.Parameters.AddWithValue("$xbox", xboxAccountId ?? "");
+        cmd.Parameters.AddWithValue("$psn", psnAccountId ?? "");
+        cmd.Parameters.AddWithValue("$from", fromUnix);
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            results.Add(new UnlockDayCount(
+                reader.GetString(0), reader.GetString(1), reader.GetInt32(2)));
+        }
+
+        return results;
+    }
+
+    private static List<UnlockHistoryEntry> ReadFeedRows(SqliteCommand cmd)
+    {
+        var results = new List<UnlockHistoryEntry>();
         using var reader = cmd.ExecuteReader();
         while (reader.Read())
         {
@@ -1049,6 +1111,7 @@ public sealed class CacheDb
                 reader.IsDBNull(5) ? null : reader.GetInt32(5),
                 reader.IsDBNull(6) ? null : reader.GetString(6)));
         }
+
         return results;
     }
 

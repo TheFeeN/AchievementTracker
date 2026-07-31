@@ -72,6 +72,9 @@ public sealed class AppSettings
     /// </summary>
     public DateTimeOffset? LastManualBackupAt { get; set; }
 
+    /// <summary>Unlock-calendar streaks opt-in (owner decision, 31 July 2026: off by default).</summary>
+    public bool StatsShowStreaks { get; set; }
+
     /// <summary>Hide Steam games not confirmed to have achievements from the library list.</summary>
     public bool SteamShowOnlyAchievementGames { get; set; }
 

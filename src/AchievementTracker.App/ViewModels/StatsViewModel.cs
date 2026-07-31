@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using AchievementTracker.Core.Services;
 using AchievementTracker.Core.Storage;
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 
 namespace AchievementTracker.App.ViewModels;
 
@@ -25,6 +26,14 @@ public sealed record MonthBarViewModel(
 
 /// <summary>One Accounts-block line: the platform logo and the summary text.</summary>
 public sealed record AccountLineViewModel(string LogoSource, string Text);
+
+/// <summary>One unlock-calendar heatmap cell (0.50.3); wraps the Core cell for binding.</summary>
+public sealed record CalendarCellViewModel(CalendarCell Cell)
+{
+    public int Level => Cell.Level;
+    public string ToolTipText => Cell.Tooltip;
+    public bool InRange => Cell.InRange;
+}
 
 /// <summary>
 /// Drives the Stats tab: cache-only aggregates recomputed each time the tab is
@@ -62,6 +71,68 @@ public sealed partial class StatsViewModel : ObservableObject
     [ObservableProperty]
     private bool hasData;
 
+    // The unlock calendar (owner request, 31 July 2026, approved queue #3).
+    public ObservableCollection<CalendarCellViewModel> CalendarCells { get; } = [];
+    public ObservableCollection<UnlockFeedItemViewModel> SelectedDayUnlocks { get; } = [];
+
+    [ObservableProperty]
+    private string selectedDayTitle = "";
+
+    [ObservableProperty]
+    private bool showStreaks;
+
+    [ObservableProperty]
+    private string streakText = "";
+
+    private List<DateOnly> _unlockDays = [];
+    private (string? Steam, string? Xbox, string? Psn) _calendarScope;
+    private bool _configuringStreaks;
+
+    partial void OnShowStreaksChanged(bool value)
+    {
+        // Owner decision: streaks are opt-in, off by default, persisted — but a
+        // configure loading the stored value must not re-save it.
+        if (!_configuringStreaks)
+        {
+            _settings.StatsShowStreaks = value;
+            SettingsStore.Save(_settings);
+        }
+
+        UpdateStreakText();
+    }
+
+    private void UpdateStreakText()
+    {
+        if (!ShowStreaks)
+        {
+            StreakText = "";
+            return;
+        }
+
+        var (current, longest) = UnlockCalendar.Streaks(
+            _unlockDays, DateOnly.FromDateTime(DateTime.Now));
+        // Never punitive: a broken run is simply a smaller number, not a warning.
+        StreakText = $"Current streak: {current} day{(current == 1 ? "" : "s")} · Longest: {longest}";
+    }
+
+    [RelayCommand]
+    private async Task SelectDayAsync(CalendarCellViewModel? cell)
+    {
+        if (cell is null || !cell.InRange || _cache is null) return;
+        var cache = _cache;
+        var (steam, xbox, psn) = _calendarScope;
+        var localStart = cell.Cell.Date.ToDateTime(TimeOnly.MinValue, DateTimeKind.Local);
+        var from = new DateTimeOffset(localStart).ToUnixTimeSeconds();
+        var to = new DateTimeOffset(localStart.AddDays(1)).ToUnixTimeSeconds();
+        var rows = await Task.Run(() => cache.GetUnlockHistoryRange(steam, xbox, psn, from, to));
+        var day = cell.Cell.Date.ToString(
+            "d MMM yyyy", System.Globalization.CultureInfo.InvariantCulture);
+        SelectedDayTitle = rows.Count == 0 ? $"{day} — nothing unlocked" : day;
+        SelectedDayUnlocks.Clear();
+        foreach (var row in rows)
+            SelectedDayUnlocks.Add(new UnlockFeedItemViewModel(row));
+    }
+
     public void Configure(AppSettings settings, CacheDb cache)
     {
         // CR-17's second half (verify-settings-stats finding 1, 30 July 2026): re-pointing alone
@@ -74,6 +145,12 @@ public sealed partial class StatsViewModel : ObservableObject
         var reconfigured = _cache is not null;
         _settings = settings;
         _cache = cache;
+        // Guarded so loading the persisted value does not re-save it through the
+        // OnShowStreaksChanged hook.
+        _configuringStreaks = true;
+        ShowStreaks = settings.StatsShowStreaks;
+        _configuringStreaks = false;
+
         if (reconfigured) ReconfigureRefresh = RefreshAsync();
     }
 
@@ -159,6 +236,20 @@ public sealed partial class StatsViewModel : ObservableObject
             LatestUnlocks.Clear();
             foreach (var entry in latest)
                 LatestUnlocks.Add(new UnlockFeedItemViewModel(entry));
+
+            // The unlock calendar (0.50.3): a rolling year of local-time days.
+            var cutoff = DateTimeOffset.Now.AddDays(-(UnlockCalendar.Weeks * 7 + 7))
+                .ToUnixTimeSeconds();
+            var dayCounts = await Task.Run(() => cache.GetUnlockDayCounts(steam, xbox, psn, cutoff));
+            var cells = UnlockCalendar.Build(dayCounts, DateOnly.FromDateTime(DateTime.Now));
+            _calendarScope = (steam, xbox, psn);
+            _unlockDays = cells.Where(c => c.Total > 0).Select(c => c.Date).ToList();
+            CalendarCells.Clear();
+            foreach (var cell in cells)
+                CalendarCells.Add(new CalendarCellViewModel(cell));
+            SelectedDayTitle = "";
+            SelectedDayUnlocks.Clear();
+            UpdateStreakText();
 
             Months.Clear();
             var filled = StatsOverview.FillMonths(

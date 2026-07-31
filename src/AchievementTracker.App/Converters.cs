@@ -72,3 +72,32 @@ public sealed class GroupCompleteVisibilityConverter : IMultiValueConverter
     public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture) =>
         throw new NotSupportedException();
 }
+
+/// <summary>
+/// Unlock-calendar heatmap fill (0.50.3): level 0 is the neutral control shade,
+/// levels 1..4 are the accent at rising opacity so the calendar follows theme
+/// changes automatically.
+/// </summary>
+public sealed class CalendarLevelToBrushConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        if (value is not int level || level <= 0)
+        {
+            return System.Windows.Application.Current?.TryFindResource("BgControl")
+                as System.Windows.Media.Brush ?? System.Windows.Media.Brushes.DimGray;
+        }
+
+        var accent = System.Windows.Application.Current?.TryFindResource("Accent")
+            as System.Windows.Media.SolidColorBrush;
+        var color = accent?.Color ?? System.Windows.Media.Color.FromRgb(0xF2, 0x8C, 0x28);
+        var alpha = level switch { 1 => (byte)70, 2 => (byte)130, 3 => (byte)190, _ => (byte)255 };
+        var brush = new System.Windows.Media.SolidColorBrush(
+            System.Windows.Media.Color.FromArgb(alpha, color.R, color.G, color.B));
+        brush.Freeze();
+        return brush;
+    }
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        throw new NotSupportedException();
+}

@@ -281,6 +281,7 @@ internal static partial class Program
             ("The app header is versionless and names achievements and trophies", CheckAppHeaderTitleAsync),
             ("Settings names the newest backup and how it was made", CheckLastBackupLabelAsync),
             ("A staged backup restore applies safely at the next launch", CheckBackupRestoreAsync),
+            ("The unlock calendar shapes a year of days with opt-in streaks", CheckUnlockCalendarAsync),
             ("Settings opens as a top-right drawer inside the main window", CheckSettingsDrawerAsync),
             ("A Pinned filter shows only pinned rows on every platform", CheckPinnedFilterAsync),
         };
@@ -1393,6 +1394,8 @@ internal static partial class Program
         True(defaults?.BackupFolder is null);
         True(defaults?.LastAutoBackupAt is null);
         True(defaults?.LastManualBackupAt is null);
+        // The calendar's streaks are opt-in (owner decision, 31 July 2026).
+        True(defaults?.StatsShowStreaks == false);
 
         var json = JsonSerializer.Serialize(new AppSettings
         {
@@ -1412,6 +1415,7 @@ internal static partial class Program
             BackupFolder = @"E:\Backups",
             LastAutoBackupAt = DateTimeOffset.FromUnixTimeSeconds(1_753_000_000),
             LastManualBackupAt = DateTimeOffset.FromUnixTimeSeconds(1_753_100_000),
+            StatsShowStreaks = true,
         });
         var restored = JsonSerializer.Deserialize<AppSettings>(json);
         True(restored?.XboxAutoSyncPaused == true);
@@ -1421,6 +1425,7 @@ internal static partial class Program
         Equal(@"E:\Backups", restored?.BackupFolder);
         Equal(DateTimeOffset.FromUnixTimeSeconds(1_753_000_000), restored?.LastAutoBackupAt);
         Equal(DateTimeOffset.FromUnixTimeSeconds(1_753_100_000), restored?.LastManualBackupAt);
+        True(restored?.StatsShowStreaks == true);
         Equal("https://steamcommunity.com/id/example", restored?.SteamAccountInput);
         Equal(24, restored?.UnlockBannerSeconds);
         Equal(135, restored?.UiScalePercent);
@@ -2232,6 +2237,60 @@ internal static partial class Program
             {
             }
         }
+    }
+
+    // Owner request 31 July 2026 (approved queue #3): the unlock calendar — a year heatmap
+    // shaped ROW-MAJOR for a Columns=53 UniformGrid (columns are weeks, today's week last),
+    // per-platform tooltips, and opt-in streaks whose current run tolerates "no unlock yet
+    // today" without ever being punitive.
+    private static Task CheckUnlockCalendarAsync()
+    {
+        var today = new DateOnly(2026, 7, 31); // a Friday
+        var counts = new List<UnlockDayCount>
+        {
+            new("Steam", "2026-07-31", 2),
+            new("Xbox", "2026-07-31", 1),
+            new("PlayStation", "2026-07-30", 7),
+            new("Steam", "2026-07-29", 1),
+        };
+        var cells = UnlockCalendar.Build(counts, today);
+        Equal(UnlockCalendar.Weeks * 7, cells.Count);
+
+        // Row-major: cell 0 is the Monday 52 weeks before today's week, and the last
+        // cell of the Monday row is this week's Monday.
+        Equal(new DateOnly(2026, 7, 27).AddDays(-7 * 52), cells[0].Date);
+        Equal(DayOfWeek.Monday, cells[0].Date.DayOfWeek);
+        Equal(new DateOnly(2026, 7, 27), cells[UnlockCalendar.Weeks - 1].Date);
+
+        var friday = cells.Single(c => c.Date == today);
+        Equal(3, friday.Total);
+        Equal(2, friday.Level);
+        True(friday.Tooltip.Contains("31 Jul 2026 — 3 unlocked (2 Steam, 1 Xbox)", StringComparison.Ordinal));
+        Equal(4, cells.Single(c => c.Date == new DateOnly(2026, 7, 30)).Level);
+        Equal(1, cells.Single(c => c.Date == new DateOnly(2026, 7, 29)).Level);
+        True(cells.Single(c => c.Date == new DateOnly(2026, 7, 28))
+            .Tooltip.EndsWith("nothing unlocked", StringComparison.Ordinal));
+        True(cells.Where(c => c.Date > today).All(c => !c.InRange));
+        True(friday.InRange);
+
+        // Streaks: 29-31 July is a 3-day run; a not-yet-unlocked "today" of 1 Aug keeps
+        // it current; 2 Aug does not; longest survives either way.
+        var days = new[]
+        {
+            new DateOnly(2026, 7, 29), new DateOnly(2026, 7, 30), new DateOnly(2026, 7, 31),
+        };
+        Equal((3, 3), UnlockCalendar.Streaks(days, new DateOnly(2026, 7, 31)));
+        Equal((3, 3), UnlockCalendar.Streaks(days, new DateOnly(2026, 8, 1)));
+        Equal((0, 3), UnlockCalendar.Streaks(days, new DateOnly(2026, 8, 2)));
+        Equal((0, 0), UnlockCalendar.Streaks([], today));
+
+        // Wiring: the Stats tab hosts the calendar, the day-view command, and the brush.
+        var xaml = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
+            "src", "AchievementTracker.App", "MainWindow.xaml"));
+        True(xaml.Contains("Unlock calendar", StringComparison.Ordinal));
+        True(xaml.Contains("Stats.SelectDayCommand", StringComparison.Ordinal));
+        True(xaml.Contains("CalendarLevelBrush", StringComparison.Ordinal));
+        return Task.CompletedTask;
     }
 
     private static OpenXblClient ClientFor(string json) =>

@@ -17,6 +17,9 @@ public sealed record UnlockHistoryEntry(
     int? Gamerscore,
     string? TrophyTier);
 
+/// <summary>One platform's dated-unlock count for one LOCAL calendar day (yyyy-MM-dd).</summary>
+public sealed record UnlockDayCount(string Platform, string Day, int Count);
+
 /// <summary>
 /// Presentation rules for the unlock history feed, kept UI-free so the
 /// deterministic runner can pin them.
