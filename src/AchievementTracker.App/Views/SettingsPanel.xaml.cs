@@ -49,15 +49,22 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
     private string _savedAccent = ThemeManager.DefaultAccent;
     private string _savedBackground = ThemeManager.DefaultBackground;
 
+    private readonly Func<IReadOnlyList<HealthLine>>? _healthReport;
+    private readonly Func<string>? _cacheIntegrityCheck;
+
     public SettingsPanel(
         AppSettings settings,
         Func<IReadOnlyList<SteamUnresolvedGame>>? listUnresolvedSteamGames = null,
         Action<uint, bool>? setSteamAchievementSkip = null,
-        Action? requestFullTrophySync = null)
+        Action? requestFullTrophySync = null,
+        Func<IReadOnlyList<HealthLine>>? healthReport = null,
+        Func<string>? cacheIntegrityCheck = null)
     {
         _listUnresolvedSteamGames = listUnresolvedSteamGames;
         _setSteamAchievementSkip = setSteamAchievementSkip;
         _requestFullTrophySync = requestFullTrophySync;
+        _healthReport = healthReport;
+        _cacheIntegrityCheck = cacheIntegrityCheck;
         InitializeComponent();
         // WPF's Slider starts with Maximum=10. Set the shared maximum before
         // raising Minimum to 100, otherwise RangeBase rejects the range while
@@ -127,6 +134,43 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
             : "";
 
         LoadUnresolvedSteamGames();
+        RefreshHealth();
+    }
+
+    /// <summary>
+    /// Populates the Health tab (owner request, 31 July 2026, approved queue #4).
+    /// Cache/diagnostics/settings only — no service traffic; the integrity check
+    /// stays behind its own button because it briefly locks the database.
+    /// </summary>
+    private void RefreshHealth()
+    {
+        if (_healthReport is null)
+        {
+            HealthList.ItemsSource = null;
+            return;
+        }
+
+        HealthList.ItemsSource = _healthReport();
+    }
+
+    private void RefreshHealthButton_Click(object sender, RoutedEventArgs e) => RefreshHealth();
+
+    [SuppressMessage("Design", "CA1031", Justification =
+        "The on-demand integrity check is a fail-soft owner action; the outcome line reports it.")]
+    private void HealthIntegrityButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_cacheIntegrityCheck is null) return;
+        try
+        {
+            var verdict = _cacheIntegrityCheck();
+            HealthIntegrityText.Text = verdict == "ok"
+                ? $"Integrity check passed ({DateTime.Now:HH:mm})."
+                : $"Integrity check reported: {verdict}";
+        }
+        catch (Exception ex)
+        {
+            HealthIntegrityText.Text = $"Integrity check could not run: {ex.Message}";
+        }
     }
 
     /// <summary>A Settings row for a game whose achievement checks are unresolved.

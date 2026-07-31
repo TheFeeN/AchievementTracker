@@ -282,6 +282,7 @@ internal static partial class Program
             ("Settings names the newest backup and how it was made", CheckLastBackupLabelAsync),
             ("A staged backup restore applies safely at the next launch", CheckBackupRestoreAsync),
             ("The unlock calendar shapes a year of days with opt-in streaks", CheckUnlockCalendarAsync),
+            ("The Health page reports local state without service traffic", CheckHealthReportAsync),
             ("Settings opens as a top-right drawer inside the main window", CheckSettingsDrawerAsync),
             ("A Pinned filter shows only pinned rows on every platform", CheckPinnedFilterAsync),
         };
@@ -2291,6 +2292,89 @@ internal static partial class Program
         True(xaml.Contains("Stats.SelectDayCommand", StringComparison.Ordinal));
         True(xaml.Contains("CalendarLevelBrush", StringComparison.Ordinal));
         return Task.CompletedTask;
+    }
+
+    // Owner request 31 July 2026 (approved queue #4): the Health page — cache, settings,
+    // and diagnostics only, zero service traffic, credentials as present/absent only.
+    private static async Task CheckHealthReportAsync()
+    {
+        await WithCacheAsync(cache =>
+        {
+            // A configured Xbox with one degraded title; Steam/PSN unconfigured.
+            cache.UpsertXboxGames("xuid-1", [new XboxGame("t1", "Game", null, null, 0, 1, 0, 10)]);
+            var def = new XboxAchievementDef("1", "scid", "One", "", "", false, "", 10, null);
+            cache.SaveXboxSnapshot("xuid-1", new XboxSnapshot("t1", [def],
+                new Dictionary<string, XboxAchievementState>
+                {
+                    ["scid:1"] = new("1", "scid", "notStarted", null, null, null),
+                },
+                DateTimeOffset.UtcNow, IsComplete: false));
+
+            var settings = new AppSettings
+            {
+                XboxXuid = "xuid-1",
+                XboxApiKeyProtected = "protected-blob",
+                LastAutoBackupAt = new DateTimeOffset(2026, 7, 31, 9, 0, 0, TimeSpan.Zero),
+            };
+            var lines = HealthReport.Build(settings, cache, rtaLine: null, steamProblemGames: 2);
+
+            True(lines.Any(l => l is { IsHeader: true, Label: "Platform sync" }));
+            Equal("not connected", lines.Single(l => l.Label == "Steam").Value);
+            True(lines.Single(l => l.Label == "Xbox").Value.Contains("achievements", StringComparison.Ordinal));
+            // Trophy terminology on the PlayStation line even when unconfigured elsewhere.
+            True(lines.Single(l => l.Label == "PlayStation").Value == "not connected");
+            Equal($"v{cache.GetSchemaVersion()}", lines.Single(l => l.Label == "Schema").Value);
+            True(lines.Single(l => l.Label == "Xbox degraded titles").Value
+                .Contains("1 title(s)", StringComparison.Ordinal));
+            True(lines.Single(l => l.Label == "Steam problem games").Value
+                .StartsWith("2", StringComparison.Ordinal));
+            Equal("absent", lines.Single(l => l.Label == "Steam API key").Value);
+            Equal("present", lines.Single(l => l.Label == "OpenXBL key").Value);
+            Equal("not connected", lines.Single(l => l.Label == "Real-time unlocks").Value);
+            True(lines.Single(l => l.Label == "Last backup").Value
+                .Contains("(automatic)", StringComparison.Ordinal));
+            True(lines.Single(l => l.Label == "Weekly auto-backup").Value
+                .StartsWith("off", StringComparison.Ordinal));
+
+            // The integrity verdict on a healthy fixture cache.
+            Equal("ok", cache.RunIntegrityCheck());
+            return Task.CompletedTask;
+        });
+
+        // The failure reader: redacted labels only, non-Info only, newest last, capped.
+        var dir = Path.Combine(Path.GetTempPath(),
+            "AchievementTrackerChecks", "diag-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var log = new DiagnosticLog(dir, "0.0-check");
+            log.WritePerf("Xbox", "Health.CheckFixture", TimeSpan.FromMilliseconds(5));
+            var reference = log.WriteException(
+                "Xbox", "Health.CheckFailure", new InvalidOperationException("boom"),
+                severity: "Warning");
+            var failures = log.ReadRecentFailures(HealthReport.RecentFailureCount);
+            Equal(1, failures.Count);
+            Equal("Health.CheckFailure", failures[0].Operation);
+            Equal(reference, failures[0].CorrelationId);
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(dir, recursive: true);
+            }
+            catch (IOException)
+            {
+            }
+        }
+
+        // Wiring: the drawer's fifth tab, its two buttons, and the view-model seams.
+        var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var panelXaml = File.ReadAllText(Path.Combine(appRoot, "Views", "SettingsPanel.xaml"));
+        True(panelXaml.Contains("<TabItem Header=\"Health\">", StringComparison.Ordinal));
+        True(panelXaml.Contains("HealthIntegrityButton", StringComparison.Ordinal));
+        var vm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"));
+        True(vm.Contains("healthReport: BuildHealthReport", StringComparison.Ordinal));
+        return;
     }
 
     private static OpenXblClient ClientFor(string json) =>

@@ -326,6 +326,56 @@ public sealed class DiagnosticLog
 
     private static string CreateCorrelationId() => Guid.NewGuid().ToString("N");
 
+    /// <summary>A redacted recent-failure summary for the Health page (0.50.4).</summary>
+    public sealed record RecentFailure(
+        DateTimeOffset TimestampUtc,
+        string Severity,
+        string Platform,
+        string Operation,
+        string CorrelationId);
+
+    /// <summary>
+    /// The newest non-Info events from the active event log, oldest first. The
+    /// entries were redacted at write time and this reads only labels, never
+    /// message text. Fail-soft: an unreadable log yields an empty list.
+    /// </summary>
+    [SuppressMessage("Design", "CA1031", Justification =
+        "The health page must render whatever the log allows; a torn log line is not an error.")]
+    public IReadOnlyList<RecentFailure> ReadRecentFailures(int max)
+    {
+        try
+        {
+            var path = Path.Combine(DirectoryPath, "events.ndjson");
+            if (!File.Exists(path)) return [];
+            var failures = new List<RecentFailure>();
+            foreach (var line in File.ReadLines(path))
+            {
+                try
+                {
+                    var entry = JsonSerializer.Deserialize<DiagnosticEvent>(line, JsonOptions.Compact);
+                    if (entry is null ||
+                        entry.Severity.Equals("Info", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    failures.Add(new RecentFailure(entry.TimestampUtc, entry.Severity,
+                        entry.Platform, entry.Operation, entry.CorrelationId));
+                }
+                catch (JsonException)
+                {
+                    // A torn or foreign line is skipped, never fatal.
+                }
+            }
+
+            return failures.Count <= max ? failures : failures[^max..];
+        }
+        catch (Exception)
+        {
+            return [];
+        }
+    }
+
     private sealed record DiagnosticEvent(
         DateTimeOffset TimestampUtc,
         string Version,

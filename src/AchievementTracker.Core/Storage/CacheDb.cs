@@ -1087,6 +1087,72 @@ public sealed class CacheDb
         return results;
     }
 
+    /// <summary>The cache schema version, straight from PRAGMA user_version (0.50.4).</summary>
+    public int GetSchemaVersion()
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "PRAGMA user_version";
+        return Convert.ToInt32(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>
+    /// SQLite quick_check on demand (the Health page's "Check now" — owner
+    /// decision: never automatic, it briefly locks the database). Returns "ok"
+    /// or the first reported problem.
+    /// </summary>
+    public string RunIntegrityCheck()
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "PRAGMA quick_check(1)";
+        return cmd.ExecuteScalar() as string ?? "no result";
+    }
+
+    /// <summary>Per-platform newest library (last_synced) and per-game state
+    /// (state_synced) stamps for the Health page (0.50.4); null = never.</summary>
+    public IReadOnlyList<HealthSyncStamp> GetSyncStamps(
+        string? steamAccountId, string? xboxAccountId, string? psnAccountId)
+    {
+        var results = new List<HealthSyncStamp>();
+        using var conn = Open();
+        // Steam's per-game achievement stamp predates the v4 rename and is
+        // ach_synced; Xbox/PSN gained state_synced in later migrations.
+        foreach (var (platform, table, stateColumn, account) in new[]
+        {
+            ("Steam", "steam_games_v2", "ach_synced", steamAccountId),
+            ("Xbox", "xbox_games_v2", "state_synced", xboxAccountId),
+            ("PlayStation", "psn_games", "state_synced", psnAccountId),
+        })
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText =
+                $"SELECT MAX(last_synced), MAX({stateColumn}) FROM {table} WHERE account_id = $account";
+            cmd.Parameters.AddWithValue("$account", account ?? "");
+            using var reader = cmd.ExecuteReader();
+            reader.Read();
+            results.Add(new HealthSyncStamp(
+                platform,
+                reader.IsDBNull(0) ? null : DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(0)),
+                reader.IsDBNull(1) ? null : DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(1))));
+        }
+
+        return results;
+    }
+
+    /// <summary>Xbox titles whose last full read was incomplete (defs_complete = 0).</summary>
+    public int CountXboxDegradedTitles(string? xboxAccountId)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT COUNT(*) FROM xbox_games_v2
+            WHERE account_id = $account AND COALESCE(defs_complete, 1) = 0
+            """;
+        cmd.Parameters.AddWithValue("$account", xboxAccountId ?? "");
+        return Convert.ToInt32(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
+    }
+
     private static List<UnlockHistoryEntry> ReadFeedRows(SqliteCommand cmd)
     {
         var results = new List<UnlockHistoryEntry>();

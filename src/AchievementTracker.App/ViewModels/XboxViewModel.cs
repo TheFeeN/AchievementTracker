@@ -264,6 +264,14 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
             StatusMessage = XboxBudgetStatus.Compose(paced, App.XboxRequests.EstimateWait());
     }
 
+    /// <summary>The RTA status line for the Health page (0.50.4) — the same wording
+    /// the sync-age tooltip shows, null when nothing is configured.</summary>
+    internal string? RtaHealthLine() => XboxRtaStatus.Line(
+        configured: _settings.XboxLiveRefreshTokenProtected is not null,
+        enabled: _settings.XboxRtaEnabled,
+        connected: _rtaConnection?.IsConnected == true,
+        authFailed: _rtaConnection?.AuthFailed == true);
+
     public async Task InitializeAsync(AppSettings settings, CacheDb cache)
     {
         _settings = settings;

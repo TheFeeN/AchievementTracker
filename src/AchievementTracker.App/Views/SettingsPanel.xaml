@@ -611,6 +611,57 @@
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>
+
+            <TabItem Header="Health">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="20">
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                            <TextBlock Text="App health" FontSize="18" FontWeight="Bold"
+                                       Foreground="{StaticResource TextPrimary}" />
+                            <TextBlock Style="{StaticResource HelpGlyph}"
+                                       ToolTip="Everything on this page comes from the local cache, settings, and diagnostics — opening it never contacts Steam, OpenXBL, Xbox Live, or PlayStation. Credentials show as present or absent only. The integrity check runs only when you press its button, because it briefly locks the local database." />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,8,0,4">
+                            <Button Content="Refresh" Style="{StaticResource ActionButton}" Padding="12,5"
+                                    Click="RefreshHealthButton_Click"
+                                    ToolTip="Re-read the local state (no service traffic)" />
+                            <Button x:Name="HealthIntegrityButton" Content="Check cache integrity now"
+                                    Style="{StaticResource ActionButton}" Padding="12,5" Margin="10,0,0,0"
+                                    Click="HealthIntegrityButton_Click"
+                                    ToolTip="Runs SQLite's quick_check on the local cache (briefly locks it)" />
+                        </StackPanel>
+                        <TextBlock x:Name="HealthIntegrityText" Foreground="{StaticResource TextMuted}"
+                                   TextWrapping="Wrap" Margin="0,0,0,8" />
+                        <ItemsControl x:Name="HealthList">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid Margin="0,2">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="170" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="HealthLabel" Text="{Binding Label}"
+                                                   Foreground="{StaticResource TextMuted}"
+                                                   VerticalAlignment="Top" />
+                                        <TextBlock Grid.Column="1" Text="{Binding Value}"
+                                                   Foreground="{StaticResource TextPrimary}"
+                                                   TextWrapping="Wrap" />
+                                    </Grid>
+                                    <DataTemplate.Triggers>
+                                        <DataTrigger Binding="{Binding IsHeader}" Value="True">
+                                            <Setter TargetName="HealthLabel" Property="Foreground"
+                                                    Value="{DynamicResource Accent}" />
+                                            <Setter TargetName="HealthLabel" Property="FontWeight" Value="Bold" />
+                                            <Setter TargetName="HealthLabel" Property="FontSize" Value="14" />
+                                            <Setter TargetName="HealthLabel" Property="Margin" Value="0,10,0,2" />
+                                        </DataTrigger>
+                                    </DataTemplate.Triggers>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
         </TabControl>
 
         <TextBlock Grid.Row="1" x:Name="ErrorText" Foreground="#FF8A8A"

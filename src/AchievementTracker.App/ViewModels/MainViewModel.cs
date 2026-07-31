@@ -547,6 +547,13 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             ? _cache.ListUnresolvedSteamGames(accountId)
             : [];
 
+    /// <summary>The Health tab's content (0.50.4): cache + settings + diagnostics only.</summary>
+    private IReadOnlyList<HealthLine> BuildHealthReport() =>
+        _cache is { } cache
+            ? HealthReport.Build(_settings, cache, Xbox.RtaHealthLine(),
+                ListUnresolvedSteamGames().Count)
+            : [new HealthLine("Cache", "not open")];
+
     /// <summary>Manually excludes a game from automatic achievement checks, or re-includes it.</summary>
     public void SetSteamAchievementSkip(uint appId, bool skip)
     {
@@ -567,7 +574,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         if (SettingsHost is not { } host) return;
         var panel = new Views.SettingsPanel(
             _settings, ListUnresolvedSteamGames, SetSteamAchievementSkip,
-            requestFullTrophySync: Psn.RequestFullTrophySync);
+            requestFullTrophySync: Psn.RequestFullTrophySync,
+            healthReport: BuildHealthReport,
+            cacheIntegrityCheck: () => _cache?.RunIntegrityCheck() ?? "no cache open");
         var saved = await host(panel);
         if (!saved && !panel.HasSaved) return;
 
