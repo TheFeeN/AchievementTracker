@@ -285,6 +285,7 @@ internal static partial class Program
             ("The unlock calendar shapes a year of days with opt-in streaks", CheckUnlockCalendarAsync),
             ("The Health page reports local state without service traffic", CheckHealthReportAsync),
             ("Decoded images re-present from a bounded memo on tab re-entry", CheckDecodedImageMemoAsync),
+            ("Covered RTA sessions poll presence faster and snap back", CheckRtaFastPresenceAsync),
             ("Settings opens as a top-right drawer inside the main window", CheckSettingsDrawerAsync),
             ("A Pinned filter shows only pinned rows on every platform", CheckPinnedFilterAsync),
         };
@@ -2417,6 +2418,64 @@ internal static partial class Program
         True(source.Contains("await Task.Run(() => CreateTileSource(bytes, tilePixels)",
             StringComparison.Ordinal));
         return Task.CompletedTask;
+    }
+
+    // Owner request 31 July 2026: presence checks come SOONER while real-time unlocks pay
+    // the bill — 30 s instead of 60 s, but only while the socket is healthy AND every
+    // active title is covered (that is what relieves the achievement polls and funds the
+    // extra traffic). An uncovered title or a socket drop restores the base cadence
+    // within one tick; the fast interval can only shorten presence, never stretch it.
+    private static async Task CheckRtaFastPresenceAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            cache.UpsertXboxGames("account", [new XboxGame("title", "Game", null, null, 0, 1, 0, 10)]);
+            var source = new FakeXboxSource { CurrentSnapshot = Snapshot("title", false) };
+            var options = new XboxWatcherOptions(
+                TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(60),
+                TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(45), TimeSpan.FromSeconds(1))
+            {
+                RtaCoveredAchievementInterval = TimeSpan.FromMinutes(5),
+                RtaPresenceInterval = TimeSpan.FromSeconds(30),
+            };
+            var connected = false;
+            var covered = false;
+            using var clock = new DeterministicWatcherClock();
+            await using var watcher = new XboxWatcher(source, cache, "account", () => 0, options,
+                utcNow: clock.UtcNow, delay: clock.DelayAsync,
+                rtaCovered: _ => covered, rtaConnected: () => connected);
+            watcher.Start();
+
+            // Baseline: first tick polls presence once.
+            await clock.WaitParkedAsync();
+            var presence = Volatile.Read(ref source.PresenceCalls);
+            True(presence > 0);
+
+            // Disconnected: 30 s is NOT enough at the 60 s base cadence.
+            clock.Advance(TimeSpan.FromSeconds(30));
+            await clock.PumpAsync();
+            Equal(presence, Volatile.Read(ref source.PresenceCalls));
+
+            // Connected AND covered: the next 30 s IS enough (60 s elapsed total also
+            // proves nothing was lost while slow).
+            connected = true;
+            covered = true;
+            clock.Advance(TimeSpan.FromSeconds(30));
+            await clock.PumpAsync();
+            Equal(presence + 1, Volatile.Read(ref source.PresenceCalls));
+
+            // Fast cadence sustained: another 30 s ticks again…
+            clock.Advance(TimeSpan.FromSeconds(30));
+            await clock.PumpAsync();
+            Equal(presence + 2, Volatile.Read(ref source.PresenceCalls));
+
+            // …but an active title losing coverage restores the base cadence at once:
+            // 30 s no longer ticks presence.
+            covered = false;
+            clock.Advance(TimeSpan.FromSeconds(30));
+            await clock.PumpAsync();
+            Equal(presence + 2, Volatile.Read(ref source.PresenceCalls));
+        });
     }
 
     private static OpenXblClient ClientFor(string json) =>

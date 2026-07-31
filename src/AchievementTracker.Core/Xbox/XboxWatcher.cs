@@ -19,6 +19,7 @@ public sealed class XboxWatcher : IAsyncDisposable
     private readonly Func<DateTimeOffset> _utcNow;
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
     private readonly Func<string, bool> _rtaCovered;
+    private readonly Func<bool> _rtaConnected;
     private CancellationTokenSource? _cts;
     private Task? _loop;
     private int _isPaused;
@@ -35,7 +36,8 @@ public sealed class XboxWatcher : IAsyncDisposable
         DiagnosticLog? diagnostics = null,
         Func<DateTimeOffset>? utcNow = null,
         Func<TimeSpan, CancellationToken, Task>? delay = null,
-        Func<string, bool>? rtaCovered = null)
+        Func<string, bool>? rtaCovered = null,
+        Func<bool>? rtaConnected = null)
     {
         _source = source;
         _cache = cache;
@@ -53,6 +55,7 @@ public sealed class XboxWatcher : IAsyncDisposable
         // live subscription for a title (the runningAppId Func idiom). Default: never —
         // without RTA the poll cadence is exactly the pre-candidate-5 behavior.
         _rtaCovered = rtaCovered ?? (static _ => false);
+        _rtaConnected = rtaConnected ?? (static () => false);
     }
 
     public event Action<XboxPresence>? PresenceChanged;
@@ -114,7 +117,18 @@ public sealed class XboxWatcher : IAsyncDisposable
                 }
 
                 var now = _utcNow();
-                if (now - lastPresence >= _options.PresenceInterval)
+                // Owner request (31 July 2026): faster start/stop detection while
+                // real-time unlocks pay the bill. min() so this only ever
+                // shortens; gated on a healthy socket AND full coverage of the
+                // active set, because THAT is what relieves the achievement
+                // polls and funds the extra presence traffic (see the option's
+                // remarks for the budget arithmetic).
+                var presenceInterval = _rtaConnected()
+                        && activeTitles.Keys.All(id => _rtaCovered(id))
+                    ? TimeSpan.FromTicks(Math.Min(
+                        _options.RtaPresenceInterval.Ticks, _options.PresenceInterval.Ticks))
+                    : _options.PresenceInterval;
+                if (now - lastPresence >= presenceInterval)
                 {
                     lastPresence = now;
                     var presence = FilterHiddenDevices(await _source.GetPresenceAsync(_xuid, ct).ConfigureAwait(false));

@@ -361,7 +361,11 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         _watcherOptions = watcherOptions;
         _watcher = new XboxWatcher(_client, _cache!, _settings.XboxXuid!,
             () => _settings.XboxPollIntervalSeconds, watcherOptions,
-            rtaCovered: IsRtaCovering);
+            rtaCovered: IsRtaCovering,
+            // Presence speeds up only while the socket is genuinely healthy —
+            // the same connection state the coverage seam requires (0.50.6).
+            rtaConnected: () => _rtaConnection?.IsConnected == true
+                && _rtaConnection?.AuthFailed != true);
         _watcher.PresenceChanged += p => RunOnUi(() => OnPresenceChanged(p));
         _watcher.AchievementUnlocked += (titleId, def, at) => RunOnUi(() => OnAchievementUnlocked(titleId, def, at));
         _watcher.StateRefreshed += s => RunOnUi(() => OnStateRefreshed(s));

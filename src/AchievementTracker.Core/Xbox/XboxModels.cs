@@ -110,6 +110,19 @@ public sealed record XboxWatcherOptions(
     public TimeSpan RtaCoveredAchievementInterval { get; init; } = TimeSpan.FromMinutes(5);
 
     /// <summary>
+    /// The FASTER presence cadence while real-time unlocks are paying the bill
+    /// (owner request, 31 July 2026: start/stop detection sooner, spending the
+    /// budget RTA freed). Applies via min() — it can only shorten presence,
+    /// never stretch it — and ONLY while the RTA socket is healthy AND every
+    /// active title is covered, because that is what relieves the achievement
+    /// polls to 5 min: 30 s presence (120/h) + covered polls (~12-24/h) stays
+    /// inside the 150/h allowance, while 30 s beside full-rate 60 s polls
+    /// would not. An uncovered active title or a socket drop restores the base
+    /// cadence within one tick.
+    /// </summary>
+    public TimeSpan RtaPresenceInterval { get; init; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>
     /// Presence device types whose sessions are ignored entirely — they contribute no presence
     /// state and receive no achievement polling. Case-insensitive; empty tracks every reported
     /// device. Used to hide cross-platform Microsoft-account sessions: the PS5 version of
