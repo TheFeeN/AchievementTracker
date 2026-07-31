@@ -95,9 +95,13 @@ platform logos, data backup, and more; v0.45.0 hidden-name toggles + hidden Stea
 reveal; v0.44.0 the Steam cached-first game view; v0.43.0 the toast position
 picker/unlock-detection re-read/auto-resume; v0.42.0 the search-box clear buttons, skip
 list, and themed disabled buttons; v0.41.0 the unlock ping; v0.40.0 the Xbox
-PlayStation-session filter; v0.39.0 the Codex-review remediation. In Testing: the
-`0.49.1`–`0.49.12` deselect + DLC-separation candidates, the `0.48.2`–`0.48.33` candidates
-(mostly event-dependent hardening from the July audit and review — see `FeatureRequests.md`
+PlayStation-session filter; v0.39.0 the Codex-review remediation. Nine candidates were
+owner-confirmed 31 July 2026 and ride to the next milestone: the ✕ deselect, PSN trophy
+grouping, the Xbox launch split, the PSN group import onto Xbox/Steam siblings, the
+full-library trophy sync, and four hardening/QoL fixes (`0.48.30`/`0.48.28`/`0.48.2`/
+`0.48.26`). In Testing: the new-content event candidates
+(`0.49.5`/`0.49.7`/`0.49.8`/`0.49.11`), the remaining `0.48.x` candidates (mostly
+event-dependent hardening from the July audit and review — see `FeatureRequests.md`
 for each one's confirm/disconfirm signature), plus the long-carried retry-banner counter,
 PSN expiry reminder, and cache-interference message. The deterministic suite is 220/220
 with clean Debug and Release warnings-as-errors builds, run as one command via
