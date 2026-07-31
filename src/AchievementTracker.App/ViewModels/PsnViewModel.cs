@@ -911,7 +911,18 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
             _activePresencePlatform = null;
             CurrentlyPlayingText = "";
         }
+
+        // The session recorder (0.50.8): the key is the MATCHED trophy row's id
+        // where possible — presence ids (CUSA/PPSA) never match NPWR, so the
+        // name+platform matcher supplies the identity the library actually uses.
+        var matched = IsGameRunning ? FindActivePresenceGame() : null;
+        ActiveGameObserved?.Invoke(
+            matched?.NpCommunicationId ?? (IsGameRunning ? _activePresenceTitleId : null),
+            matched?.Name ?? _activePresenceGameName);
     }
+
+    /// <summary>MainViewModel's session-recorder hook (0.50.8): (gameKey, name), nulls when idle.</summary>
+    internal Action<string?, string?>? ActiveGameObserved { get; set; }
 
     internal void ClearPresenceForReconfigure()
     {

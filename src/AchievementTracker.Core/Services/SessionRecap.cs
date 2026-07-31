@@ -1,0 +1,122 @@
+using System.Globalization;
+
+namespace AchievementTracker.Core.Services;
+
+/// <summary>A game row's counts at a moment in time; Score is Xbox Gamerscore, null elsewhere.</summary>
+public sealed record SessionSnapshot(int Unlocked, int Total, int? Score);
+
+/// <summary>One finished play session, ready for the Stats card.</summary>
+public sealed record SessionRecap(
+    string Platform,
+    string GameName,
+    DateTimeOffset StartedAt,
+    DateTimeOffset EndedAt,
+    int UnlocksEarned,
+    int? ScoreEarned,
+    double CompletionBefore,
+    double CompletionAfter)
+{
+    public TimeSpan Duration => EndedAt - StartedAt;
+}
+
+/// <summary>
+/// The session recorder (owner request, 31 July 2026, recap arc): one active
+/// session per platform, seeded from the presence signals the watchers already
+/// raise, diffing the game row's cached counts at start vs end. Last-session-
+/// only by design (owner decision: no persistence in v1). The ~10-minute
+/// silence rule discards short nothing-happened sessions — menu checks and
+/// false starts — but a LONG empty session still reports honestly.
+/// </summary>
+public sealed class SessionRecorder
+{
+    public static readonly TimeSpan EmptySessionSilence = TimeSpan.FromMinutes(10);
+
+    private sealed record Active(
+        string GameKey, string GameName, DateTimeOffset StartedAt, SessionSnapshot? Baseline);
+
+    private readonly object _gate = new();
+    private readonly Dictionary<string, Active> _active = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Reports a platform's current active game (null = nothing running).
+    /// Idempotent while the game is unchanged. Returns the finished recap when
+    /// a session just ended and has something worth showing, else null.
+    /// </summary>
+    public SessionRecap? Observe(
+        string platform, string? gameKey, string? gameName,
+        Func<string, SessionSnapshot?> snapshotOf, DateTimeOffset now)
+    {
+        lock (_gate)
+        {
+            _active.TryGetValue(platform, out var active);
+            var unchanged = active is not null && gameKey is not null
+                && gameKey.Equals(active.GameKey, StringComparison.Ordinal);
+            if (unchanged) return null;
+
+            SessionRecap? recap = null;
+            if (active is not null)
+            {
+                _active.Remove(platform);
+                recap = Build(platform, active, snapshotOf(active.GameKey), now);
+            }
+
+            if (gameKey is not null)
+            {
+                _active[platform] = new Active(
+                    gameKey, gameName ?? gameKey, now, snapshotOf(gameKey));
+            }
+
+            return recap;
+        }
+    }
+
+    private static SessionRecap? Build(
+        string platform, Active active, SessionSnapshot? end, DateTimeOffset now)
+    {
+        var unlocks = end is not null && active.Baseline is not null
+            ? Math.Max(0, end.Unlocked - active.Baseline.Unlocked)
+            : 0;
+        int? score = end?.Score is { } endScore && active.Baseline?.Score is { } baseScore
+            ? Math.Max(0, endScore - baseScore)
+            : null;
+        if (now - active.StartedAt < EmptySessionSilence && unlocks == 0 && (score ?? 0) == 0)
+            return null;
+
+        static double Completion(SessionSnapshot? snap) =>
+            snap is { Total: > 0 } ? snap.Unlocked * 100.0 / snap.Total : 0;
+        return new SessionRecap(
+            platform, active.GameName, active.StartedAt, now, unlocks, score,
+            Completion(active.Baseline), Completion(end ?? active.Baseline));
+    }
+}
+
+/// <summary>The card's wording, platform-terminology-correct and checkable.</summary>
+public static class SessionRecapText
+{
+    public static string Title(SessionRecap recap) =>
+        $"Last session — {recap.GameName} ({recap.Platform})";
+
+    public static IReadOnlyList<string> Lines(SessionRecap recap)
+    {
+        var lines = new List<string>
+        {
+            $"Played for {DurationText(recap.Duration)}",
+        };
+        var word = recap.Platform == "PlayStation" ? "trophies earned" : "achievements unlocked";
+        var earned = $"{recap.UnlocksEarned} {word}";
+        if (recap.ScoreEarned is { } score && score > 0) earned += $" · +{score:N0} G";
+        lines.Add(earned);
+        if (Math.Abs(recap.CompletionAfter - recap.CompletionBefore) >= 0.05)
+        {
+            lines.Add(string.Create(CultureInfo.InvariantCulture,
+                $"Completion {recap.CompletionBefore:0.#}% → {recap.CompletionAfter:0.#}%"));
+        }
+
+        return lines;
+    }
+
+    public static string DurationText(TimeSpan duration) =>
+        duration.TotalHours >= 1
+            ? $"{(int)duration.TotalHours} h {duration.Minutes} min"
+            : $"{Math.Max(1, (int)Math.Round(duration.TotalMinutes))} min";
+}

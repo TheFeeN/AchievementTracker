@@ -6,6 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
 using AchievementTracker.App.ViewModels;
 using AchievementTracker.Core.Services;
 
@@ -73,6 +74,56 @@ public partial class MainWindow : Window
 
     private void SettingsScrim_MouseLeftButtonDown(object sender, MouseButtonEventArgs e) =>
         _settingsPanel?.RequestCancel();
+
+    /// <summary>
+    /// Saves the last-session card as a PNG (owner decision, 31 July 2026:
+    /// "something i can screenshot or export to a .png to potentially share" —
+    /// deliberately no toast). Purely local: the file goes wherever the owner
+    /// picks and nothing is uploaded. The Export button hides during the render
+    /// so the image is clean.
+    /// </summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification =
+        "The export is a fail-soft owner action; failures land in diagnostics and a dialog.")]
+    private void ExportLastSessionButton_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var dialog = new Microsoft.Win32.SaveFileDialog
+            {
+                Title = "Export the session recap",
+                Filter = "PNG image|*.png",
+                FileName = $"session-recap-{DateTime.Now:yyyyMMdd-HHmm}.png",
+            };
+            if (dialog.ShowDialog(this) != true) return;
+
+            var button = (UIElement)sender;
+            button.Visibility = Visibility.Hidden;
+            try
+            {
+                LastSessionCard.UpdateLayout();
+                var bitmap = new RenderTargetBitmap(
+                    (int)Math.Ceiling(LastSessionCard.ActualWidth),
+                    (int)Math.Ceiling(LastSessionCard.ActualHeight),
+                    96, 96, PixelFormats.Pbgra32);
+                bitmap.Render(LastSessionCard);
+                var encoder = new PngBitmapEncoder();
+                encoder.Frames.Add(BitmapFrame.Create(bitmap));
+                using var stream = System.IO.File.Create(dialog.FileName);
+                encoder.Save(stream);
+            }
+            finally
+            {
+                button.Visibility = Visibility.Visible;
+            }
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLog.Current.WriteException(
+                "Application", "SessionRecap.Export", ex, severity: "Warning");
+            MessageBox.Show(this, $"The PNG could not be saved: {ex.Message}",
+                "Achievement Tracker", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
 
     /// <summary>
     /// Blocks the dimmed app behind the drawer WITHOUT WPF's disabled look

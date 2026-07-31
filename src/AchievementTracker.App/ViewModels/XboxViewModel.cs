@@ -1219,7 +1219,14 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
             _activeTitleCount = 1;
             CurrentlyPlayingText = "";
         }
+
+        // The session recorder (0.50.8) observes every presence report; the
+        // recorder itself is idempotent while the active title is unchanged.
+        ActiveGameObserved?.Invoke(_activeTitleId, _activeTitleName);
     }
+
+    /// <summary>MainViewModel's session-recorder hook (0.50.8): (gameKey, name), nulls when idle.</summary>
+    internal Action<string?, string?>? ActiveGameObserved { get; set; }
 
     /// <summary>
     /// A title being played moves to the top of the list in-session (owner request,

@@ -783,6 +783,7 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
                         <!-- Scope filter: every block narrows to the selected platform. -->
@@ -1112,6 +1113,45 @@
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
                             </StackPanel>
+                        </Border>
+
+                        <!-- Last session (owner request, 31 July 2026, recap arc): a quiet
+                             card designed to screenshot or export — no toast, by owner
+                             decision. Hidden until a session with something to show ends;
+                             short empty sessions never produce one. -->
+                        <Border Grid.Row="6" Grid.Column="0" Grid.ColumnSpan="2"
+                                x:Name="LastSessionCard"
+                                Background="{DynamicResource BgPanel}"
+                                CornerRadius="8" Padding="18" Margin="0,8,0,0">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Stats.LastSessionTitle}" Value="">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Content="Export PNG"
+                                        Style="{StaticResource ActionButton}" Padding="12,5"
+                                        VerticalAlignment="Top"
+                                        Click="ExportLastSessionButton_Click"
+                                        ToolTip="Save this card as a PNG image — nothing is uploaded or shared" />
+                                <StackPanel>
+                                    <TextBlock Text="{Binding Stats.LastSessionTitle}"
+                                               Foreground="{DynamicResource Accent}"
+                                               FontSize="16" FontWeight="Bold" Margin="0,0,0,6" />
+                                    <ItemsControl ItemsSource="{Binding Stats.LastSessionLines}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding}" Foreground="{StaticResource TextPrimary}"
+                                                           FontSize="13" Margin="0,1" />
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </DockPanel>
                         </Border>
 
                         <!-- While you were away (owner request, 31 July 2026, recap arc):

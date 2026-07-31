@@ -287,6 +287,7 @@ internal static partial class Program
             ("Decoded images re-present from a bounded memo on tab re-entry", CheckDecodedImageMemoAsync),
             ("Covered RTA sessions poll presence faster and snap back", CheckRtaFastPresenceAsync),
             ("The away digest covers exactly the closed period", CheckAwayDigestAsync),
+            ("Session recaps diff row counts and respect the silence rule", CheckSessionRecorderAsync),
             ("Settings opens as a top-right drawer inside the main window", CheckSettingsDrawerAsync),
             ("A Pinned filter shows only pinned rows on every platform", CheckPinnedFilterAsync),
         };
@@ -2505,6 +2506,69 @@ internal static partial class Program
         True(statsVm.Contains("_digestWindowSet = true;", StringComparison.Ordinal));
         var xaml = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml"));
         True(xaml.Contains("Stats.AwayTitle", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
+    // Owner request 31 July 2026 (recap arc, card half): one session per platform,
+    // diffing the game row's counts at start vs end. The ~10-min silence rule discards
+    // short nothing-happened sessions but a LONG empty session reports honestly; a game
+    // switch ends the old session and starts the new one atomically; wording is
+    // platform-terminology-correct; the card is screenshot/PNG-export material, no toast.
+    private static Task CheckSessionRecorderAsync()
+    {
+        var recorder = new SessionRecorder();
+        var t0 = new DateTimeOffset(2026, 7, 31, 20, 0, 0, TimeSpan.Zero);
+        var snapshots = new Dictionary<string, SessionSnapshot>(StringComparer.Ordinal)
+        {
+            ["dest"] = new(21, 60, 440),
+        };
+        SessionSnapshot? Lookup(string key) => snapshots.TryGetValue(key, out var s) ? s : null;
+
+        True(recorder.Observe("Xbox", "dest", "Destiny", Lookup, t0) is null);
+        True(recorder.Observe("Xbox", "dest", "Destiny", Lookup, t0.AddMinutes(5)) is null);
+
+        snapshots["dest"] = new(24, 60, 530);
+        var recap = recorder.Observe("Xbox", null, null, Lookup, t0.AddMinutes(42));
+        True(recap is not null);
+        Equal(3, recap!.UnlocksEarned);
+        Equal(90, recap.ScoreEarned);
+        Equal(35.0, Math.Round(recap.CompletionBefore, 1));
+        Equal(40.0, Math.Round(recap.CompletionAfter, 1));
+        Equal("Last session — Destiny (Xbox)", SessionRecapText.Title(recap));
+        var lines = SessionRecapText.Lines(recap);
+        True(lines.Contains("Played for 42 min"));
+        True(lines.Contains("3 achievements unlocked · +90 G"));
+        True(lines.Contains("Completion 35% → 40%"));
+
+        // A short empty session stays silent…
+        True(recorder.Observe("Xbox", "dest", "Destiny", Lookup, t0.AddHours(1)) is null);
+        True(recorder.Observe("Xbox", null, null, Lookup, t0.AddHours(1).AddMinutes(5)) is null);
+
+        // …a LONG empty one reports honestly, with trophy wording on PlayStation.
+        snapshots["np"] = new(10, 50, null);
+        True(recorder.Observe("PlayStation", "np", "Astro Bot", Lookup, t0) is null);
+        var empty = recorder.Observe("PlayStation", null, null, Lookup, t0.AddHours(2));
+        True(empty is not null);
+        Equal(0, empty!.UnlocksEarned);
+        True(SessionRecapText.Lines(empty).Contains("0 trophies earned"));
+
+        // Switching games ends the old session and starts the new one atomically.
+        snapshots["a"] = new(1, 10, null);
+        snapshots["b"] = new(0, 5, null);
+        True(recorder.Observe("Steam", "a", "Game A", Lookup, t0) is null);
+        snapshots["a"] = new(2, 10, null);
+        var switched = recorder.Observe("Steam", "b", "Game B", Lookup, t0.AddMinutes(30));
+        True(switched is not null && switched!.GameName == "Game A" && switched.UnlocksEarned == 1);
+
+        // Wiring: all three platforms feed the recorder; the card and export exist.
+        var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var mainVm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"));
+        True(mainVm.Contains("ObserveSession(\"Steam\"", StringComparison.Ordinal));
+        True(mainVm.Contains("ObserveSession(\"Xbox\", key, name)", StringComparison.Ordinal));
+        True(mainVm.Contains("ObserveSession(\"PlayStation\", key, name)", StringComparison.Ordinal));
+        var xaml = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml"));
+        True(xaml.Contains("x:Name=\"LastSessionCard\"", StringComparison.Ordinal));
+        True(xaml.Contains("ExportLastSessionButton_Click", StringComparison.Ordinal));
         return Task.CompletedTask;
     }
 

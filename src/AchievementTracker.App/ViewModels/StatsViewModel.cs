@@ -99,6 +99,20 @@ public sealed partial class StatsViewModel : ObservableObject
     private DateTimeOffset _digestUntil;
     private bool _digestWindowSet;
 
+    // The last-session recap card (0.50.8): last session only, by owner decision.
+    public ObservableCollection<string> LastSessionLines { get; } = [];
+
+    [ObservableProperty]
+    private string lastSessionTitle = "";
+
+    public void SetLastSession(SessionRecap recap)
+    {
+        LastSessionTitle = SessionRecapText.Title(recap);
+        LastSessionLines.Clear();
+        foreach (var line in SessionRecapText.Lines(recap))
+            LastSessionLines.Add(line);
+    }
+
     partial void OnShowStreaksChanged(bool value)
     {
         // Owner decision: streaks are opt-in, off by default, persisted — but a

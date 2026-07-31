@@ -122,6 +122,10 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         Xbox.InAppAchievementUnlocked += info => RunOnUi(() => RecordInAppUnlock(info));
         Psn.InAppAchievementUnlocked += info => RunOnUi(() => RecordInAppUnlock(info));
         Psn.FullTrophySyncCompleted += () => _ = RunContentImportSweepAsync();
+        // The session recorder (0.50.8): both handlers already arrive on the UI
+        // thread through the VMs' own RunOnUi presence wrapping.
+        Xbox.ActiveGameObserved = (key, name) => ObserveSession("Xbox", key, name);
+        Psn.ActiveGameObserved = (key, name) => ObserveSession("PlayStation", key, name);
     }
 
     /// <summary>
@@ -1165,6 +1169,50 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             CurrentlyPlayingText = "";
         }
         ViewRunningGameCommand.NotifyCanExecuteChanged();
+
+        // The session recorder (0.50.8) observes every running-game report;
+        // the recorder is idempotent while the game is unchanged.
+        ObserveSession("Steam",
+            appId?.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            appId is { } running
+                ? Games.FirstOrDefault(g => g.AppId == running)?.Name ?? $"App {running}"
+                : null);
+    }
+
+    /// <summary>The session recorder (0.50.8): one active session per platform,
+    /// last-session-only, surfaced as the Stats recap card.</summary>
+    internal SessionRecorder Sessions { get; } = new();
+
+    private void ObserveSession(string platform, string? gameKey, string? gameName)
+    {
+        var recap = Sessions.Observe(platform, gameKey, gameName,
+            key => SnapshotFor(platform, key), DateTimeOffset.Now);
+        if (recap is not null) Stats.SetLastSession(recap);
+    }
+
+    /// <summary>The game row's current counts — the recorder diffs these at start vs end.</summary>
+    private SessionSnapshot? SnapshotFor(string platform, string gameKey)
+    {
+        switch (platform)
+        {
+            case "Steam":
+                return uint.TryParse(gameKey, out var appId)
+                    && Games.FirstOrDefault(g => g.AppId == appId) is { } steamRow
+                    ? new SessionSnapshot(
+                        steamRow.AchievementUnlocked ?? 0, steamRow.AchievementTotal ?? 0, null)
+                    : null;
+            case "Xbox":
+                return Xbox.Games.FirstOrDefault(g =>
+                        g.TitleId.Equals(gameKey, StringComparison.OrdinalIgnoreCase)) is { } xboxRow
+                    ? new SessionSnapshot(
+                        xboxRow.AchievementUnlocked, xboxRow.AchievementTotal, xboxRow.ScoreEarned)
+                    : null;
+            default:
+                return Psn.Games.FirstOrDefault(g =>
+                        g.NpCommunicationId.Equals(gameKey, StringComparison.OrdinalIgnoreCase)) is { } psnRow
+                    ? new SessionSnapshot(psnRow.EarnedTotal, psnRow.DefinedTotal, null)
+                    : null;
+        }
     }
 
     private void OnAchievementUnlocked(UnlockedAchievement unlock)
