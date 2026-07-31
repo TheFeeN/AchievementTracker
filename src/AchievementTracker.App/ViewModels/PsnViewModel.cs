@@ -17,7 +17,7 @@ namespace AchievementTracker.App.ViewModels;
 /// library and per-title trophies, poll-based unlock detection, cache-first
 /// loading. Mirrors XboxViewModel's shape deliberately.
 /// </summary>
-public partial class PsnViewModel : ObservableObject, IAsyncDisposable
+public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContentGroupSummarySource
 {
     private AppSettings _settings = new();
     private CacheDb? _cache;
@@ -856,7 +856,21 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
         TotalCount = Achievements.Count;
         UnlockedCount = Achievements.Count(a => a.Unlocked);
         CompletionPercent = TotalCount > 0 ? UnlockedCount * 100.0 / TotalCount : 0;
+        GroupCountsVersion++;
     }
+
+    /// <summary>Bumped when earned state changes so group headers reconvert (0.50.1).</summary>
+    [ObservableProperty]
+    private int groupCountsVersion;
+
+    /// <summary>
+    /// Trophy-group header summary, computed over the FULL row set — never the
+    /// filtered view, which would misreport under Locked/Earned/Pinned.
+    /// </summary>
+    public (string Text, bool Complete) GroupSummary(string groupName) =>
+        ContentGroupSummary.Compose(Achievements
+            .Where(a => a.ContentGroupName == groupName)
+            .Select(a => (a.Unlocked, a.Gamerscore)));
 
     internal void OnPresenceChanged(PsnPresence presence)
     {

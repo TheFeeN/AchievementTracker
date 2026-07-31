@@ -15,7 +15,7 @@ using CommunityToolkit.Mvvm.Input;
 
 namespace AchievementTracker.App.ViewModels;
 
-public partial class MainViewModel : ObservableObject, IAsyncDisposable
+public partial class MainViewModel : ObservableObject, IAsyncDisposable, IContentGroupSummarySource
 {
     private AppSettings _settings = new();
     private CacheDb? _cache;
@@ -1073,7 +1073,21 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable
         TotalCount = Achievements.Count;
         UnlockedCount = Achievements.Count(a => a.Unlocked);
         CompletionPercent = TotalCount > 0 ? UnlockedCount * 100.0 / TotalCount : 0;
+        GroupCountsVersion++;
     }
+
+    /// <summary>Bumped when unlock state changes so group headers reconvert (0.50.1).</summary>
+    [ObservableProperty]
+    private int groupCountsVersion;
+
+    /// <summary>
+    /// Content-group header summary, computed over the FULL row set — never the
+    /// filtered view, which would misreport under Locked/Unlocked/Pinned.
+    /// </summary>
+    public (string Text, bool Complete) GroupSummary(string groupName) =>
+        ContentGroupSummary.Compose(Achievements
+            .Where(a => a.ContentGroupName == groupName)
+            .Select(a => (a.Unlocked, a.Gamerscore)));
 
     /// <summary>Test seam: the running-game activity timestamp source (deterministic in checks).</summary>
     internal Func<DateTimeOffset> RunningNow { get; set; } = static () => DateTimeOffset.UtcNow;

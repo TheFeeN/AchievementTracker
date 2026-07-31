@@ -81,6 +81,7 @@ internal static partial class Program
             ("OpenXBL title and achievement pagination is complete", CheckXboxPaginationAsync),
             ("Fake percent-shaped Xbox progress never renders a bar", CheckXboxFakeProgressFilteredAsync),
             ("One-step progress counters never render a bar", CheckOneStepProgressHiddenAsync),
+            ("Content-group headers carry their own completion counts", CheckGroupCompletionCountsAsync),
             ("OpenXBL MinutesPlayed stats parse tolerantly", CheckXboxPlaytimeStatsParseAsync),
             ("Xbox playtime cache updates are monotonic and account-scoped", CheckXboxPlaytimeCacheAsync),
             ("Playtime tooltip wording matches the pinned table", CheckPlaytimeTextWordingAsync),
@@ -2077,6 +2078,50 @@ internal static partial class Program
             "Providers", "SteamAchievementProvider.cs");
         True(File.ReadAllText(provider).Contains("if (target <= 1) continue;", StringComparison.Ordinal));
         return Task.CompletedTask;
+    }
+
+    // Owner request 31 July 2026 (approved queue #1): content-group headers carry their own
+    // completion counts — counts + percent, the Gamerscore split when rows carry scores, and
+    // a green ✔ when the group is done. Computed over the FULL row set so the Locked/
+    // Unlocked/Pinned filters never change what a group claims about itself.
+    private static async Task CheckGroupCompletionCountsAsync()
+    {
+        Equal(("2/3 (67%) · 25/40 G", false), ContentGroupSummary.Compose(
+            [(true, 10), (true, 15), (false, 15)]));
+        Equal(("1/4 (25%)", false), ContentGroupSummary.Compose(
+            [(true, null), (false, null), (false, null), (false, null)]));
+        Equal(("2/2 (100%) · 30/30 G", true), ContentGroupSummary.Compose(
+            [(true, 10), (true, 20)]));
+        Equal(("", false), ContentGroupSummary.Compose([]));
+
+        // The VM answers over the full set, filter-independent.
+        await using var xbox = new XboxViewModel();
+        xbox.Achievements.Add(new AchievementItemViewModel(
+            "1", "Base One", "", hidden: false, "", "", 10.0,
+            unlocked: true, DateTimeOffset.UtcNow, null, null, gamerscore: 30, isPinnable: true)
+        { ContentGroupName = "Base Game", ContentGroupRank = 0 });
+        xbox.Achievements.Add(new AchievementItemViewModel(
+            "2", "Base Two", "", hidden: false, "", "", 10.0,
+            unlocked: false, null, null, null, gamerscore: 70, isPinnable: true)
+        { ContentGroupName = "Base Game", ContentGroupRank = 0 });
+        xbox.Achievements.Add(new AchievementItemViewModel(
+            "3", "DLC One", "", hidden: false, "", "", 10.0,
+            unlocked: true, DateTimeOffset.UtcNow, null, null, gamerscore: 50, isPinnable: true)
+        { ContentGroupName = "Title Update 1", ContentGroupRank = 1 });
+
+        Equal(("1/2 (50%) · 30/100 G", false), xbox.GroupSummary("Base Game"));
+        Equal(("1/1 (100%) · 50/50 G", true), xbox.GroupSummary("Title Update 1"));
+
+        xbox.SetFilterCommand.Execute("Locked");
+        Equal(("1/2 (50%) · 30/100 G", false), xbox.GroupSummary("Base Game"));
+
+        // The header wiring: both converters bound in the shared group style, with the
+        // version binding that forces reconversion when unlock state changes.
+        var appXaml = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
+            "src", "AchievementTracker.App", "App.xaml"));
+        True(appXaml.Contains("Converter=\"{StaticResource GroupSummaryText}\"", StringComparison.Ordinal));
+        True(appXaml.Contains("Converter=\"{StaticResource GroupCompleteVis}\"", StringComparison.Ordinal));
+        True(appXaml.Contains("Path=\"DataContext.GroupCountsVersion\"", StringComparison.Ordinal));
     }
 
     private static OpenXblClient ClientFor(string json) =>

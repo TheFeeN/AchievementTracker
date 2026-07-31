@@ -18,7 +18,7 @@ namespace AchievementTracker.App.ViewModels;
 /// presence-driven "now playing", and unlock toasts. Independent of the Steam
 /// view model apart from sharing the cache and the achievement row VM.
 /// </summary>
-public partial class XboxViewModel : ObservableObject, IAsyncDisposable
+public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IContentGroupSummarySource
 {
     private AppSettings _settings = new();
     private CacheDb? _cache;
@@ -1137,7 +1137,21 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
         TotalCount = Achievements.Count;
         UnlockedCount = Achievements.Count(a => a.Unlocked);
         CompletionPercent = TotalCount > 0 ? UnlockedCount * 100.0 / TotalCount : 0;
+        GroupCountsVersion++;
     }
+
+    /// <summary>Bumped when unlock state changes so group headers reconvert (0.50.1).</summary>
+    [ObservableProperty]
+    private int groupCountsVersion;
+
+    /// <summary>
+    /// Content-group header summary, computed over the FULL row set — never the
+    /// filtered view, which would misreport under Locked/Unlocked/Pinned.
+    /// </summary>
+    public (string Text, bool Complete) GroupSummary(string groupName) =>
+        ContentGroupSummary.Compose(Achievements
+            .Where(a => a.ContentGroupName == groupName)
+            .Select(a => (a.Unlocked, a.Gamerscore)));
 
     internal void OnPresenceChanged(XboxPresence presence)
     {
