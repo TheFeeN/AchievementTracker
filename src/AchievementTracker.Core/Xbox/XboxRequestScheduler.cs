@@ -31,6 +31,14 @@ public sealed class XboxRequestScheduler
     private int _grantsSinceObservation;
     private bool _hasProbe;
     private long _lastProbe;
+    private int _interactiveWaiting;
+
+    /// <summary>
+    /// How long a deferring background request stands aside before re-checking
+    /// whether the interactive queue has drained. Short and fixed: the point is
+    /// to stay out of the way, not to model the refill.
+    /// </summary>
+    private static readonly TimeSpan InteractivePendingRecheck = TimeSpan.FromSeconds(1);
 
     public XboxRequestScheduler(
         double burstCapacity = 10,
@@ -62,62 +70,95 @@ public sealed class XboxRequestScheduler
         _lastTimestamp = _getTimestamp();
     }
 
-    public async ValueTask WaitAsync(CancellationToken ct = default)
+    public ValueTask WaitAsync(CancellationToken ct = default) =>
+        WaitAsync(XboxRequestLanes.Current, ct);
+
+    public async ValueTask WaitAsync(XboxRequestLane lane, CancellationToken ct = default)
     {
-        while (true)
+        var counted = false;
+        try
         {
-            TimeSpan delay;
-            lock (_gate)
+            while (true)
             {
-                var now = _getTimestamp();
-                var elapsed = Math.Max(0, now - _lastTimestamp) / (double)_timestampFrequency;
-                _lastTimestamp = now;
-                _tokens = Math.Min(_capacity, _tokens + elapsed * _tokensPerSecond);
-
-                var estimate = ObservedEstimate();
-                if (estimate is { } fat && fat > _fastFloor)
+                TimeSpan delay;
+                lock (_gate)
                 {
-                    // The key demonstrably has plenty left this hour; the local
-                    // bucket must not slow a spend the service itself allows.
-                    // The bucket is deliberately not consumed: it stays the
-                    // governor for the reserve band below the fast floor.
-                    _grantsSinceObservation++;
-                    return;
-                }
+                    var now = _getTimestamp();
+                    var elapsed = Math.Max(0, now - _lastTimestamp) / (double)_timestampFrequency;
+                    _lastTimestamp = now;
+                    _tokens = Math.Min(_capacity, _tokens + elapsed * _tokensPerSecond);
 
-                if (estimate is { } nearlySpent && nearlySpent <= _hardFloor)
-                {
-                    // Nearly spent: one request per probe interval, so the next
-                    // response (any status — 429s carry the header too) can
-                    // observe the hourly reset. Bucket tokens are ignored here;
-                    // spending the last few at bucket speed is exactly what
-                    // this floor exists to prevent.
-                    var sinceProbe = _hasProbe
-                        ? TimeSpan.FromSeconds(Math.Max(0, now - _lastProbe) / (double)_timestampFrequency)
-                        : _probeInterval;
-                    if (sinceProbe >= _probeInterval)
+                    if (lane == XboxRequestLane.Background && _interactiveWaiting > 0)
                     {
-                        _hasProbe = true;
-                        _lastProbe = now;
-                        _grantsSinceObservation++;
-                        return;
+                        // Background traffic never takes a grant out from under a
+                        // waiting interactive request — the owner is watching the
+                        // interactive one. Stand aside and re-check shortly.
+                        delay = InteractivePendingRecheck;
+                    }
+                    else
+                    {
+                        var estimate = ObservedEstimate();
+                        if (estimate is { } fat && fat > _fastFloor)
+                        {
+                            // The key demonstrably has plenty left this hour; the local
+                            // bucket must not slow a spend the service itself allows.
+                            // The bucket is deliberately not consumed: it stays the
+                            // governor for the reserve band below the fast floor.
+                            _grantsSinceObservation++;
+                            return;
+                        }
+
+                        if (estimate is { } nearlySpent && nearlySpent <= _hardFloor)
+                        {
+                            // Nearly spent: one request per probe interval, so the next
+                            // response (any status — 429s carry the header too) can
+                            // observe the hourly reset. Bucket tokens are ignored here;
+                            // spending the last few at bucket speed is exactly what
+                            // this floor exists to prevent.
+                            var sinceProbe = _hasProbe
+                                ? TimeSpan.FromSeconds(Math.Max(0, now - _lastProbe) / (double)_timestampFrequency)
+                                : _probeInterval;
+                            if (sinceProbe >= _probeInterval)
+                            {
+                                _hasProbe = true;
+                                _lastProbe = now;
+                                _grantsSinceObservation++;
+                                return;
+                            }
+
+                            delay = _probeInterval - sinceProbe;
+                        }
+                        else if (_tokens >= 1)
+                        {
+                            _tokens -= 1;
+                            if (estimate is not null) _grantsSinceObservation++;
+                            return;
+                        }
+                        else
+                        {
+                            delay = TimeSpan.FromSeconds((1 - _tokens) / _tokensPerSecond);
+                        }
                     }
 
-                    delay = _probeInterval - sinceProbe;
+                    if (lane == XboxRequestLane.Interactive && !counted)
+                    {
+                        counted = true;
+                        _interactiveWaiting++;
+                    }
                 }
-                else if (_tokens >= 1)
+
+                await _delay(delay, ct).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            if (counted)
+            {
+                lock (_gate)
                 {
-                    _tokens -= 1;
-                    if (estimate is not null) _grantsSinceObservation++;
-                    return;
-                }
-                else
-                {
-                    delay = TimeSpan.FromSeconds((1 - _tokens) / _tokensPerSecond);
+                    _interactiveWaiting--;
                 }
             }
-
-            await _delay(delay, ct).ConfigureAwait(false);
         }
     }
 

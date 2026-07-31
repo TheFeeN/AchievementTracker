@@ -94,6 +94,10 @@ public sealed class XboxWatcher : IAsyncDisposable
 
     private async Task RunAsync(CancellationToken ct)
     {
+        // Every request this loop makes (presence, achievement polls, final
+        // refreshes) is steady traffic nobody is staring at: it yields the
+        // shared budget to interactive requests (0.49.14).
+        using var _ = XboxRequestLanes.EnterBackground();
         var activeTitles = new Dictionary<string, WatchedTitle>(StringComparer.OrdinalIgnoreCase);
         var finalRefreshes = new Dictionary<string, DateTimeOffset>(StringComparer.OrdinalIgnoreCase);
         var lastPresence = DateTimeOffset.MinValue;

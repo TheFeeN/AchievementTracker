@@ -411,6 +411,9 @@ public sealed class XboxRtaWatcher
 
     private async Task ReconcileTitleAsync(string titleId, CancellationToken ct)
     {
+        // Reconciles are automatic catch-up traffic: they yield the shared
+        // OpenXBL budget to interactive requests (0.49.14).
+        using var _ = XboxRequestLanes.EnterBackground();
         // Mirrors the polling watcher's RefreshTitleAsync exactly: seed the baseline from
         // the cache, save monotonically, record through the shared dedupe, and never toast
         // history on a title's first-ever snapshot.

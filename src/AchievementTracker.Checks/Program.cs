@@ -73,6 +73,9 @@ internal static partial class Program
             ("Balance grants stop at the reserve floor and fall back to pacing", CheckXboxBalanceReserveFloorAsync),
             ("The OpenXBL hard floor slows spending to probe cadence", CheckXboxBalanceHardFloorProbeAsync),
             ("A fresh balance observation resets the scheduler's spend count", CheckXboxBalanceObservationResetAsync),
+            ("A waiting interactive Xbox request outranks background polling", CheckXboxInteractiveOutranksBackgroundAsync),
+            ("Xbox request lanes default interactive and restore after scopes", CheckXboxRequestLaneScopesAsync),
+            ("Watcher and RTA traffic runs in the background request lane", CheckXboxWatcherTrafficIsBackgroundAsync),
             ("OpenXBL title and achievement pagination is complete", CheckXboxPaginationAsync),
             ("OpenXBL MinutesPlayed stats parse tolerantly", CheckXboxPlaytimeStatsParseAsync),
             ("Xbox playtime cache updates are monotonic and account-scoped", CheckXboxPlaytimeCacheAsync),
@@ -1774,6 +1777,123 @@ internal static partial class Program
         // …while under the now-stale observation the floor holds: bucket empty, so wait.
         await scheduler.WaitAsync();
         True(waits > 0);
+    }
+
+    // 0.49.14: two lanes on the one shared OpenXBL budget. Interactive requests (startup
+    // sync, manual Refresh, opening a game) are what the owner is actually watching;
+    // background polling stands aside while one of them is waiting for budget.
+    private static async Task CheckXboxInteractiveOutranksBackgroundAsync()
+    {
+        long milliseconds = 0;
+        var parked = new ConcurrentQueue<(TimeSpan Wait, TaskCompletionSource Done)>();
+        var scheduler = new XboxRequestScheduler(
+            burstCapacity: 1,
+            requestsPerHour: 1800, // one token per two seconds: the refill gap is 2000 ms
+            getTimestamp: () => Volatile.Read(ref milliseconds),
+            timestampFrequency: 1000,
+            delay: (wait, ct) =>
+            {
+                ct.ThrowIfCancellationRequested();
+                var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                parked.Enqueue((wait, done));
+                return done.Task;
+            });
+
+        // Drain the burst so both lanes must wait.
+        await scheduler.WaitAsync(XboxRequestLane.Interactive);
+
+        // Park an interactive waiter, then a background one behind it.
+        var interactive = scheduler.WaitAsync(XboxRequestLane.Interactive).AsTask();
+        await WaitUntilAsync(() => parked.Count == 1);
+        var background = scheduler.WaitAsync(XboxRequestLane.Background).AsTask();
+        await WaitUntilAsync(() => parked.Count == 2);
+
+        True(parked.TryDequeue(out var interactiveParked));
+        True(parked.TryDequeue(out var backgroundParked));
+        // The interactive waiter queues for the real refill; the background one parks on
+        // the short stand-aside recheck — it is deferring, not competing for the token.
+        Equal(2000, (long)interactiveParked.Wait.TotalMilliseconds);
+        True(backgroundParked.Wait < interactiveParked.Wait);
+
+        // Refill one token and wake the BACKGROUND waiter first: it must stand aside
+        // rather than steal the token the interactive request is owed.
+        Interlocked.Add(ref milliseconds, 2000);
+        backgroundParked.Done.SetResult();
+        await WaitUntilAsync(() => parked.Count == 1);
+        True(!background.IsCompleted);
+
+        // The interactive waiter takes the token it was owed.
+        interactiveParked.Done.SetResult();
+        await interactive.WaitAsync(TimeSpan.FromSeconds(5));
+
+        // With the interactive queue drained, the background lane proceeds on the
+        // ordinary refill cadence — deferred, never starved.
+        for (var i = 0; i < 5 && !background.IsCompleted; i++)
+        {
+            await WaitUntilAsync(() => !parked.IsEmpty || background.IsCompleted);
+            if (parked.TryDequeue(out var next))
+            {
+                Interlocked.Add(ref milliseconds, 2000);
+                next.Done.SetResult();
+            }
+        }
+
+        await background.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    private static async Task CheckXboxRequestLaneScopesAsync()
+    {
+        // Interactive is the default: an unmarked call path can be delayed behind nothing.
+        Equal(XboxRequestLane.Interactive, XboxRequestLanes.Current);
+
+        using (XboxRequestLanes.EnterBackground())
+        {
+            Equal(XboxRequestLane.Background, XboxRequestLanes.Current);
+
+            // The lane must survive an await inside the scope — that is how the lane set
+            // at a watcher loop reaches the scheduler through IXboxDataSource unchanged.
+            await Task.Yield();
+            Equal(XboxRequestLane.Background, XboxRequestLanes.Current);
+
+            using (XboxRequestLanes.EnterBackground())
+            {
+                Equal(XboxRequestLane.Background, XboxRequestLanes.Current);
+            }
+
+            // Disposing a nested scope restores the surrounding background, not interactive.
+            Equal(XboxRequestLane.Background, XboxRequestLanes.Current);
+        }
+
+        Equal(XboxRequestLane.Interactive, XboxRequestLanes.Current);
+    }
+
+    private static async Task CheckXboxWatcherTrafficIsBackgroundAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            cache.UpsertXboxGames("account", [new XboxGame("title", "Game", null, null, 0, 1, 0, 10)]);
+            var source = new FakeXboxSource { CurrentSnapshot = Snapshot("title", false) };
+            var options = new XboxWatcherOptions(
+                TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(60),
+                TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(45), TimeSpan.FromSeconds(1));
+            using var clock = new DeterministicWatcherClock();
+            await using var watcher = new XboxWatcher(source, cache, "account", () => 0, options,
+                utcNow: clock.UtcNow, delay: clock.DelayAsync);
+            watcher.Start();
+
+            await clock.WaitParkedAsync();
+            True(Volatile.Read(ref source.PresenceCalls) > 0);
+            True(Volatile.Read(ref source.AchievementCalls) > 0);
+            True(source.LastPresenceLane == XboxRequestLane.Background);
+            True(source.LastAchievementLane == XboxRequestLane.Background);
+        });
+
+        // The RTA reconcile is the other automatic caller; its one REST call site opens
+        // the same background scope (pinned at source — the reconcile needs the full RTA
+        // harness to drive live, and the scope mechanics are proven above).
+        var core = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.Core");
+        var rta = File.ReadAllText(Path.Combine(core, "XboxLive", "XboxRtaWatcher.cs"));
+        True(rta.Contains("XboxRequestLanes.EnterBackground()", StringComparison.Ordinal));
     }
 
     private static OpenXblClient ClientFor(string json) =>
@@ -4543,6 +4663,10 @@ internal sealed class FakeXboxSource : IXboxDataSource
     public int AchievementCalls;
     public int PresenceCalls;
 
+    /// <summary>Ambient lane observed on the most recent call of each kind (0.49.14).</summary>
+    public XboxRequestLane? LastPresenceLane;
+    public XboxRequestLane? LastAchievementLane;
+
     /// <summary>Title ids the watcher actually spent achievement requests on, in order.</summary>
     public ConcurrentQueue<string> AchievementTitles { get; } = new();
 
@@ -4558,6 +4682,7 @@ internal sealed class FakeXboxSource : IXboxDataSource
 
     public Task<XboxPresence> GetPresenceAsync(string xuid, CancellationToken ct = default)
     {
+        LastPresenceLane = XboxRequestLanes.Current;
         Interlocked.Increment(ref PresenceCalls);
         return Task.FromResult(CurrentPresence);
     }
@@ -4572,6 +4697,7 @@ internal sealed class FakeXboxSource : IXboxDataSource
 
     public Task<XboxSnapshot> GetAchievementsAsync(string xuid, string titleId, int expectedTotal = 0, CancellationToken ct = default)
     {
+        LastAchievementLane = XboxRequestLanes.Current;
         Interlocked.Increment(ref AchievementCalls);
         AchievementTitles.Enqueue(titleId);
         return AchievementFailure is { } failure
