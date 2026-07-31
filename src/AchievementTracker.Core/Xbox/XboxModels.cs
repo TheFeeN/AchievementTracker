@@ -60,7 +60,13 @@ public sealed record XboxAchievementState(
     string State,          // achieved | inProgress | notStarted | unknown
     DateTimeOffset? UnlockTime,
     double? ProgressCurrent,
-    double? ProgressTarget)
+    double? ProgressTarget,
+    // True when the response POSITIVELY said this achievement has no real
+    // progress tracking (only the zero-GUID completion pseudo-requirement) —
+    // the save then clears any stale fake bar instead of COALESCE-keeping it.
+    // False (the default) means "no progress info in this response": partial
+    // sources (360 legacy, RTA promotions) keep known progress as before.
+    bool ProgressKnownAbsent = false)
 {
     public bool Unlocked => State.Equals("achieved", StringComparison.OrdinalIgnoreCase);
 

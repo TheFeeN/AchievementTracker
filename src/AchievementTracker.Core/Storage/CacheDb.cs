@@ -2140,8 +2140,14 @@ public sealed class CacheDb
                         THEN xbox_player_achievements_v2.state  -- never regress an unlock from a partial response
                         ELSE excluded.state END,
                     unlock_time = COALESCE(excluded.unlock_time, xbox_player_achievements_v2.unlock_time),
-                    progress_current = COALESCE(excluded.progress_current, xbox_player_achievements_v2.progress_current),
-                    progress_target = COALESCE(excluded.progress_target, xbox_player_achievements_v2.progress_target);
+                    -- $clear: the response POSITIVELY said this achievement has no real
+                    -- tracking (only the completion pseudo-requirement), so a stale fake
+                    -- "0 / 100" written by an earlier app version clears instead of
+                    -- surviving the COALESCE that protects real progress from partials.
+                    progress_current = CASE WHEN $clear THEN NULL
+                        ELSE COALESCE(excluded.progress_current, xbox_player_achievements_v2.progress_current) END,
+                    progress_target = CASE WHEN $clear THEN NULL
+                        ELSE COALESCE(excluded.progress_target, xbox_player_achievements_v2.progress_target) END;
                 """;
             var pId = cmd.Parameters.Add("$id", SqliteType.Text);
             var pScid = cmd.Parameters.Add("$scid", SqliteType.Text);
@@ -2149,6 +2155,7 @@ public sealed class CacheDb
             var pTime = cmd.Parameters.Add("$time", SqliteType.Integer);
             var pCur = cmd.Parameters.Add("$cur", SqliteType.Real);
             var pTarget = cmd.Parameters.Add("$target", SqliteType.Real);
+            var pClear = cmd.Parameters.Add("$clear", SqliteType.Integer);
             cmd.Parameters.AddWithValue("$title", snapshot.TitleId);
             cmd.Parameters.AddWithValue("$account", accountId);
 
@@ -2160,6 +2167,7 @@ public sealed class CacheDb
                 pTime.Value = s.UnlockTime is { } t ? t.ToUnixTimeSeconds() : DBNull.Value;
                 pCur.Value = (object?)s.ProgressCurrent ?? DBNull.Value;
                 pTarget.Value = (object?)s.ProgressTarget ?? DBNull.Value;
+                pClear.Value = s.ProgressKnownAbsent ? 1 : 0;
                 cmd.ExecuteNonQuery();
             }
         }

@@ -79,6 +79,7 @@ internal static partial class Program
             ("Paced foreground Xbox status names the budget wait", CheckXboxBudgetStatusComposeAsync),
             ("Budget wait estimates mirror grants without consuming them", CheckXboxEstimateWaitAsync),
             ("OpenXBL title and achievement pagination is complete", CheckXboxPaginationAsync),
+            ("Fake percent-shaped Xbox progress never renders a bar", CheckXboxFakeProgressFilteredAsync),
             ("OpenXBL MinutesPlayed stats parse tolerantly", CheckXboxPlaytimeStatsParseAsync),
             ("Xbox playtime cache updates are monotonic and account-scoped", CheckXboxPlaytimeCacheAsync),
             ("Playtime tooltip wording matches the pinned table", CheckPlaytimeTextWordingAsync),
@@ -1966,6 +1967,81 @@ internal static partial class Program
         Volatile.Write(ref observation, new XboxRateLimitObservation(10, DateTimeOffset.UnixEpoch));
         await scheduler.WaitAsync(XboxRequestLane.Interactive);
         Equal(TimeSpan.FromMinutes(5), scheduler.EstimateWait());
+    }
+
+    // Owner-reported 31 July 2026, probe-settled the same day (one authorized OpenXBL call,
+    // Buckshot Roulette): binary Xbox achievements ship the platform's completion
+    // pseudo-requirement — id all-zero GUID, target 100, current 0 until it jumps at unlock —
+    // and the app painted it as a fake "0 / 100" bar. The rule lives in ONE shared helper so
+    // the REST parser and the RTA push picker can never disagree (audit hunt-B #4), and a
+    // response that positively says "no tracking" clears the stale fake bar the COALESCE
+    // would otherwise preserve forever.
+    private static async Task CheckXboxFakeProgressFilteredAsync()
+    {
+        // The truth table: the pseudo-requirement is never progress at its only two
+        // real-world values, a mid-way current proves real telemetry regardless of id,
+        // real GUIDs keep their bars (including genuine hundred-counters at zero), and
+        // target 1 stays the binary shape it always was.
+        const string realGuid = "11111111-2222-3333-4444-555555555555";
+        True(!XboxProgressRequirements.IsRealProgress(
+            XboxProgressRequirements.CompletionPseudoRequirementId, 0, 100));
+        True(!XboxProgressRequirements.IsRealProgress(
+            XboxProgressRequirements.CompletionPseudoRequirementId, 100, 100));
+        True(XboxProgressRequirements.IsRealProgress(
+            XboxProgressRequirements.CompletionPseudoRequirementId, 40, 100));
+        True(XboxProgressRequirements.IsRealProgress(realGuid, 0, 100));
+        True(XboxProgressRequirements.IsRealProgress(realGuid, 12, 500));
+        True(!XboxProgressRequirements.IsRealProgress(realGuid, 0, 1));
+
+        // End-to-end through the modern parser: the fake shape yields NO progress and a
+        // positive known-absent verdict; the real counter passes through untouched.
+        const string json = """
+            {"content":{"achievements":[
+              {"id":"1","serviceConfigId":"scid","name":"Binary","progressState":"NotStarted","isSecret":false,
+               "progression":{"requirements":[{"id":"00000000-0000-0000-0000-000000000000","current":"0","target":"100","operationType":"Sum","valueType":"Integer"}],"timeUnlocked":"0001-01-01T00:00:00Z"},
+               "rewards":[{"value":"10","type":"Gamerscore"}]},
+              {"id":"2","serviceConfigId":"scid","name":"Counter","progressState":"InProgress","isSecret":false,
+               "progression":{"requirements":[{"id":"11111111-2222-3333-4444-555555555555","current":"12","target":"500","operationType":"Sum","valueType":"Integer"}],"timeUnlocked":"0001-01-01T00:00:00Z"},
+               "rewards":[{"value":"10","type":"Gamerscore"}]}
+            ]},"code":200}
+            """;
+        var snapshot = await ClientFor(json).GetAchievementsAsync("123", "999");
+        var binary = snapshot.PlayerState["scid:1"];
+        True(binary.ProgressTarget is null && binary.ProgressCurrent is null);
+        True(binary.ProgressKnownAbsent);
+        var counter = snapshot.PlayerState["scid:2"];
+        Equal(500d, counter.ProgressTarget);
+        Equal(12d, counter.ProgressCurrent);
+        True(!counter.ProgressKnownAbsent);
+
+        // The cache heal: a stale fake bar from an earlier app version survives a
+        // partial response (the COALESCE protecting real progress) but clears on the
+        // positive no-tracking verdict.
+        await WithCacheAsync(cache =>
+        {
+            var def = new XboxAchievementDef("1", "scid", "Binary", "", "", false, "", 10, null);
+            XboxSnapshot Snap(XboxAchievementState s) => new("title", [def],
+                new Dictionary<string, XboxAchievementState> { ["scid:1"] = s },
+                DateTimeOffset.UtcNow, true);
+
+            cache.SaveXboxSnapshot("account", Snap(new("1", "scid", "notStarted", null, 0, 100)));
+            Equal(100d, cache.TryLoadXboxSnapshot("account", "title")!.PlayerState["scid:1"].ProgressTarget);
+
+            cache.SaveXboxSnapshot("account", Snap(new("1", "scid", "notStarted", null, null, null)));
+            Equal(100d, cache.TryLoadXboxSnapshot("account", "title")!.PlayerState["scid:1"].ProgressTarget);
+
+            cache.SaveXboxSnapshot("account", Snap(
+                new("1", "scid", "notStarted", null, null, null, ProgressKnownAbsent: true)));
+            True(cache.TryLoadXboxSnapshot("account", "title")!.PlayerState["scid:1"].ProgressTarget is null);
+            return Task.CompletedTask;
+        });
+
+        // Both pickers share the one rule — REST and push can never disagree again.
+        var core = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.Core");
+        True(File.ReadAllText(Path.Combine(core, "Xbox", "OpenXblClient.cs"))
+            .Contains("XboxProgressRequirements.IsRealProgress", StringComparison.Ordinal));
+        True(File.ReadAllText(Path.Combine(core, "XboxLive", "XboxRtaWatcher.cs"))
+            .Contains("XboxProgressRequirements.IsRealProgress", StringComparison.Ordinal));
     }
 
     private static OpenXblClient ClientFor(string json) =>

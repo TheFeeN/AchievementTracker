@@ -507,6 +507,7 @@ public sealed class OpenXblClient : IXboxDataSource
 
                 DateTimeOffset? unlockTime = null;
                 double? progressCurrent = null, progressTarget = null;
+                var sawRequirements = false;
                 if (a.TryGetProperty("progression", out var progression))
                 {
                     if (FlexString(progression, "timeUnlocked") is { } time &&
@@ -520,15 +521,29 @@ public sealed class OpenXblClient : IXboxDataSource
                     {
                         foreach (var req in requirements.EnumerateArray())
                         {
+                            sawRequirements = true;
                             var target = FlexDouble(req, "target");
+                            var current = FlexDouble(req, "current");
+                            // The zero-GUID completion pseudo-requirement is not
+                            // game telemetry — it painted fake "0 / 100" bars on
+                            // binary achievements (owner-reported, probe-settled).
+                            if (!XboxProgressRequirements.IsRealProgress(
+                                    FlexString(req, "id"), current, target))
+                            {
+                                continue;
+                            }
                             if (target > Math.Max(1, progressTarget ?? 0))
                             {
                                 progressTarget = target;
-                                progressCurrent = FlexDouble(req, "current");
+                                progressCurrent = current;
                             }
                         }
                     }
                 }
+                // Requirements were present but none real: the response has
+                // POSITIVELY said there is no tracking, so the save may clear a
+                // stale fake bar written by earlier app versions.
+                var progressKnownAbsent = sawRequirements && progressTarget is null;
 
                 var progressState = FlexString(a, "progressState") ?? "unknown";
                 defs.Add(new XboxAchievementDef(
@@ -546,7 +561,7 @@ public sealed class OpenXblClient : IXboxDataSource
                         : progressState.Equals("InProgress", StringComparison.OrdinalIgnoreCase) ? "inProgress"
                         : progressState.Equals("NotStarted", StringComparison.OrdinalIgnoreCase) ? "notStarted"
                         : "unknown",
-                    unlockTime, progressCurrent, progressTarget);
+                    unlockTime, progressCurrent, progressTarget, progressKnownAbsent);
             }
         }
         return new XboxSnapshot(titleId, defs, state, DateTimeOffset.UtcNow, dropped == 0);

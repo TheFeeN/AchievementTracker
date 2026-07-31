@@ -518,6 +518,15 @@ public sealed class XboxRtaWatcher
                 continue;
             }
 
+            // Same rule as the REST parser (shared helper, hunt-B #4): the
+            // zero-GUID completion pseudo-requirement is not game telemetry.
+            var requirementId = requirement.TryGetProperty("id", out var idEl)
+                && idEl.ValueKind == JsonValueKind.String
+                    ? idEl.GetString()
+                    : null;
+            if (!Core.Xbox.XboxProgressRequirements.IsRealProgress(requirementId, current, target))
+                continue;
+
             var scid = FindDef(cached, id, tracked.Scid)?.Scid ?? tracked.Scid;
             if (_cache.UpdateXboxAchievementProgress(
                     _xuid, tracked.TitleId, id, scid, current, target))
