@@ -244,6 +244,10 @@
                                     <RadioButton Content="Unlocked" GroupName="Filter"
                                                  Style="{StaticResource FilterRadio}"
                                                  Command="{Binding SetFilterCommand}" CommandParameter="Unlocked" />
+                                    <RadioButton Content="📌 Pinned" GroupName="Filter"
+                                                 Style="{StaticResource FilterRadio}"
+                                                 Command="{Binding SetFilterCommand}" CommandParameter="Pinned"
+                                                 ToolTip="Only the achievements you've pinned" />
                                 </StackPanel>
 
                                 <Grid Grid.Row="2" Margin="0,0,0,8">
@@ -457,6 +461,10 @@
                                         <RadioButton Content="Unlocked" GroupName="XboxFilter"
                                                      Style="{StaticResource FilterRadio}"
                                                      Command="{Binding SetFilterCommand}" CommandParameter="Unlocked" />
+                                        <RadioButton Content="📌 Pinned" GroupName="XboxFilter"
+                                                     Style="{StaticResource FilterRadio}"
+                                                     Command="{Binding SetFilterCommand}" CommandParameter="Pinned"
+                                                     ToolTip="Only the achievements you've pinned" />
                                     </StackPanel>
 
                                     <Grid Grid.Row="2" Margin="0,0,0,8">
@@ -685,6 +693,10 @@
                                     <RadioButton Content="Earned" GroupName="PsnFilter"
                                                  Style="{StaticResource FilterRadio}"
                                                  Command="{Binding SetFilterCommand}" CommandParameter="Unlocked" />
+                                    <RadioButton Content="📌 Pinned" GroupName="PsnFilter"
+                                                 Style="{StaticResource FilterRadio}"
+                                                 Command="{Binding SetFilterCommand}" CommandParameter="Pinned"
+                                                 ToolTip="Only the trophies you've pinned" />
                                 </StackPanel>
 
                                 <Grid Grid.Row="2" Margin="0,0,0,8">

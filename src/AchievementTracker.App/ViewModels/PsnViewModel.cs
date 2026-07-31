@@ -121,6 +121,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
             {
                 "Locked" => !item.Unlocked,
                 "Unlocked" => item.Unlocked,
+                "Pinned" => item.IsPinned,
                 _ => true,
             };
             return stateMatches && AchievementTextFilter.Matches(
@@ -139,6 +140,8 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable
             liveAch.IsLiveSorting = true;
             liveAch.LiveFilteringProperties.Add(nameof(AchievementItemViewModel.DisplayNameText));
             liveAch.LiveFilteringProperties.Add(nameof(AchievementItemViewModel.DescriptionText));
+            // Unpinning under the Pinned filter removes the row live (0.49.22).
+            liveAch.LiveFilteringProperties.Add(nameof(AchievementItemViewModel.IsPinned));
             liveAch.IsLiveFiltering = true;
         }
     }

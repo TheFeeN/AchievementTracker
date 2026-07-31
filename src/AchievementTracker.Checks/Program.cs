@@ -278,6 +278,7 @@ internal static partial class Program
             ("The app header is versionless and names achievements and trophies", CheckAppHeaderTitleAsync),
             ("Settings names the newest backup and how it was made", CheckLastBackupLabelAsync),
             ("Settings opens as a top-right drawer inside the main window", CheckSettingsDrawerAsync),
+            ("A Pinned filter shows only pinned rows on every platform", CheckPinnedFilterAsync),
         };
 
         foreach (var check in checks)
@@ -4508,6 +4509,77 @@ internal static partial class Program
         True(!codeBehind.Contains("AppTitleText.Text", StringComparison.Ordinal));
         True(codeBehind.Contains("Title = $\"Achievement Tracker {versionText}\";", StringComparison.Ordinal));
         return Task.CompletedTask;
+    }
+
+    // Owner request 31 July 2026: a fourth filter option beside All/Locked/Unlocked that
+    // shows only pinned rows — a dedicated pinned list per game, on every platform.
+    // Pins already float to the top of All; this is an additional lens, and unpinning
+    // under it removes the row live.
+    private static async Task CheckPinnedFilterAsync()
+    {
+        await using (var xbox = new XboxViewModel())
+        {
+            var pinned = new AchievementItemViewModel(
+                "1", "Pin Me", "", hidden: false, "", "", 10.0,
+                unlocked: false, null, null, null, gamerscore: 10, isPinnable: true)
+            { IsPinned = true };
+            var plain = new AchievementItemViewModel(
+                "2", "Not Pinned", "", hidden: false, "", "", 20.0,
+                unlocked: true, DateTimeOffset.UtcNow, null, null, gamerscore: 10, isPinnable: true);
+            xbox.Achievements.Add(pinned);
+            xbox.Achievements.Add(plain);
+
+            xbox.SetFilterCommand.Execute("Pinned");
+            Equal(1, xbox.AchievementsView.Cast<object>().Count());
+            True(ReferenceEquals(pinned, xbox.AchievementsView.Cast<object>().Single()));
+
+            // Unpinning under the Pinned filter removes the row live. Live shaping
+            // re-filters via the dispatcher, so drain it (the LastPlayedUnix
+            // live-sort precedent).
+            pinned.IsPinned = false;
+            DrainDispatcherQueue();
+            Equal(0, xbox.AchievementsView.Cast<object>().Count());
+
+            xbox.SetFilterCommand.Execute("All");
+            Equal(2, xbox.AchievementsView.Cast<object>().Count());
+        }
+
+        await using (var psn = new PsnViewModel())
+        {
+            var pinned = new AchievementItemViewModel(
+                "t1", "Pinned Trophy", "", hidden: false, "", "", 5.0,
+                unlocked: false, null, null, null, gamerscore: null, isPinnable: true)
+            { IsPinned = true };
+            var plain = new AchievementItemViewModel(
+                "t2", "Plain Trophy", "", hidden: false, "", "", 6.0,
+                unlocked: false, null, null, null, gamerscore: null, isPinnable: true);
+            psn.Achievements.Add(pinned);
+            psn.Achievements.Add(plain);
+            psn.SetFilterCommand.Execute("Pinned");
+            Equal(1, psn.AchievementsView.Cast<object>().Count());
+        }
+
+        // Steam's pane carries the identical filter arm (MainViewModel is too heavy to
+        // construct here — the CheckDeselectGameAsync precedent), and all three panes
+        // expose the radio.
+        var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var vm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"));
+        True(vm.Contains("\"Pinned\" => item.IsPinned,", StringComparison.Ordinal));
+        True(vm.Contains(
+            "liveAch.LiveFilteringProperties.Add(nameof(AchievementItemViewModel.IsPinned));",
+            StringComparison.Ordinal));
+        var xaml = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml"));
+        Equal(3, xaml.Split("CommandParameter=\"Pinned\"").Length - 1);
+        return;
+
+        static void DrainDispatcherQueue()
+        {
+            var frame = new System.Windows.Threading.DispatcherFrame();
+            System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(
+                System.Windows.Threading.DispatcherPriority.ContextIdle,
+                new Action(() => frame.Continue = false));
+            System.Windows.Threading.Dispatcher.PushFrame(frame);
+        }
     }
 
     // Owner-reported 31 July 2026: deselecting a game left the old game's status line
