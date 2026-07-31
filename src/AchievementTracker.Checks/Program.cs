@@ -275,6 +275,7 @@ internal static partial class Program
             ("Platform terminology keeps PlayStation trophies distinct", CheckPlatformTerminologyAsync),
             ("Deselecting a game returns every platform pane to its placeholder", CheckDeselectGameAsync),
             ("Deselecting a game restores the platform's neutral status line", CheckDeselectRestoresNeutralStatusAsync),
+            ("The app header is versionless and names achievements and trophies", CheckAppHeaderTitleAsync),
         };
 
         foreach (var check in checks)
@@ -4423,6 +4424,21 @@ internal static partial class Program
     // flag) provably clears. MainViewModel owns the whole app and is not cheaply
     // constructible offline, so Steam is pinned textually with the XAML wiring:
     // the command in all three view models and exactly three ✕ bindings.
+    // Owner request 31 July 2026: the top-left header is the static cross-platform name —
+    // the version belongs to the window title alone, and the header names both the
+    // achievement and trophy terms. The code-behind must not write AppTitleText, or the
+    // version leaks back into the header.
+    private static Task CheckAppHeaderTitleAsync()
+    {
+        var root = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var xaml = File.ReadAllText(Path.Combine(root, "MainWindow.xaml"));
+        True(xaml.Contains("Text=\"🏆 Achievement/Trophy Tracker\"", StringComparison.Ordinal));
+        var codeBehind = File.ReadAllText(Path.Combine(root, "MainWindow.xaml.cs"));
+        True(!codeBehind.Contains("AppTitleText.Text", StringComparison.Ordinal));
+        True(codeBehind.Contains("Title = $\"Achievement Tracker {versionText}\";", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
     // Owner-reported 31 July 2026: deselecting a game left the old game's status line
     // ("Destiny: 21/60 unlocked. Tracking unlocks in real time.") standing until the next
     // account sync repainted it. A deliberate deselect now restores the neutral line; a

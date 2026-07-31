@@ -19,7 +19,7 @@
         <!-- Top bar -->
         <Border Grid.Row="0" Background="{DynamicResource BgPanel}" Padding="14,10">
             <DockPanel>
-                <TextBlock DockPanel.Dock="Left" x:Name="AppTitleText" Text="🏆 Achievement Tracker"
+                <TextBlock DockPanel.Dock="Left" x:Name="AppTitleText" Text="🏆 Achievement/Trophy Tracker"
                            FontSize="16" FontWeight="Bold"
                            Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center" />
 

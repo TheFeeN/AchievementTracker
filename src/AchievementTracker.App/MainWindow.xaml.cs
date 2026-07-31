@@ -33,8 +33,9 @@ public partial class MainWindow : Window
         NativeTitleBar.ApplyWhenReady(this);
         var version = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
         var versionText = $"v{version?.Major}.{version?.Minor}.{version?.Build}";
+        // Owner request (31 July 2026): the version lives in the window title only;
+        // the in-app header is the static cross-platform name set in XAML.
         Title = $"Achievement Tracker {versionText}";
-        AppTitleText.Text = $"🏆 Achievement Tracker {versionText}";
         var viewModel = new MainViewModel();
         DataContext = viewModel;
 
