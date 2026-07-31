@@ -28,6 +28,9 @@ public sealed class SafeRemoteImage : Image
         nameof(Muted), typeof(bool), typeof(SafeRemoteImage),
         new PropertyMetadata(false, OnMutedChanged));
 
+    /// <summary>Shared decoded-image memo (0.50.5) — see its remarks for the bound.</summary>
+    internal static readonly DecodedImageMemo Memo = new();
+
     private CancellationTokenSource? _loadCancellation;
     private BitmapSource? _colourSource;
     private BitmapSource? _mutedSource;
@@ -81,6 +84,19 @@ public sealed class SafeRemoteImage : Image
     private void StartLoad()
     {
         CancelLoad();
+        // Owner-reported (31 July 2026): a tab switch rebuilds the visual tree and
+        // every image restarted blank from disk. A memo hit re-presents the
+        // already-validated decode instantly — frozen bitmaps are shareable — and
+        // only genuinely new content walks the async pipeline below.
+        if (!string.IsNullOrWhiteSpace(Url) && Memo.TryGet(
+                DecodedImageMemo.Key(Url, DecodePixelWidth)) is BitmapSource cached)
+        {
+            _colourSource = cached;
+            _mutedSource = null;
+            ApplyPresentation();
+            return;
+        }
+
         _colourSource = null;
         _mutedSource = null;
         ApplyPresentation();
@@ -108,9 +124,19 @@ public sealed class SafeRemoteImage : Image
             var bytes = await App.Images.DownloadAsync(Url, cancellation.Token);
             if (bytes is null || !ReferenceEquals(_loadCancellation, cancellation)) return;
 
-            var image = CreateTileSource(bytes, DecodePixelWidth);
+            // Owner-reported (31 July 2026): the decode used to run on the UI
+            // thread, so a tab re-entry decoding dozens of big Xbox tiles froze
+            // the app until the burst drained. The decode result is frozen, so
+            // producing it on a worker thread is safe; only the Source
+            // assignment below needs the dispatcher. The dependency property is
+            // read here, on the UI thread, before hopping.
+            var tilePixels = DecodePixelWidth;
+            var image = await Task.Run(() => CreateTileSource(bytes, tilePixels), cancellation.Token);
             if (ReferenceEquals(_loadCancellation, cancellation))
             {
+                // Still the current request, so Url is the one this load fetched.
+                if (Url is { Length: > 0 } loadedUrl)
+                    Memo.Set(DecodedImageMemo.Key(loadedUrl, tilePixels), image);
                 _colourSource = image;
                 _mutedSource = null;
                 ApplyPresentation();

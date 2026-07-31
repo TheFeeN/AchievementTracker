@@ -5,6 +5,7 @@ using System.Net;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
+using AchievementTracker.App;
 using AchievementTracker.App.ViewModels;
 using AchievementTracker.Core.Models;
 using AchievementTracker.Core.Psn;
@@ -283,6 +284,7 @@ internal static partial class Program
             ("A staged backup restore applies safely at the next launch", CheckBackupRestoreAsync),
             ("The unlock calendar shapes a year of days with opt-in streaks", CheckUnlockCalendarAsync),
             ("The Health page reports local state without service traffic", CheckHealthReportAsync),
+            ("Decoded images re-present from a bounded memo on tab re-entry", CheckDecodedImageMemoAsync),
             ("Settings opens as a top-right drawer inside the main window", CheckSettingsDrawerAsync),
             ("A Pinned filter shows only pinned rows on every platform", CheckPinnedFilterAsync),
         };
@@ -2375,6 +2377,46 @@ internal static partial class Program
         var vm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"));
         True(vm.Contains("healthReport: BuildHealthReport", StringComparison.Ordinal));
         return;
+    }
+
+    // Owner-reported 31 July 2026: switching back to the Xbox tab blanked every image for
+    // a second or two — the rebuilt visual tree restarted every decode from disk. The memo
+    // re-presents already-validated decodes instantly, is bounded LRU so memory stays
+    // modest, and keys include the decode size so a reuse at another tile size decodes
+    // fresh instead of upscaling a smaller hit.
+    private static Task CheckDecodedImageMemoAsync()
+    {
+        var memo = new DecodedImageMemo(capacity: 3);
+        var a = new object();
+        var b = new object();
+        var c = new object();
+        var d = new object();
+        memo.Set(DecodedImageMemo.Key("https://x/a.png", 64), a);
+        memo.Set(DecodedImageMemo.Key("https://x/b.png", 64), b);
+        memo.Set(DecodedImageMemo.Key("https://x/c.png", 64), c);
+        True(ReferenceEquals(a, memo.TryGet(DecodedImageMemo.Key("https://x/a.png", 64))));
+        True(memo.TryGet(DecodedImageMemo.Key("https://x/a.png", 128)) is null);
+
+        // A fourth entry evicts the least-recently-USED — b, because a was just touched.
+        memo.Set(DecodedImageMemo.Key("https://x/d.png", 64), d);
+        Equal(3, memo.Count);
+        True(memo.TryGet(DecodedImageMemo.Key("https://x/b.png", 64)) is null);
+        True(ReferenceEquals(a, memo.TryGet(DecodedImageMemo.Key("https://x/a.png", 64))));
+
+        // Re-setting an existing key replaces without growing.
+        memo.Set(DecodedImageMemo.Key("https://x/d.png", 64), a);
+        Equal(3, memo.Count);
+
+        // Wiring: the image control consults the memo before blanking, stores only what
+        // the validated pipeline decoded, and — the freeze half of the owner report —
+        // decodes on a worker thread, never the dispatcher.
+        var source = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
+            "src", "AchievementTracker.App", "SafeRemoteImage.cs"));
+        True(source.Contains("Memo.TryGet(", StringComparison.Ordinal));
+        True(source.Contains("Memo.Set(", StringComparison.Ordinal));
+        True(source.Contains("await Task.Run(() => CreateTileSource(bytes, tilePixels)",
+            StringComparison.Ordinal));
+        return Task.CompletedTask;
     }
 
     private static OpenXblClient ClientFor(string json) =>

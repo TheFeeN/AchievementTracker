@@ -858,10 +858,13 @@ internal static partial class Program
             Equal(32, tallTile.PixelWidth);
             Equal(32, tallTile.PixelHeight);
 
-            // Wiring: the download path presents through the tile decoder.
+            // Wiring: the download path presents through the tile decoder — since 0.50.5 on
+            // a worker thread (the owner-reported tab-re-entry freeze), with the dependency
+            // property read on the dispatcher before the hop.
             var source = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
                 "src", "AchievementTracker.App", "SafeRemoteImage.cs"));
-            True(source.Contains("CreateTileSource(bytes, DecodePixelWidth)", StringComparison.Ordinal));
+            True(source.Contains("var tilePixels = DecodePixelWidth;", StringComparison.Ordinal));
+            True(source.Contains("CreateTileSource(bytes, tilePixels)", StringComparison.Ordinal));
         });
     }
 
