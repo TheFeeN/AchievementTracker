@@ -1169,7 +1169,6 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
     {
         MarkAccountRefreshed();
         AdvanceActiveTitleActivity(presence);
-        IsGameRunning = presence.ActiveTitles.Count > 0;
         if (presence.ActiveTitles.Count > 0)
         {
             var primary = presence.ActiveTitles[0];
@@ -1179,16 +1178,26 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
             var row = Games.FirstOrDefault(g =>
                 g.TitleId.Equals(titleId, StringComparison.OrdinalIgnoreCase));
             // Cloud gaming reports the title BEFORE it fully launches with an
-            // EMPTY (not null) name — owner-reported 31 July 2026: a blank toast
-            // and "Now playing:  on Xbox Series X". Blank must fall through like
-            // missing; the cached row rescues the real name when the placeholder
-            // carries the game's own titleId. (PSN is safe by construction — its
-            // presence gate requires a non-blank name — and Steam presence is
-            // numeric-only, so only this site needed the guard.)
+            // EMPTY (not null) name — owner-reported 31 July 2026, refined the
+            // same evening: an UNRESOLVABLE name (service blank AND no cached
+            // row) announces NOTHING — no banner, no tab dot, no toast — and
+            // the one-shot toast gate is deliberately NOT consumed, so the
+            // announcement fires the moment a later tick resolves the real
+            // name. Tracking itself (polls, RTA subscription, bump-to-top)
+            // continues regardless via _activeTitleId. (PSN is safe by
+            // construction — its presence gate requires a non-blank name — and
+            // Steam presence is numeric-only.)
             var name = !string.IsNullOrWhiteSpace(primary.Name) ? primary.Name
                 : row?.Name is { Length: > 0 } cachedName ? cachedName
-                : $"Title {titleId}";
+                : null;
             _activeTitleName = name;
+            IsGameRunning = name is not null;
+            if (name is null)
+            {
+                CurrentlyPlayingText = "";
+                ActiveGameObserved?.Invoke(null, null);
+                return;
+            }
             var deviceLabel = XboxPresenceDeviceLabel.Format(primary.DeviceType);
             var device = deviceLabel is not null ? $" on {deviceLabel}" : "";
             CurrentlyPlayingText = $"Now playing: {name}{device}";
@@ -1226,11 +1235,14 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
             _activeTitleId = null;
             _activeTitleName = null;
             _activeTitleCount = 1;
+            IsGameRunning = false;
             CurrentlyPlayingText = "";
         }
 
         // The session recorder (0.50.8) observes every presence report; the
         // recorder itself is idempotent while the active title is unchanged.
+        // (The unresolved-name branch above reported (null, null) and returned —
+        // a session starts only once the game has a real name.)
         ActiveGameObserved?.Invoke(_activeTitleId, _activeTitleName);
     }
 

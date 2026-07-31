@@ -2573,29 +2573,42 @@ internal static partial class Program
         return Task.CompletedTask;
     }
 
-    // Owner-reported 31 July 2026 (post-close): launching a game via cloud gaming shows a
-    // BLANK name in the toast and banner — the pre-launch presence report carries an
-    // EMPTY (not null) title name, and the old `??` fallback chain only caught null.
-    // PSN needs no guard (its presence gate requires a non-blank name) and Steam presence
-    // is numeric-only; this drives the one affected path.
+    // Owner-reported 31 July 2026 (post-close), refined the same evening: a cloud-gaming
+    // pre-launch presence report carries an EMPTY (not null) title name. First fix showed
+    // "Title N"; the owner chose SILENCE instead — an unresolvable name announces nothing
+    // (no banner, no dot, no toast), the one-shot toast gate is NOT consumed, and the
+    // announcement fires the moment a later tick resolves the real name. PSN needs no
+    // guard (its presence gate requires a non-blank name); Steam presence is numeric-only.
     private static async Task CheckBlankPresenceNameAsync()
     {
         await using var xbox = new XboxViewModel();
-        xbox.NowPlayingToastPresenter = (_, _, _, _) => { };
+        var toasts = 0;
+        xbox.NowPlayingToastPresenter = (_, _, _, _) => toasts++;
 
-        // A cloud pre-launch report with the game's real titleId and an empty name:
-        // the cached library row supplies the real name.
+        // A blank-named report whose titleId the library KNOWS resolves from the cache
+        // and announces normally.
         xbox.Games.Add(new XboxGameItemViewModel(
             new XboxGame("123", "Destiny", null, null, 21, 60, 440, 1500)));
         xbox.OnPresenceChanged(new XboxPresence(true,
             [new XboxActiveTitle("123", "", "Cloud")]));
         True(xbox.CurrentlyPlayingText.Contains("Destiny", StringComparison.Ordinal));
+        True(xbox.IsGameRunning);
+        Equal(1, toasts);
 
-        // An unknown title with a whitespace name: the floor names it honestly —
-        // never a blank banner.
+        // An unknown title with a whitespace name announces NOTHING…
         xbox.OnPresenceChanged(new XboxPresence(true,
             [new XboxActiveTitle("999", "   ", "Cloud")]));
-        True(xbox.CurrentlyPlayingText.Contains("Title 999", StringComparison.Ordinal));
+        Equal("", xbox.CurrentlyPlayingText);
+        True(!xbox.IsGameRunning);
+        Equal(1, toasts);
+
+        // …and the moment the name arrives, the banner appears and the un-consumed
+        // gate fires the toast NOW.
+        xbox.OnPresenceChanged(new XboxPresence(true,
+            [new XboxActiveTitle("999", "Halo: Campaign Evolved", "Cloud")]));
+        True(xbox.CurrentlyPlayingText.Contains("Halo: Campaign Evolved", StringComparison.Ordinal));
+        True(xbox.IsGameRunning);
+        Equal(2, toasts);
     }
 
     private static OpenXblClient ClientFor(string json) =>
