@@ -76,6 +76,8 @@ internal static partial class Program
             ("A waiting interactive Xbox request outranks background polling", CheckXboxInteractiveOutranksBackgroundAsync),
             ("Xbox request lanes default interactive and restore after scopes", CheckXboxRequestLaneScopesAsync),
             ("Watcher and RTA traffic runs in the background request lane", CheckXboxWatcherTrafficIsBackgroundAsync),
+            ("Paced foreground Xbox status names the budget wait", CheckXboxBudgetStatusComposeAsync),
+            ("Budget wait estimates mirror grants without consuming them", CheckXboxEstimateWaitAsync),
             ("OpenXBL title and achievement pagination is complete", CheckXboxPaginationAsync),
             ("OpenXBL MinutesPlayed stats parse tolerantly", CheckXboxPlaytimeStatsParseAsync),
             ("Xbox playtime cache updates are monotonic and account-scoped", CheckXboxPlaytimeCacheAsync),
@@ -1894,6 +1896,68 @@ internal static partial class Program
         var core = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.Core");
         var rta = File.ReadAllText(Path.Combine(core, "XboxLive", "XboxRtaWatcher.cs"));
         True(rta.Contains("XboxRequestLanes.EnterBackground()", StringComparison.Ordinal));
+    }
+
+    // 0.49.15: a foreground operation paced by the shared OpenXBL budget names the wait
+    // instead of reading as a hang. The wording is Core-owned and the estimate is
+    // read-only, so the 1 s clock can recompose the line without spending anything.
+    private static Task CheckXboxBudgetStatusComposeAsync()
+    {
+        const string syncing = "Syncing Xbox title history…";
+        Equal(syncing, XboxBudgetStatus.Compose(syncing, TimeSpan.Zero));
+        // Pacing the owner cannot feel stays silent.
+        Equal(syncing, XboxBudgetStatus.Compose(syncing, TimeSpan.FromSeconds(3)));
+        Equal($"{syncing} (waiting ~27 s for the Xbox request budget)",
+            XboxBudgetStatus.Compose(syncing, TimeSpan.FromSeconds(26.7)));
+        Equal($"{syncing} (waiting ~4 min for the Xbox request budget)",
+            XboxBudgetStatus.Compose(syncing, TimeSpan.FromMinutes(3.6)));
+
+        // The view-model wiring: both foreground phases stage the base line the clock
+        // recomposes, and the recompose goes through the Core wording.
+        var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var vm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "XboxViewModel.cs"));
+        True(vm.Contains("_busyStatusBase = \"Syncing Xbox title history", StringComparison.Ordinal));
+        True(vm.Contains("_busyStatusBase = $\"Loading Xbox achievements for ", StringComparison.Ordinal));
+        True(vm.Contains("XboxBudgetStatus.Compose(paced, App.XboxRequests.EstimateWait())", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
+    private static async Task CheckXboxEstimateWaitAsync()
+    {
+        long milliseconds = 0;
+        XboxRateLimitObservation? observation = null;
+        var scheduler = new XboxRequestScheduler(
+            burstCapacity: 1,
+            requestsPerHour: 1800, // one token per two seconds: the refill gap is 2000 ms
+            getTimestamp: () => Volatile.Read(ref milliseconds),
+            timestampFrequency: 1000,
+            delay: (wait, ct) =>
+            {
+                ct.ThrowIfCancellationRequested();
+                Interlocked.Add(ref milliseconds, Math.Max(1, (long)Math.Ceiling(wait.TotalMilliseconds)));
+                return Task.CompletedTask;
+            },
+            balanceSource: () => Volatile.Read(ref observation),
+            probeInterval: TimeSpan.FromMinutes(5));
+
+        // Full bucket: no wait — and estimating twice proves it consumes nothing.
+        Equal(TimeSpan.Zero, scheduler.EstimateWait());
+        Equal(TimeSpan.Zero, scheduler.EstimateWait());
+
+        // Drained: the estimate is the real refill gap, still consuming nothing.
+        await scheduler.WaitAsync(XboxRequestLane.Interactive);
+        Equal(TimeSpan.FromSeconds(2), scheduler.EstimateWait());
+        Equal(TimeSpan.FromSeconds(2), scheduler.EstimateWait());
+
+        // A fat observed balance clears the wait entirely.
+        Volatile.Write(ref observation, new XboxRateLimitObservation(150, DateTimeOffset.UnixEpoch));
+        Equal(TimeSpan.Zero, scheduler.EstimateWait());
+
+        // At the hard floor, after the immediate first probe, the estimate is the
+        // probe remainder.
+        Volatile.Write(ref observation, new XboxRateLimitObservation(10, DateTimeOffset.UnixEpoch));
+        await scheduler.WaitAsync(XboxRequestLane.Interactive);
+        Equal(TimeSpan.FromMinutes(5), scheduler.EstimateWait());
     }
 
     private static OpenXblClient ClientFor(string json) =>

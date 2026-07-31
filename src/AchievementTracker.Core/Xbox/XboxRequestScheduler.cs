@@ -163,6 +163,35 @@ public sealed class XboxRequestScheduler
     }
 
     /// <summary>
+    /// What an interactive request arriving now would wait before its grant.
+    /// Read-only: consumes no token, no balance grant, and no probe slot. Feeds
+    /// the owner-facing "waiting for the Xbox request budget" suffix (0.49.15).
+    /// </summary>
+    public TimeSpan EstimateWait()
+    {
+        lock (_gate)
+        {
+            var now = _getTimestamp();
+            var elapsed = Math.Max(0, now - _lastTimestamp) / (double)_timestampFrequency;
+            _lastTimestamp = now;
+            _tokens = Math.Min(_capacity, _tokens + elapsed * _tokensPerSecond);
+
+            var estimate = ObservedEstimate();
+            if (estimate is { } fat && fat > _fastFloor) return TimeSpan.Zero;
+            if (estimate is { } nearlySpent && nearlySpent <= _hardFloor)
+            {
+                var sinceProbe = _hasProbe
+                    ? TimeSpan.FromSeconds(Math.Max(0, now - _lastProbe) / (double)_timestampFrequency)
+                    : _probeInterval;
+                return sinceProbe >= _probeInterval ? TimeSpan.Zero : _probeInterval - sinceProbe;
+            }
+
+            if (_tokens >= 1) return TimeSpan.Zero;
+            return TimeSpan.FromSeconds((1 - _tokens) / _tokensPerSecond);
+        }
+    }
+
+    /// <summary>
     /// Called under <see cref="_gate"/>. Conservative view of the key's
     /// remaining balance: the last observed header value minus every grant made
     /// since it was observed. A request granted before the observation arrived

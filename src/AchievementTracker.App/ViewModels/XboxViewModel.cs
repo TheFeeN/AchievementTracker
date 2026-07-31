@@ -214,6 +214,14 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
     private readonly SyncActivityTimestamps _syncActivity = new();
     private string? _syncAccountId;
 
+    /// <summary>
+    /// The busy status line a foreground operation staged, recomposed each clock
+    /// tick with the scheduler's current budget wait (0.49.15). Owned by the
+    /// current foreground operation: reset on entry, cleared by the finally of
+    /// the operation that is still current.
+    /// </summary>
+    private string? _busyStatusBase;
+
     private void MarkAccountRefreshed()
     {
         _syncActivity.MarkAccount(DateTimeOffset.UtcNow);
@@ -245,6 +253,12 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
             tooltip += $"\n{rtaLine}";
         }
         LastRefreshToolTip = tooltip;
+
+        // 0.49.15: while a foreground operation is paced by the shared OpenXBL
+        // budget, name the wait instead of looking hung. Recomposed on this
+        // clock's 1 s tick, so the countdown is live.
+        if (IsBusy && _busyStatusBase is { } paced)
+            StatusMessage = XboxBudgetStatus.Compose(paced, App.XboxRequests.EstimateWait());
     }
 
     public async Task InitializeAsync(AppSettings settings, CacheDb cache)
@@ -609,7 +623,8 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
 
         using var operation = _foregroundLoad.Begin();
         IsBusy = true;
-        StatusMessage = "Syncing Xbox title history…";
+        _busyStatusBase = "Syncing Xbox title history…";
+        StatusMessage = _busyStatusBase;
         var perf = System.Diagnostics.Stopwatch.StartNew();
         try
         {
@@ -654,7 +669,11 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
         }
         finally
         {
-            if (operation.IsCurrent) IsBusy = false;
+            if (operation.IsCurrent)
+            {
+                IsBusy = false;
+                _busyStatusBase = null;
+            }
         }
     }
 
@@ -745,6 +764,10 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
 
         using var operation = _foregroundLoad.Begin();
         IsBusy = true;
+        // A superseded operation's finally deliberately skips cleanup, so the
+        // previous operation's staged busy line must be reset here — the
+        // cache-first path below stages none and must not inherit one.
+        _busyStatusBase = null;
         var perf = System.Diagnostics.Stopwatch.StartNew();
         try
         {
@@ -783,7 +806,8 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
 
             if (snapshot is null)
             {
-                StatusMessage = $"Loading Xbox achievements for {game.Name} from OpenXBL…";
+                _busyStatusBase = $"Loading Xbox achievements for {game.Name} from OpenXBL…";
+                StatusMessage = _busyStatusBase;
                 try
                 {
                     snapshot = await _client.GetAchievementsAsync(
@@ -928,7 +952,11 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable
         }
         finally
         {
-            if (operation.IsCurrent) IsBusy = false;
+            if (operation.IsCurrent)
+            {
+                IsBusy = false;
+                _busyStatusBase = null;
+            }
         }
     }
 
