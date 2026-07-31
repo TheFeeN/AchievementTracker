@@ -1178,7 +1178,16 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
             _activeTitleCount = presence.ActiveTitles.Count;
             var row = Games.FirstOrDefault(g =>
                 g.TitleId.Equals(titleId, StringComparison.OrdinalIgnoreCase));
-            var name = primary.Name ?? row?.Name ?? $"Title {titleId}";
+            // Cloud gaming reports the title BEFORE it fully launches with an
+            // EMPTY (not null) name — owner-reported 31 July 2026: a blank toast
+            // and "Now playing:  on Xbox Series X". Blank must fall through like
+            // missing; the cached row rescues the real name when the placeholder
+            // carries the game's own titleId. (PSN is safe by construction — its
+            // presence gate requires a non-blank name — and Steam presence is
+            // numeric-only, so only this site needed the guard.)
+            var name = !string.IsNullOrWhiteSpace(primary.Name) ? primary.Name
+                : row?.Name is { Length: > 0 } cachedName ? cachedName
+                : $"Title {titleId}";
             _activeTitleName = name;
             var deviceLabel = XboxPresenceDeviceLabel.Format(primary.DeviceType);
             var device = deviceLabel is not null ? $" on {deviceLabel}" : "";
