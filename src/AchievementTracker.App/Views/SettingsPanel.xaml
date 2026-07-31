@@ -252,6 +252,10 @@
                                     Style="{StaticResource ActionButton}" Padding="14,7" Margin="10,0,0,0"
                                     Click="BackupNowButton_Click"
                                     ToolTip="Create a backup zip in the chosen folder immediately" />
+                            <Button x:Name="RestoreBackupButton" Content="Restore backup…"
+                                    Style="{StaticResource ActionButton}" Padding="14,7" Margin="10,0,0,0"
+                                    Click="RestoreBackupButton_Click"
+                                    ToolTip="Pick a backup zip; settings and cached data restore together when the app next starts" />
                         </StackPanel>
                         <TextBlock x:Name="LastBackupText" Foreground="{StaticResource TextMuted}"
                                    TextWrapping="Wrap" Margin="0,0,0,3"

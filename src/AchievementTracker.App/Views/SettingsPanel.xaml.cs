@@ -330,6 +330,54 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
         }
     }
 
+    /// <summary>
+    /// Stages a backup restore (owner design, 31 July 2026): settings + cache as
+    /// ONE unit, applied at the next launch — never a live swap under a running
+    /// app. Confirming closes the app; App.OnStartup applies the staged zip.
+    /// </summary>
+    [SuppressMessage("Design", "CA1031", Justification =
+        "The restore staging is a fail-soft owner action; any failure is shown in the status line.")]
+    private void RestoreBackupButton_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Choose the backup to restore",
+            Filter = $"Achievement Tracker backups|{DataBackup.FilePrefix}*.zip|Zip archives|*.zip",
+        };
+        var folder = BackupFolderBox.Text.Trim();
+        if (folder.Length > 0 && Directory.Exists(folder)) dialog.InitialDirectory = folder;
+        if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;
+
+        var confirm = MessageBox.Show(
+            Window.GetWindow(this),
+            $"Restore {Path.GetFileName(dialog.FileName)}?\n\n" +
+            "Settings and cached data restore together, replacing the current files " +
+            "(the replaced files are kept as *.pre-restore copies). The app will close " +
+            "now and the restore applies when it next starts.\n\n" +
+            "If Bitdefender's ransomware auto-restore is enabled on this machine, " +
+            "temporarily disable it before reopening the app — it can silently " +
+            "resurrect the replaced files mid-restore.",
+            "Achievement Tracker — restore backup",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning);
+        if (confirm != MessageBoxResult.Yes) return;
+
+        try
+        {
+            DataBackup.StageRestore(dialog.FileName);
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLog.Current.WriteException(
+                "Application", "Backup.RestoreStage", ex, severity: "Warning");
+            BackupStatusText.Text = $"Restore not staged: {ex.Message}";
+            return;
+        }
+
+        BackupStatusText.Text = "Restore staged — closing…";
+        Window.GetWindow(this)?.Close();
+    }
+
     [SuppressMessage("Design", "CA1031", Justification =
         "Opening diagnostics is a fail-soft support action; every shell failure is correlated and shown.")]
     private void TryOpenDiagnosticsFolder()

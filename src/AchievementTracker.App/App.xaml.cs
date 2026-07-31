@@ -45,6 +45,9 @@ public partial class App : Application
     private SingleInstanceCoordinator? _singleInstance;
     private bool _handlingFatalDispatcherException;
 
+    /// <summary>The startup restore's owner-readable outcome, if one was staged (0.50.2).</summary>
+    internal static string? RestoreNotice { get; private set; }
+
     [SuppressMessage("Reliability", "CA2000", Justification =
         "HttpClient takes ownership of the handler, and this client lives for the whole process.")]
     private static HttpClient CreateHttpClient()
@@ -89,6 +92,11 @@ public partial class App : Application
 
         base.OnStartup(e);
         DispatcherUnhandledException += OnDispatcherUnhandledException;
+
+        // A staged backup restore applies here — BEFORE anything reads settings
+        // or opens the cache, so nothing has the files open (owner design,
+        // 31 July 2026). Fail-soft either way; MainWindow surfaces the notice.
+        RestoreNotice = Core.Storage.DataBackup.ApplyStagedRestoreIfPresent();
 
         var settings = Core.Storage.SettingsStore.Load();
         ThemeManager.TryApplyAccent(settings.AccentColor);

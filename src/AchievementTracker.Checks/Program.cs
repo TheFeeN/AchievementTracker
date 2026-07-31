@@ -280,6 +280,7 @@ internal static partial class Program
             ("Deselecting a game restores the platform's neutral status line", CheckDeselectRestoresNeutralStatusAsync),
             ("The app header is versionless and names achievements and trophies", CheckAppHeaderTitleAsync),
             ("Settings names the newest backup and how it was made", CheckLastBackupLabelAsync),
+            ("A staged backup restore applies safely at the next launch", CheckBackupRestoreAsync),
             ("Settings opens as a top-right drawer inside the main window", CheckSettingsDrawerAsync),
             ("A Pinned filter shows only pinned rows on every platform", CheckPinnedFilterAsync),
         };
@@ -2122,6 +2123,115 @@ internal static partial class Program
         True(appXaml.Contains("Converter=\"{StaticResource GroupSummaryText}\"", StringComparison.Ordinal));
         True(appXaml.Contains("Converter=\"{StaticResource GroupCompleteVis}\"", StringComparison.Ordinal));
         True(appXaml.Contains("Path=\"DataContext.GroupCountsVersion\"", StringComparison.Ordinal));
+    }
+
+    // Owner request 31 July 2026 (approved queue #2): a backup restores as ONE staged unit
+    // applied at the next launch — never a live swap under a running app. The replaced
+    // files survive as *.pre-restore copies, the cache's WAL/SHM sidecars are deleted with
+    // the swap (a stale WAL against a replaced database is a corruption hazard), and a zip
+    // that is not a recognisable backup refuses to stage.
+    private static async Task CheckBackupRestoreAsync()
+    {
+        Directory.CreateDirectory(AppPaths.DataDir);
+        var preserved = new Dictionary<string, byte[]?>();
+        foreach (var path in new[]
+        {
+            AppPaths.SettingsPath, AppPaths.SettingsPath + ".bak",
+            AppPaths.CacheDbPath, AppPaths.CacheDbPath + ".bak",
+            AppPaths.CacheDbPath + "-wal", AppPaths.CacheDbPath + "-shm",
+            AppPaths.SettingsPath + ".pre-restore", AppPaths.CacheDbPath + ".pre-restore",
+            DataBackup.StagedRestorePath,
+        })
+        {
+            preserved[path] = File.Exists(path) ? await File.ReadAllBytesAsync(path) : null;
+        }
+
+        var dest = Path.Combine(Path.GetTempPath(),
+            "AchievementTrackerChecks", "restore-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dest);
+        try
+        {
+            // The era being backed up.
+            await File.WriteAllTextAsync(AppPaths.SettingsPath, "{\"era\":\"old\"}");
+            if (File.Exists(AppPaths.CacheDbPath)) File.Delete(AppPaths.CacheDbPath);
+            using (var db = new Microsoft.Data.Sqlite.SqliteConnection(
+                $"Data Source={AppPaths.CacheDbPath};Pooling=False"))
+            {
+                db.Open();
+                using var create = db.CreateCommand();
+                create.CommandText = "CREATE TABLE era(name TEXT); INSERT INTO era VALUES ('old');";
+                create.ExecuteNonQuery();
+            }
+
+            var zip = DataBackup.CreateBackup(dest, DateTimeOffset.Now);
+
+            // Time passes: the live files change and a stale WAL sidecar appears.
+            await File.WriteAllTextAsync(AppPaths.SettingsPath, "{\"era\":\"new\"}");
+            await File.WriteAllTextAsync(AppPaths.CacheDbPath + "-wal", "stale");
+
+            // A zip that is not a backup refuses to stage.
+            var junkSource = Directory.CreateDirectory(Path.Combine(dest, "empty")).FullName;
+            await File.WriteAllTextAsync(Path.Combine(junkSource, "unrelated.txt"), "x");
+            var junk = Path.Combine(dest, "junk.zip");
+            System.IO.Compression.ZipFile.CreateFromDirectory(junkSource, junk);
+            var refused = false;
+            try
+            {
+                DataBackup.StageRestore(junk);
+            }
+            catch (InvalidDataException)
+            {
+                refused = true;
+            }
+            True(refused);
+            True(!File.Exists(DataBackup.StagedRestorePath));
+
+            // The real backup stages, and the next "launch" applies it.
+            DataBackup.StageRestore(zip);
+            True(File.Exists(DataBackup.StagedRestorePath));
+            var notice = DataBackup.ApplyStagedRestoreIfPresent();
+            True(notice is not null && notice.Contains("restored", StringComparison.OrdinalIgnoreCase));
+
+            Equal("{\"era\":\"old\"}", await File.ReadAllTextAsync(AppPaths.SettingsPath));
+            True(!File.Exists(AppPaths.CacheDbPath + "-wal"));
+            Equal("{\"era\":\"new\"}", await File.ReadAllTextAsync(AppPaths.SettingsPath + ".pre-restore"));
+            True(!File.Exists(DataBackup.StagedRestorePath));
+            True(DataBackup.ApplyStagedRestoreIfPresent() is null);
+
+            // Wiring: startup applies BEFORE the settings load; the panel stages, warns
+            // about Bitdefender's auto-restore, and closes rather than swapping live.
+            var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+            var appStartup = File.ReadAllText(Path.Combine(appRoot, "App.xaml.cs"));
+            var applyIndex = appStartup.IndexOf(
+                "DataBackup.ApplyStagedRestoreIfPresent()", StringComparison.Ordinal);
+            var loadIndex = appStartup.IndexOf("SettingsStore.Load()", StringComparison.Ordinal);
+            True(applyIndex >= 0 && loadIndex > applyIndex);
+            var panel = File.ReadAllText(Path.Combine(appRoot, "Views", "SettingsPanel.xaml.cs"));
+            True(panel.Contains("DataBackup.StageRestore(", StringComparison.Ordinal));
+            True(panel.Contains("Bitdefender", StringComparison.Ordinal));
+        }
+        finally
+        {
+            foreach (var (path, bytes) in preserved)
+            {
+                if (bytes is null)
+                {
+                    if (File.Exists(path)) File.Delete(path);
+                }
+                else
+                {
+                    await File.WriteAllBytesAsync(path, bytes);
+                }
+            }
+
+            try
+            {
+                Directory.Delete(dest, recursive: true);
+            }
+            catch (IOException)
+            {
+            }
+        }
     }
 
     private static OpenXblClient ClientFor(string json) =>

@@ -79,6 +79,94 @@ public static class DataBackup
         }
     }
 
+    /// <summary>The well-known staged-restore location the next launch applies.</summary>
+    public static string StagedRestorePath => Path.Combine(AppPaths.DataDir, "restore-staged.zip");
+
+    /// <summary>
+    /// Validates a backup zip and stages it for the next launch (owner design,
+    /// 31 July 2026: a restore is settings + cache as ONE unit, applied only at
+    /// startup — never a live swap under a running app). Throws with an
+    /// owner-readable message when the zip is not a recognisable backup.
+    /// </summary>
+    public static void StageRestore(string zipPath)
+    {
+        using (var archive = ZipFile.OpenRead(zipPath))
+        {
+            var names = archive.Entries.Select(e => e.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (!names.Contains("settings.json") && !names.Contains("cache.db"))
+            {
+                throw new InvalidDataException(
+                    "This zip does not look like an Achievement Tracker backup " +
+                    "(it contains neither settings.json nor cache.db).");
+            }
+        }
+
+        AppPaths.EnsureDataDir();
+        File.Copy(zipPath, StagedRestorePath, overwrite: true);
+    }
+
+    /// <summary>
+    /// Applies a staged restore, if one exists. Called at startup BEFORE the
+    /// settings load and before the cache opens, so nothing has the files open.
+    /// The current files are kept beside the live ones as *.pre-restore safety
+    /// copies, and the cache's WAL/SHM sidecars are deleted with it — a stale
+    /// WAL against a replaced database is a corruption hazard. Fail-soft: any
+    /// failure abandons the staged zip and keeps the current files.
+    /// Returns an owner-readable notice, or null when nothing was staged.
+    /// </summary>
+    public static string? ApplyStagedRestoreIfPresent()
+    {
+        var staged = StagedRestorePath;
+        if (!File.Exists(staged)) return null;
+        try
+        {
+            var restored = new List<string>();
+            using (var archive = ZipFile.OpenRead(staged))
+            {
+                foreach (var (entryName, livePath) in new[]
+                {
+                    ("settings.json", AppPaths.SettingsPath),
+                    ("settings.json.bak", AppPaths.SettingsPath + ".bak"),
+                    ("cache.db", AppPaths.CacheDbPath),
+                    ("cache.db.bak", AppPaths.CacheDbPath + ".bak"),
+                })
+                {
+                    var entry = archive.Entries.FirstOrDefault(e =>
+                        e.Name.Equals(entryName, StringComparison.OrdinalIgnoreCase));
+                    if (entry is null) continue;
+                    if (File.Exists(livePath))
+                        File.Copy(livePath, livePath + ".pre-restore", overwrite: true);
+                    entry.ExtractToFile(livePath, overwrite: true);
+                    restored.Add(entryName);
+                }
+            }
+
+            // The replaced database must never see the old database's WAL.
+            foreach (var sidecar in new[] { "-wal", "-shm" })
+            {
+                var path = AppPaths.CacheDbPath + sidecar;
+                if (File.Exists(path)) File.Delete(path);
+            }
+
+            File.Delete(staged);
+            return restored.Count > 0
+                ? $"Backup restored ({string.Join(", ", restored)}). The replaced files were kept as *.pre-restore copies."
+                : null;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            try
+            {
+                File.Delete(staged);
+            }
+            catch (IOException)
+            {
+            }
+
+            return $"The staged backup restore could not be applied ({ex.Message}). Your current data was kept.";
+        }
+    }
+
     private static void CopyIfExists(string source, string destination)
     {
         if (File.Exists(source)) File.Copy(source, destination);
