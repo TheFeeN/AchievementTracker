@@ -276,6 +276,7 @@ internal static partial class Program
             ("Deselecting a game returns every platform pane to its placeholder", CheckDeselectGameAsync),
             ("Deselecting a game restores the platform's neutral status line", CheckDeselectRestoresNeutralStatusAsync),
             ("The app header is versionless and names achievements and trophies", CheckAppHeaderTitleAsync),
+            ("Settings names the newest backup and how it was made", CheckLastBackupLabelAsync),
         };
 
         foreach (var check in checks)
@@ -1385,6 +1386,7 @@ internal static partial class Program
         // Backups are off until a folder is chosen; no weekly clock exists yet.
         True(defaults?.BackupFolder is null);
         True(defaults?.LastAutoBackupAt is null);
+        True(defaults?.LastManualBackupAt is null);
 
         var json = JsonSerializer.Serialize(new AppSettings
         {
@@ -1403,6 +1405,7 @@ internal static partial class Program
             PsnShowHiddenNames = true,
             BackupFolder = @"E:\Backups",
             LastAutoBackupAt = DateTimeOffset.FromUnixTimeSeconds(1_753_000_000),
+            LastManualBackupAt = DateTimeOffset.FromUnixTimeSeconds(1_753_100_000),
         });
         var restored = JsonSerializer.Deserialize<AppSettings>(json);
         True(restored?.XboxAutoSyncPaused == true);
@@ -1411,6 +1414,7 @@ internal static partial class Program
         True(restored?.PsnShowHiddenNames == true);
         Equal(@"E:\Backups", restored?.BackupFolder);
         Equal(DateTimeOffset.FromUnixTimeSeconds(1_753_000_000), restored?.LastAutoBackupAt);
+        Equal(DateTimeOffset.FromUnixTimeSeconds(1_753_100_000), restored?.LastManualBackupAt);
         Equal("https://steamcommunity.com/id/example", restored?.SteamAccountInput);
         Equal(24, restored?.UnlockBannerSeconds);
         Equal(135, restored?.UiScalePercent);
@@ -4424,6 +4428,36 @@ internal static partial class Program
     // flag) provably clears. MainViewModel owns the whole app and is not cheaply
     // constructible offline, so Steam is pinned textually with the XAML wiring:
     // the command in all three view models and exactly three ✕ bindings.
+    // Owner request 31 July 2026: Settings names the newest backup and how it was made.
+    // The label is display-only — the weekly auto-backup clock stays LastAutoBackupAt
+    // alone, and the Settings window must never write that clock.
+    private static Task CheckLastBackupLabelAsync()
+    {
+        Equal("No backup has been created yet.",
+            DataBackup.DescribeLastBackup(null, null));
+        var auto = new DateTimeOffset(2026, 7, 31, 9, 15, 0, TimeSpan.FromHours(1));
+        var manual = new DateTimeOffset(2026, 7, 31, 14, 30, 0, TimeSpan.FromHours(1));
+        Equal("Last backup: 31 Jul 2026 09:15 (automatic)",
+            DataBackup.DescribeLastBackup(auto, null));
+        Equal("Last backup: 31 Jul 2026 14:30 (manual)",
+            DataBackup.DescribeLastBackup(auto, manual));
+        Equal("Last backup: 31 Jul 2026 09:15 (automatic)",
+            DataBackup.DescribeLastBackup(auto, auto.AddHours(-2)));
+        // A tie reads as manual: the click is the more deliberate act.
+        Equal("Last backup: 31 Jul 2026 09:15 (manual)",
+            DataBackup.DescribeLastBackup(auto, auto));
+
+        // Wiring: the Settings window shows the label, stamps the manual timestamp on
+        // "Back up now", and never advances the weekly auto-backup clock.
+        var root = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var xaml = File.ReadAllText(Path.Combine(root, "Views", "SettingsWindow.xaml"));
+        True(xaml.Contains("x:Name=\"LastBackupText\"", StringComparison.Ordinal));
+        var code = File.ReadAllText(Path.Combine(root, "Views", "SettingsWindow.xaml.cs"));
+        True(code.Contains("_settings.LastManualBackupAt = DateTimeOffset.Now;", StringComparison.Ordinal));
+        True(!code.Contains("LastAutoBackupAt =", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
     // Owner request 31 July 2026: the top-left header is the static cross-platform name —
     // the version belongs to the window title alone, and the header names both the
     // achievement and trophy terms. The code-behind must not write AppTitleText, or the

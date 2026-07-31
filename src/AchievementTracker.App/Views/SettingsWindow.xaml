@@ -252,6 +252,9 @@
                                     Click="BackupNowButton_Click"
                                     ToolTip="Create a backup zip in the chosen folder immediately" />
                         </StackPanel>
+                        <TextBlock x:Name="LastBackupText" Foreground="{StaticResource TextMuted}"
+                                   TextWrapping="Wrap" Margin="0,0,0,3"
+                                   ToolTip="The newest backup of either kind; the weekly automatic backup still runs on its own clock" />
                         <TextBlock x:Name="BackupStatusText" Foreground="{DynamicResource UnlockGreen}"
                                    TextWrapping="Wrap" Margin="0,3,0,12" />
                     </StackPanel>

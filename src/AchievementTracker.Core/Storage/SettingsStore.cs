@@ -64,6 +64,14 @@ public sealed class AppSettings
     /// <summary>When the last automatic weekly data backup completed.</summary>
     public DateTimeOffset? LastAutoBackupAt { get; set; }
 
+    /// <summary>
+    /// When the owner last clicked "Back up now" successfully (owner request,
+    /// 31 July 2026 — the Settings label naming the newest backup). Display
+    /// only: the weekly auto-backup clock is <see cref="LastAutoBackupAt"/>
+    /// alone, which manual backups deliberately never advance.
+    /// </summary>
+    public DateTimeOffset? LastManualBackupAt { get; set; }
+
     /// <summary>Hide Steam games not confirmed to have achievements from the library list.</summary>
     public bool SteamShowOnlyAchievementGames { get; set; }
 

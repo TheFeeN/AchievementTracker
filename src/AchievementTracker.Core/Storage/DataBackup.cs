@@ -22,6 +22,22 @@ public static class DataBackup
     public static bool IsAutoBackupDue(DateTimeOffset? lastBackupAt, DateTimeOffset now) =>
         lastBackupAt is null || now - lastBackupAt >= AutoBackupInterval;
 
+    /// <summary>
+    /// The Settings label naming the newest backup and how it was made (owner
+    /// request, 31 July 2026). Timestamps are formatted as given — callers pass
+    /// the local-offset values the backup paths stored — with the invariant
+    /// culture so the wording never shifts with machine locale. A tie reads as
+    /// manual: the click is the more deliberate act.
+    /// </summary>
+    public static string DescribeLastBackup(DateTimeOffset? automatic, DateTimeOffset? manual)
+    {
+        if (automatic is null && manual is null) return "No backup has been created yet.";
+        var isManual = manual is { } m && (automatic is not { } a || m >= a);
+        var at = isManual ? manual!.Value : automatic!.Value;
+        var kind = isManual ? "manual" : "automatic";
+        return $"Last backup: {at.ToString("d MMM yyyy HH:mm", CultureInfo.InvariantCulture)} ({kind})";
+    }
+
     /// <summary>Creates the archive and prunes old ones; returns the archive path.</summary>
     public static string CreateBackup(string destinationDir, DateTimeOffset now)
     {

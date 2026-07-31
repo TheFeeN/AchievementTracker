@@ -84,6 +84,8 @@ public partial class SettingsWindow : Window
         SteamHideInactiveBox.IsChecked = settings.SteamHideInactiveGames;
         SteamShowHiddenNamesBox.IsChecked = settings.SteamShowHiddenNames;
         BackupFolderBox.Text = settings.BackupFolder ?? "";
+        LastBackupText.Text = DataBackup.DescribeLastBackup(
+            settings.LastAutoBackupAt, settings.LastManualBackupAt);
 
         XboxPollBox.Text = settings.XboxPollIntervalSeconds.ToString();
         XboxAutoSyncPausedBox.IsChecked = settings.XboxAutoSyncPaused;
@@ -286,6 +288,13 @@ public partial class SettingsWindow : Window
         {
             var zipPath = await Task.Run(() => DataBackup.CreateBackup(folder, DateTimeOffset.Now));
             BackupStatusText.Text = $"Backed up to {zipPath}";
+            // Same immediate-persist rule as the folder above: the label must
+            // survive backing out of Settings without Save. The weekly clock
+            // (LastAutoBackupAt) is deliberately not advanced by a manual backup.
+            _settings.LastManualBackupAt = DateTimeOffset.Now;
+            SettingsStore.Save(_settings);
+            LastBackupText.Text = DataBackup.DescribeLastBackup(
+                _settings.LastAutoBackupAt, _settings.LastManualBackupAt);
         }
         catch (Exception ex)
         {
