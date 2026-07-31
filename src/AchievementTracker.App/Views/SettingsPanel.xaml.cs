@@ -9,8 +9,20 @@ using AchievementTracker.Core.Storage;
 
 namespace AchievementTracker.App.Views;
 
-public partial class SettingsWindow : Window
+/// <summary>
+/// The whole Settings UI, extracted from the old modal window (owner request,
+/// 31 July 2026) so a host can show it anywhere — the thin Settings window
+/// today, the main-window drawer next. Close semantics ride
+/// <see cref="CloseRequested"/>: true means Test &amp; Save succeeded, false
+/// means Cancel. The host must call <see cref="OnHostClosed"/> when it tears
+/// the panel down, whatever the close path, so the L-04 theme revert always
+/// runs.
+/// </summary>
+public partial class SettingsPanel : System.Windows.Controls.UserControl
 {
+    /// <summary>Raised when a button asks the host to close: true = saved-and-close.</summary>
+    public event Action<bool>? CloseRequested;
+
     private readonly AppSettings _settings;
     private readonly Func<IReadOnlyList<SteamUnresolvedGame>>? _listUnresolvedSteamGames;
     private readonly Action<uint, bool>? _setSteamAchievementSkip;
@@ -37,7 +49,7 @@ public partial class SettingsWindow : Window
     private string _savedAccent = ThemeManager.DefaultAccent;
     private string _savedBackground = ThemeManager.DefaultBackground;
 
-    public SettingsWindow(
+    public SettingsPanel(
         AppSettings settings,
         Func<IReadOnlyList<SteamUnresolvedGame>>? listUnresolvedSteamGames = null,
         Action<uint, bool>? setSteamAchievementSkip = null,
@@ -52,7 +64,6 @@ public partial class SettingsWindow : Window
         // the Settings XAML is being constructed.
         UiScaleSlider.Maximum = AppSettings.MaxUiScalePercent;
         UiScaleSlider.Minimum = AppSettings.MinUiScalePercent;
-        NativeTitleBar.ApplyWhenReady(this);
         _settings = settings;
         SteamIdBox.Text = settings.SteamAccountInput ?? settings.SteamId64 ?? "";
         PollBox.Text = settings.PollIntervalSeconds.ToString();
@@ -76,8 +87,8 @@ public partial class SettingsWindow : Window
         AccentBox.Text = _savedAccent;
         BackgroundBox.Text = _savedBackground;
         // L-04: closing Settings always leaves the persisted theme active — after a save
-        // the baseline equals the preview, so the revert is visually a no-op.
-        Closed += (_, _) => RevertThemeToSaved();
+        // the baseline equals the preview, so the revert is visually a no-op. The panel
+        // has no window lifecycle of its own: the host calls OnHostClosed on teardown.
         if (SettingsStore.TryGetApiKey(settings) is { } existingKey)
             ApiKeyBox.Password = existingKey;
         SteamOnlyAchievementsBox.IsChecked = settings.SteamShowOnlyAchievementGames;
@@ -202,6 +213,17 @@ public partial class SettingsWindow : Window
         ThemeManager.TryApplyBackground(_savedBackground);
     }
 
+    /// <summary>
+    /// The host's teardown hook, called however the panel closes (buttons, the
+    /// old window's X, the drawer's scrim or Esc): the L-04 theme revert must
+    /// always run. After a save the baseline equals the preview, so it is a
+    /// visual no-op.
+    /// </summary>
+    internal void OnHostClosed() => RevertThemeToSaved();
+
+    /// <summary>A host-initiated cancel (scrim click, Esc) — same path as the Cancel button.</summary>
+    internal void RequestCancel() => CloseRequested?.Invoke(false);
+
     [SuppressMessage("Design", "CA1031", Justification =
         "This user-facing support boundary must correlate and explain any local report failure.")]
     private void CreateBugReportButton_Click(object sender, RoutedEventArgs e)
@@ -217,7 +239,7 @@ public partial class SettingsWindow : Window
             BugReportStatusText.Text = $"Created {fileName} (reference {result.Reference}).";
 
             var open = MessageBox.Show(
-                this,
+                Window.GetWindow(this),
                 $"Bug report created: {fileName}\n\n" +
                 $"Reference: {result.Reference}\n" +
                 $"Recent error events included: {result.IncludedEventCount}\n" +
@@ -240,7 +262,7 @@ public partial class SettingsWindow : Window
             BugReportStatusText.Text =
                 $"The bug report could not be created (reference {correlationId}).";
             MessageBox.Show(
-                this,
+                Window.GetWindow(this),
                 "The bug report could not be created. " +
                 $"Diagnostic reference: {correlationId}",
                 "Achievement Tracker",
@@ -262,7 +284,7 @@ public partial class SettingsWindow : Window
         var current = BackupFolderBox.Text.Trim();
         if (current.Length > 0 && Directory.Exists(current))
             dialog.InitialDirectory = current;
-        if (dialog.ShowDialog(this) != true) return;
+        if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;
         BackupFolderBox.Text = dialog.FolderName;
         // Owner-reported (22 July 2026): the folder must survive backing out of Settings
         // without Save — "Back up now" working implies it stuck, and the weekly auto-backup
@@ -321,7 +343,7 @@ public partial class SettingsWindow : Window
             var correlationId = DiagnosticLog.Current.WriteException(
                 "Application", "Settings.OpenDiagnostics", ex);
             MessageBox.Show(
-                this,
+                Window.GetWindow(this),
                 "The diagnostics folder could not be opened. " +
                 $"Diagnostic reference: {correlationId}",
                 "Achievement Tracker",
@@ -469,7 +491,8 @@ public partial class SettingsWindow : Window
             SettingsStore.Save(_settings);
             _savedAccent = _settings.AccentColor ?? ThemeManager.DefaultAccent;
             _savedBackground = _settings.BackgroundColor ?? ThemeManager.DefaultBackground;
-            DialogResult = true;
+            HasSaved = true;
+            CloseRequested?.Invoke(true);
         }
         catch (SteamApiException ex)
         {
@@ -607,7 +630,7 @@ public partial class SettingsWindow : Window
 
     private void ClearPsnTrophyCounts() => SetPsnTrophyCounts(null);
 
-    private void CancelButton_Click(object sender, RoutedEventArgs e) => DialogResult = false;
+    private void CancelButton_Click(object sender, RoutedEventArgs e) => CloseRequested?.Invoke(false);
 
     private bool ValidateLocalFields(string apiKey, string idInput)
     {
@@ -682,7 +705,7 @@ public partial class SettingsWindow : Window
             return;
         }
 
-        var dialog = new Views.XboxLiveConnectWindow(_settings.XboxXuid) { Owner = this };
+        var dialog = new Views.XboxLiveConnectWindow(_settings.XboxXuid) { Owner = Window.GetWindow(this) };
         if (dialog.ShowDialog() != true || dialog.RefreshToken is null)
         {
             UpdateXboxRtaStatus();

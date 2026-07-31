@@ -1,10 +1,8 @@
-<Window x:Class="AchievementTracker.App.Views.SettingsWindow"
+<UserControl x:Class="AchievementTracker.App.Views.SettingsPanel"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Settings" Icon="/Assets/app.ico" Width="650" Height="640"
-        WindowStartupLocation="CenterOwner" ResizeMode="NoResize" ShowInTaskbar="False"
         Background="{DynamicResource BgPanel}">
-    <Window.Resources>
+    <UserControl.Resources>
         <!-- Owner request (25 July 2026): setting explanations live behind a "?"
              glyph so the tabs show only short names. A long ShowDuration keeps
              slow reads from being cut off mid-sentence. -->
@@ -30,8 +28,11 @@
                 </Setter.Value>
             </Setter>
         </Style>
-    </Window.Resources>
-    <Grid Margin="14" LayoutTransform="{DynamicResource UiScaleTransform}">
+    </UserControl.Resources>
+    <!-- No LayoutTransform here: the UI scale is applied by whichever host shows
+         this panel (the thin Settings window today, the main-window drawer next),
+         so the settings UI is never scaled twice. -->
+    <Grid Margin="14">
         <Grid.RowDefinitions>
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
@@ -622,4 +623,4 @@
                     Margin="10,0,0,0" Click="CancelButton_Click" />
         </StackPanel>
     </Grid>
-</Window>
+</UserControl>

@@ -106,9 +106,9 @@ internal static partial class Program
 
             var repositoryRoot = FindRepositoryRoot();
             var settingsXaml = File.ReadAllText(Path.Combine(
-                repositoryRoot, "src", "AchievementTracker.App", "Views", "SettingsWindow.xaml"));
+                repositoryRoot, "src", "AchievementTracker.App", "Views", "SettingsPanel.xaml"));
             var settingsCode = File.ReadAllText(Path.Combine(
-                repositoryRoot, "src", "AchievementTracker.App", "Views", "SettingsWindow.xaml.cs"));
+                repositoryRoot, "src", "AchievementTracker.App", "Views", "SettingsPanel.xaml.cs"));
             True(settingsXaml.Contains("Content=\"Create bug report\"", StringComparison.Ordinal));
             True(settingsXaml.Contains("Content=\"Open diagnostics\"", StringComparison.Ordinal));
             True(settingsCode.Contains("BugReportGenerator.Create", StringComparison.Ordinal));

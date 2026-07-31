@@ -935,7 +935,7 @@ internal static partial class Program
     private static Task CheckSettingsAutomationNamesAsync()
     {
         var doc = XDocument.Parse(File.ReadAllText(Path.Combine(FindRepositoryRoot(),
-            "src", "AchievementTracker.App", "Views", "SettingsWindow.xaml")));
+            "src", "AchievementTracker.App", "Views", "SettingsPanel.xaml")));
         XNamespace ns = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
         var automationName = XName.Get("AutomationProperties.Name");
 
@@ -1056,7 +1056,7 @@ internal static partial class Program
         True(ThemeContrast.Validate(null, null) is null);
         True(ThemeContrast.Validate(ThemeManager.DefaultBackground, ThemeManager.DefaultAccent) is null);
         var settingsXaml = XDocument.Parse(File.ReadAllText(Path.Combine(FindRepositoryRoot(),
-            "src", "AchievementTracker.App", "Views", "SettingsWindow.xaml")));
+            "src", "AchievementTracker.App", "Views", "SettingsPanel.xaml")));
         XNamespace presentation = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
         var swatches = settingsXaml.Descendants(presentation + "Button")
             .Where(button => (string?)button.Attribute("Click")
@@ -1086,7 +1086,7 @@ internal static partial class Program
 
         // Wiring: both Save paths gate on Validate before any TryApply call.
         var settingsCode = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
-            "src", "AchievementTracker.App", "Views", "SettingsWindow.xaml.cs"));
+            "src", "AchievementTracker.App", "Views", "SettingsPanel.xaml.cs"));
         Equal(2, CountOf(settingsCode,
             "ThemeContrast.Validate(BackgroundBox.Text, AccentBox.Text) is { } themeProblem"));
         return Task.CompletedTask;
@@ -1100,15 +1100,21 @@ internal static partial class Program
     private static Task CheckThemePreviewRevertAsync()
     {
         var settingsXaml = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
-            "src", "AchievementTracker.App", "Views", "SettingsWindow.xaml"));
+            "src", "AchievementTracker.App", "Views", "SettingsPanel.xaml"));
         Equal(2, CountOf(settingsXaml, "TextChanged=\"ThemeBox_TextChanged\""));
 
         var code = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
-            "src", "AchievementTracker.App", "Views", "SettingsWindow.xaml.cs"));
+            "src", "AchievementTracker.App", "Views", "SettingsPanel.xaml.cs"));
         True(code.Contains(
             "if (ThemeContrast.Validate(BackgroundBox.Text, AccentBox.Text) is not null) return;",
             StringComparison.Ordinal));
-        True(code.Contains("Closed += (_, _) => RevertThemeToSaved();", StringComparison.Ordinal));
+        // Since the panel extraction (0.49.19) the close-time revert is a pair: the
+        // panel exposes the teardown hook, and every host must call it on close —
+        // otherwise cancelling from that host leaks the previewed theme (L-04).
+        True(code.Contains("internal void OnHostClosed() => RevertThemeToSaved();", StringComparison.Ordinal));
+        var host = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
+            "src", "AchievementTracker.App", "Views", "SettingsWindow.cs"));
+        True(host.Contains("Closed += (_, _) => _panel.OnHostClosed();", StringComparison.Ordinal));
         Equal(2, CountOf(code, "ThemeManager.TryApplyAccent"));      // PreviewTheme + Revert only
         Equal(2, CountOf(code, "ThemeManager.TryApplyBackground"));
         Equal(2, CountOf(code, "_savedAccent = _settings.AccentColor ?? ThemeManager.DefaultAccent;"));
@@ -1247,7 +1253,7 @@ internal static partial class Program
         // written fully qualified, which is why a naive "new OpenXblClient" grep missed it.
         var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
         var xboxVm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "XboxViewModel.cs"));
-        var settingsWindow = File.ReadAllText(Path.Combine(appRoot, "Views", "SettingsWindow.xaml.cs"));
+        var settingsWindow = File.ReadAllText(Path.Combine(appRoot, "Views", "SettingsPanel.xaml.cs"));
         True(xboxVm.Contains("new OpenXblClient(App.Http, apiKey, App.XboxRequests)", StringComparison.Ordinal));
         True(settingsWindow.Contains("OpenXblClient(App.Http, xboxKey, App.XboxRequests)", StringComparison.Ordinal));
     }
@@ -1721,7 +1727,7 @@ internal static partial class Program
     private static Task CheckSettingsHelpGlyphsAsync()
     {
         var xaml = File.ReadAllText(Path.Combine(
-            FindRepositoryRoot(), "src", "AchievementTracker.App", "Views", "SettingsWindow.xaml"));
+            FindRepositoryRoot(), "src", "AchievementTracker.App", "Views", "SettingsPanel.xaml"));
 
         // The glyph style exists, tooltips wrap, and the glyphs are used throughout.
         True(xaml.Contains("x:Key=\"HelpGlyph\"", StringComparison.Ordinal));
@@ -1812,9 +1818,9 @@ internal static partial class Program
 
             // Settings fallback: the text sits beside the API key and names both states.
             var root = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
-            var xaml = File.ReadAllText(Path.Combine(root, "Views", "SettingsWindow.xaml"));
+            var xaml = File.ReadAllText(Path.Combine(root, "Views", "SettingsPanel.xaml"));
             True(xaml.Contains("x:Name=\"XboxRateLimitText\"", StringComparison.Ordinal));
-            var code = File.ReadAllText(Path.Combine(root, "Views", "SettingsWindow.xaml.cs"));
+            var code = File.ReadAllText(Path.Combine(root, "Views", "SettingsPanel.xaml.cs"));
             True(code.Contains("OpenXBL API calls left this hour:", StringComparison.Ordinal));
             True(code.Contains("shown after the app's first Xbox request", StringComparison.Ordinal));
         }
@@ -1926,7 +1932,7 @@ internal static partial class Program
         var root = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
         var psnVm = File.ReadAllText(Path.Combine(root, "ViewModels", "PsnViewModel.cs"));
         True(psnVm.Contains("await RefreshAccountSummaryAsync(operation.Token);", StringComparison.Ordinal));
-        var settingsView = File.ReadAllText(Path.Combine(root, "Views", "SettingsWindow.xaml.cs"));
+        var settingsView = File.ReadAllText(Path.Combine(root, "Views", "SettingsPanel.xaml.cs"));
         True(settingsView.Contains("_settings.PsnTrophyLevel = account?.TrophyLevel;", StringComparison.Ordinal));
         var statsVm = File.ReadAllText(Path.Combine(root, "ViewModels", "StatsViewModel.cs"));
         True(statsVm.Contains("$\" · Level {lvl:N0}\"", StringComparison.Ordinal));
@@ -2069,7 +2075,7 @@ internal static partial class Program
         var mainWindow = File.ReadAllText(Path.Combine(root, "MainWindow.xaml.cs"));
         True(mainWindow.Contains("PlatformTabs.SelectedIndex = platformTabIndex;", StringComparison.Ordinal));
         True(mainWindow.Contains("Activate();", StringComparison.Ordinal));
-        var settingsView = File.ReadAllText(Path.Combine(root, "Views", "SettingsWindow.xaml.cs"));
+        var settingsView = File.ReadAllText(Path.Combine(root, "Views", "SettingsPanel.xaml.cs"));
         True(settingsView.Contains("_settings.ShowNowPlayingToast = NowPlayingToastBox.IsChecked == true;", StringComparison.Ordinal));
         var mainVm = File.ReadAllText(Path.Combine(root, "ViewModels", "MainViewModel.cs"));
         True(mainVm.Contains("SetNowPlayingEnabled(_settings.ShowNowPlayingToast)", StringComparison.Ordinal));
@@ -2503,7 +2509,7 @@ internal static partial class Program
             True(source.Contains(
                 $"LiveFilteringProperties.Add(nameof({rowType}.IsInactive));", StringComparison.Ordinal));
         }
-        var settingsCs = File.ReadAllText(Path.Combine(appRoot, "Views", "SettingsWindow.xaml.cs"));
+        var settingsCs = File.ReadAllText(Path.Combine(appRoot, "Views", "SettingsPanel.xaml.cs"));
         foreach (var line in new[]
         {
             "_settings.SteamHideInactiveGames = SteamHideInactiveBox.IsChecked == true;",
@@ -3003,14 +3009,16 @@ internal static partial class Program
         var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
         var csproj = File.ReadAllText(Path.Combine(appRoot, "AchievementTracker.App.csproj"));
         var mainWindow = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml"));
-        var settingsWindow = File.ReadAllText(
-            Path.Combine(appRoot, "Views", "SettingsWindow.xaml"));
+        var settingsHost = File.ReadAllText(
+            Path.Combine(appRoot, "Views", "SettingsWindow.cs"));
 
         // The icon must be embedded as a WPF resource and set explicitly on both user-facing
         // windows. WPF documents Window.Icon for title-bar, taskbar-button, and Alt-Tab imagery.
+        // Since 0.49.19 the Settings UI is a panel inside a thin host window, which sets the
+        // icon in code (a UserControl has no Icon property).
         True(csproj.Contains(@"<Resource Include=""Assets\app.ico"" />", StringComparison.Ordinal));
         True(mainWindow.Contains(@"Icon=""/Assets/app.ico""", StringComparison.Ordinal));
-        True(settingsWindow.Contains(@"Icon=""/Assets/app.ico""", StringComparison.Ordinal));
+        True(settingsHost.Contains(@"pack://application:,,,/Assets/app.ico", StringComparison.Ordinal));
 
         // The exe must also carry a Win32 icon resource for shell surfaces that
         // read the file rather than the window.
@@ -3665,7 +3673,7 @@ internal static partial class Program
         // and live re-application when settings change.
         var root = FindRepositoryRoot();
         var settingsView = await File.ReadAllTextAsync(Path.Combine(
-            root, "src", "AchievementTracker.App", "Views", "SettingsWindow.xaml.cs"));
+            root, "src", "AchievementTracker.App", "Views", "SettingsPanel.xaml.cs"));
         foreach (var pin in new[]
         {
             "SteamShowHiddenNamesBox.IsChecked = settings.SteamShowHiddenNames;",
@@ -3680,7 +3688,7 @@ internal static partial class Program
         }
 
         var settingsXaml = await File.ReadAllTextAsync(Path.Combine(
-            root, "src", "AchievementTracker.App", "Views", "SettingsWindow.xaml"));
+            root, "src", "AchievementTracker.App", "Views", "SettingsPanel.xaml"));
         True(settingsXaml.Contains("x:Name=\"SteamShowHiddenNamesBox\"", StringComparison.Ordinal));
         True(settingsXaml.Contains("x:Name=\"XboxShowHiddenNamesBox\"", StringComparison.Ordinal));
         True(settingsXaml.Contains("x:Name=\"PsnShowHiddenNamesBox\"", StringComparison.Ordinal));
@@ -3867,7 +3875,7 @@ internal static partial class Program
         // section and both actions, and startup runs the weekly backup fail-soft.
         var root = FindRepositoryRoot();
         var settingsView = await File.ReadAllTextAsync(Path.Combine(
-            root, "src", "AchievementTracker.App", "Views", "SettingsWindow.xaml.cs"));
+            root, "src", "AchievementTracker.App", "Views", "SettingsPanel.xaml.cs"));
         True(settingsView.Contains("BackupFolderBox.Text = settings.BackupFolder ?? \"\";", StringComparison.Ordinal));
         True(settingsView.Contains("_settings.BackupFolder = string.IsNullOrWhiteSpace(BackupFolderBox.Text)", StringComparison.Ordinal));
         True(settingsView.Contains("DataBackup.CreateBackup(folder, DateTimeOffset.Now)", StringComparison.Ordinal));
@@ -3878,7 +3886,7 @@ internal static partial class Program
         var persistSave = settingsView.IndexOf("SettingsStore.Save(_settings);", choose, StringComparison.Ordinal);
         True(choose >= 0 && persist > choose && persistSave > persist);
         var settingsXaml = await File.ReadAllTextAsync(Path.Combine(
-            root, "src", "AchievementTracker.App", "Views", "SettingsWindow.xaml"));
+            root, "src", "AchievementTracker.App", "Views", "SettingsPanel.xaml"));
         True(settingsXaml.Contains("x:Name=\"BackupFolderBox\"", StringComparison.Ordinal));
         True(settingsXaml.Contains("x:Name=\"BackupNowButton\"", StringComparison.Ordinal));
         var main = await File.ReadAllTextAsync(Path.Combine(
@@ -7527,7 +7535,7 @@ internal static partial class Program
         True(!mainWindow.Contains("Open diagnostics", StringComparison.Ordinal));
         True(!mainViewModel.Contains("OpenDiagnostics()", StringComparison.Ordinal));
         var settingsXaml = await File.ReadAllTextAsync(Path.Combine(
-            root, "src", "AchievementTracker.App", "Views", "SettingsWindow.xaml"));
+            root, "src", "AchievementTracker.App", "Views", "SettingsPanel.xaml"));
         True(settingsXaml.Contains("Content=\"Open diagnostics\"", StringComparison.Ordinal));
         True(settingsXaml.Contains("OpenDiagnosticsButton_Click", StringComparison.Ordinal));
         True(folder.Contains("DiagnosticLog.Current", StringComparison.Ordinal));
@@ -7645,7 +7653,7 @@ internal static partial class Program
             "src", "AchievementTracker.App", "ViewModels", "PsnViewModel.cs"));
         True(viewModel.Contains("_client?.Dispose()", StringComparison.Ordinal));
         var settings = await File.ReadAllTextAsync(Path.Combine(root,
-            "src", "AchievementTracker.App", "Views", "SettingsWindow.xaml.cs"));
+            "src", "AchievementTracker.App", "Views", "SettingsPanel.xaml.cs"));
         True(settings.Contains("using var psnClient", StringComparison.Ordinal));
     }
 }

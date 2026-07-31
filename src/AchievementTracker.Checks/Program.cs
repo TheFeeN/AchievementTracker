@@ -1129,9 +1129,9 @@ internal static partial class Program
         True(viewModel.Contains("XboxHidePlayStationPresence", StringComparison.Ordinal));
         True(viewModel.Contains(
             @"HiddenPresenceDeviceTypes = [""PlayStation""]", StringComparison.Ordinal));
-        var settingsXaml = File.ReadAllText(Path.Combine(appRoot, "Views", "SettingsWindow.xaml"));
+        var settingsXaml = File.ReadAllText(Path.Combine(appRoot, "Views", "SettingsPanel.xaml"));
         True(settingsXaml.Contains(@"x:Name=""XboxHidePlayStationBox""", StringComparison.Ordinal));
-        var settingsCode = File.ReadAllText(Path.Combine(appRoot, "Views", "SettingsWindow.xaml.cs"));
+        var settingsCode = File.ReadAllText(Path.Combine(appRoot, "Views", "SettingsPanel.xaml.cs"));
         True(settingsCode.Contains(
             "XboxHidePlayStationBox.IsChecked = settings.XboxHidePlayStationPresence",
             StringComparison.Ordinal));
@@ -1316,10 +1316,10 @@ internal static partial class Program
             Path.Combine(appRoot, "AchievementTracker.App.csproj"));
         True(csproj.Contains(@"<Resource Include=""Assets\unlock-ping.wav"" />", StringComparison.Ordinal));
         True(File.Exists(Path.Combine(root, "assets", "make-unlock-ping.ps1")));
-        var settingsXaml = File.ReadAllText(Path.Combine(appRoot, "Views", "SettingsWindow.xaml"));
+        var settingsXaml = File.ReadAllText(Path.Combine(appRoot, "Views", "SettingsPanel.xaml"));
         True(settingsXaml.Contains(@"x:Name=""UnlockSoundBox""", StringComparison.Ordinal));
         var settingsCode = File.ReadAllText(
-            Path.Combine(appRoot, "Views", "SettingsWindow.xaml.cs"));
+            Path.Combine(appRoot, "Views", "SettingsPanel.xaml.cs"));
         True(settingsCode.Contains(
             "UnlockSoundBox.IsChecked = settings.UnlockSoundEnabled", StringComparison.Ordinal));
         True(settingsCode.Contains(
@@ -1351,10 +1351,10 @@ internal static partial class Program
             Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"));
         True(mainViewModel.Contains(
             "UnlockWindowRaise.SetEnabled(_settings.RaiseWindowOnUnlock)", StringComparison.Ordinal));
-        var settingsXaml = File.ReadAllText(Path.Combine(appRoot, "Views", "SettingsWindow.xaml"));
+        var settingsXaml = File.ReadAllText(Path.Combine(appRoot, "Views", "SettingsPanel.xaml"));
         True(settingsXaml.Contains(@"x:Name=""RaiseOnUnlockBox""", StringComparison.Ordinal));
         var settingsCode = File.ReadAllText(
-            Path.Combine(appRoot, "Views", "SettingsWindow.xaml.cs"));
+            Path.Combine(appRoot, "Views", "SettingsPanel.xaml.cs"));
         True(settingsCode.Contains(
             "RaiseOnUnlockBox.IsChecked = settings.RaiseWindowOnUnlock", StringComparison.Ordinal));
         True(settingsCode.Contains(
@@ -1511,8 +1511,8 @@ internal static partial class Program
     {
         var settingsView = Path.Combine(
             FindRepositoryRoot(), "src", "AchievementTracker.App", "Views");
-        var xaml = File.ReadAllText(Path.Combine(settingsView, "SettingsWindow.xaml"));
-        var code = File.ReadAllText(Path.Combine(settingsView, "SettingsWindow.xaml.cs"));
+        var xaml = File.ReadAllText(Path.Combine(settingsView, "SettingsPanel.xaml"));
+        var code = File.ReadAllText(Path.Combine(settingsView, "SettingsPanel.xaml.cs"));
 
         True(!xaml.Contains("AppSettings.MinUiScalePercent", StringComparison.Ordinal));
         True(!xaml.Contains("AppSettings.MaxUiScalePercent", StringComparison.Ordinal));
@@ -3163,7 +3163,7 @@ internal static partial class Program
         Equal(2, teardowns); // ReconfigureAsync + DisposeAsync
 
         var settingsWindow = File.ReadAllText(Path.Combine(
-            root, "src", "AchievementTracker.App", "Views", "SettingsWindow.xaml.cs"));
+            root, "src", "AchievementTracker.App", "Views", "SettingsPanel.xaml.cs"));
         // The completed sign-in persists immediately (the 0.45.5 rule) and triggers the
         // main-window reconfigure via HasSaved; disconnect is symmetric.
         True(settingsWindow.Contains("SetXboxLiveRefreshToken(_settings, dialog.RefreshToken)",
@@ -3911,7 +3911,7 @@ internal static partial class Program
         // Wiring: the Settings button requests, the PSN view model runs and
         // cancels with its client, and completion triggers the offline sweep.
         var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
-        True(File.ReadAllText(Path.Combine(appRoot, "Views", "SettingsWindow.xaml"))
+        True(File.ReadAllText(Path.Combine(appRoot, "Views", "SettingsPanel.xaml"))
             .Contains("FullTrophySyncButton", StringComparison.Ordinal));
         var psnVm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "PsnViewModel.cs"));
         True(psnVm.Contains("internal void RequestFullTrophySync()", StringComparison.Ordinal));
@@ -4127,12 +4127,12 @@ internal static partial class Program
         True(mainVm.Contains(
             "NotificationWindow.SetPosition(_settings.UnlockToastPosition)", StringComparison.Ordinal));
         var settingsCode = await File.ReadAllTextAsync(Path.Combine(
-            root, "src", "AchievementTracker.App", "Views", "SettingsWindow.xaml.cs"));
+            root, "src", "AchievementTracker.App", "Views", "SettingsPanel.xaml.cs"));
         True(settingsCode.Contains(
             "_settings.UnlockToastPosition = SelectedToastPosition()", StringComparison.Ordinal));
         True(settingsCode.Contains("NotificationWindow.ShowTest(", StringComparison.Ordinal));
         var settingsXaml = await File.ReadAllTextAsync(Path.Combine(
-            root, "src", "AchievementTracker.App", "Views", "SettingsWindow.xaml"));
+            root, "src", "AchievementTracker.App", "Views", "SettingsPanel.xaml"));
         foreach (var name in new[]
                  {
                      "ToastPosTopLeft", "ToastPosTopMiddle", "ToastPosTopRight",
@@ -4450,9 +4450,9 @@ internal static partial class Program
         // Wiring: the Settings window shows the label, stamps the manual timestamp on
         // "Back up now", and never advances the weekly auto-backup clock.
         var root = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
-        var xaml = File.ReadAllText(Path.Combine(root, "Views", "SettingsWindow.xaml"));
+        var xaml = File.ReadAllText(Path.Combine(root, "Views", "SettingsPanel.xaml"));
         True(xaml.Contains("x:Name=\"LastBackupText\"", StringComparison.Ordinal));
-        var code = File.ReadAllText(Path.Combine(root, "Views", "SettingsWindow.xaml.cs"));
+        var code = File.ReadAllText(Path.Combine(root, "Views", "SettingsPanel.xaml.cs"));
         True(code.Contains("_settings.LastManualBackupAt = DateTimeOffset.Now;", StringComparison.Ordinal));
         True(!code.Contains("LastAutoBackupAt =", StringComparison.Ordinal));
         return Task.CompletedTask;
