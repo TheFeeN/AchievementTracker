@@ -157,6 +157,7 @@ internal static partial class Program
             ("Goal progress math refuses lower bounds and ends deadlines quietly", CheckGoalProgressMathAsync),
             ("Goals evaluate from the cache and stamp completion once", CheckGoalEvaluationAsync),
             ("The Stats goals section and dialog are wired", CheckGoalsWiringAsync),
+            ("The goal deadline picks from a Monday-first month grid", CheckDeadlineMonthGridAsync),
             ("SQLite busy policy waits through a brief writer overlap", CheckCacheBusyTimeoutAsync),
             ("SQLite cache restores backups and preserves corrupt evidence", CheckCacheRecoveryAsync),
             ("Cache recovery names external interference when the main file re-appears", CheckCacheRecoveryInterferenceAsync),
@@ -5583,6 +5584,45 @@ internal static partial class Program
         var dialog = File.ReadAllText(Path.Combine(root, "Views", "GoalWindow.xaml.cs"));
         True(dialog.Contains("PinnedItems(platformId, game.Key)", StringComparison.Ordinal));
         True(dialog.Contains("GoalEvaluator.CurrentMetricValue", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
+    // Owner request (1 Aug 2026): the deadline is PICKED from a themed month grid,
+    // not typed. The grid is Monday-first like the Windows flyout he pointed at,
+    // always 42 cells, and the dialog renders it by hand because stock WPF
+    // Calendar chrome is unreadable on the dark palette.
+    private static Task CheckDeadlineMonthGridAsync()
+    {
+        // August 2026 really starts on a Saturday, so Monday-first opens at 27 July.
+        var today = new DateOnly(2026, 8, 1);
+        var august = MonthGrid.Build(2026, 8, today);
+        Equal(MonthGrid.Cells, august.Count);
+        Equal(new DateOnly(2026, 7, 27), august[0].Date);
+        True(!august[0].InMonth);
+        Equal(new DateOnly(2026, 8, 1), august[5].Date);
+        True(august[5].InMonth);
+        True(august[5].IsToday);
+        Equal(new DateOnly(2026, 9, 6), august[^1].Date);
+        True(!august[^1].InMonth);
+        Equal(31, august.Count(d => d.InMonth));
+        Equal(1, august.Count(d => d.IsToday));
+
+        // June 2026 starts on a Monday — the zero-offset edge.
+        var june = MonthGrid.Build(2026, 6, today);
+        Equal(new DateOnly(2026, 6, 1), june[0].Date);
+        True(june[0].InMonth);
+        True(MonthGrid.Title(2026, 8).Contains("2026", StringComparison.Ordinal));
+
+        // The dialog wires the grid: popup + day clicks in the XAML, MonthGrid in
+        // the code-behind, and no typed-deadline path left.
+        var root = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var xaml = File.ReadAllText(Path.Combine(root, "Views", "GoalWindow.xaml"));
+        True(xaml.Contains("DeadlinePopup", StringComparison.Ordinal));
+        True(xaml.Contains("OnPickerDay", StringComparison.Ordinal));
+        True(!xaml.Contains("DeadlineBox", StringComparison.Ordinal));
+        var code = File.ReadAllText(Path.Combine(root, "Views", "GoalWindow.xaml.cs"));
+        True(code.Contains("MonthGrid.Build", StringComparison.Ordinal));
+        True(!code.Contains("DateTime.TryParse", StringComparison.Ordinal));
         return Task.CompletedTask;
     }
 

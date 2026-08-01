@@ -35,11 +35,99 @@
         <TextBlock Text="Deadline (optional — passing it only marks the goal ended, never a warning)"
                    Foreground="{StaticResource TextMuted}" FontSize="12" Margin="0,12,0,4"
                    TextWrapping="Wrap" />
-        <TextBox x:Name="DeadlineBox" Padding="6,4" FontSize="14"
-                 Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
-                 BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}"
-                 AutomationProperties.Name="Goal deadline"
-                 ToolTip="A date like 2026-09-30; leave empty for no deadline" />
+        <StackPanel Orientation="Horizontal">
+            <Button x:Name="DeadlineButton" Content="📅 No deadline"
+                    Style="{StaticResource ActionButton}" Padding="10,4"
+                    AutomationProperties.Name="Goal deadline" Click="OnPickDeadline" />
+            <Button x:Name="DeadlineClearButton" Content="✕" Margin="6,0,0,0" Padding="8,4"
+                    Style="{StaticResource ActionButton}" Visibility="Collapsed"
+                    ToolTip="Remove the deadline" AutomationProperties.Name="Clear goal deadline"
+                    Click="OnClearDeadline" />
+        </StackPanel>
+        <!-- The deadline month picker: a themed Monday-first grid rendered by hand
+             (MonthGrid) — stock WPF Calendar chrome is unreadable on the dark
+             palette, the unlock-calendar precedent at popup scale. -->
+        <Popup x:Name="DeadlinePopup" PlacementTarget="{Binding ElementName=DeadlineButton}"
+               Placement="Bottom" StaysOpen="False" AllowsTransparency="True">
+            <Border Background="{DynamicResource BgPanel}" BorderBrush="{DynamicResource BorderMuted}"
+                    BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,4,10,10">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="10" ShadowDepth="2" Opacity="0.5" />
+                </Border.Effect>
+                <StackPanel>
+                    <DockPanel Margin="2,0,2,8">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                            <Button Content="▲" FontSize="10" Padding="7,3"
+                                    Style="{StaticResource ActionButton}"
+                                    AutomationProperties.Name="Previous month"
+                                    Click="OnPickerPreviousMonth" />
+                            <Button Content="▼" FontSize="10" Padding="7,3" Margin="4,0,0,0"
+                                    Style="{StaticResource ActionButton}"
+                                    AutomationProperties.Name="Next month"
+                                    Click="OnPickerNextMonth" />
+                        </StackPanel>
+                        <TextBlock x:Name="PickerTitle" Foreground="{StaticResource TextPrimary}"
+                                   FontWeight="SemiBold" VerticalAlignment="Center" />
+                    </DockPanel>
+                    <UniformGrid Columns="7">
+                        <TextBlock Text="Mo" Foreground="{StaticResource TextMuted}" FontSize="11" HorizontalAlignment="Center" />
+                        <TextBlock Text="Tu" Foreground="{StaticResource TextMuted}" FontSize="11" HorizontalAlignment="Center" />
+                        <TextBlock Text="We" Foreground="{StaticResource TextMuted}" FontSize="11" HorizontalAlignment="Center" />
+                        <TextBlock Text="Th" Foreground="{StaticResource TextMuted}" FontSize="11" HorizontalAlignment="Center" />
+                        <TextBlock Text="Fr" Foreground="{StaticResource TextMuted}" FontSize="11" HorizontalAlignment="Center" />
+                        <TextBlock Text="Sa" Foreground="{StaticResource TextMuted}" FontSize="11" HorizontalAlignment="Center" />
+                        <TextBlock Text="Su" Foreground="{StaticResource TextMuted}" FontSize="11" HorizontalAlignment="Center" />
+                    </UniformGrid>
+                    <ItemsControl x:Name="PickerDays" Margin="0,4,0,0">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <UniformGrid Columns="7" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Button Click="OnPickerDay" Cursor="Hand"
+                                        AutomationProperties.Name="{Binding Label}">
+                                    <Button.Template>
+                                        <ControlTemplate TargetType="Button">
+                                            <Border x:Name="DayChrome" Width="30" Height="30" Margin="1"
+                                                    CornerRadius="15" Background="Transparent"
+                                                    BorderBrush="Transparent" BorderThickness="1.5">
+                                                <TextBlock x:Name="DayText" Text="{Binding Text}"
+                                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                           FontSize="12" Foreground="{StaticResource TextPrimary}" />
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="DayChrome" Property="Background"
+                                                            Value="{DynamicResource BgControl}" />
+                                                </Trigger>
+                                                <DataTrigger Binding="{Binding InMonth}" Value="False">
+                                                    <Setter TargetName="DayText" Property="Foreground"
+                                                            Value="{StaticResource TextMuted}" />
+                                                    <Setter TargetName="DayText" Property="Opacity" Value="0.55" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                                    <Setter TargetName="DayChrome" Property="BorderBrush"
+                                                            Value="{DynamicResource Accent}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding IsToday}" Value="True">
+                                                    <Setter TargetName="DayChrome" Property="Background"
+                                                            Value="{DynamicResource Accent}" />
+                                                    <Setter TargetName="DayText" Property="Foreground"
+                                                            Value="{DynamicResource BgDark}" />
+                                                    <Setter TargetName="DayText" Property="FontWeight" Value="Bold" />
+                                                </DataTrigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Button.Template>
+                                </Button>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+        </Popup>
 
         <TextBlock Text="Goal name" Foreground="{StaticResource TextMuted}"
                    FontSize="12" Margin="0,12,0,4" />

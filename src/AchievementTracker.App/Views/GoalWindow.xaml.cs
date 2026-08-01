@@ -19,6 +19,9 @@ public partial class GoalWindow : Window
 
     private sealed record MetricChoice(string Label, string Metric, string Platform);
 
+    private sealed record PickerDay(
+        DateOnly Date, string Text, string Label, bool InMonth, bool IsToday, bool IsSelected);
+
     private const string KindCompleteGame = "Complete a game";
     private const string KindScoreTarget = "Reach a score target";
     private const string KindFinishPinned = "Finish what's pinned in a game";
@@ -28,6 +31,9 @@ public partial class GoalWindow : Window
     private bool _titleEdited;
     private bool _updatingTitle;
     private bool _initialized;
+    private DateOnly? _deadline;
+    private int _pickerYear;
+    private int _pickerMonth;
 
     public GoalWindow(AppSettings settings, CacheDb cache)
     {
@@ -162,6 +168,66 @@ public partial class GoalWindow : Window
         HintText.Visibility = Visibility.Visible;
     }
 
+    // ---------- The deadline month picker ----------
+
+    private void OnPickDeadline(object sender, RoutedEventArgs e)
+    {
+        var anchor = _deadline ?? DateOnly.FromDateTime(DateTime.Now);
+        _pickerYear = anchor.Year;
+        _pickerMonth = anchor.Month;
+        BuildPickerMonth();
+        DeadlinePopup.IsOpen = true;
+    }
+
+    private void OnClearDeadline(object sender, RoutedEventArgs e)
+    {
+        _deadline = null;
+        UpdateDeadlineButton();
+    }
+
+    private void OnPickerPreviousMonth(object sender, RoutedEventArgs e) => MovePickerMonth(-1);
+
+    private void OnPickerNextMonth(object sender, RoutedEventArgs e) => MovePickerMonth(1);
+
+    private void MovePickerMonth(int delta)
+    {
+        var moved = new DateOnly(_pickerYear, _pickerMonth, 1).AddMonths(delta);
+        _pickerYear = moved.Year;
+        _pickerMonth = moved.Month;
+        BuildPickerMonth();
+    }
+
+    private void OnPickerDay(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is not PickerDay day) return;
+        _deadline = day.Date;
+        UpdateDeadlineButton();
+        DeadlinePopup.IsOpen = false;
+    }
+
+    private void BuildPickerMonth()
+    {
+        PickerTitle.Text = MonthGrid.Title(_pickerYear, _pickerMonth);
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        PickerDays.ItemsSource = MonthGrid.Build(_pickerYear, _pickerMonth, today)
+            .Select(day => new PickerDay(
+                day.Date,
+                day.Date.Day.ToString(CultureInfo.CurrentCulture),
+                day.Date.ToString("d MMM yyyy", CultureInfo.CurrentCulture),
+                day.InMonth, day.IsToday, _deadline == day.Date))
+            .ToList();
+    }
+
+    private void UpdateDeadlineButton()
+    {
+        DeadlineButton.Content = _deadline is { } deadline
+            ? $"📅 {deadline.ToString("d MMM yyyy", CultureInfo.CurrentCulture)}"
+            : "📅 No deadline";
+        DeadlineClearButton.Visibility = _deadline is null
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+    }
+
     private IReadOnlyCollection<string> PinnedItems(string platform, string key) => platform switch
     {
         GoalPlatforms.Steam => _cache.GetPins(
@@ -174,19 +240,11 @@ public partial class GoalWindow : Window
     private void OnCreate(object sender, RoutedEventArgs e)
     {
         var now = DateTimeOffset.Now;
-        long? deadline = null;
-        var deadlineText = DeadlineBox.Text.Trim();
-        if (deadlineText.Length > 0)
-        {
-            if (!DateTime.TryParse(deadlineText, CultureInfo.CurrentCulture,
-                    DateTimeStyles.None, out var date))
-            {
-                Hint("Couldn't read the deadline — try a date like 2026-09-30, or leave it empty.");
-                return;
-            }
-            // End of that local day: the goal stays live through the date named.
-            deadline = new DateTimeOffset(date.Date.AddDays(1).AddTicks(-1)).ToUnixTimeSeconds();
-        }
+        // End of the picked local day: the goal stays live through the date named.
+        long? deadline = _deadline is { } picked
+            ? new DateTimeOffset(
+                picked.ToDateTime(TimeOnly.MinValue).AddDays(1).AddTicks(-1)).ToUnixTimeSeconds()
+            : null;
 
         if (SelectedKind == KindScoreTarget)
         {
