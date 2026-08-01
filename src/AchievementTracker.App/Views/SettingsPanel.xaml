@@ -237,26 +237,35 @@
                             <TextBlock Style="{StaticResource HelpGlyph}"
                                        ToolTip="Backs up your settings and cached data (settings.json and cache.db with their .bak siblings, roughly 8–16 MB) into the folder below as a timestamped zip; the newest 5 are kept and older ones are pruned. Once a folder is chosen, a backup also runs automatically on the first launch of each week. A folder on a different drive gives the best protection." />
                         </StackPanel>
-                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
-                            <TextBox x:Name="BackupFolderBox" Width="300" IsReadOnly="True"
+                        <!-- Owner-reported (1 Aug 2026): the fixed 300px box plus three
+                             buttons overflowed the drawer and clipped "Restore backup…".
+                             The path box flexes instead; the buttons always fit. -->
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="BackupFolderBox" MinWidth="120" IsReadOnly="True"
                                      AutomationProperties.Name="Backup folder"
                                      Padding="6,4" VerticalAlignment="Center"
                                      Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
                                      BorderBrush="{DynamicResource BorderMuted}"
                                      ToolTip="Where backup zips are written" />
-                            <Button Content="Choose folder…" Style="{StaticResource ActionButton}"
+                            <Button Grid.Column="1" Content="Choose folder…" Style="{StaticResource ActionButton}"
                                     Padding="14,7" Margin="10,0,0,0"
                                     Click="ChooseBackupFolderButton_Click"
                                     ToolTip="Pick the folder backup zips are written to (saved immediately)" />
-                            <Button x:Name="BackupNowButton" Content="Back up now"
+                            <Button Grid.Column="2" x:Name="BackupNowButton" Content="Back up now"
                                     Style="{StaticResource ActionButton}" Padding="14,7" Margin="10,0,0,0"
                                     Click="BackupNowButton_Click"
                                     ToolTip="Create a backup zip in the chosen folder immediately" />
-                            <Button x:Name="RestoreBackupButton" Content="Restore backup…"
+                            <Button Grid.Column="3" x:Name="RestoreBackupButton" Content="Restore backup…"
                                     Style="{StaticResource ActionButton}" Padding="14,7" Margin="10,0,0,0"
                                     Click="RestoreBackupButton_Click"
                                     ToolTip="Pick a backup zip; settings and cached data restore together when the app next starts" />
-                        </StackPanel>
+                        </Grid>
                         <TextBlock x:Name="LastBackupText" Foreground="{StaticResource TextMuted}"
                                    TextWrapping="Wrap" Margin="0,0,0,3"
                                    ToolTip="The newest backup of either kind; the weekly automatic backup still runs on its own clock" />

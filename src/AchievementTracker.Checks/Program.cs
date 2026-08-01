@@ -160,6 +160,7 @@ internal static partial class Program
             ("The goal deadline picks from a Monday-first month grid", CheckDeadlineMonthGridAsync),
             ("A waiting session recap dots the Stats tab until it is opened", CheckRecapDotAsync),
             ("A vanished Xbox Live sign-in raises the reconnect banner", CheckRtaDisconnectedAlertAsync),
+            ("The backup action buttons always fit the settings drawer", CheckBackupRowLayoutAsync),
             ("SQLite busy policy waits through a brief writer overlap", CheckCacheBusyTimeoutAsync),
             ("SQLite cache restores backups and preserves corrupt evidence", CheckCacheRecoveryAsync),
             ("Cache recovery names external interference when the main file re-appears", CheckCacheRecoveryInterferenceAsync),
@@ -5697,6 +5698,22 @@ internal static partial class Program
         var panel = File.ReadAllText(Path.Combine(root, "Views", "SettingsPanel.xaml.cs"));
         True(panel.Contains("_settings.XboxRtaWasConnected = true;", StringComparison.Ordinal));
         True(panel.Contains("_settings.XboxRtaWasConnected = false;", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
+    // Owner-reported (1 Aug 2026, screenshot): the Data backup row's fixed 300px
+    // path box plus three buttons overflowed the drawer and clipped "Restore
+    // backup…" to "Res". The path box must FLEX (star column, floor only) so the
+    // buttons always fit; headless WPF cannot measure pixels, so the layout
+    // contract is pinned at source.
+    private static Task CheckBackupRowLayoutAsync()
+    {
+        var root = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var xaml = File.ReadAllText(Path.Combine(root, "Views", "SettingsPanel.xaml"));
+        True(!xaml.Contains("x:Name=\"BackupFolderBox\" Width=", StringComparison.Ordinal));
+        True(xaml.Contains("x:Name=\"BackupFolderBox\" MinWidth=", StringComparison.Ordinal));
+        True(xaml.Contains(
+            "Grid.Column=\"3\" x:Name=\"RestoreBackupButton\"", StringComparison.Ordinal));
         return Task.CompletedTask;
     }
 
