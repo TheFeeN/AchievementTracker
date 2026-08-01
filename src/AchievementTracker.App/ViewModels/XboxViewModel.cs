@@ -677,8 +677,21 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
             return;
         }
 
+        // The PSN owner-crash of 1 August 2026, mirrored here before it fires: a plain
+        // Save of a CHANGED key nulls XboxXuid on the SHARED settings instance until
+        // Test & Save re-identifies the account, and until the reconfigure lands this
+        // pane still holds a live client. A null inside a cache query is a dispatcher
+        // death. Capture once; the locals below survive a mid-await mutation.
+        if (_settings.XboxXuid is not { } accountId)
+        {
+            _foregroundLoad.CancelCurrent();
+            IsBusy = false;
+            StatusMessage = "Xbox key saved but not validated — open Settings and use Test & Save to finish connecting.";
+            return;
+        }
+
         // Cached library first so the tab is instantly browsable offline.
-        ReplaceGames(_cache.GetXboxGames(_settings.XboxXuid!));
+        ReplaceGames(_cache.GetXboxGames(accountId));
 
         using var operation = _foregroundLoad.Begin();
         IsBusy = true;
@@ -693,15 +706,15 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
             // the write -> re-read ordering below.
             await Task.Run(() =>
             {
-                _cache.UpsertXboxGames(_settings.XboxXuid!, live);
+                _cache.UpsertXboxGames(accountId, live);
                 // Membership marking is only valid here: GetTitleHistoryAsync consumed every
                 // continuation token, so this is the complete title history (M-11).
-                _cache.MarkXboxLibraryMembership(_settings.XboxXuid!, live.Select(g => g.TitleId));
+                _cache.MarkXboxLibraryMembership(accountId, live.Select(g => g.TitleId));
             });
             if (!operation.IsCurrent) return;
-            await FetchPlaytimesAsync(live, operation.Token);
+            await FetchPlaytimesAsync(accountId, live, operation.Token);
             if (!operation.IsCurrent) return;
-            ReplaceGames(_cache.GetXboxGames(_settings.XboxXuid!));
+            ReplaceGames(_cache.GetXboxGames(accountId));
             await RefreshAccountSummaryAsync(operation.Token);
             if (!operation.IsCurrent) return;
             MarkAccountRefreshed();
@@ -734,15 +747,15 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
     /// Playtime is optional garnish: any failure logs a warning and the sync
     /// stays successful — cached hours simply keep their last values.
     /// </summary>
-    private async Task FetchPlaytimesAsync(IReadOnlyList<XboxGame> live, CancellationToken ct)
+    private async Task FetchPlaytimesAsync(string accountId, IReadOnlyList<XboxGame> live, CancellationToken ct)
     {
         if (_client is null || _cache is null) return;
         try
         {
             var minutes = await _client.GetPlaytimeMinutesAsync(
-                _settings.XboxXuid!, live.Select(g => g.TitleId).ToList(), ct);
+                accountId, live.Select(g => g.TitleId).ToList(), ct);
             if (minutes.Count > 0)
-                await Task.Run(() => _cache.UpdateXboxPlaytimes(_settings.XboxXuid!, minutes));
+                await Task.Run(() => _cache.UpdateXboxPlaytimes(accountId, minutes));
         }
         catch (XboxApiException ex)
         {
@@ -799,7 +812,8 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
 
     private void LoadCachedLibraryWhilePaused()
     {
-        ReplaceGames(_cache!.GetXboxGames(_settings.XboxXuid!));
+        if (_settings.XboxXuid is not { } accountId) return;
+        ReplaceGames(_cache!.GetXboxGames(accountId));
         StatusMessage = Games.Count > 0
             ? "Xbox auto-sync paused — showing the cached library. Manual Sync and Refresh still work."
             : "Xbox auto-sync paused — no cached Xbox library yet. Use Sync to load it manually.";
@@ -826,6 +840,17 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
             return;
         }
 
+        // Same rule as LoadLibraryAsync: an unvalidated-key window must produce a
+        // message, never a null account id inside a cache query (the 1 August 2026
+        // PSN owner-crash class). Captured once; the chain below uses the local.
+        if (_settings.XboxXuid is not { } accountId)
+        {
+            _foregroundLoad.CancelCurrent();
+            IsBusy = false;
+            StatusMessage = "Xbox key saved but not validated — open Settings and use Test & Save to finish connecting.";
+            return;
+        }
+
         using var operation = _foregroundLoad.Begin();
         IsBusy = true;
         // A superseded operation's finally deliberately skips cleanup, so the
@@ -844,7 +869,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
             var fromCache = false;
             if (!forceRefresh)
             {
-                snapshot = _cache.TryLoadXboxSnapshot(_settings.XboxXuid!, game.TitleId);
+                snapshot = _cache.TryLoadXboxSnapshot(accountId, game.TitleId);
                 // CR-18 (audit 2026-07 finding #4): the count test alone cannot see a degraded
                 // cache, because since 0.48.16 ach_total means "at least N" after an incomplete
                 // save — SaveXboxSnapshot raises it to MAX(ach_total, parsed count), deliberately,
@@ -875,17 +900,17 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
                 try
                 {
                     snapshot = await _client.GetAchievementsAsync(
-                        _settings.XboxXuid!, game.TitleId, game.AchievementTotal, operation.Token);
+                        accountId, game.TitleId, game.AchievementTotal, operation.Token);
                     if (!operation.IsCurrent) return;
                     if (snapshot.Defs.Count > 0)
                     {
                         // Multi-row snapshot write off the dispatcher (M-09).
                         var toSave = snapshot;
-                        await Task.Run(() => _cache.SaveXboxSnapshot(_settings.XboxXuid!, toSave));
+                        await Task.Run(() => _cache.SaveXboxSnapshot(accountId, toSave));
                         if (!operation.IsCurrent) return;
                         MarkAchievementsRefreshed();
                     }
-                    else if (_cache.TryLoadXboxSnapshot(_settings.XboxXuid!, game.TitleId) is
+                    else if (_cache.TryLoadXboxSnapshot(accountId, game.TitleId) is
                              { } cached && XboxAchievementTotal.EmptyLiveContradicted(
                                  snapshot.Defs.Count, cached.Defs.Count))
                     {
@@ -917,7 +942,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
                 {
                     DiagnosticLog.Current.WriteException(
                         "Xbox", "Achievements.Load.CacheFallback", ex, severity: "Warning");
-                    snapshot = _cache.TryLoadXboxSnapshot(_settings.XboxXuid!, game.TitleId)
+                    snapshot = _cache.TryLoadXboxSnapshot(accountId, game.TitleId)
                         ?? throw new XboxApiException(
                             "Could not load achievements from OpenXBL and nothing is cached for this game yet.");
                     fromCache = true;
@@ -945,9 +970,8 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
             if (_settings.PsnAccountId is { Length: > 0 } psnAccount)
             {
                 var cache = _cache;
-                var xuid = _settings.XboxXuid!;
                 await Task.Run(() => ContentGroupImport.ImportForXbox(
-                    cache, xuid, game.TitleId, game.Name, psnAccount));
+                    cache, accountId, game.TitleId, game.Name, psnAccount));
                 if (!operation.IsCurrent) return;
             }
 
@@ -957,13 +981,13 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
             // wrote. A batch stamp beats the launch split for its rows; anything
             // unmatched while grouped is base; no signal at all renders flat.
             var launchSet = XboxLaunchBoundary.LaunchSet(snapshot.Defs);
-            var batchIds = _cache.GetXboxDefBatchIds(_settings.XboxXuid!, game.TitleId);
+            var batchIds = _cache.GetXboxDefBatchIds(accountId, game.TitleId);
             var batches = batchIds.Count > 0
-                ? _cache.GetXboxContentBatches(_settings.XboxXuid!, game.TitleId)
+                ? _cache.GetXboxContentBatches(accountId, game.TitleId)
                 : new Dictionary<long, ContentBatch>();
             ApplyContentGrouping(launchSet is not null || batchIds.Count > 0);
 
-            foreach (var item in BuildItems(snapshot, game.Name, launchSet, batchIds, batches))
+            foreach (var item in BuildItems(accountId, snapshot, game.Name, launchSet, batchIds, batches))
                 Achievements.Add(item);
             RecalculateCounts();
             // A truncated (earned-only) Xbox 360 list must not shrink the
@@ -978,7 +1002,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
             // repaints the row from the cached snapshot and the '+' marker silently drops off
             // the one surface the owner is actually looking at.
             game.DefinitionsComplete = snapshot.IsComplete;
-            TryRepairGamerscore(game, snapshot);
+            TryRepairGamerscore(accountId, game, snapshot);
             TryCorrectInflatedTotal(game, snapshot);
 
             // Owner-reported 29 July 2026: this used to lead with "(cached 49 min ago — Refresh to
@@ -988,7 +1012,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
             string? cachedAge = null;
             if (fromCache)
             {
-                var syncedAt = _cache.GetXboxLastSynced(_settings.XboxXuid!, game.TitleId);
+                var syncedAt = _cache.GetXboxLastSynced(accountId, game.TitleId);
                 cachedAge = syncedAt is { } at ? DescribeAge(DateTimeOffset.UtcNow - at) : "";
             }
             var cacheNote = SnapshotStatusText.TrackingNote(
@@ -1046,7 +1070,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
     /// both update layers only raise values, so a truncated Xbox 360 list cannot lower a correct
     /// total while a richer per-game result can repair zero or a smaller positive legacy value.
     /// </remarks>
-    private void TryRepairGamerscore(XboxGameItemViewModel row, XboxSnapshot snapshot)
+    private void TryRepairGamerscore(string accountId, XboxGameItemViewModel row, XboxSnapshot snapshot)
     {
         if (_cache is null) return;
 
@@ -1057,7 +1081,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         if (row.RepairScore(totals.Earned, totals.Total))
         {
             _cache.RepairXboxGameScore(
-                _settings.XboxXuid!, row.TitleId, totals.Earned, totals.Total);
+                accountId, row.TitleId, totals.Earned, totals.Total);
         }
     }
 
@@ -1092,13 +1116,13 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
     }
 
     private IEnumerable<AchievementItemViewModel> BuildItems(
-        XboxSnapshot snapshot, string gameName, IReadOnlySet<string>? launchSet,
+        string accountId, XboxSnapshot snapshot, string gameName, IReadOnlySet<string>? launchSet,
         IReadOnlyDictionary<string, long> batchIds,
         IReadOnlyDictionary<long, ContentBatch> batches)
     {
         var grouped = launchSet is not null || batchIds.Count > 0;
-        var pins = _cache?.GetXboxPins(_settings.XboxXuid!, snapshot.TitleId) ?? new HashSet<string>();
-        var flags = _cache?.GetXboxFlags(_settings.XboxXuid!, snapshot.TitleId);
+        var pins = _cache?.GetXboxPins(accountId, snapshot.TitleId) ?? new HashSet<string>();
+        var flags = _cache?.GetXboxFlags(accountId, snapshot.TitleId);
         foreach (var def in snapshot.Defs)
         {
             var stateKey = $"{def.Scid}:{def.Id}";

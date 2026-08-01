@@ -313,6 +313,7 @@ internal static partial class Program
             ("The PlayStation fast lane stays quiet without a match or cached trophies", CheckPsnFastLaneQuietAsync),
             ("A rate-limited fast lane cools down while the normal poll continues", CheckPsnFastLaneRateLimitAsync),
             ("The PlayStation tracking line names the fast checks honestly", CheckPsnTrackingLineAsync),
+            ("An unvalidated sign-in shows guidance instead of crashing the pane", CheckUnvalidatedSignInGuardAsync),
         };
 
         foreach (var check in checks)
@@ -2989,6 +2990,40 @@ internal static partial class Program
         Equal(2, System.Text.RegularExpressions.Regex.Matches(vm, @"PsnPollStatus\.Line\(").Count);
         True(vm.Contains("OnFastCoverageChanged", StringComparison.Ordinal));
         True(!vm.Contains("active — checking trophies every {", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
+    // Owner-crashed 1 August 2026: new NPSSO → plain Save → Sync → "closing after an
+    // error". A plain Save of a CHANGED credential deliberately nulls the account id
+    // until Test & Save re-identifies the account — and it mutates the SAME settings
+    // instance the panes hold, so until the reconfigure lands a pane has a live client
+    // and no account id, and the mutation can also land MID-AWAIT. The null reached
+    // CacheDb.GetPsnGames, SQLite refused the parameter bind, and the dispatcher
+    // treated it as fatal. The fix captures the account id ONCE at each command entry
+    // (guidance message if absent) and threads the local through the whole chain, so
+    // this check pins: both guard messages present, and the null-forgiving reads gone
+    // from everything except the synchronous, IsConfigured-gated Configure paths.
+    private static Task CheckUnvalidatedSignInGuardAsync()
+    {
+        var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var psn = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "PsnViewModel.cs"));
+        var xbox = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "XboxViewModel.cs"));
+
+        const string psnGuidance =
+            "PlayStation token saved but not validated — open Settings and use Test & Save to finish connecting.";
+        const string xboxGuidance =
+            "Xbox key saved but not validated — open Settings and use Test & Save to finish connecting.";
+        // Library sync AND game open each guard: two occurrences per pane.
+        Equal(2, System.Text.RegularExpressions.Regex.Matches(
+            psn, System.Text.RegularExpressions.Regex.Escape(psnGuidance)).Count);
+        Equal(2, System.Text.RegularExpressions.Regex.Matches(
+            xbox, System.Text.RegularExpressions.Regex.Escape(xboxGuidance)).Count);
+
+        // The ONLY permitted null-forgiving account-id reads are the synchronous
+        // Configure-time constructions, each gated by Is*Configured upstream. Any new
+        // `!` site re-opens the crash and must fail here.
+        Equal(1, System.Text.RegularExpressions.Regex.Matches(psn, @"PsnAccountId!").Count);
+        Equal(2, System.Text.RegularExpressions.Regex.Matches(xbox, @"XboxXuid!").Count);
         return Task.CompletedTask;
     }
 

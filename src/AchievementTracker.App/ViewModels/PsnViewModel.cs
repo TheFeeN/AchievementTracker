@@ -582,8 +582,24 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
             return;
         }
 
+        // Owner-crashed 1 August 2026 (new NPSSO → Save → Sync): a plain Save of a
+        // CHANGED token deliberately nulls PsnAccountId until Test & Save re-identifies
+        // the account — and it mutates the SAME settings instance this VM holds, so for
+        // the moments until the reconfigure lands this pane has a live client and no
+        // account id. This method walked into the cache with the null (`!`), SQLite
+        // refused the parameter bind, and the dispatcher treated it as fatal. Capture
+        // the id ONCE and use the local throughout — the mutation can also happen
+        // mid-await, so re-reading _settings after any await recreates the crash.
+        if (_settings.PsnAccountId is not { } accountId)
+        {
+            _foregroundLoad.CancelCurrent();
+            IsBusy = false;
+            StatusMessage = "PlayStation token saved but not validated — open Settings and use Test & Save to finish connecting.";
+            return;
+        }
+
         // Cached library first so the tab is instantly browsable offline.
-        ReplaceGames(_cache.GetPsnGames(_settings.PsnAccountId!));
+        ReplaceGames(_cache.GetPsnGames(accountId));
 
         using var operation = _foregroundLoad.Begin();
         IsBusy = true;
@@ -599,17 +615,17 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
             // the write -> re-read ordering below.
             await Task.Run(() =>
             {
-                _cache.UpsertPsnGames(_settings.PsnAccountId!, live);
+                _cache.UpsertPsnGames(accountId, live);
                 // Membership marking is only valid here: the un-sized GetTrophyTitlesAsync
                 // paged the whole trophy library — the watcher's first-page activity poll
                 // must never reach it (M-11).
                 _cache.MarkPsnLibraryMembership(
-                    _settings.PsnAccountId!, live.Select(g => g.NpCommunicationId));
+                    accountId, live.Select(g => g.NpCommunicationId));
             });
             if (!operation.IsCurrent) return;
-            await FetchPlaytimesAsync(live, operation.Token);
+            await FetchPlaytimesAsync(accountId, live, operation.Token);
             if (!operation.IsCurrent) return;
-            ReplaceGames(_cache.GetPsnGames(_settings.PsnAccountId!));
+            ReplaceGames(_cache.GetPsnGames(accountId));
             // ReplaceGames just reseeded _earnedByTitle from the cache rows the live walk was
             // MAX-merged into, so the dictionary IS the reconciled view. Summing the raw live
             // list here re-introduced the un-merged page values: a walk that under-reported one
@@ -649,7 +665,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
     /// never match NPWR ids) and persisted monotonically. Playtime is optional
     /// garnish: any failure logs a warning and the Sync stays successful.
     /// </summary>
-    private async Task FetchPlaytimesAsync(IReadOnlyList<PsnGame> live, CancellationToken ct)
+    private async Task FetchPlaytimesAsync(string accountId, IReadOnlyList<PsnGame> live, CancellationToken ct)
     {
         if (_client is null || _cache is null) return;
         try
@@ -657,7 +673,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
             var played = await _client.GetPlayedTitlesAsync(ct);
             var minutes = PsnPlaytimeMatcher.Match(live, played);
             if (minutes.Count > 0)
-                await Task.Run(() => _cache.UpdatePsnPlaytimes(_settings.PsnAccountId!, minutes));
+                await Task.Run(() => _cache.UpdatePsnPlaytimes(accountId, minutes));
         }
         catch (PsnApiException ex)
         {
@@ -692,7 +708,8 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
 
     private void LoadCachedLibraryWhilePaused()
     {
-        ReplaceGames(_cache!.GetPsnGames(_settings.PsnAccountId!));
+        if (_settings.PsnAccountId is not { } accountId) return;
+        ReplaceGames(_cache!.GetPsnGames(accountId));
         StatusMessage = Games.Count > 0
             ? "PlayStation auto-sync paused — showing the cached library. Manual Sync and Refresh still work."
             : "PlayStation auto-sync paused — no cached library yet. Use Sync to load it manually.";
@@ -717,6 +734,17 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
             return;
         }
 
+        // Same rule as LoadLibraryAsync: an unvalidated-token window must produce a
+        // message, never a null account id inside a cache query. Captured once; the
+        // whole method chain below uses the local.
+        if (_settings.PsnAccountId is not { } accountId)
+        {
+            _foregroundLoad.CancelCurrent();
+            IsBusy = false;
+            StatusMessage = "PlayStation token saved but not validated — open Settings and use Test & Save to finish connecting.";
+            return;
+        }
+
         using var operation = _foregroundLoad.Begin();
         IsBusy = true;
         var perf = System.Diagnostics.Stopwatch.StartNew();
@@ -728,7 +756,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
             PsnApiException? liveFailure = null;
             if (!forceRefresh)
             {
-                snapshot = _cache.TryLoadPsnSnapshot(_settings.PsnAccountId!, game.NpCommunicationId);
+                snapshot = _cache.TryLoadPsnSnapshot(accountId, game.NpCommunicationId);
                 if (snapshot is not null && snapshot.Defs.Count < game.DefinedTotal)
                 {
                     snapshot = null; // incomplete — re-fetch
@@ -759,7 +787,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
                     {
                         // Multi-row snapshot write off the dispatcher (M-09).
                         var toSave = snapshot;
-                        await Task.Run(() => _cache.SavePsnSnapshot(_settings.PsnAccountId!, toSave));
+                        await Task.Run(() => _cache.SavePsnSnapshot(accountId, toSave));
                         if (!operation.IsCurrent) return;
                     }
                     MarkAchievementsRefreshed();
@@ -770,7 +798,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
                         "PlayStation", "Trophies.Load.CacheFallback", ex,
                         severity: "Warning");
                     ShowAuthenticationReminder(ex);
-                    snapshot = _cache.TryLoadPsnSnapshot(_settings.PsnAccountId!, game.NpCommunicationId);
+                    snapshot = _cache.TryLoadPsnSnapshot(accountId, game.NpCommunicationId);
                     if (snapshot is null) throw;
                     liveFailure = ex;
                     fromCache = true;
@@ -790,7 +818,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
             if (grouped)
             {
                 groups = await Task.Run(() =>
-                    _cache.GetPsnTrophyGroups(_settings.PsnAccountId!, game.NpCommunicationId));
+                    _cache.GetPsnTrophyGroups(accountId, game.NpCommunicationId));
                 if (!operation.IsCurrent) return;
                 if (liveFailure is null &&
                     PsnTrophyGrouping.NeedsGroupFetch(snapshot.Defs, groups.Keys) &&
@@ -802,10 +830,10 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
                             game.NpCommunicationId, game.NpServiceName, operation.Token);
                         if (!operation.IsCurrent) return;
                         await Task.Run(() => _cache.UpsertPsnTrophyGroups(
-                            _settings.PsnAccountId!, game.NpCommunicationId, live));
+                            accountId, game.NpCommunicationId, live));
                         if (!operation.IsCurrent) return;
                         groups = await Task.Run(() => _cache.GetPsnTrophyGroups(
-                            _settings.PsnAccountId!, game.NpCommunicationId));
+                            accountId, game.NpCommunicationId));
                         if (!operation.IsCurrent) return;
                     }
                     catch (PsnApiException ex)
@@ -819,7 +847,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
             }
             ApplyContentGrouping(grouped);
 
-            foreach (var item in BuildItems(snapshot, game.Name, grouped, groups))
+            foreach (var item in BuildItems(accountId, snapshot, game.Name, grouped, groups))
                 Achievements.Add(item);
             RecalculateCounts();
             game.SetCounts(UnlockedCount, Math.Max(TotalCount, game.DefinedTotal));
@@ -827,7 +855,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
             var cacheNote = "";
             if (fromCache)
             {
-                var syncedAt = _cache.GetPsnLastSynced(_settings.PsnAccountId!, game.NpCommunicationId);
+                var syncedAt = _cache.GetPsnLastSynced(accountId, game.NpCommunicationId);
                 cacheNote = syncedAt is { } at
                     ? $" (cached {TimeText.Ago(at)} — Refresh to re-check)"
                     : " (cached — Refresh to re-check)";
@@ -886,11 +914,11 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
     }
 
     private IEnumerable<AchievementItemViewModel> BuildItems(
-        PsnSnapshot snapshot, string gameName,
+        string accountId, PsnSnapshot snapshot, string gameName,
         bool grouped, IReadOnlyDictionary<string, PsnTrophyGroup> groups)
     {
-        var pins = _cache?.GetPsnPins(_settings.PsnAccountId!, snapshot.NpCommunicationId) ?? new HashSet<int>();
-        var flags = _cache?.GetPsnFlags(_settings.PsnAccountId!, snapshot.NpCommunicationId);
+        var pins = _cache?.GetPsnPins(accountId, snapshot.NpCommunicationId) ?? new HashSet<int>();
+        var flags = _cache?.GetPsnFlags(accountId, snapshot.NpCommunicationId);
         foreach (var def in snapshot.Defs)
         {
             snapshot.PlayerState.TryGetValue(def.TrophyId, out var state);
