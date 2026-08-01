@@ -352,6 +352,9 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
             fastPollTarget: () => _fastPollTarget is { } t ? (t.NpCommunicationId, t.NpServiceName) : null,
             fetchEarnedStates: (id, svc, ct) => fastClient.GetTrophyEarnedStatesAsync(id, svc, ct));
         _watcher.FastCoverageChanged += covered => RunOnUi(() => OnFastCoverageChanged(covered));
+        // Every successful fast poll IS a trophy sync of the active title — the
+        // sync-age tooltip must not claim "never" while the lane checks every 15 s.
+        _watcher.FastPollSucceeded += () => RunOnUi(MarkAchievementsRefreshed);
         _watcher.TrophyEarned += (commId, def, state) => RunOnUi(() => OnTrophyEarned(commId, def, state));
         _watcher.StateRefreshed += s => RunOnUi(() => OnStateRefreshed(s));
         _watcher.TitlesRefreshed += titles => RunOnUi(() => OnTitlesRefreshed(titles));

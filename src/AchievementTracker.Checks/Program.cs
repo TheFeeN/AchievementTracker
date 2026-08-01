@@ -314,6 +314,7 @@ internal static partial class Program
             ("A rate-limited fast lane cools down while the normal poll continues", CheckPsnFastLaneRateLimitAsync),
             ("The PlayStation tracking line names the fast checks honestly", CheckPsnTrackingLineAsync),
             ("An unvalidated sign-in shows guidance instead of crashing the pane", CheckUnvalidatedSignInGuardAsync),
+            ("PlayStation presence polls on its own faster cadence", CheckPsnPresenceCadenceAsync),
         };
 
         foreach (var check in checks)
@@ -2805,6 +2806,7 @@ internal static partial class Program
         TimeSpan.FromMilliseconds(5), TimeSpan.FromMilliseconds(5), TimeSpan.FromMilliseconds(50))
     {
         FastPollInterval = TimeSpan.FromMilliseconds(1),
+        PresenceInterval = TimeSpan.FromMilliseconds(5),
     };
 
     private static async Task CheckPsnFastLaneUnlockAsync()
@@ -2837,7 +2839,9 @@ internal static partial class Program
             var covered = 0;
             string? earnedName = null;
             var notifications = 0;
+            var successfulPolls = 0;
             watcher.FastCoverageChanged += on => { if (on) Interlocked.Exchange(ref covered, 1); };
+            watcher.FastPollSucceeded += () => Interlocked.Increment(ref successfulPolls);
             watcher.TrophyEarned += (_, def, _) =>
             {
                 Interlocked.Increment(ref notifications);
@@ -2846,9 +2850,16 @@ internal static partial class Program
             watcher.Start();
 
             // Several no-change fast polls first: the baseline unlock (trophy 1) and the
-            // unearned rows must never notify.
+            // unearned rows must never notify — but each successful poll IS a trophy
+            // sync and must say so, or the sync-age tooltip claims "never" while the
+            // lane checks every 15 s.
             await WaitUntilAsync(() => Volatile.Read(ref stateCalls) >= 3);
             Equal(0, Volatile.Read(ref notifications));
+            True(Volatile.Read(ref successfulPolls) >= 3);
+            var wiring = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
+                "src", "AchievementTracker.App", "ViewModels", "PsnViewModel.cs"));
+            True(wiring.Contains("FastPollSucceeded += () => RunOnUi(MarkAchievementsRefreshed)",
+                StringComparison.Ordinal));
 
             Volatile.Write(ref secondEarned, 1);
             await WaitUntilAsync(() => Volatile.Read(ref notifications) == 1);
@@ -3025,6 +3036,38 @@ internal static partial class Program
         Equal(1, System.Text.RegularExpressions.Regex.Matches(psn, @"PsnAccountId!").Count);
         Equal(2, System.Text.RegularExpressions.Regex.Matches(xbox, @"XboxXuid!").Count);
         return Task.CompletedTask;
+    }
+
+    // Presence decoupled from the trophy-activity page (owner-chosen 30 s,
+    // 1 August 2026): game-START detection — the banner, session recorder, and the
+    // fast lane engaging — is governed by the presence cadence, so it must be able to
+    // run faster than the configured 60 s activity poll instead of riding it.
+    private static async Task CheckPsnPresenceCadenceAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            var updated = DateTimeOffset.UtcNow.AddHours(-1);
+            cache.UpsertPsnGames("acct", [PsnGameAt(updated, earnedBronze: 1)]);
+            cache.CommitPsnActivityCheckpoint("acct", "NPWR1_00", updated);
+
+            // Presence every tick; the activity page effectively never re-fires
+            // (10-minute minimum) — its single startup poll is the baseline.
+            var options = new PsnWatcherOptions(
+                TimeSpan.FromMilliseconds(5), TimeSpan.FromMinutes(10), TimeSpan.FromMilliseconds(50))
+            {
+                PresenceInterval = TimeSpan.FromMilliseconds(1),
+            };
+            var source = new FailOncePsnSource(updated, failuresBeforeSuccess: int.MaxValue);
+            await using var watcher = new PsnWatcher(source, cache, "acct", () => 0, options);
+            var presenceTicks = 0;
+            var titlePages = 0;
+            watcher.PresenceChanged += _ => Interlocked.Increment(ref presenceTicks);
+            watcher.TitlesRefreshed += _ => Interlocked.Increment(ref titlePages);
+            watcher.Start();
+
+            await WaitUntilAsync(() => Volatile.Read(ref presenceTicks) >= 4);
+            Equal(1, Volatile.Read(ref titlePages)); // presence ran ahead of the activity page
+        });
     }
 
     // Owner-reported 31 July 2026 (post-close), refined the same evening: a cloud-gaming

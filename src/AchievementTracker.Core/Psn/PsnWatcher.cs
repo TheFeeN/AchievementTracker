@@ -27,6 +27,15 @@ public sealed record PsnWatcherOptions(
     /// </summary>
     public TimeSpan FastPollRateLimitFloor { get; init; } = TimeSpan.FromMinutes(5);
 
+    /// <summary>
+    /// Presence polls on its own cadence (owner-chosen 30 s, 1 August 2026), decoupled
+    /// from the configured trophy-activity poll: game-START detection — the banner, the
+    /// session recorder, and the fast lane engaging — is governed by this interval, so
+    /// halving it halves the notice delay at the cost of two cheap requests a minute.
+    /// The trophy-activity page keeps the configured 60 s minimum.
+    /// </summary>
+    public TimeSpan PresenceInterval { get; init; } = TimeSpan.FromSeconds(30);
+
     public static PsnWatcherOptions Default { get; } = new(
         TimeSpan.FromSeconds(5),
         TimeSpan.FromSeconds(60),
@@ -120,6 +129,11 @@ public sealed class PsnWatcher : IAsyncDisposable
     /// drives the tracking line, the 0.48.28 CoverageChanged precedent.</summary>
     public event Action<bool>? FastCoverageChanged;
 
+    /// <summary>Raised after EVERY successful fast poll, changed or not — the
+    /// "Last trophy sync" stamp must not read "never" while the lane is checking
+    /// every 15 s (the 0.48.28 honesty rule applied to the sync-age tooltip).</summary>
+    public event Action? FastPollSucceeded;
+
     /// <summary>npCommunicationId, trophy def, earned state (time + rarity).</summary>
     public event Action<string, PsnTrophyDef, PsnTrophyState>? TrophyEarned;
 
@@ -164,6 +178,7 @@ public sealed class PsnWatcher : IAsyncDisposable
     private async Task RunAsync(CancellationToken ct)
     {
         var lastPoll = DateTimeOffset.MinValue;
+        var lastPresencePoll = DateTimeOffset.MinValue;
         var backoff = TimeSpan.Zero;
         var knownUpdated = new Dictionary<string, DateTimeOffset>(
             _cache.GetPsnActivityCheckpoints(_accountId), StringComparer.OrdinalIgnoreCase);
@@ -181,10 +196,17 @@ public sealed class PsnWatcher : IAsyncDisposable
                 }
 
                 var now = DateTimeOffset.UtcNow;
+                // Presence on its own faster cadence (owner-chosen 30 s): game-start
+                // detection must not wait for the heavier trophy-activity interval.
+                if (now - lastPresencePoll >= _options.PresenceInterval)
+                {
+                    lastPresencePoll = now;
+                    await PollPresenceAsync(ct).ConfigureAwait(false);
+                }
+
                 if (now - lastPoll >= PollInterval())
                 {
                     lastPoll = now;
-                    await PollPresenceAsync(ct).ConfigureAwait(false);
                     var recent = await _source.GetTrophyTitlesAsync(ActivityPageSize, ct)
                         .ConfigureAwait(false);
                     TitlesRefreshed?.Invoke(recent);
@@ -397,6 +419,7 @@ public sealed class PsnWatcher : IAsyncDisposable
                 .ConfigureAwait(false);
             _fastFailures = 0;
             _fastBackoff = TimeSpan.Zero;
+            FastPollSucceeded?.Invoke();
 
             var fresh = states.Where(s => s.Earned && !_fastEarned!.Contains(s.TrophyId)).ToList();
             if (fresh.Count == 0) return;
