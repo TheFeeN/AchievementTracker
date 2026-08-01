@@ -309,6 +309,10 @@ internal static partial class Program
             ("The PlayStation propagation probe times both signals against the baseline", CheckPropagationProbeTimingAsync),
             ("The PlayStation propagation probe stays bounded and stops when Sony pushes back", CheckPropagationProbeBoundsAsync),
             ("The state-only trophy poll never touches the definitions endpoint", CheckStateOnlyTrophyPollAsync),
+            ("The PlayStation fast lane toasts an unlock between activity polls", CheckPsnFastLaneUnlockAsync),
+            ("The PlayStation fast lane stays quiet without a match or cached trophies", CheckPsnFastLaneQuietAsync),
+            ("A rate-limited fast lane cools down while the normal poll continues", CheckPsnFastLaneRateLimitAsync),
+            ("The PlayStation tracking line names the fast checks honestly", CheckPsnTrackingLineAsync),
         };
 
         foreach (var check in checks)
@@ -2789,6 +2793,203 @@ internal static partial class Program
         {
             True(path.Contains("/users/me/npCommunicationIds/", StringComparison.Ordinal));
         }
+    }
+
+    // The active-title fast lane (owner-approved 1 August 2026 after the propagation
+    // probe measured ~3 s console→PSN lag; design docs/RTA-PLAYSTATION.md §"If the
+    // probe is positive"). Harness: the watcher's tiny-interval real-time pattern the
+    // existing PSN checks use, with the activity path held QUIET by committing the
+    // checkpoint at the title's own stamp — so only the fast lane can act.
+    private static PsnWatcherOptions FastLaneOptions() => new(
+        TimeSpan.FromMilliseconds(5), TimeSpan.FromMilliseconds(5), TimeSpan.FromMilliseconds(50))
+    {
+        FastPollInterval = TimeSpan.FromMilliseconds(1),
+    };
+
+    private static async Task CheckPsnFastLaneUnlockAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            var updated = DateTimeOffset.UtcNow.AddHours(-1);
+            cache.UpsertPsnGames("acct", [PsnGameAt(updated, earnedBronze: 1)]);
+            cache.CommitPsnActivityCheckpoint("acct", "NPWR1_00", updated);
+            cache.SavePsnSnapshot("acct", PsnSnapshotWith(secondEarned: false));
+
+            var stateCalls = 0;
+            var secondEarned = 0;
+            var source = new FailOncePsnSource(updated, failuresBeforeSuccess: int.MaxValue);
+            await using var watcher = new PsnWatcher(source, cache, "acct", () => 0,
+                FastLaneOptions(),
+                fastPollTarget: () => ("NPWR1_00", "trophy2"),
+                fetchEarnedStates: (_, _, _) =>
+                {
+                    Interlocked.Increment(ref stateCalls);
+                    var earned = Volatile.Read(ref secondEarned) == 1;
+                    return Task.FromResult<IReadOnlyList<PsnTrophyState>>(
+                    [
+                        new PsnTrophyState(1, true, DateTimeOffset.UtcNow.AddDays(-2), 40, null),
+                        new PsnTrophyState(2, earned, earned ? DateTimeOffset.UtcNow : null, 20, null),
+                        new PsnTrophyState(3, false, null, 5, null),
+                    ]);
+                });
+
+            var covered = 0;
+            string? earnedName = null;
+            var notifications = 0;
+            watcher.FastCoverageChanged += on => { if (on) Interlocked.Exchange(ref covered, 1); };
+            watcher.TrophyEarned += (_, def, _) =>
+            {
+                Interlocked.Increment(ref notifications);
+                Volatile.Write(ref earnedName, def.Name);
+            };
+            watcher.Start();
+
+            // Several no-change fast polls first: the baseline unlock (trophy 1) and the
+            // unearned rows must never notify.
+            await WaitUntilAsync(() => Volatile.Read(ref stateCalls) >= 3);
+            Equal(0, Volatile.Read(ref notifications));
+
+            Volatile.Write(ref secondEarned, 1);
+            await WaitUntilAsync(() => Volatile.Read(ref notifications) == 1);
+            Equal("Second", Volatile.Read(ref earnedName)); // named from the CACHED defs
+            Equal(1, Volatile.Read(ref covered));
+
+            // The unlock persisted through RecordPsnUnlock (dedupe: a re-record refuses)
+            // and the merged state-only save landed in the cache.
+            True(!cache.RecordPsnUnlock("acct", "NPWR1_00", 2, DateTimeOffset.UtcNow));
+            var reloaded = cache.TryLoadPsnSnapshot("acct", "NPWR1_00");
+            True(reloaded is not null && reloaded.PlayerState[2].Earned);
+        });
+    }
+
+    private static async Task CheckPsnFastLaneQuietAsync()
+    {
+        // Arm 1: seams wired but NO matched title — the lane must not exist on the wire.
+        await WithCacheAsync(async cache =>
+        {
+            var updated = DateTimeOffset.UtcNow.AddHours(-1);
+            cache.UpsertPsnGames("acct", [PsnGameAt(updated, earnedBronze: 1)]);
+            cache.CommitPsnActivityCheckpoint("acct", "NPWR1_00", updated);
+            cache.SavePsnSnapshot("acct", PsnSnapshotWith(secondEarned: false));
+
+            var stateCalls = 0;
+            var presenceTicks = 0;
+            var source = new FailOncePsnSource(updated, failuresBeforeSuccess: int.MaxValue);
+            await using var watcher = new PsnWatcher(source, cache, "acct", () => 0,
+                FastLaneOptions(),
+                fastPollTarget: () => null,
+                fetchEarnedStates: (_, _, _) =>
+                {
+                    Interlocked.Increment(ref stateCalls);
+                    return Task.FromResult<IReadOnlyList<PsnTrophyState>>([]);
+                });
+            watcher.PresenceChanged += _ => Interlocked.Increment(ref presenceTicks);
+            watcher.Start();
+            await WaitUntilAsync(() => Volatile.Read(ref presenceTicks) >= 3);
+            Equal(0, Volatile.Read(ref stateCalls));
+        });
+
+        // Arm 2: a matched title with NO cached snapshot — definitions come from the
+        // cache or the lane waits (doc rule 4); it must never fetch state it cannot name.
+        await WithCacheAsync(async cache =>
+        {
+            var updated = DateTimeOffset.UtcNow.AddHours(-1);
+            cache.UpsertPsnGames("acct", [PsnGameAt(updated, earnedBronze: 1)]);
+            cache.CommitPsnActivityCheckpoint("acct", "NPWR1_00", updated);
+
+            var stateCalls = 0;
+            var presenceTicks = 0;
+            var source = new FailOncePsnSource(updated, failuresBeforeSuccess: int.MaxValue);
+            await using var watcher = new PsnWatcher(source, cache, "acct", () => 0,
+                FastLaneOptions(),
+                fastPollTarget: () => ("NPWR1_00", "trophy2"),
+                fetchEarnedStates: (_, _, _) =>
+                {
+                    Interlocked.Increment(ref stateCalls);
+                    return Task.FromResult<IReadOnlyList<PsnTrophyState>>([]);
+                });
+            watcher.PresenceChanged += _ => Interlocked.Increment(ref presenceTicks);
+            watcher.Start();
+            await WaitUntilAsync(() => Volatile.Read(ref presenceTicks) >= 3);
+            Equal(0, Volatile.Read(ref stateCalls));
+        });
+    }
+
+    private static async Task CheckPsnFastLaneRateLimitAsync()
+    {
+        // A 429 suspends ONLY the fast lane, long — the ordinary poll keeps running, so
+        // unlock detection survives losing the lane (doc rule 6).
+        await WithCacheAsync(async cache =>
+        {
+            var updated = DateTimeOffset.UtcNow.AddHours(-1);
+            cache.UpsertPsnGames("acct", [PsnGameAt(updated, earnedBronze: 1)]);
+            cache.CommitPsnActivityCheckpoint("acct", "NPWR1_00", updated);
+            cache.SavePsnSnapshot("acct", PsnSnapshotWith(secondEarned: false));
+
+            var stateCalls = 0;
+            var presenceTicks = 0;
+            var source = new FailOncePsnSource(updated, failuresBeforeSuccess: int.MaxValue);
+            await using var watcher = new PsnWatcher(source, cache, "acct", () => 0,
+                FastLaneOptions(),
+                fastPollTarget: () => ("NPWR1_00", "trophy2"),
+                fetchEarnedStates: (_, _, _) =>
+                {
+                    Interlocked.Increment(ref stateCalls);
+                    throw new PsnApiException("limited", retryAfter: TimeSpan.FromHours(1));
+                });
+            watcher.PresenceChanged += _ => Interlocked.Increment(ref presenceTicks);
+            watcher.Start();
+
+            await WaitUntilAsync(() => Volatile.Read(ref stateCalls) == 1);
+            var presenceBefore = Volatile.Read(ref presenceTicks);
+            await WaitUntilAsync(() => Volatile.Read(ref presenceTicks) >= presenceBefore + 3);
+            Equal(1, Volatile.Read(ref stateCalls)); // the cool-down held while polling continued
+        });
+
+        // Authentication trouble from the fast lane stops ALL automatic traffic, exactly
+        // as it does from every other path.
+        await WithCacheAsync(async cache =>
+        {
+            var updated = DateTimeOffset.UtcNow.AddHours(-1);
+            cache.UpsertPsnGames("acct", [PsnGameAt(updated, earnedBronze: 1)]);
+            cache.CommitPsnActivityCheckpoint("acct", "NPWR1_00", updated);
+            cache.SavePsnSnapshot("acct", PsnSnapshotWith(secondEarned: false));
+
+            var authPrompts = 0;
+            var source = new FailOncePsnSource(updated, failuresBeforeSuccess: int.MaxValue);
+            await using var watcher = new PsnWatcher(source, cache, "acct", () => 0,
+                FastLaneOptions(),
+                fastPollTarget: () => ("NPWR1_00", "trophy2"),
+                fetchEarnedStates: (_, _, _) =>
+                    throw new PsnApiException("expired", unauthorized: true));
+            watcher.AuthRequired += _ => Interlocked.Increment(ref authPrompts);
+            watcher.Start();
+            await WaitUntilAsync(() => watcher.AuthFailed);
+            await WaitUntilAsync(() => Volatile.Read(ref authPrompts) == 1);
+        });
+    }
+
+    private static Task CheckPsnTrackingLineAsync()
+    {
+        // Uncovered wording is byte-identical to the line the VM used to compose inline
+        // (the 0.48.27 lesson: never claim a cadence that is not the one running).
+        Equal("PlayStation: Destiny active — checking trophies every 60 s.",
+            PsnPollStatus.Line("Destiny", 60, false, TimeSpan.FromSeconds(15)));
+        Equal("PlayStation: Destiny active — checking trophies every 90 s.",
+            PsnPollStatus.Line("Destiny", 90, false, TimeSpan.FromSeconds(15)));
+        Equal("PlayStation: Destiny active — checking trophies every 60 s.",
+            PsnPollStatus.Line("Destiny", 30, false, TimeSpan.FromSeconds(15))); // minimum holds
+        Equal("PlayStation: Destiny active — checking trophies every 15 s while you play.",
+            PsnPollStatus.Line("Destiny", 60, true, TimeSpan.FromSeconds(15)));
+
+        // Wiring: the VM composes through Core on BOTH paths (presence tick and the
+        // coverage-changed repaint) and no longer owns an inline copy of the wording.
+        var vm = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
+            "src", "AchievementTracker.App", "ViewModels", "PsnViewModel.cs"));
+        Equal(2, System.Text.RegularExpressions.Regex.Matches(vm, @"PsnPollStatus\.Line\(").Count);
+        True(vm.Contains("OnFastCoverageChanged", StringComparison.Ordinal));
+        True(!vm.Contains("active — checking trophies every {", StringComparison.Ordinal));
+        return Task.CompletedTask;
     }
 
     // Owner-reported 31 July 2026 (post-close), refined the same evening: a cloud-gaming

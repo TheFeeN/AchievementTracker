@@ -12,10 +12,48 @@ public sealed record PsnWatcherOptions(
     /// <summary>[0,1) sample source for backoff jitter — injectable so checks stay deterministic (M-10).</summary>
     public Func<double> JitterSource { get; init; } = Random.Shared.NextDouble;
 
+    /// <summary>
+    /// The active-title fast lane's cadence (owner-chosen 15 s, 1 August 2026, on the
+    /// probe's ~3 s propagation verdict — docs/RTA-PLAYSTATION.md). Only the one matched
+    /// title's STATE-ONLY endpoint is polled this often; the 60 s presence/activity poll
+    /// is untouched as the global fallback.
+    /// </summary>
+    public TimeSpan FastPollInterval { get; init; } = TimeSpan.FromSeconds(15);
+
+    /// <summary>
+    /// The doc's "long cool-down after rate limiting": a 429 suspends the fast lane for
+    /// at least this long (or Sony's Retry-After, whichever is longer). The normal
+    /// 60 s poll keeps running — losing the fast lane must never lose unlock detection.
+    /// </summary>
+    public TimeSpan FastPollRateLimitFloor { get; init; } = TimeSpan.FromMinutes(5);
+
     public static PsnWatcherOptions Default { get; } = new(
         TimeSpan.FromSeconds(5),
         TimeSpan.FromSeconds(60),
         TimeSpan.FromMinutes(15));
+}
+
+/// <summary>
+/// The PlayStation tracking line (the 0.46.12/0.48.28 precedent: user-visible wording
+/// lives in Core and is check-pinned). While the fast lane covers the active title the
+/// line must say what is really watching it — claiming the configured 60 s cadence
+/// during 15 s coverage is exactly the dishonesty 0.48.27 removed on Xbox.
+/// </summary>
+public static class PsnPollStatus
+{
+    public static string Line(string gameName, int configuredPollSeconds,
+        bool fastCovered, TimeSpan fastInterval, int minimumPollSeconds = 60)
+    {
+        if (!fastCovered)
+        {
+            // Pre-fast-lane wording, byte-identical to the line the VM composed inline.
+            return $"PlayStation: {gameName} active — checking trophies every " +
+                   $"{Math.Max(minimumPollSeconds, configuredPollSeconds)} s.";
+        }
+
+        return $"PlayStation: {gameName} active — checking trophies every " +
+               $"{(int)fastInterval.TotalSeconds} s while you play.";
+    }
 }
 
 /// <summary>
@@ -45,7 +83,9 @@ public sealed class PsnWatcher : IAsyncDisposable
 
     public PsnWatcher(IPsnDataSource source, CacheDb cache, string accountId,
         Func<int> pollIntervalSeconds, PsnWatcherOptions? options = null,
-        DiagnosticLog? diagnostics = null)
+        DiagnosticLog? diagnostics = null,
+        Func<(string NpCommunicationId, string NpServiceName)?>? fastPollTarget = null,
+        Func<string, string, CancellationToken, Task<IReadOnlyList<PsnTrophyState>>>? fetchEarnedStates = null)
     {
         _source = source;
         _cache = cache;
@@ -53,7 +93,32 @@ public sealed class PsnWatcher : IAsyncDisposable
         _pollIntervalSeconds = pollIntervalSeconds;
         _options = options ?? PsnWatcherOptions.Default;
         _diagnostics = diagnostics ?? DiagnosticLog.Current;
+        _fastPollTarget = fastPollTarget;
+        _fetchEarnedStates = fetchEarnedStates;
     }
+
+    // The active-title fast lane (owner-approved 1 August 2026 after the propagation
+    // probe measured Sony's console→PSN lag at ~3 s; design: docs/RTA-PLAYSTATION.md
+    // §"If the probe is positive"). Both seams follow the 0.48.2 rtaCovered pattern:
+    // null (the default) means the lane does not exist and behavior is byte-identical.
+    // The VM supplies the presence-MATCHED title through fastPollTarget — ambiguous or
+    // absent matches yield null and the lane stays quiet (doc suspension rule 7).
+    private readonly Func<(string NpCommunicationId, string NpServiceName)?>? _fastPollTarget;
+    private readonly Func<string, string, CancellationToken, Task<IReadOnlyList<PsnTrophyState>>>? _fetchEarnedStates;
+    private DateTimeOffset _lastFastPoll = DateTimeOffset.MinValue;
+    private DateTimeOffset _fastCooldownUntil = DateTimeOffset.MinValue;
+    private TimeSpan _fastBackoff = TimeSpan.Zero;
+    private int _fastFailures;
+    private string? _fastTitleId;
+    private string? _fastServiceName;
+    private HashSet<int>? _fastEarned;      // baseline earned ids, from the CACHED snapshot
+    private Dictionary<int, PsnTrophyState>? _fastStates;
+    private IReadOnlyList<PsnTrophyDef>? _fastDefs;
+    private bool _fastCovered;
+
+    /// <summary>Raised on transitions of "the fast lane is actively covering a title" —
+    /// drives the tracking line, the 0.48.28 CoverageChanged precedent.</summary>
+    public event Action<bool>? FastCoverageChanged;
 
     /// <summary>npCommunicationId, trophy def, earned state (time + rarity).</summary>
     public event Action<string, PsnTrophyDef, PsnTrophyState>? TrophyEarned;
@@ -194,6 +259,8 @@ public sealed class PsnWatcher : IAsyncDisposable
                     }
                 }
 
+                await FastPollTickAsync(now, ct).ConfigureAwait(false);
+
                 await Task.Delay(_options.TickInterval, ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -267,6 +334,12 @@ public sealed class PsnWatcher : IAsyncDisposable
         _cache.SavePsnSnapshot(_accountId, snapshot);
         StateRefreshed?.Invoke(snapshot);
 
+        // The full path just rewrote the covered title's truth — reload the fast lane's
+        // baseline from the fresh cache (same loop thread) so it never re-diffs stale
+        // state. RecordPsnUnlock would dedupe anyway; this keeps the diff honest.
+        if (string.Equals(_fastTitleId, title.NpCommunicationId, StringComparison.OrdinalIgnoreCase))
+            LoadFastBaseline(title.NpCommunicationId, title.NpServiceName);
+
         foreach (var state in snapshot.PlayerState.Values)
         {
             if (!state.Earned || previouslyEarned.Contains(state.TrophyId)) continue;
@@ -281,6 +354,121 @@ public sealed class PsnWatcher : IAsyncDisposable
         }
         return true;
     }
+
+    /// <summary>
+    /// One fast-lane tick. Rides the 5 s loop tick; fires a STATE-ONLY poll of the one
+    /// matched active title every FastPollInterval. Definitions always come from the
+    /// cache (doc rule 4) — a title with no cached snapshot is simply not covered until
+    /// the ordinary activity path fetches it. New unlocks take the exact
+    /// RefreshTitleAsync shape: save first, then RecordPsnUnlock dedupe, then raise —
+    /// so the fast lane and the 60 s path can race without a duplicate toast (rule 5).
+    /// </summary>
+    private async Task FastPollTickAsync(DateTimeOffset now, CancellationToken ct)
+    {
+        if (_fastPollTarget is null || _fetchEarnedStates is null) return;
+
+        var target = _fastPollTarget();
+        var coolingDown = now < _fastCooldownUntil;
+        if (target is { } active && !coolingDown)
+        {
+            if (!string.Equals(_fastTitleId, active.NpCommunicationId, StringComparison.OrdinalIgnoreCase))
+                LoadFastBaseline(active.NpCommunicationId, active.NpServiceName);
+        }
+        else
+        {
+            _fastTitleId = null;
+            _fastEarned = null;
+            _fastStates = null;
+            _fastDefs = null;
+        }
+
+        var covered = target is not null && !coolingDown && _fastEarned is not null;
+        if (covered != _fastCovered)
+        {
+            _fastCovered = covered;
+            FastCoverageChanged?.Invoke(covered);
+        }
+        if (!covered || now - _lastFastPoll < _options.FastPollInterval) return;
+
+        _lastFastPoll = now;
+        try
+        {
+            var states = await _fetchEarnedStates(_fastTitleId!, _fastServiceName!, ct)
+                .ConfigureAwait(false);
+            _fastFailures = 0;
+            _fastBackoff = TimeSpan.Zero;
+
+            var fresh = states.Where(s => s.Earned && !_fastEarned!.Contains(s.TrophyId)).ToList();
+            if (fresh.Count == 0) return;
+
+            // Merge and persist BEFORE raising, the RefreshTitleAsync order. The state
+            // write inside SavePsnSnapshot is a monotone upsert and the defs are the
+            // cached set verbatim, so the save cannot shrink anything (CR-12).
+            foreach (var state in states) _fastStates![state.TrophyId] = state;
+            var merged = new PsnSnapshot(
+                _fastTitleId!, _fastDefs!, _fastStates!, DateTimeOffset.UtcNow, IsComplete: false);
+            _cache.SavePsnSnapshot(_accountId, merged);
+            StateRefreshed?.Invoke(merged);
+
+            foreach (var state in fresh)
+            {
+                _fastEarned!.Add(state.TrophyId);
+                var earnedAt = state.EarnedAt ?? DateTimeOffset.Now;
+                if (!_cache.RecordPsnUnlock(_accountId, _fastTitleId!, state.TrophyId, earnedAt)) continue;
+
+                var def = _fastDefs!.FirstOrDefault(d => d.TrophyId == state.TrophyId)
+                          ?? new PsnTrophyDef(state.TrophyId, "bronze", $"Trophy {state.TrophyId}", "", "", false, null);
+                TrophyEarned?.Invoke(_fastTitleId!, def, state);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (PsnApiException ex) when (ex.Unauthorized)
+        {
+            throw; // the loop's auth handler stops ALL automatic traffic
+        }
+        catch (PsnApiException ex) when (ex.RetryAfter is { } retryAfter)
+        {
+            // Doc rule 6: explicit 429 handling with a LONG cool-down. Only the fast
+            // lane suspends — the 60 s poll continues, so detection is never lost.
+            _fastCooldownUntil = now + Max(NormalizeRetryAfter(retryAfter), _options.FastPollRateLimitFloor);
+            _diagnostics.WriteException("PlayStation", "Watcher.FastPoll.RateLimited", ex, severity: "Warning");
+        }
+        catch (Exception ex)
+        {
+            _diagnostics.WriteException("PlayStation", "Watcher.FastPoll", ex, severity: "Warning");
+            if (++_fastFailures >= 3)
+            {
+                _fastFailures = 0;
+                _fastBackoff = NextBackoff(_fastBackoff);
+                _fastCooldownUntil = now + _fastBackoff;
+            }
+        }
+    }
+
+    private void LoadFastBaseline(string npCommunicationId, string npServiceName)
+    {
+        _fastTitleId = null;
+        _fastEarned = null;
+        _fastStates = null;
+        _fastDefs = null;
+        if (_cache.TryLoadPsnSnapshot(_accountId, npCommunicationId) is not { } cached
+            || cached.Defs.Count == 0)
+        {
+            return; // no cached defs — the activity path fetches the full snapshot first
+        }
+
+        _fastTitleId = npCommunicationId;
+        _fastServiceName = npServiceName;
+        _fastStates = new Dictionary<int, PsnTrophyState>(cached.PlayerState);
+        _fastEarned = new HashSet<int>(
+            cached.PlayerState.Values.Where(s => s.Earned).Select(s => s.TrophyId));
+        _fastDefs = cached.Defs;
+    }
+
+    private static TimeSpan Max(TimeSpan a, TimeSpan b) => a >= b ? a : b;
 
     private TimeSpan NextBackoff(TimeSpan previous)
     {

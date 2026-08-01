@@ -342,8 +342,16 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
         TrophyLevel = _settings.PsnTrophyLevel;
         IsConfigured = true;
 
+        // The fast-lane seams (0.48.2 pattern): the target reads a reference-typed
+        // snapshot field written only on the UI thread — the watcher's loop thread must
+        // never touch the ObservableCollection the matcher walks. The client is captured
+        // locally so a reconfigure can never point the lane at a disposed client.
+        var fastClient = _client;
         _watcher = new PsnWatcher(_client, _cache!, _settings.PsnAccountId!,
-            () => _settings.PsnPollIntervalSeconds);
+            () => _settings.PsnPollIntervalSeconds,
+            fastPollTarget: () => _fastPollTarget is { } t ? (t.NpCommunicationId, t.NpServiceName) : null,
+            fetchEarnedStates: (id, svc, ct) => fastClient.GetTrophyEarnedStatesAsync(id, svc, ct));
+        _watcher.FastCoverageChanged += covered => RunOnUi(() => OnFastCoverageChanged(covered));
         _watcher.TrophyEarned += (commId, def, state) => RunOnUi(() => OnTrophyEarned(commId, def, state));
         _watcher.StateRefreshed += s => RunOnUi(() => OnStateRefreshed(s));
         _watcher.TitlesRefreshed += titles => RunOnUi(() => OnTitlesRefreshed(titles));
@@ -986,8 +994,9 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
                 ? $" on {presence.Platform}"
                 : "";
             CurrentlyPlayingText = $"Now playing: {presence.GameName}{platform}";
-            StatusMessage = $"PlayStation: {presence.GameName} active — checking trophies every " +
-                            $"{Math.Max(60, _settings.PsnPollIntervalSeconds)} s.";
+            StatusMessage = PsnPollStatus.Line(presence.GameName!,
+                _settings.PsnPollIntervalSeconds, _fastCovered,
+                PsnWatcherOptions.Default.FastPollInterval);
             // Click-to-view toast on the first detection of a play session (owner
             // request, 25 July 2026).
             if (_nowPlayingGate.ShouldToast(presence.TitleId ?? presence.GameName))
@@ -1012,6 +1021,34 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
         ActiveGameObserved?.Invoke(
             matched?.NpCommunicationId ?? (IsGameRunning ? _activePresenceTitleId : null),
             matched?.Name ?? _activePresenceGameName);
+
+        // The fast lane's target (owner-approved 1 August 2026): the same matched row,
+        // snapshotted into a reference-typed field the watcher thread can read safely.
+        // Null when idle or ambiguous — the lane suspends itself (doc rule 7).
+        _fastPollTarget = matched is not null
+            ? new FastPollTarget(matched.NpCommunicationId, matched.NpServiceName)
+            : null;
+    }
+
+    /// <summary>Presence-matched active title for the watcher's fast lane; reference
+    /// type so the cross-thread read is atomic.</summary>
+    private sealed record FastPollTarget(string NpCommunicationId, string NpServiceName);
+    private FastPollTarget? _fastPollTarget;
+    private bool _fastCovered;
+
+    /// <summary>
+    /// 0.48.28's Xbox rule applied here: the tracking line repaints the moment fast
+    /// coverage changes instead of waiting for the next presence tick.
+    /// </summary>
+    private void OnFastCoverageChanged(bool covered)
+    {
+        _fastCovered = covered;
+        if (IsGameRunning && _activePresenceGameName is { } name)
+        {
+            StatusMessage = PsnPollStatus.Line(name,
+                _settings.PsnPollIntervalSeconds, covered,
+                PsnWatcherOptions.Default.FastPollInterval);
+        }
     }
 
     /// <summary>MainViewModel's session-recorder hook (0.50.8): (gameKey, name), nulls when idle.</summary>
@@ -1165,6 +1202,17 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
         if (refreshed is not null && _cache is not null && _settings.PsnAccountId is { } accountId)
             _cache.UpsertPsnGames(accountId, refreshed);
         PublishAccountTrophyTotals();
+
+        // A game already running at app start reaches the matcher only once the library
+        // rows exist (the 0.48.6 startup-race family) — re-snapshot the fast-lane target
+        // whenever the list changes so the lane engages within one poll of matchability.
+        if (IsGameRunning)
+        {
+            var matched = FindActivePresenceGame();
+            _fastPollTarget = matched is not null
+                ? new FastPollTarget(matched.NpCommunicationId, matched.NpServiceName)
+                : null;
+        }
     }
 
     /// <summary>
