@@ -49,9 +49,22 @@ public sealed class SessionRecorder
         lock (_gate)
         {
             _active.TryGetValue(platform, out var active);
-            var unchanged = active is not null && gameKey is not null
-                && gameKey.Equals(active.GameKey, StringComparison.Ordinal);
-            if (unchanged) return null;
+            if (active is not null && gameKey is not null
+                && gameKey.Equals(active.GameKey, StringComparison.Ordinal))
+            {
+                // Late baseline (0.51.5, owner decision "adopt it late"): every platform
+                // watcher starts before its library finishes loading, so a game already
+                // running at app start is reported while the in-memory rows are still
+                // empty and there is nothing to snapshot. A null baseline is not
+                // harmless — Build() then reports 0 unlocks and a 0% "before" no matter
+                // what was really earned, and the silence rule discards short sessions
+                // on that fabricated zero. Take the counts on a later report instead.
+                // Never overwrite a baseline already taken: the "before" must stay the
+                // earliest state actually observed, so this can only ever fill a gap.
+                if (active.Baseline is null && snapshotOf(gameKey) is { } late)
+                    _active[platform] = active with { Baseline = late };
+                return null;
+            }
 
             SessionRecap? recap = null;
             if (active is not null)

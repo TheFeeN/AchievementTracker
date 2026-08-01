@@ -1179,6 +1179,10 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     {
         _runningAppId = appId;
         IsGameRunning = appId.HasValue;
+        // The name the session recorder is told, resolved once below through the same
+        // three rungs as the banner (0.51.5 — it used to recompute its own from Games
+        // alone and captured "App 1353300" for a game the cache could name).
+        string? sessionName = null;
         if (appId is { } id)
         {
             var row = Games.FirstOrDefault(g => g.AppId == id);
@@ -1200,6 +1204,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                 ? _cache.GetOwnedGame(account, id)
                 : null;
             var name = row?.Name ?? cached?.Name ?? $"App {id}";
+            sessionName = name;
             var iconUrl = row?.IconUrl ?? cached?.IconUrl;
             CurrentlyPlayingText = $"Now playing: {name}";
             // Click-to-view toast on the first detection of a play session (owner
@@ -1216,13 +1221,15 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         }
         ViewRunningGameCommand.NotifyCanExecuteChanged();
 
-        // The session recorder (0.50.8) observes every running-game report;
-        // the recorder is idempotent while the game is unchanged.
+        // The session recorder (0.50.8) observes every running-game report; the recorder
+        // is idempotent while the game is unchanged, but still fills in a baseline it
+        // could not take at session start. Pass the name resolved above rather than
+        // looking it up again: this call site owned a second, cache-blind copy of the
+        // lookup, so a game already running at app start — announced while Games is
+        // still empty — was recorded as "App 1353300" (owner-reported, 1 August 2026).
         ObserveSession("Steam",
             appId?.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            appId is { } running
-                ? Games.FirstOrDefault(g => g.AppId == running)?.Name ?? $"App {running}"
-                : null);
+            sessionName);
     }
 
     /// <summary>The session recorder (0.50.8): one active session per platform,

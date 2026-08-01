@@ -302,6 +302,7 @@ internal static partial class Program
             ("Covered RTA sessions poll presence faster and snap back", CheckRtaFastPresenceAsync),
             ("The away digest covers exactly the closed period", CheckAwayDigestAsync),
             ("Session recaps diff row counts and respect the silence rule", CheckSessionRecorderAsync),
+            ("A session started before its library loads still reports honestly", CheckLateSessionBaselineAsync),
             ("A blank presence title name never reaches the banner or toast", CheckBlankPresenceNameAsync),
             ("Settings opens as a top-right drawer inside the main window", CheckSettingsDrawerAsync),
             ("A Pinned filter shows only pinned rows on every platform", CheckPinnedFilterAsync),
@@ -2584,6 +2585,69 @@ internal static partial class Program
         var xaml = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml"));
         True(xaml.Contains("x:Name=\"LastSessionCard\"", StringComparison.Ordinal));
         True(xaml.Contains("ExportLastSessionButton_Click", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
+    // Owner-reported 1 August 2026: the recap card read "Last session — App 1353300
+    // (Steam)" with 0 unlocks and "completion 0% → 43.3%". One root cause for both: every
+    // platform watcher starts before its library finishes loading, so a game already
+    // running at app start is reported while the in-memory rows are still empty — nothing
+    // to name it with, and nothing to snapshot as the baseline. Neither ever healed: the
+    // recorder returns early on an unchanged key, discarding the better-informed report
+    // that arrives seconds later. A null baseline is not inert — Build() then reports 0
+    // unlocks and a 0% "before" whatever was really earned, and the silence rule discards
+    // short sessions on that fabricated zero. Owner decision (1 August 2026): "adopt it
+    // late" — keep the true session start time and take the counts when they appear.
+    private static Task CheckLateSessionBaselineAsync()
+    {
+        var t0 = new DateTimeOffset(2026, 8, 1, 20, 0, 0, TimeSpan.Zero);
+        var lookups = new Dictionary<string, SessionSnapshot>(StringComparer.Ordinal);
+        SessionSnapshot? Lookup(string key) => lookups.TryGetValue(key, out var s) ? s : null;
+
+        // The session starts with no row to snapshot; the counts land seconds later.
+        var late = new SessionRecorder();
+        True(late.Observe("Steam", "1353300", "Idle Slayer", Lookup, t0) is null);
+        lookups["1353300"] = new(13, 30, null);   // the library lands
+        True(late.Observe("Steam", "1353300", "Idle Slayer", Lookup, t0.AddSeconds(4)) is null);
+        lookups["1353300"] = new(16, 30, null);   // three unlocks earned in the session
+        var lateRecap = late.Observe("Steam", null, null, Lookup, t0.AddMinutes(15));
+        True(lateRecap is not null);
+        Equal("Last session — Idle Slayer (Steam)", SessionRecapText.Title(lateRecap!));
+        Equal(3, lateRecap!.UnlocksEarned);
+        Equal(43.3, Math.Round(lateRecap.CompletionBefore, 1));
+        Equal(53.3, Math.Round(lateRecap.CompletionAfter, 1));
+
+        // …but a baseline already taken is NEVER replaced: the "before" stays the
+        // earliest state actually observed, so a later report cannot swallow unlocks.
+        var keep = new SessionRecorder();
+        lookups["keep"] = new(5, 20, null);
+        True(keep.Observe("Steam", "keep", "Game", Lookup, t0) is null);
+        lookups["keep"] = new(9, 20, null);
+        True(keep.Observe("Steam", "keep", "Game", Lookup, t0.AddMinutes(1)) is null);
+        var kept = keep.Observe("Steam", null, null, Lookup, t0.AddMinutes(20));
+        True(kept is not null);
+        Equal(4, kept!.UnlocksEarned);
+        Equal(25.0, Math.Round(kept.CompletionBefore, 1));
+
+        // A SHORT session with real unlocks survives the silence rule; on the fabricated
+        // zero it computed 0 unlocks and was discarded as an empty session entirely.
+        var brief = new SessionRecorder();
+        True(brief.Observe("Steam", "short", "Quick Game", Lookup, t0) is null);
+        lookups["short"] = new(2, 10, null);
+        True(brief.Observe("Steam", "short", "Quick Game", Lookup, t0.AddSeconds(3)) is null);
+        lookups["short"] = new(4, 10, null);
+        var briefRecap = brief.Observe("Steam", null, null, Lookup, t0.AddMinutes(6));
+        True(briefRecap is not null && briefRecap!.UnlocksEarned == 2);
+
+        // The recorder is told the name the banner already resolved through all three
+        // rungs (row → cache → "App N"). This call site owned a second, cache-blind copy
+        // of that lookup, which is what recorded the numeric id; the negative assertion
+        // keeps the duplicate from coming back.
+        var mainVm = File.ReadAllText(Path.Combine(
+            FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
+        True(mainVm.Contains("sessionName = name;", StringComparison.Ordinal));
+        True(mainVm.Contains("sessionName);", StringComparison.Ordinal));
+        True(!mainVm.Contains("$\"App {running}\"", StringComparison.Ordinal));
         return Task.CompletedTask;
     }
 
