@@ -158,6 +158,7 @@ internal static partial class Program
             ("Goals evaluate from the cache and stamp completion once", CheckGoalEvaluationAsync),
             ("The Stats goals section and dialog are wired", CheckGoalsWiringAsync),
             ("The goal deadline picks from a Monday-first month grid", CheckDeadlineMonthGridAsync),
+            ("A waiting session recap dots the Stats tab until it is opened", CheckRecapDotAsync),
             ("SQLite busy policy waits through a brief writer overlap", CheckCacheBusyTimeoutAsync),
             ("SQLite cache restores backups and preserves corrupt evidence", CheckCacheRecoveryAsync),
             ("Cache recovery names external interference when the main file re-appears", CheckCacheRecoveryInterferenceAsync),
@@ -5623,6 +5624,42 @@ internal static partial class Program
         var code = File.ReadAllText(Path.Combine(root, "Views", "GoalWindow.xaml.cs"));
         True(code.Contains("MonthGrid.Build", StringComparison.Ordinal));
         True(!code.Contains("DateTime.TryParse", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
+    // Owner request (1 Aug 2026, after testing 0.50.8): a quiet marker that a new
+    // Last-session card is waiting — a dot on the Stats tab that clears when the
+    // tab is opened. Still no toast, and the dot must NOT join the PlayingGreen
+    // presence fills (that brush is pinned to exactly six) — it uses Accent.
+    private static Task CheckRecapDotAsync()
+    {
+        var stats = new StatsViewModel();
+        True(!stats.HasUnseenRecap);
+        stats.SetLastSession(new SessionRecap(
+            "Xbox", "Forza Horizon 6",
+            DateTimeOffset.FromUnixTimeSeconds(1_000), DateTimeOffset.FromUnixTimeSeconds(4_000),
+            UnlocksEarned: 2, ScoreEarned: 30, CompletionBefore: 40, CompletionAfter: 42));
+        True(stats.HasUnseenRecap);
+        stats.MarkRecapSeen();
+        True(!stats.HasUnseenRecap);
+        stats.SetLastSession(new SessionRecap(
+            "PlayStation", "Astro Bot",
+            DateTimeOffset.FromUnixTimeSeconds(5_000), DateTimeOffset.FromUnixTimeSeconds(6_000),
+            UnlocksEarned: 1, ScoreEarned: null, CompletionBefore: 10, CompletionAfter: 11));
+        True(stats.HasUnseenRecap); // every new card re-arms the dot
+
+        var root = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var window = File.ReadAllText(Path.Combine(root, "MainWindow.xaml"));
+        True(window.Contains("Stats.HasUnseenRecap", StringComparison.Ordinal));
+        // The composed Stats header keeps the explicit emphasis (the 0.36.3
+        // lesson) and its automation name; the dot stays off the presence brush.
+        var statsHeader = window[window.IndexOf("x:Name=\"StatsTab\"", StringComparison.Ordinal)..];
+        statsHeader = statsHeader[..statsHeader.IndexOf("</TabItem.Header>", StringComparison.Ordinal)];
+        True(statsHeader.Contains("AutomationProperties.Name=\"Stats\"", StringComparison.Ordinal));
+        True(statsHeader.Contains("FontSize=\"14\" FontWeight=\"Bold\"", StringComparison.Ordinal));
+        True(!statsHeader.Contains("PlayingGreen", StringComparison.Ordinal));
+        var windowCode = File.ReadAllText(Path.Combine(root, "MainWindow.xaml.cs"));
+        True(windowCode.Contains("viewModel.Stats.MarkRecapSeen();", StringComparison.Ordinal));
         return Task.CompletedTask;
     }
 

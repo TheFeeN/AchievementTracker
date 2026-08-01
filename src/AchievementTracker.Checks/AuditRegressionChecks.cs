@@ -2337,15 +2337,15 @@ internal static partial class Program
         var document = XDocument.Load(mainWindowPath);
         XNamespace presentation = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
         // Only COMPOSED headers need the explicit attribute — a plain string header
-        // (the Stats tab, 0.45.9) becomes its own automation name natively, so tabs
-        // without the attribute are fine as long as the three composed platform
-        // headers keep theirs.
+        // becomes its own automation name natively. The Stats tab left the plain-
+        // string exemption on 1 Aug 2026 when it gained the composed recap-dot
+        // header, so all four composed tabs must carry their names now.
         var names = document.Descendants(presentation + "TabItem")
             .Select(tab => tab.Attribute("AutomationProperties.Name")?.Value)
             .Where(name => name is not null)
             .ToArray();
-        Equal(3, names.Length);
-        True(names.SequenceEqual(new[] { "Steam", "Xbox", "PlayStation" }));
+        Equal(4, names.Length);
+        True(names.SequenceEqual(new[] { "Steam", "Xbox", "PlayStation", "Stats" }));
 
         await RunOnStaAsync(() =>
         {

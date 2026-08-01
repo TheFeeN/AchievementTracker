@@ -765,7 +765,20 @@
                  PlatformTabs_SelectionChanged). A plain string header deliberately —
                  no presence dot, and string headers keep template fonts and an
                  automation name without the composed-header traps. -->
-            <TabItem x:Name="StatsTab" Header="Stats">
+            <TabItem x:Name="StatsTab" AutomationProperties.Name="Stats">
+                <TabItem.Header>
+                    <!-- Composed like the platform tabs, so the emphasis must be explicit
+                         (the 0.36.3 lesson). The dot is the quiet "a new Last-session card
+                         is waiting" marker (owner request, 1 Aug 2026) — Accent, never the
+                         presence brush, and it clears the moment the tab is opened. -->
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="Stats" FontSize="14" FontWeight="Bold" VerticalAlignment="Center" />
+                        <Ellipse Width="8" Height="8" Margin="7,1,0,0" VerticalAlignment="Center"
+                                 Fill="{DynamicResource Accent}"
+                                 ToolTip="A new Last-session recap is waiting"
+                                 Visibility="{Binding Stats.HasUnseenRecap, Converter={StaticResource BoolToVis}}" />
+                    </StackPanel>
+                </TabItem.Header>
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
                               Padding="14">
                     <!-- Fixed width so every Show-filter option renders at the identical

@@ -159,7 +159,20 @@ public sealed partial class StatsViewModel : ObservableObject
         LastSessionLines.Clear();
         foreach (var line in SessionRecapText.Lines(recap))
             LastSessionLines.Add(line);
+        HasUnseenRecap = true;
     }
+
+    /// <summary>
+    /// A recap card landed and the Stats tab has not been visited since (owner
+    /// request, 1 Aug 2026): drives the quiet accent dot on the Stats tab header
+    /// — the platform-tab dot pattern, deliberately NOT the presence brush
+    /// (PlayingGreen is pinned to exactly six presence fills) and still no toast.
+    /// </summary>
+    [ObservableProperty]
+    private bool hasUnseenRecap;
+
+    /// <summary>Stats was opened: the dot clears (MainWindow's tab handler).</summary>
+    public void MarkRecapSeen() => HasUnseenRecap = false;
 
     partial void OnShowStreaksChanged(bool value)
     {

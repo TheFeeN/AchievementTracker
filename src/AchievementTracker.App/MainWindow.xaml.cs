@@ -241,7 +241,10 @@ public partial class MainWindow : Window
         {
             if (!ReferenceEquals(e.Source, PlatformTabs)) return;
             if (ReferenceEquals(PlatformTabs.SelectedItem, StatsTab))
+            {
+                viewModel.Stats.MarkRecapSeen();
                 _ = viewModel.Stats.RefreshAsync();
+            }
         };
         Loaded += async (_, _) =>
         {
