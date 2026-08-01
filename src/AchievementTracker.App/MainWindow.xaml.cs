@@ -101,11 +101,25 @@ public partial class MainWindow : Window
             try
             {
                 LastSessionCard.UpdateLayout();
+                // RenderTargetBitmap draws a visual AT ITS LAYOUT OFFSET within its
+                // parent — this card sits far down the Stats grid, so rendering it
+                // directly painted every pixel outside the card-sized bitmap and the
+                // export came out blank (owner-reported 1 Aug 2026). A VisualBrush
+                // re-draws the card at the origin; the backdrop fill stops the
+                // rounded corners punching transparent holes in the shared image.
+                var bounds = new Rect(
+                    0, 0, LastSessionCard.ActualWidth, LastSessionCard.ActualHeight);
+                var visual = new DrawingVisual();
+                using (var context = visual.RenderOpen())
+                {
+                    if (TryFindResource("BgDark") is Brush backdrop)
+                        context.DrawRectangle(backdrop, null, bounds);
+                    context.DrawRectangle(new VisualBrush(LastSessionCard), null, bounds);
+                }
                 var bitmap = new RenderTargetBitmap(
-                    (int)Math.Ceiling(LastSessionCard.ActualWidth),
-                    (int)Math.Ceiling(LastSessionCard.ActualHeight),
+                    (int)Math.Ceiling(bounds.Width), (int)Math.Ceiling(bounds.Height),
                     96, 96, PixelFormats.Pbgra32);
-                bitmap.Render(LastSessionCard);
+                bitmap.Render(visual);
                 var encoder = new PngBitmapEncoder();
                 encoder.Frames.Add(BitmapFrame.Create(bitmap));
                 using var stream = System.IO.File.Create(dialog.FileName);

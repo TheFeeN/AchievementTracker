@@ -161,6 +161,7 @@ internal static partial class Program
             ("A waiting session recap dots the Stats tab until it is opened", CheckRecapDotAsync),
             ("A vanished Xbox Live sign-in raises the reconnect banner", CheckRtaDisconnectedAlertAsync),
             ("The backup action buttons always fit the settings drawer", CheckBackupRowLayoutAsync),
+            ("The session recap export re-draws the card at the origin", CheckRecapExportOriginAsync),
             ("SQLite busy policy waits through a brief writer overlap", CheckCacheBusyTimeoutAsync),
             ("SQLite cache restores backups and preserves corrupt evidence", CheckCacheRecoveryAsync),
             ("Cache recovery names external interference when the main file re-appears", CheckCacheRecoveryInterferenceAsync),
@@ -5714,6 +5715,22 @@ internal static partial class Program
         True(xaml.Contains("x:Name=\"BackupFolderBox\" MinWidth=", StringComparison.Ordinal));
         True(xaml.Contains(
             "Grid.Column=\"3\" x:Name=\"RestoreBackupButton\"", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
+    // Owner-reported (1 Aug 2026): the exported recap PNG was BLANK.
+    // RenderTargetBitmap.Render(element) draws the element at its layout offset
+    // within its parent — this card sits far down the Stats grid, so every pixel
+    // landed outside the card-sized bitmap. The export must re-draw through a
+    // VisualBrush at the origin and never render the card directly; headless WPF
+    // cannot rasterise, so the contract is pinned at source.
+    private static Task CheckRecapExportOriginAsync()
+    {
+        var root = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var code = File.ReadAllText(Path.Combine(root, "MainWindow.xaml.cs"));
+        True(code.Contains("new VisualBrush(LastSessionCard)", StringComparison.Ordinal));
+        True(code.Contains("new DrawingVisual()", StringComparison.Ordinal));
+        True(!code.Contains("bitmap.Render(LastSessionCard)", StringComparison.Ordinal));
         return Task.CompletedTask;
     }
 
