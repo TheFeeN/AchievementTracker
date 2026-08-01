@@ -597,6 +597,9 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
         var inactive = _cache is not null && _settings.PsnAccountId is { } accountId
             ? _cache.GetInactivePsnIds(accountId)
             : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var unobtainable = _cache is not null && _settings.PsnAccountId is { } flagsAccount
+            ? _cache.GetPsnUnobtainableLockedCounts(flagsAccount)
+            : new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         _earnedByTitle.Clear();
         Games.Clear();
         foreach (var game in games)
@@ -605,6 +608,8 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
             var item = new PsnGameItemViewModel(game);
             if (unread.TryGetValue(game.NpCommunicationId, out var count)) item.UnreadUnlockCount = count;
             item.IsInactive = inactive.Contains(game.NpCommunicationId);
+            item.UnobtainableLockedCount =
+                unobtainable.TryGetValue(game.NpCommunicationId, out var u) ? u : 0;
             Games.Add(item);
         }
     }
@@ -809,12 +814,13 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
         bool grouped, IReadOnlyDictionary<string, PsnTrophyGroup> groups)
     {
         var pins = _cache?.GetPsnPins(_settings.PsnAccountId!, snapshot.NpCommunicationId) ?? new HashSet<int>();
+        var flags = _cache?.GetPsnFlags(_settings.PsnAccountId!, snapshot.NpCommunicationId);
         foreach (var def in snapshot.Defs)
         {
             snapshot.PlayerState.TryGetValue(def.TrophyId, out var state);
             var earned = state?.Earned ?? false;
 
-            yield return new AchievementItemViewModel(
+            var item = new AchievementItemViewModel(
                 def.TrophyId.ToString(), def.Name, def.Detail, def.Hidden,
                 def.IconUrl, def.IconUrl, state?.RarityPercent,
                 earned, state?.EarnedAt,
@@ -833,6 +839,9 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
                         snapshot.NpCommunicationId, $"psn:{def.TrophyId}", progressNow)
                     : null,
             };
+            if (flags is not null && flags.TryGetValue(def.TrophyId, out var rowFlags))
+                item.ApplyFlags(rowFlags);
+            yield return item;
         }
     }
 
@@ -845,6 +854,22 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
 
         item.IsPinned = !item.IsPinned;
         _cache.SetPsnPinned(_settings.PsnAccountId, SelectedGame.NpCommunicationId, trophyId, item.IsPinned);
+    }
+
+    public void ToggleFlag(AchievementItemViewModel item, string flag)
+    {
+        if (SelectedGame is null || _cache is null || _settings.PsnAccountId is null ||
+            !int.TryParse(item.ApiName, out var trophyId))
+            return;
+
+        var next = !item.HasFlag(flag);
+        item.SetFlagState(flag, next);
+        _cache.SetPsnFlag(_settings.PsnAccountId, SelectedGame.NpCommunicationId, trophyId, flag, next);
+        if (flag == AchievementFlags.Unobtainable && !item.Unlocked)
+        {
+            SelectedGame.UnobtainableLockedCount =
+                Math.Max(0, SelectedGame.UnobtainableLockedCount + (next ? 1 : -1));
+        }
     }
 
     public void AddUnreadUnlock(string npCommunicationId) =>

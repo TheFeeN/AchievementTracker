@@ -763,6 +763,9 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         var unseenBatches = _cache is not null && _settings.XboxXuid is { } unseenXuid
             ? _cache.GetXboxTitlesWithUnseenBatches(unseenXuid)
             : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var unobtainable = _cache is not null && _settings.XboxXuid is { } flagsXuid
+            ? _cache.GetXboxUnobtainableLockedCounts(flagsXuid)
+            : new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         Games.Clear();
         foreach (var game in games)
         {
@@ -770,6 +773,8 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
             if (unread.TryGetValue(game.TitleId, out var count)) item.UnreadUnlockCount = count;
             item.IsInactive = inactive.Contains(game.TitleId);
             item.HasUnseenContentBatch = unseenBatches.Contains(game.TitleId);
+            item.UnobtainableLockedCount =
+                unobtainable.TryGetValue(game.TitleId, out var u) ? u : 0;
             Games.Add(item);
         }
     }
@@ -1075,6 +1080,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
     {
         var grouped = launchSet is not null || batchIds.Count > 0;
         var pins = _cache?.GetXboxPins(_settings.XboxXuid!, snapshot.TitleId) ?? new HashSet<string>();
+        var flags = _cache?.GetXboxFlags(_settings.XboxXuid!, snapshot.TitleId);
         foreach (var def in snapshot.Defs)
         {
             var stateKey = $"{def.Scid}:{def.Id}";
@@ -1105,7 +1111,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
                 ? def.Description
                 : def.LockedDescription.Length > 0 ? def.LockedDescription : def.Description;
 
-            yield return new AchievementItemViewModel(
+            var item = new AchievementItemViewModel(
                 def.Id, def.Name, description, def.Secret,
                 def.IconUrl, def.IconUrl, def.RarityPercent,
                 unlocked, state?.UnlockTime,
@@ -1127,6 +1133,9 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
                     ? def.Description
                     : null,
             };
+            if (flags is not null && flags.TryGetValue(stateKey, out var rowFlags))
+                item.ApplyFlags(rowFlags);
+            yield return item;
         }
     }
 
@@ -1138,6 +1147,22 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
 
         item.IsPinned = !item.IsPinned;
         _cache.SetXboxPinned(_settings.XboxXuid, SelectedGame.TitleId, item.StateKey, item.IsPinned);
+    }
+
+    public void ToggleFlag(AchievementItemViewModel item, string flag)
+    {
+        if (item.StateKey.Length == 0 ||
+            SelectedGame is null || _cache is null || _settings.XboxXuid is null)
+            return;
+
+        var next = !item.HasFlag(flag);
+        item.SetFlagState(flag, next);
+        _cache.SetXboxFlag(_settings.XboxXuid, SelectedGame.TitleId, item.StateKey, flag, next);
+        if (flag == AchievementFlags.Unobtainable && !item.Unlocked)
+        {
+            SelectedGame.UnobtainableLockedCount =
+                Math.Max(0, SelectedGame.UnobtainableLockedCount + (next ? 1 : -1));
+        }
     }
 
     public void AddUnreadUnlock(string titleId) =>

@@ -151,6 +151,9 @@ internal static partial class Program
             ("Cache v12 achievement flags round-trip with pin-key semantics", CheckAchievementFlagSchemaAsync),
             ("Goals persist their pinned snapshot and complete exactly once", CheckGoalPersistenceAsync),
             ("A v11 cache gains the flag and goal tables on reopen", CheckV12MigrationAsync),
+            ("Unobtainable-locked counts join each platform's real identity keys", CheckUnobtainableLockedCountsAsync),
+            ("The effectively-complete courtesy is display-only on every game row", CheckEffectivelyCompleteCourtesyAsync),
+            ("Flag badges, menu, and per-platform routing are wired", CheckFlagWiringAsync),
             ("SQLite busy policy waits through a brief writer overlap", CheckCacheBusyTimeoutAsync),
             ("SQLite cache restores backups and preserves corrupt evidence", CheckCacheRecoveryAsync),
             ("Cache recovery names external interference when the main file re-appears", CheckCacheRecoveryInterferenceAsync),
@@ -5263,6 +5266,168 @@ internal static partial class Program
             SqliteConnection.ClearAllPools();
             Directory.Delete(dir, true);
         }
+    }
+
+    // The game-row courtesy needs per-game counts of LOCKED-and-flagged rows at
+    // library scale, so each platform's bulk query must join the flag key back to
+    // the player-state row through the platform's REAL identity (Steam api_name
+    // NOCASE, the Xbox "SCID:achievementId" composition, PSN integer trophy ids)
+    // and must never count an unlocked achievement or a non-unobtainable flag.
+    private static Task CheckUnobtainableLockedCountsAsync()
+    {
+        var dir = Path.Combine(
+            Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(dir, "cache.db");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var cache = new CacheDb(path);
+            SqliteConnection.ClearAllPools();
+            using (var connection = OpenUnpooledCache(path))
+            {
+                using var seed = connection.CreateCommand();
+                seed.CommandText = """
+                    INSERT INTO steam_player_achievements_v2(account_id, app_id, api_name, unlocked)
+                    VALUES ('acct', 42, 'ACH_L', 0), ('acct', 42, 'ACH_U', 1);
+                    INSERT INTO xbox_player_achievements_v2(account_id, title_id, achievement_id, scid, state)
+                    VALUES ('xacct', 't1', '1', 'SCID-A', 'achieved'),
+                           ('xacct', 't1', '2', 'SCID-A', 'notStarted');
+                    INSERT INTO psn_player_trophies(account_id, np_comm_id, trophy_id, earned)
+                    VALUES ('pacct', 'NPWR1', 1, 1), ('pacct', 'NPWR1', 2, 0);
+                    """;
+                seed.ExecuteNonQuery();
+            }
+
+            // Steam: a locked flagged row (differently-cased key), an UNLOCKED
+            // flagged row (never counts), a never-fetched flagged row (counts as
+            // locked), and a locked row flagged with a NON-unobtainable flag.
+            cache.SetSteamFlag("acct", 42, "ach_l", AchievementFlags.Unobtainable, set: true);
+            cache.SetSteamFlag("acct", 42, "ACH_U", AchievementFlags.Unobtainable, set: true);
+            cache.SetSteamFlag("acct", 42, "ACH_MISSING", AchievementFlags.Unobtainable, set: true);
+            cache.SetSteamFlag("acct", 42, "ACH_L", AchievementFlags.Glitched, set: true);
+            var steam = cache.GetSteamUnobtainableLockedCounts("acct");
+            Equal(2, steam[42]);
+
+            // Xbox: the achieved row's flag never counts; the locked row's flag
+            // joins through the recomposed scid:id key case-insensitively.
+            cache.SetXboxFlag("xacct", "t1", "SCID-A:1", AchievementFlags.Unobtainable, set: true);
+            cache.SetXboxFlag("xacct", "t1", "scid-a:2", AchievementFlags.Unobtainable, set: true);
+            var xbox = cache.GetXboxUnobtainableLockedCounts("xacct");
+            Equal(1, xbox["t1"]);
+
+            // PSN: earned excludes, unearned and never-fetched count.
+            cache.SetPsnFlag("pacct", "NPWR1", 1, AchievementFlags.Unobtainable, set: true);
+            cache.SetPsnFlag("pacct", "NPWR1", 2, AchievementFlags.Unobtainable, set: true);
+            cache.SetPsnFlag("pacct", "NPWR1", 3, AchievementFlags.Unobtainable, set: true);
+            var psn = cache.GetPsnUnobtainableLockedCounts("pacct");
+            Equal(2, psn["NPWR1"]);
+
+            // Account scoping: nothing leaks across accounts.
+            Equal(0, cache.GetSteamUnobtainableLockedCounts("other").Count);
+            return Task.CompletedTask;
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(dir, true);
+        }
+    }
+
+    // Owner decisions (31 July 2026): the courtesy wording is exact, it appears
+    // only when EVERY locked achievement is flagged unobtainable, and it is
+    // DISPLAY-ONLY — the completion tick, sort buckets, and Stats stay strictly
+    // honest. The Xbox row additionally refuses it while the total is only a
+    // lower bound (defs not read in full).
+    private static Task CheckEffectivelyCompleteCourtesyAsync()
+    {
+        Equal(" · 2 unobtainable — effectively complete",
+            EffectivelyComplete.Suffix(38, 40, 2));
+        Equal("", EffectivelyComplete.Suffix(38, 40, 1)); // one locked row unflagged
+        Equal("", EffectivelyComplete.Suffix(40, 40, 5)); // nothing locked
+        Equal("", EffectivelyComplete.Suffix(0, 0, 3));   // no achievements at all
+
+        var steam = new GameItemViewModel(new OwnedGame(42, "Game", 1, null));
+        steam.SetCounts(38, 40);
+        steam.UnobtainableLockedCount = 2;
+        Equal("🏆 38 / 40 · 2 unobtainable — effectively complete", steam.AchievementText);
+        True(!steam.IsCompleted);
+        Equal(0, steam.CompletionSortBucket);
+        steam.UnobtainableLockedCount = 1;
+        Equal("🏆 38 / 40", steam.AchievementText);
+
+        var xbox = new XboxGameItemViewModel(
+            new XboxGame("t1", "Game", null, null, 38, 40, 380, 400));
+        xbox.UnobtainableLockedCount = 2;
+        True(xbox.AchievementText.Contains(
+            " · 2 unobtainable — effectively complete", StringComparison.Ordinal));
+        True(!xbox.IsCompleted);
+        Equal(0, xbox.CompletionSortBucket);
+        // A lower-bound total cannot prove how many rows are locked.
+        xbox.DefinitionsComplete = false;
+        True(!xbox.AchievementText.Contains("effectively complete", StringComparison.Ordinal));
+
+        var psn = new PsnGameItemViewModel(new PsnGame(
+            "NPWR1", "trophy2", "Game", null, "PS5", null, 0,
+            PsnTrophyCounts.Zero, PsnTrophyCounts.Zero));
+        psn.EarnedTotal = 38;
+        psn.DefinedTotal = 40;
+        psn.UnobtainableLockedCount = 2;
+        True(psn.AchievementText.Contains(
+            " · 2 unobtainable — effectively complete", StringComparison.Ordinal));
+        True(!psn.IsCompleted);
+        Equal(0, psn.CompletionSortBucket);
+        return Task.CompletedTask;
+    }
+
+    // The flag surface: badge state on the row view model, the three XAML badge
+    // bindings and menu commands, and each platform's persistence call. The
+    // Steam arm routes through MainViewModel, which is not cheaply constructible
+    // offline, so routing is pinned at source (the deselect-check precedent).
+    private static Task CheckFlagWiringAsync()
+    {
+        var row = new AchievementItemViewModel(
+            "ACH_1", "Name", "Desc", false, "", "", null,
+            unlocked: false, unlockTime: null,
+            progressCurrent: null, progressTarget: null,
+            gamerscore: null, isPinnable: true);
+        row.ApplyFlags(new HashSet<string>(StringComparer.Ordinal)
+        {
+            AchievementFlags.Unobtainable,
+            AchievementFlags.Coop,
+        });
+        True(row.IsFlaggedUnobtainable && row.IsFlaggedCoop && !row.IsFlaggedGlitched);
+        True(row.HasFlag(AchievementFlags.Coop));
+        row.SetFlagState(AchievementFlags.Coop, false);
+        True(!row.HasFlag(AchievementFlags.Coop));
+        row.ApplyFlags(null);
+        True(!row.IsFlaggedUnobtainable && !row.IsFlaggedCoop && !row.IsFlaggedGlitched);
+
+        var root = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var xaml = File.ReadAllText(Path.Combine(root, "App.xaml"));
+        // Each flag appears exactly twice in the shared row template: the badge
+        // visibility and the menu checkmark.
+        Equal(2, xaml.Split("IsFlaggedUnobtainable").Length - 1);
+        Equal(2, xaml.Split("IsFlaggedCoop").Length - 1);
+        Equal(2, xaml.Split("IsFlaggedGlitched").Length - 1);
+        Equal(1, xaml.Split("FlagUnobtainableCommand").Length - 1);
+        Equal(1, xaml.Split("FlagCoopCommand").Length - 1);
+        Equal(1, xaml.Split("FlagGlitchedCommand").Length - 1);
+
+        var main = File.ReadAllText(Path.Combine(root, "ViewModels", "MainViewModel.cs"));
+        True(main.Contains("Psn.ToggleFlag(item, flag)", StringComparison.Ordinal));
+        True(main.Contains("Xbox.ToggleFlag(item, flag)", StringComparison.Ordinal));
+        True(main.Contains(
+            "_cache.SetSteamFlag(_settings.SteamId64!, SelectedGame.AppId, item.ApiName, flag, next)",
+            StringComparison.Ordinal));
+        var xboxSource = File.ReadAllText(Path.Combine(root, "ViewModels", "XboxViewModel.cs"));
+        True(xboxSource.Contains(
+            "_cache.SetXboxFlag(_settings.XboxXuid, SelectedGame.TitleId, item.StateKey, flag, next)",
+            StringComparison.Ordinal));
+        var psnSource = File.ReadAllText(Path.Combine(root, "ViewModels", "PsnViewModel.cs"));
+        True(psnSource.Contains(
+            "_cache.SetPsnFlag(_settings.PsnAccountId, SelectedGame.NpCommunicationId, trophyId, flag, next)",
+            StringComparison.Ordinal));
+        return Task.CompletedTask;
     }
 
     // Owner request (30 July 2026): a selected game had no way back to the

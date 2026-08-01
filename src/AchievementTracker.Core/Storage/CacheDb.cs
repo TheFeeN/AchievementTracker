@@ -2913,6 +2913,79 @@ public sealed class CacheDb
         while (reader.Read()) yield return (reader.GetValue(0), reader.GetString(1));
     }
 
+    /// <summary>
+    /// Per-game count of LOCKED achievements flagged unobtainable, for the
+    /// game-row "effectively complete" courtesy. Locked means "not achieved":
+    /// a flag on an achievement with no player-state row still counts (the row
+    /// may simply never have been fetched), and a flagged achievement that
+    /// later unlocks stops counting on the next library load.
+    /// </summary>
+    public IReadOnlyDictionary<uint, int> GetSteamUnobtainableLockedCounts(string accountId)
+    {
+        var counts = new Dictionary<uint, int>();
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT f.app_id, COUNT(*) FROM steam_achievement_flags f
+            LEFT JOIN steam_player_achievements_v2 p
+              ON p.account_id = f.account_id AND p.app_id = f.app_id
+             AND p.api_name = f.api_name COLLATE NOCASE
+            WHERE f.account_id = $account AND f.flag = $flag
+              AND COALESCE(p.unlocked, 0) = 0
+            GROUP BY f.app_id;
+            """;
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$flag", AchievementFlags.Unobtainable);
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read()) counts[(uint)reader.GetInt64(0)] = reader.GetInt32(1);
+        return counts;
+    }
+
+    public IReadOnlyDictionary<string, int> GetXboxUnobtainableLockedCounts(string accountId)
+    {
+        var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        // The flag key is the row's StateKey, composed as "SCID:achievementId"
+        // everywhere the app builds Xbox rows — the same identity the pin table
+        // stores — so the join recomposes it from the state row's columns.
+        cmd.CommandText = """
+            SELECT f.title_id, COUNT(*) FROM xbox_achievement_flags f
+            LEFT JOIN xbox_player_achievements_v2 p
+              ON p.account_id = f.account_id AND p.title_id = f.title_id
+             AND (p.scid || ':' || p.achievement_id) = f.state_key COLLATE NOCASE
+            WHERE f.account_id = $account AND f.flag = $flag
+              AND (p.state IS NULL OR LOWER(p.state) <> 'achieved')
+            GROUP BY f.title_id;
+            """;
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$flag", AchievementFlags.Unobtainable);
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read()) counts[reader.GetString(0)] = reader.GetInt32(1);
+        return counts;
+    }
+
+    public IReadOnlyDictionary<string, int> GetPsnUnobtainableLockedCounts(string accountId)
+    {
+        var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT f.np_comm_id, COUNT(*) FROM psn_trophy_flags f
+            LEFT JOIN psn_player_trophies p
+              ON p.account_id = f.account_id AND p.np_comm_id = f.np_comm_id
+             AND p.trophy_id = f.trophy_id
+            WHERE f.account_id = $account AND f.flag = $flag
+              AND COALESCE(p.earned, 0) = 0
+            GROUP BY f.np_comm_id;
+            """;
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$flag", AchievementFlags.Unobtainable);
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read()) counts[reader.GetString(0)] = reader.GetInt32(1);
+        return counts;
+    }
+
     private static void Accumulate<TKey>(
         Dictionary<TKey, HashSet<string>> map, TKey key, string flag) where TKey : notnull
     {

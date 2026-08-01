@@ -511,12 +511,32 @@
                 </Style.Triggers>
             </Style>
 
-            <!-- Achievement row: shared by Steam and Xbox. -->
+            <!-- Achievement row: shared by all three platforms. -->
             <DataTemplate x:Key="AchievementRowTemplate">
-                <Border Background="{DynamicResource BgItem}" CornerRadius="6" Padding="10" Margin="0,3">
+                <Border Background="{DynamicResource BgItem}" CornerRadius="6" Padding="10" Margin="0,3"
+                        Tag="{Binding DataContext, RelativeSource={RelativeSource AncestorType=Window}}">
                     <Border.InputBindings>
                         <MouseBinding MouseAction="LeftClick" Command="{Binding RevealCommand}" />
                     </Border.InputBindings>
+                    <!-- The v12 flags (owner decision 1 Aug 2026): right-click is the one
+                         entry point, mirroring the group-header rename menu's
+                         PlacementTarget.Tag command routing. -->
+                    <Border.ContextMenu>
+                        <ContextMenu>
+                            <MenuItem Header="⛔ Unobtainable (servers down)"
+                                      IsChecked="{Binding PlacementTarget.DataContext.IsFlaggedUnobtainable, RelativeSource={RelativeSource AncestorType=ContextMenu}, Mode=OneWay}"
+                                      Command="{Binding PlacementTarget.Tag.FlagUnobtainableCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                      CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                            <MenuItem Header="🤝 Co-op / partner needed"
+                                      IsChecked="{Binding PlacementTarget.DataContext.IsFlaggedCoop, RelativeSource={RelativeSource AncestorType=ContextMenu}, Mode=OneWay}"
+                                      Command="{Binding PlacementTarget.Tag.FlagCoopCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                      CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                            <MenuItem Header="⚠ Glitched"
+                                      IsChecked="{Binding PlacementTarget.DataContext.IsFlaggedGlitched, RelativeSource={RelativeSource AncestorType=ContextMenu}, Mode=OneWay}"
+                                      Command="{Binding PlacementTarget.Tag.FlagGlitchedCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                      CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                        </ContextMenu>
+                    </Border.ContextMenu>
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="58" />
@@ -541,6 +561,16 @@
                                 <TextBlock Text="  ★ rare" Foreground="{StaticResource RareGold}"
                                            FontSize="11" VerticalAlignment="Center"
                                            Visibility="{Binding IsRare, Converter={StaticResource BoolToVis}}" />
+                                <!-- v12 flag badges: row display only (no filter, no sort). -->
+                                <TextBlock Text="  ⛔ unobtainable" Foreground="{StaticResource TextMuted}"
+                                           FontSize="11" VerticalAlignment="Center" ToolTip="Flagged: unobtainable (servers down)"
+                                           Visibility="{Binding IsFlaggedUnobtainable, Converter={StaticResource BoolToVis}}" />
+                                <TextBlock Text="  🤝 co-op" Foreground="{StaticResource TextMuted}"
+                                           FontSize="11" VerticalAlignment="Center" ToolTip="Flagged: co-op / partner needed"
+                                           Visibility="{Binding IsFlaggedCoop, Converter={StaticResource BoolToVis}}" />
+                                <TextBlock Text="  ⚠ glitched" Foreground="{StaticResource TextMuted}"
+                                           FontSize="11" VerticalAlignment="Center" ToolTip="Flagged: glitched"
+                                           Visibility="{Binding IsFlaggedGlitched, Converter={StaticResource BoolToVis}}" />
                             </StackPanel>
                             <TextBlock Text="{Binding DescriptionText}" Foreground="{StaticResource TextMuted}"
                                        FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0" />

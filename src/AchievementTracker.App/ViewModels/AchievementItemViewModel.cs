@@ -156,6 +156,44 @@ public partial class AchievementItemViewModel : ObservableObject
 
     public string PinText => IsPinned ? "📌 Unpin" : "📌 Pin";
 
+    // Owner-authored flags (the v12 pair, flags-only v1): row badges and the
+    // right-click menu checkmarks only — no filter, no sort effect, and the
+    // effectively-complete courtesy lives on the game row, not here.
+    [ObservableProperty]
+    private bool isFlaggedUnobtainable;
+
+    [ObservableProperty]
+    private bool isFlaggedCoop;
+
+    [ObservableProperty]
+    private bool isFlaggedGlitched;
+
+    /// <summary>Stamps the three flag badges from a stored flag set at row build.</summary>
+    public void ApplyFlags(IReadOnlySet<string>? flags)
+    {
+        IsFlaggedUnobtainable = flags?.Contains(AchievementFlags.Unobtainable) == true;
+        IsFlaggedCoop = flags?.Contains(AchievementFlags.Coop) == true;
+        IsFlaggedGlitched = flags?.Contains(AchievementFlags.Glitched) == true;
+    }
+
+    public bool HasFlag(string flag) => flag switch
+    {
+        AchievementFlags.Unobtainable => IsFlaggedUnobtainable,
+        AchievementFlags.Coop => IsFlaggedCoop,
+        AchievementFlags.Glitched => IsFlaggedGlitched,
+        _ => false,
+    };
+
+    public void SetFlagState(string flag, bool value)
+    {
+        switch (flag)
+        {
+            case AchievementFlags.Unobtainable: IsFlaggedUnobtainable = value; break;
+            case AchievementFlags.Coop: IsFlaggedCoop = value; break;
+            case AchievementFlags.Glitched: IsFlaggedGlitched = value; break;
+        }
+    }
+
     /// <summary>
     /// 0..1 completion fraction, or -1 when the game exposes no tracking.
     /// Target must exceed 1 (owner request, 31 July 2026): a one-step "0 / 1"

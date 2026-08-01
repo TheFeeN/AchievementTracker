@@ -19,6 +19,25 @@ public static class AchievementFlags
         flag is Unobtainable or Coop or Glitched;
 }
 
+/// <summary>
+/// The row-level "effectively complete" courtesy (owner-approved wording and
+/// scope, 31 July 2026): when EVERY locked achievement of a game is flagged
+/// unobtainable, the game row's count line appends
+/// " · N unobtainable — effectively complete". Display-only by owner decision —
+/// completion ticks, sort buckets, celebrations, and Stats never read it, so
+/// Stats stays strictly honest.
+/// </summary>
+public static class EffectivelyComplete
+{
+    public static string Suffix(int unlocked, int total, int unobtainableLocked)
+    {
+        var locked = total - unlocked;
+        return total > 0 && locked > 0 && unobtainableLocked >= locked
+            ? $" · {locked} unobtainable — effectively complete"
+            : "";
+    }
+}
+
 /// <summary>The v1 hunting-goal templates (N-unlocks-in-a-month was not selected).</summary>
 public enum GoalKind
 {

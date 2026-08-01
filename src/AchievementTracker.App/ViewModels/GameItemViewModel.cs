@@ -63,12 +63,19 @@ public partial class GameItemViewModel : ObservableObject
     public bool HasUnreadUnlocks => UnreadUnlockCount > 0;
     public string UnreadUnlockText => $"{UnreadUnlockCount} new";
 
+    /// <summary>Locked achievements currently flagged unobtainable (the v12 courtesy
+    /// input). Display-only by owner decision: completion, sorting, and Stats
+    /// never read it.</summary>
+    [ObservableProperty]
+    private int unobtainableLockedCount;
+
     /// <summary>Shown under the game name in the library list.</summary>
     public string AchievementText => AchievementTotal switch
     {
         null => "…",
         0 => "No achievements",
-        _ => $"🏆 {AchievementUnlocked ?? 0} / {AchievementTotal}",
+        _ => $"🏆 {AchievementUnlocked ?? 0} / {AchievementTotal}" + EffectivelyComplete.Suffix(
+            AchievementUnlocked ?? 0, AchievementTotal.Value, UnobtainableLockedCount),
     };
 
     /// <summary>Every achievement unlocked — the game is 100% completed.</summary>
@@ -122,6 +129,9 @@ public partial class GameItemViewModel : ObservableObject
         OnPropertyChanged(nameof(HasUnreadUnlocks));
         OnPropertyChanged(nameof(UnreadUnlockText));
     }
+
+    partial void OnUnobtainableLockedCountChanged(int value) =>
+        OnPropertyChanged(nameof(AchievementText));
 
     private void RaiseDerived()
     {

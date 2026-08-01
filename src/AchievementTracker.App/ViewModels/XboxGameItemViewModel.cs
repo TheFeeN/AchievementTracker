@@ -1,3 +1,4 @@
+using AchievementTracker.Core.Models;
 using AchievementTracker.Core.Services;
 using AchievementTracker.Core.Xbox;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -66,12 +67,25 @@ public partial class XboxGameItemViewModel : ObservableObject
     public bool HasUnreadUnlocks => UnreadUnlockCount > 0;
     public string UnreadUnlockText => $"{UnreadUnlockCount} new";
 
+    /// <summary>Locked achievements currently flagged unobtainable (the v12 courtesy
+    /// input). Display-only by owner decision: completion, sorting, and Stats
+    /// never read it.</summary>
+    [ObservableProperty]
+    private int unobtainableLockedCount;
+
     public string AchievementText
     {
         get
         {
             var counts = "🏆 " + XboxAchievementTotal.CountText(
                 AchievementUnlocked, AchievementTotal, DefinitionsComplete);
+            // A lower-bound total (defs not read in full) cannot prove how many
+            // achievements are locked, so the courtesy stays off with it.
+            if (DefinitionsComplete)
+            {
+                counts += EffectivelyComplete.Suffix(
+                    AchievementUnlocked, AchievementTotal, UnobtainableLockedCount);
+            }
             return ScoreTotal > 0 ? $"{counts}   🅶 {ScoreEarned} / {ScoreTotal}" : counts;
         }
     }
@@ -192,6 +206,9 @@ public partial class XboxGameItemViewModel : ObservableObject
         OnPropertyChanged(nameof(HasUnreadUnlocks));
         OnPropertyChanged(nameof(UnreadUnlockText));
     }
+
+    partial void OnUnobtainableLockedCountChanged(int value) =>
+        OnPropertyChanged(nameof(AchievementText));
 
     private void RaiseDerived()
     {

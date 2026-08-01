@@ -685,11 +685,14 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             {
                 var counts = _cache.GetGameSyncInfo(countsAccount);
                 var unseenBatches = _cache.GetSteamAppsWithUnseenBatches(countsAccount);
+                var unobtainable = _cache.GetSteamUnobtainableLockedCounts(countsAccount);
                 foreach (var game in Games)
                 {
                     if (counts.TryGetValue(game.AppId, out var c) && c.Total is { } total)
                         game.SetCounts(c.Unlocked, total);
                     game.HasUnseenContentBatch = unseenBatches.Contains(game.AppId);
+                    game.UnobtainableLockedCount =
+                        unobtainable.TryGetValue(game.AppId, out var u) ? u : 0;
                 }
             }
             if (result.IsLive)
@@ -971,6 +974,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     {
         var grouped = batchIds.Count > 0;
         var pins = _cache?.GetPins(_settings.SteamId64!, snapshot.AppId) ?? new HashSet<string>();
+        var flags = _cache?.GetSteamFlags(_settings.SteamId64!, snapshot.AppId);
         _hiddenDetailsByApp.TryGetValue(snapshot.AppId, out var hiddenDetails);
         foreach (var def in snapshot.Defs)
         {
@@ -982,7 +986,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             var needsHiddenDetails = def.Hidden && def.Description.Length == 0;
             string? knownDescription = null;
             if (needsHiddenDetails) hiddenDetails?.TryGetValue(def.ApiName, out knownDescription);
-            yield return new AchievementItemViewModel(def, overlaid.State, percent)
+            var item = new AchievementItemViewModel(def, overlaid.State, percent)
             {
                 IsPinned = pins.Contains(def.ApiName),
                 GameName = SelectedGame?.Name ?? "",
@@ -1003,9 +1007,12 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                     : 0,
                 RevealedDescription = knownDescription,
                 HiddenDetailsResolver = needsHiddenDetails
-                    ? item => ResolveHiddenDetailsAsync(snapshot.AppId, item)
+                    ? row => ResolveHiddenDetailsAsync(snapshot.AppId, row)
                     : null,
             };
+            if (flags is not null && flags.TryGetValue(def.ApiName, out var rowFlags))
+                item.ApplyFlags(rowFlags);
+            yield return item;
         }
         // Ordering lives in AchievementsView's sort descriptions.
     }
@@ -1092,6 +1099,45 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         if (SelectedGame is null || _cache is null) return;
         item.IsPinned = !item.IsPinned;
         _cache.SetPinned(_settings.SteamId64!, SelectedGame.AppId, item.ApiName, item.IsPinned);
+    }
+
+    // The v12 flags (right-click menu, owner decision 1 Aug 2026): one command per
+    // fixed flag because a MenuItem carries a single parameter, all routing by the
+    // row's StateKey exactly like TogglePin.
+    [RelayCommand]
+    private void FlagUnobtainable(AchievementItemViewModel? item) =>
+        ToggleFlag(item, AchievementFlags.Unobtainable);
+
+    [RelayCommand]
+    private void FlagCoop(AchievementItemViewModel? item) =>
+        ToggleFlag(item, AchievementFlags.Coop);
+
+    [RelayCommand]
+    private void FlagGlitched(AchievementItemViewModel? item) =>
+        ToggleFlag(item, AchievementFlags.Glitched);
+
+    private void ToggleFlag(AchievementItemViewModel? item, string flag)
+    {
+        if (item is null) return;
+        if (item.StateKey.StartsWith("psn:", StringComparison.OrdinalIgnoreCase))
+        {
+            Psn.ToggleFlag(item, flag);
+            return;
+        }
+        if (item.StateKey.Length > 0)
+        {
+            Xbox.ToggleFlag(item, flag);
+            return;
+        }
+        if (SelectedGame is null || _cache is null) return;
+        var next = !item.HasFlag(flag);
+        item.SetFlagState(flag, next);
+        _cache.SetSteamFlag(_settings.SteamId64!, SelectedGame.AppId, item.ApiName, flag, next);
+        if (flag == AchievementFlags.Unobtainable && !item.Unlocked)
+        {
+            SelectedGame.UnobtainableLockedCount =
+                Math.Max(0, SelectedGame.UnobtainableLockedCount + (next ? 1 : -1));
+        }
     }
 
     private void RecalculateCounts()

@@ -1,3 +1,4 @@
+using AchievementTracker.Core.Models;
 using AchievementTracker.Core.Psn;
 using AchievementTracker.Core.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -60,12 +61,19 @@ public partial class PsnGameItemViewModel : ObservableObject
     public bool HasUnreadUnlocks => UnreadUnlockCount > 0;
     public string UnreadUnlockText => $"{UnreadUnlockCount} new";
 
+    /// <summary>Locked trophies currently flagged unobtainable (the v12 courtesy
+    /// input). Display-only by owner decision: completion, sorting, and Stats
+    /// never read it.</summary>
+    [ObservableProperty]
+    private int unobtainableLockedCount;
+
     public string AchievementText
     {
         get
         {
             var counts = DefinedTotal > 0
-                ? $"🏆 {EarnedTotal} / {DefinedTotal}"
+                ? $"🏆 {EarnedTotal} / {DefinedTotal}" + EffectivelyComplete.Suffix(
+                    EarnedTotal, DefinedTotal, UnobtainableLockedCount)
                 : $"🏆 {EarnedTotal}";
             var platform = Platform.Length > 0 ? $"   {Platform}" : "";
             return HasPlatinum ? $"{counts} 💎{platform}" : $"{counts}{platform}";
@@ -166,6 +174,9 @@ public partial class PsnGameItemViewModel : ObservableObject
         OnPropertyChanged(nameof(HasUnreadUnlocks));
         OnPropertyChanged(nameof(UnreadUnlockText));
     }
+
+    partial void OnUnobtainableLockedCountChanged(int value) =>
+        OnPropertyChanged(nameof(AchievementText));
 
     private void RaiseDerived()
     {
