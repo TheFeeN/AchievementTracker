@@ -8,13 +8,32 @@ achievements, and PlayStation trophies in one cache-first interface.
 - Browses Steam, Xbox, and PlayStation libraries with completion counts.
 - Shows achievement/trophy icons, descriptions, unlock dates, rarity,
   Gamerscore/trophy tiers, progress where available, guide links, and pins.
+- Separates add-on content from the base game where the services allow it:
+  PlayStation's own trophy groups, the Xbox 1,000 G launch boundary, and dated
+  "Title Update" batches for achievements a game adds after release.
+- Flags individual rows as unobtainable, co-op, or glitched from a right-click
+  menu, so a game whose every remaining locked row is unobtainable reads as
+  effectively complete — display only, with ticks, sorting, and Stats left honest.
 - Detects the current Steam, Xbox, or PlayStation game and offers a View button
   to open its achievement/trophy list.
 - Watches for new unlocks and drives Windows toasts, the in-app unlock banner,
   game-row `X new` badges, and session Recent unlocks.
+- Delivers Xbox unlocks in about a second over a real-time connection, moving the
+  open row's progress bar live, and falls back to polling when that connection is
+  unavailable.
 - Automatically refreshes tracked Steam progress counters while a game is running,
   using local Steam activity as the fast trigger and periodic reconciliation as a fallback.
+- Collects a Stats tab: totals and completion, per-account roll-ups, rarest and
+  latest unlocks, unlocks per month, a year-at-a-glance unlock calendar with
+  opt-in streaks, and hunting goals (complete a game, reach a Gamerscore/trophy
+  target, or finish what is pinned, with optional soft deadlines).
+- Recaps what you missed — a digest of unlocks earned while the app was closed,
+  and a card summarising your last play session that can be exported as a PNG.
 - Caches everything in SQLite so previously synced data works offline.
+- Backs up settings and cache to a folder you choose, and restores them together
+  as one unit on the next launch.
+- Reports its own health in Settings — credential presence, cache and diagnostics
+  state — without making a single service call.
 - Creates bounded, redacted local bug reports from Settings without making a network request.
 
 ## Running it
