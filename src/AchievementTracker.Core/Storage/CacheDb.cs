@@ -2825,4 +2825,261 @@ public sealed class CacheDb
         using var reader = cmd.ExecuteReader();
         while (reader.Read()) yield return reader.GetValue(0);
     }
+
+    // ---------- Achievement flags + hunting goals (schema v12) ----------
+    //
+    // docs/V12-FLAGS-GOALS-PLAN.md. Flags are owner-authored state with pin
+    // lifetime rules: account-scoped, keyed by the platform's achievement
+    // identity, persisted immediately on toggle, and multiple flags per
+    // achievement are legal (the flag is part of the primary key). The set is
+    // closed — an unknown flag string throws rather than silently minting a new
+    // category, because the column carries no CHECK constraint.
+
+    public void SetSteamFlag(string accountId, uint appId, string apiName, string flag, bool set) =>
+        SetFlagCore("steam_achievement_flags", "app_id", "api_name",
+            accountId, (long)appId, apiName, flag, set);
+
+    public void SetXboxFlag(string accountId, string titleId, string stateKey, string flag, bool set) =>
+        SetFlagCore("xbox_achievement_flags", "title_id", "state_key",
+            accountId, titleId, stateKey, flag, set);
+
+    public void SetPsnFlag(string accountId, string npCommunicationId, int trophyId, string flag, bool set) =>
+        SetFlagCore("psn_trophy_flags", "np_comm_id", "trophy_id",
+            accountId, npCommunicationId, trophyId, flag, set);
+
+    public IReadOnlyDictionary<string, IReadOnlySet<string>> GetSteamFlags(string accountId, uint appId)
+    {
+        var flags = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, flag) in GetFlagsCore(
+                     "steam_achievement_flags", "app_id", "api_name", accountId, (long)appId))
+            Accumulate(flags, (string)key, flag);
+        return Freeze(flags);
+    }
+
+    public IReadOnlyDictionary<string, IReadOnlySet<string>> GetXboxFlags(string accountId, string titleId)
+    {
+        var flags = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, flag) in GetFlagsCore(
+                     "xbox_achievement_flags", "title_id", "state_key", accountId, titleId))
+            Accumulate(flags, (string)key, flag);
+        return Freeze(flags);
+    }
+
+    public IReadOnlyDictionary<int, IReadOnlySet<string>> GetPsnFlags(string accountId, string npCommunicationId)
+    {
+        var flags = new Dictionary<int, HashSet<string>>();
+        foreach (var (key, flag) in GetFlagsCore(
+                     "psn_trophy_flags", "np_comm_id", "trophy_id", accountId, npCommunicationId))
+            Accumulate(flags, (int)(long)key, flag);
+        return Freeze(flags);
+    }
+
+    [SuppressMessage("Security", "CA2100", Justification =
+        "Table and key-column names are private compile-time constants selected above; SQLite cannot parameterize identifiers.")]
+    private void SetFlagCore(
+        string table, string gameColumn, string itemColumn,
+        string accountId, object gameKey, object itemKey, string flag, bool set)
+    {
+        if (!AchievementFlags.IsKnown(flag))
+            throw new ArgumentException($"Unknown achievement flag '{flag}'.", nameof(flag));
+
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = set
+            ? $"INSERT OR IGNORE INTO {table}(account_id, {gameColumn}, {itemColumn}, flag) " +
+              "VALUES ($account, $game, $item, $flag);"
+            : $"DELETE FROM {table} WHERE account_id = $account AND {gameColumn} = $game " +
+              $"AND {itemColumn} = $item AND flag = $flag;";
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$game", gameKey);
+        cmd.Parameters.AddWithValue("$item", itemKey);
+        cmd.Parameters.AddWithValue("$flag", flag);
+        cmd.ExecuteNonQuery();
+    }
+
+    [SuppressMessage("Security", "CA2100", Justification =
+        "Table and key-column names are private compile-time constants selected above; SQLite cannot parameterize identifiers.")]
+    private IEnumerable<(object Key, string Flag)> GetFlagsCore(
+        string table, string gameColumn, string itemColumn, string accountId, object gameKey)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText =
+            $"SELECT {itemColumn}, flag FROM {table} " +
+            $"WHERE account_id = $account AND {gameColumn} = $game;";
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$game", gameKey);
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read()) yield return (reader.GetValue(0), reader.GetString(1));
+    }
+
+    private static void Accumulate<TKey>(
+        Dictionary<TKey, HashSet<string>> map, TKey key, string flag) where TKey : notnull
+    {
+        if (!map.TryGetValue(key, out var set))
+            map[key] = set = new HashSet<string>(StringComparer.Ordinal);
+        set.Add(flag);
+    }
+
+    private static Dictionary<TKey, IReadOnlySet<string>> Freeze<TKey>(
+        Dictionary<TKey, HashSet<string>> map) where TKey : notnull
+    {
+        var frozen = new Dictionary<TKey, IReadOnlySet<string>>(map.Comparer);
+        foreach (var (key, set) in map) frozen[key] = set;
+        return frozen;
+    }
+
+    /// <summary>
+    /// Persists a new goal (the Id on the input record is ignored) plus its
+    /// finish-the-pinned snapshot, atomically. Returns the new goal id.
+    /// </summary>
+    public long AddGoal(GoalRecord goal, IReadOnlyCollection<string>? snapshotItems = null)
+    {
+        ArgumentNullException.ThrowIfNull(goal);
+        if (!GoalPlatforms.IsKnown(goal.Platform))
+            throw new ArgumentException($"Unknown goal platform '{goal.Platform}'.", nameof(goal));
+        if (goal.Metric is { } metric && !GoalMetrics.IsKnown(metric))
+            throw new ArgumentException($"Unknown goal metric '{metric}'.", nameof(goal));
+
+        using var conn = Open();
+        using var tx = conn.BeginTransaction();
+        long id;
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                INSERT INTO goals(kind, platform, account_id, game_key, metric, target,
+                                  baseline, title, created_at, deadline, completed_at)
+                VALUES ($kind, $platform, $account, $game, $metric, $target,
+                        $baseline, $title, $created, $deadline, NULL);
+                SELECT last_insert_rowid();
+                """;
+            cmd.Parameters.AddWithValue("$kind", GoalKindToStorage(goal.Kind));
+            cmd.Parameters.AddWithValue("$platform", goal.Platform);
+            cmd.Parameters.AddWithValue("$account", goal.AccountId);
+            cmd.Parameters.AddWithValue("$game", (object?)goal.GameKey ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$metric", (object?)goal.Metric ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$target", (object?)goal.Target ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$baseline", (object?)goal.Baseline ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$title", goal.Title);
+            cmd.Parameters.AddWithValue("$created", goal.CreatedAtUnix);
+            cmd.Parameters.AddWithValue("$deadline", (object?)goal.DeadlineUnix ?? DBNull.Value);
+            id = (long)cmd.ExecuteScalar()!;
+        }
+
+        if (snapshotItems is { Count: > 0 })
+        {
+            using var item = conn.CreateCommand();
+            item.Transaction = tx;
+            item.CommandText =
+                "INSERT OR IGNORE INTO goal_items(goal_id, item_key) VALUES ($goal, $key);";
+            var pKey = item.Parameters.Add("$key", SqliteType.Text);
+            item.Parameters.AddWithValue("$goal", id);
+            foreach (var key in snapshotItems)
+            {
+                pKey.Value = key;
+                item.ExecuteNonQuery();
+            }
+        }
+
+        tx.Commit();
+        return id;
+    }
+
+    public IReadOnlyList<GoalRecord> GetGoals()
+    {
+        var goals = new List<GoalRecord>();
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT id, kind, platform, account_id, game_key, metric, target,
+                   baseline, title, created_at, deadline, completed_at
+            FROM goals ORDER BY id;
+            """;
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            goals.Add(new GoalRecord(
+                reader.GetInt64(0),
+                GoalKindFromStorage(reader.GetString(1)),
+                reader.GetString(2),
+                reader.GetString(3),
+                reader.IsDBNull(4) ? null : reader.GetString(4),
+                reader.IsDBNull(5) ? null : reader.GetString(5),
+                reader.IsDBNull(6) ? null : reader.GetInt64(6),
+                reader.IsDBNull(7) ? null : reader.GetInt64(7),
+                reader.GetString(8),
+                reader.GetInt64(9),
+                reader.IsDBNull(10) ? null : reader.GetInt64(10),
+                reader.IsDBNull(11) ? null : reader.GetInt64(11)));
+        }
+        return goals;
+    }
+
+    public IReadOnlySet<string> GetGoalItems(long goalId)
+    {
+        var items = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT item_key FROM goal_items WHERE goal_id = $goal;";
+        cmd.Parameters.AddWithValue("$goal", goalId);
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read()) items.Add(reader.GetString(0));
+        return items;
+    }
+
+    /// <summary>
+    /// Stamps a goal complete exactly once: the first observation wins, and
+    /// neither later calls nor later data regression move or clear the stamp.
+    /// Returns true only when this call wrote the stamp.
+    /// </summary>
+    public bool MarkGoalCompleted(long goalId, DateTimeOffset completedAt)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            UPDATE goals SET completed_at = $at
+            WHERE id = $goal AND completed_at IS NULL;
+            """;
+        cmd.Parameters.AddWithValue("$goal", goalId);
+        cmd.Parameters.AddWithValue("$at", completedAt.ToUnixTimeSeconds());
+        return cmd.ExecuteNonQuery() > 0;
+    }
+
+    public void DeleteGoal(long goalId)
+    {
+        using var conn = Open();
+        using var tx = conn.BeginTransaction();
+        using (var items = conn.CreateCommand())
+        {
+            items.Transaction = tx;
+            items.CommandText = "DELETE FROM goal_items WHERE goal_id = $goal;";
+            items.Parameters.AddWithValue("$goal", goalId);
+            items.ExecuteNonQuery();
+        }
+        using (var goal = conn.CreateCommand())
+        {
+            goal.Transaction = tx;
+            goal.CommandText = "DELETE FROM goals WHERE id = $goal;";
+            goal.Parameters.AddWithValue("$goal", goalId);
+            goal.ExecuteNonQuery();
+        }
+        tx.Commit();
+    }
+
+    private static string GoalKindToStorage(GoalKind kind) => kind switch
+    {
+        GoalKind.CompleteGame => "complete-game",
+        GoalKind.ScoreTarget => "score-target",
+        GoalKind.FinishPinned => "finish-pinned",
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unknown goal kind."),
+    };
+
+    private static GoalKind GoalKindFromStorage(string kind) => kind switch
+    {
+        "complete-game" => GoalKind.CompleteGame,
+        "score-target" => GoalKind.ScoreTarget,
+        "finish-pinned" => GoalKind.FinishPinned,
+        _ => throw new InvalidOperationException($"Unknown stored goal kind '{kind}'."),
+    };
 }

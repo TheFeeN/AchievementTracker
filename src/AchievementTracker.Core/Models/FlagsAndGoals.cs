@@ -1,0 +1,77 @@
+namespace AchievementTracker.Core.Models;
+
+/// <summary>
+/// The fixed owner-authored achievement/trophy flag set (v12 pair, owner-approved
+/// 31 July 2026; docs/V12-FLAGS-GOALS-PLAN.md). Deliberately closed: "Missable"
+/// was offered and not selected, and free-text notes are a later follow-up.
+/// The storage layer enforces membership because the flag column carries no
+/// CHECK constraint (the content_batches.source precedent).
+/// </summary>
+public static class AchievementFlags
+{
+    public const string Unobtainable = "unobtainable";
+    public const string Coop = "coop";
+    public const string Glitched = "glitched";
+
+    public static readonly IReadOnlyList<string> All = [Unobtainable, Coop, Glitched];
+
+    public static bool IsKnown(string flag) =>
+        flag is Unobtainable or Coop or Glitched;
+}
+
+/// <summary>The v1 hunting-goal templates (N-unlocks-in-a-month was not selected).</summary>
+public enum GoalKind
+{
+    /// <summary>Reach 100% on one game (honest totals — flags never shrink the target).</summary>
+    CompleteGame,
+
+    /// <summary>Reach an absolute account-level metric value (see <see cref="GoalMetrics"/>).</summary>
+    ScoreTarget,
+
+    /// <summary>Finish the achievements pinned in one game when the goal was created.</summary>
+    FinishPinned,
+}
+
+/// <summary>Storage ids for <see cref="GoalKind.ScoreTarget"/> metrics.</summary>
+public static class GoalMetrics
+{
+    public const string Gamerscore = "gamerscore";
+    public const string TrophiesTotal = "trophies-total";
+    public const string TrophiesPlatinum = "trophies-platinum";
+
+    public static bool IsKnown(string metric) =>
+        metric is Gamerscore or TrophiesTotal or TrophiesPlatinum;
+}
+
+/// <summary>Storage ids for the platform a goal belongs to.</summary>
+public static class GoalPlatforms
+{
+    public const string Steam = "steam";
+    public const string Xbox = "xbox";
+    public const string Psn = "psn";
+
+    public static bool IsKnown(string platform) =>
+        platform is Steam or Xbox or Psn;
+}
+
+/// <summary>
+/// One persisted hunting goal. GameKey is the platform's game identity
+/// (app_id / title_id / np_comm_id) for the game-scoped kinds and null for
+/// score targets; Metric/Target/Baseline are score-target-only. Deadlines are
+/// soft by owner decision: passing one merely marks the goal "ended", never
+/// warns. CompletedAtUnix is stamped once, on first observation, and later
+/// data regression never clears it.
+/// </summary>
+public sealed record GoalRecord(
+    long Id,
+    GoalKind Kind,
+    string Platform,
+    string AccountId,
+    string? GameKey,
+    string? Metric,
+    long? Target,
+    long? Baseline,
+    string Title,
+    long CreatedAtUnix,
+    long? DeadlineUnix,
+    long? CompletedAtUnix);

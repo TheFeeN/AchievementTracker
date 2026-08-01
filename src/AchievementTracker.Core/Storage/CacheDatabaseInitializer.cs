@@ -29,7 +29,7 @@ internal sealed record CacheDatabaseInitialization(
 /// </summary>
 internal static class CacheDatabaseInitializer
 {
-    internal const int CurrentSchemaVersion = 11;
+    internal const int CurrentSchemaVersion = 12;
     internal const int BusyTimeoutMilliseconds = 5_000;
 
     private static readonly string[] RequiredTables =
@@ -58,6 +58,11 @@ internal static class CacheDatabaseInitializer
         "psn_trophy_groups",
         "xbox_content_batches",
         "steam_content_batches",
+        "steam_achievement_flags",
+        "xbox_achievement_flags",
+        "psn_trophy_flags",
+        "goals",
+        "goal_items",
     ];
 
     internal static CacheDatabaseInitialization Initialize(
@@ -236,6 +241,9 @@ internal static class CacheDatabaseInitializer
                     case 11:
                         AddContentBatchSeen(connection, transaction);
                         break;
+                    case 12:
+                        AddFlagsAndGoals(connection, transaction);
+                        break;
                     default:
                         throw new CacheDatabaseException(
                             $"No cache migration is registered for schema version {targetVersion}.");
@@ -256,6 +264,7 @@ internal static class CacheDatabaseInitializer
                     9 => "PRAGMA user_version = 9;",
                     10 => "PRAGMA user_version = 10;",
                     11 => "PRAGMA user_version = 11;",
+                    12 => "PRAGMA user_version = 12;",
                     _ => throw new CacheDatabaseException(
                         $"No cache version pragma is registered for schema version {targetVersion}."),
                 };
@@ -698,6 +707,75 @@ internal static class CacheDatabaseInitializer
             Execute(connection, transaction,
                 "UPDATE xbox_content_batches SET seen = 1 WHERE seen IS NULL;");
         }
+    }
+
+    private static void AddFlagsAndGoals(
+        SqliteConnection connection,
+        SqliteTransaction transaction)
+    {
+        // The v12 pair (owner-approved 31 July 2026; design record
+        // docs/V12-FLAGS-GOALS-PLAN.md): achievement flags + hunting goals share
+        // this one migration by owner decision.
+        //
+        // The flag tables mirror the pin tables exactly — per-platform,
+        // account-scoped, same identity keys and collations — because a flag is
+        // owner-authored state with the same lifetime rules as a pin. `flag` is
+        // one of 'unobtainable' / 'coop' / 'glitched', enforced in code (the
+        // content_batches.source precedent); it is part of the primary key, so
+        // an achievement carrying several flags at once is legal by construction.
+        //
+        // goals is cross-platform and lives whole-table (no account_id key
+        // column split per platform): each row names its platform AND that
+        // platform's account id, so account scoping holds row-by-row.
+        // goal_items is the finish-the-pinned snapshot taken at creation
+        // (owner decision 1 Aug 2026: the goal means "finish THESE" — later
+        // pin/unpin never changes it). item_key stores api_name / state_key /
+        // trophy_id-as-text; NOCASE matches the pin tables' key collation.
+        // completed_at is stamped once, on first observation, and never cleared.
+        //
+        // No backfill anywhere: empty tables ARE the correct initial state.
+        Execute(connection, transaction, """
+            CREATE TABLE IF NOT EXISTS steam_achievement_flags(
+                account_id TEXT NOT NULL,
+                app_id     INTEGER NOT NULL,
+                api_name   TEXT NOT NULL COLLATE NOCASE,
+                flag       TEXT NOT NULL,
+                PRIMARY KEY(account_id, app_id, api_name, flag)
+            );
+            CREATE TABLE IF NOT EXISTS xbox_achievement_flags(
+                account_id TEXT NOT NULL,
+                title_id   TEXT NOT NULL,
+                state_key  TEXT NOT NULL COLLATE NOCASE,
+                flag       TEXT NOT NULL,
+                PRIMARY KEY(account_id, title_id, state_key, flag)
+            );
+            CREATE TABLE IF NOT EXISTS psn_trophy_flags(
+                account_id TEXT NOT NULL,
+                np_comm_id TEXT NOT NULL,
+                trophy_id  INTEGER NOT NULL,
+                flag       TEXT NOT NULL,
+                PRIMARY KEY(account_id, np_comm_id, trophy_id, flag)
+            );
+            CREATE TABLE IF NOT EXISTS goals(
+                id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                kind         TEXT NOT NULL,
+                platform     TEXT NOT NULL,
+                account_id   TEXT NOT NULL,
+                game_key     TEXT,
+                metric       TEXT,
+                target       INTEGER,
+                baseline     INTEGER,
+                title        TEXT NOT NULL DEFAULT '',
+                created_at   INTEGER NOT NULL,
+                deadline     INTEGER,
+                completed_at INTEGER
+            );
+            CREATE TABLE IF NOT EXISTS goal_items(
+                goal_id  INTEGER NOT NULL,
+                item_key TEXT NOT NULL COLLATE NOCASE,
+                PRIMARY KEY(goal_id, item_key)
+            );
+            """);
     }
 
     private static bool AddColumnIfMissing(

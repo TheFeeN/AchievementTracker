@@ -148,6 +148,9 @@ internal static partial class Program
             ("SQLite schema versions adopt legacy caches and reject future builds", CheckCacheSchemaPolicyAsync),
             ("SQLite migrations roll back their schema version on failure", CheckCacheMigrationRollbackAsync),
             ("Cache v10 grouping tables and columns round-trip and default flat", CheckContentGroupingSchemaAsync),
+            ("Cache v12 achievement flags round-trip with pin-key semantics", CheckAchievementFlagSchemaAsync),
+            ("Goals persist their pinned snapshot and complete exactly once", CheckGoalPersistenceAsync),
+            ("A v11 cache gains the flag and goal tables on reopen", CheckV12MigrationAsync),
             ("SQLite busy policy waits through a brief writer overlap", CheckCacheBusyTimeoutAsync),
             ("SQLite cache restores backups and preserves corrupt evidence", CheckCacheRecoveryAsync),
             ("Cache recovery names external interference when the main file re-appears", CheckCacheRecoveryInterferenceAsync),
@@ -5057,6 +5060,201 @@ internal static partial class Program
                 Equal("default", reader.GetString(3));
                 Equal(1, reader.GetInt32(4));
                 Equal(1, reader.GetInt32(5));
+            }
+            return Task.CompletedTask;
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(dir, true);
+        }
+    }
+
+    // The v12 pair, storage half (owner-approved 31 July 2026; design record
+    // docs/V12-FLAGS-GOALS-PLAN.md). Flags must behave exactly like pins at the
+    // key level: account-scoped, NOCASE string keys on Steam/Xbox, integer keys
+    // on PSN, several flags per achievement legal, and the closed flag set
+    // enforced in code because the column carries no CHECK constraint.
+    private static Task CheckAchievementFlagSchemaAsync()
+    {
+        var dir = Path.Combine(
+            Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(dir, "cache.db");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var cache = new CacheDb(path);
+
+            // Steam: multi-flag on one achievement, then a differently-cased key
+            // must address the same achievement for read, add, and remove.
+            cache.SetSteamFlag("acct", 42, "ACH_1", AchievementFlags.Unobtainable, set: true);
+            cache.SetSteamFlag("acct", 42, "ACH_1", AchievementFlags.Coop, set: true);
+            cache.SetSteamFlag("acct", 42, "ach_1", AchievementFlags.Glitched, set: true);
+            var steam = cache.GetSteamFlags("acct", 42);
+            Equal(1, steam.Count);
+            Equal(3, steam["ACH_1"].Count);
+            cache.SetSteamFlag("acct", 42, "ach_1", AchievementFlags.Coop, set: false);
+            steam = cache.GetSteamFlags("acct", 42);
+            Equal(2, steam["ach_1"].Count);
+            True(!steam["ACH_1"].Contains(AchievementFlags.Coop));
+
+            // Account and game scoping: nothing leaks across either key.
+            Equal(0, cache.GetSteamFlags("other", 42).Count);
+            Equal(0, cache.GetSteamFlags("acct", 43).Count);
+
+            // Xbox mirrors the pin table's NOCASE state_key.
+            cache.SetXboxFlag("acct", "title-1", "Ach One", AchievementFlags.Unobtainable, set: true);
+            var xbox = cache.GetXboxFlags("acct", "title-1");
+            True(xbox["ACH ONE"].Contains(AchievementFlags.Unobtainable));
+            cache.SetXboxFlag("acct", "title-1", "ACH ONE", AchievementFlags.Unobtainable, set: false);
+            Equal(0, cache.GetXboxFlags("acct", "title-1").Count);
+
+            // PSN keys are trophy ids.
+            cache.SetPsnFlag("acct", "NPWR00001_00", 7, AchievementFlags.Glitched, set: true);
+            var psn = cache.GetPsnFlags("acct", "NPWR00001_00");
+            True(psn[7].Contains(AchievementFlags.Glitched));
+            cache.SetPsnFlag("acct", "NPWR00001_00", 7, AchievementFlags.Glitched, set: false);
+            Equal(0, cache.GetPsnFlags("acct", "NPWR00001_00").Count);
+
+            // The flag set is closed: an unknown category throws instead of
+            // silently minting a new one ("Missable" was offered and not chosen).
+            ArgumentException? unknown = null;
+            try
+            {
+                cache.SetSteamFlag("acct", 42, "ACH_1", "missable", set: true);
+            }
+            catch (ArgumentException ex)
+            {
+                unknown = ex;
+            }
+            True(unknown is not null);
+            return Task.CompletedTask;
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(dir, true);
+        }
+    }
+
+    // Goals: the finish-the-pinned snapshot is taken at creation and owned by
+    // the goal (owner decision 1 Aug 2026 — later pin changes never touch it),
+    // and completed_at is stamped exactly once so later data regression cannot
+    // un-complete or re-date a goal.
+    private static Task CheckGoalPersistenceAsync()
+    {
+        var dir = Path.Combine(
+            Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(dir, "cache.db");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var cache = new CacheDb(path);
+
+            var pinned = new GoalRecord(
+                0, GoalKind.FinishPinned, GoalPlatforms.Steam, "acct",
+                GameKey: "42", Metric: null, Target: null, Baseline: null,
+                Title: "Finish the pinned in Idle Slayer",
+                CreatedAtUnix: 1_000, DeadlineUnix: null, CompletedAtUnix: null);
+            var pinnedId = cache.AddGoal(pinned, ["ACH_A", "ACH_B"]);
+
+            var score = new GoalRecord(
+                0, GoalKind.ScoreTarget, GoalPlatforms.Xbox, "xacct",
+                GameKey: null, Metric: GoalMetrics.Gamerscore, Target: 350_000,
+                Baseline: 342_495, Title: "Reach 350,000 G",
+                CreatedAtUnix: 1_100, DeadlineUnix: 2_000, CompletedAtUnix: null);
+            var scoreId = cache.AddGoal(score);
+
+            var goals = cache.GetGoals();
+            Equal(2, goals.Count);
+            var storedPinned = goals.Single(g => g.Id == pinnedId);
+            Equal(pinned with { Id = pinnedId }, storedPinned);
+            var storedScore = goals.Single(g => g.Id == scoreId);
+            Equal(score with { Id = scoreId }, storedScore);
+
+            var items = cache.GetGoalItems(pinnedId);
+            Equal(2, items.Count);
+            True(items.Contains("ach_a")); // snapshot keys keep pin-key case rules
+
+            // Stamp-once: the first observation wins, forever.
+            True(cache.MarkGoalCompleted(pinnedId, DateTimeOffset.FromUnixTimeSeconds(5_000)));
+            True(!cache.MarkGoalCompleted(pinnedId, DateTimeOffset.FromUnixTimeSeconds(9_000)));
+            Equal<long?>(5_000, cache.GetGoals().Single(g => g.Id == pinnedId).CompletedAtUnix);
+
+            // Delete removes the goal AND its snapshot.
+            cache.DeleteGoal(pinnedId);
+            Equal(scoreId, cache.GetGoals().Single().Id);
+            Equal(0, cache.GetGoalItems(pinnedId).Count);
+
+            // Platform and metric ids are closed sets at the storage boundary.
+            ArgumentException? badPlatform = null;
+            try
+            {
+                cache.AddGoal(score with { Platform = "gog" });
+            }
+            catch (ArgumentException ex)
+            {
+                badPlatform = ex;
+            }
+            True(badPlatform is not null);
+
+            ArgumentException? badMetric = null;
+            try
+            {
+                cache.AddGoal(score with { Metric = "steam-xp" });
+            }
+            catch (ArgumentException ex)
+            {
+                badMetric = ex;
+            }
+            True(badMetric is not null);
+            return Task.CompletedTask;
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(dir, true);
+        }
+    }
+
+    // The real upgrade path: a healthy v11 cache (simulated by dropping the five
+    // v12 tables and rewinding user_version) must gain them all on the next open,
+    // with the migrated tables immediately usable.
+    private static Task CheckV12MigrationAsync()
+    {
+        var dir = Path.Combine(
+            Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(dir, "cache.db");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            _ = new CacheDb(path);
+            SqliteConnection.ClearAllPools();
+            using (var connection = OpenUnpooledCache(path))
+            {
+                using var rewind = connection.CreateCommand();
+                rewind.CommandText = """
+                    DROP TABLE steam_achievement_flags;
+                    DROP TABLE xbox_achievement_flags;
+                    DROP TABLE psn_trophy_flags;
+                    DROP TABLE goals;
+                    DROP TABLE goal_items;
+                    PRAGMA user_version = 11;
+                    """;
+                rewind.ExecuteNonQuery();
+            }
+
+            var migrated = new CacheDb(path);
+            migrated.SetSteamFlag("acct", 42, "ACH_1", AchievementFlags.Unobtainable, set: true);
+            True(migrated.GetSteamFlags("acct", 42)["ACH_1"]
+                .Contains(AchievementFlags.Unobtainable));
+            SqliteConnection.ClearAllPools();
+            using (var connection = OpenUnpooledCache(path))
+            {
+                using var version = connection.CreateCommand();
+                version.CommandText = "PRAGMA user_version;";
+                Equal(CacheDb.CurrentSchemaVersion,
+                    Convert.ToInt32(version.ExecuteScalar(), CultureInfo.InvariantCulture));
             }
             return Task.CompletedTask;
         }
