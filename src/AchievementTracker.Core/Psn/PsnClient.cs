@@ -276,6 +276,23 @@ public sealed class PsnClient : IPsnDataSource, IDisposable
     public Task<PsnSnapshot> GetTrophiesAsync(string npCommunicationId, string npServiceName, CancellationToken ct = default) =>
         ParseGuardAsync("Trophies", () => GetTrophiesCoreAsync(npCommunicationId, npServiceName, ct));
 
+    /// <summary>
+    /// STATE-ONLY earned walk (propagation probe, and the basis of any future fast poll):
+    /// requests only the users/me earned-state endpoint and never the definitions walk.
+    /// docs/RTA-PLAYSTATION.md is explicit that a short-cadence poll paying for the full
+    /// definitions endpoint would be irresponsible — this method existing separately is
+    /// part of the design, not an optimization.
+    /// </summary>
+    public Task<IReadOnlyList<PsnTrophyState>> GetTrophyEarnedStatesAsync(
+        string npCommunicationId, string npServiceName, CancellationToken ct = default) =>
+        ParseGuardAsync("TrophyStates", async () =>
+        {
+            var stateWalk = await FetchTrophyPagesAsync(
+                $"{TrophyBaseUrl}/v1/users/me/npCommunicationIds/{npCommunicationId}/trophyGroups/all/trophies",
+                npServiceName, ParseState, s => s.TrophyId, ct).ConfigureAwait(false);
+            return (IReadOnlyList<PsnTrophyState>)stateWalk.Items;
+        });
+
     private async Task<PsnSnapshot> GetTrophiesCoreAsync(string npCommunicationId, string npServiceName, CancellationToken ct)
     {
         var defsWalk = await FetchTrophyPagesAsync(

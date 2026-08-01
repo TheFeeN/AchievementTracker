@@ -41,6 +41,19 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
         FullTrophySyncStartedText.Visibility = Visibility.Visible;
         FullTrophySyncButton.IsEnabled = false;
     }
+
+    /// <summary>
+    /// The propagation probe (docs/RTA-PLAYSTATION.md, owner-scheduled 1 August 2026).
+    /// Same shape as the full sync: the run lives in PsnViewModel, this button only
+    /// requests it, and the report lands in the PlayStation tab's status line. The
+    /// button stays enabled — the probe is re-runnable and the VM guards re-entry.
+    /// </summary>
+    private void PropagationProbeButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_requestPropagationProbe is null) return;
+        _requestPropagationProbe();
+        PropagationProbeStartedText.Visibility = Visibility.Visible;
+    }
     private readonly (System.Windows.Controls.RadioButton Radio, string Key)[] _toastPositionOptions;
     public bool HasSaved { get; private set; }
 
@@ -52,19 +65,23 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
     private readonly Func<IReadOnlyList<HealthLine>>? _healthReport;
     private readonly Func<string>? _cacheIntegrityCheck;
 
+    private readonly Action? _requestPropagationProbe;
+
     public SettingsPanel(
         AppSettings settings,
         Func<IReadOnlyList<SteamUnresolvedGame>>? listUnresolvedSteamGames = null,
         Action<uint, bool>? setSteamAchievementSkip = null,
         Action? requestFullTrophySync = null,
         Func<IReadOnlyList<HealthLine>>? healthReport = null,
-        Func<string>? cacheIntegrityCheck = null)
+        Func<string>? cacheIntegrityCheck = null,
+        Action? requestPropagationProbe = null)
     {
         _listUnresolvedSteamGames = listUnresolvedSteamGames;
         _setSteamAchievementSkip = setSteamAchievementSkip;
         _requestFullTrophySync = requestFullTrophySync;
         _healthReport = healthReport;
         _cacheIntegrityCheck = cacheIntegrityCheck;
+        _requestPropagationProbe = requestPropagationProbe;
         InitializeComponent();
         // WPF's Slider starts with Maximum=10. Set the shared maximum before
         // raising Minimum to 100, otherwise RangeBase rejects the range while

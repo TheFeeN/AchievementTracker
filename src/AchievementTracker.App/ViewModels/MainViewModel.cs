@@ -593,7 +593,8 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             _settings, ListUnresolvedSteamGames, SetSteamAchievementSkip,
             requestFullTrophySync: Psn.RequestFullTrophySync,
             healthReport: BuildHealthReport,
-            cacheIntegrityCheck: () => _cache?.RunIntegrityCheck() ?? "no cache open");
+            cacheIntegrityCheck: () => _cache?.RunIntegrityCheck() ?? "no cache open",
+            requestPropagationProbe: Psn.RequestPropagationProbe);
         var saved = await host(panel);
         if (!saved && !panel.HasSaved) return;
 

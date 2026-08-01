@@ -306,6 +306,9 @@ internal static partial class Program
             ("A blank presence title name never reaches the banner or toast", CheckBlankPresenceNameAsync),
             ("Settings opens as a top-right drawer inside the main window", CheckSettingsDrawerAsync),
             ("A Pinned filter shows only pinned rows on every platform", CheckPinnedFilterAsync),
+            ("The PlayStation propagation probe times both signals against the baseline", CheckPropagationProbeTimingAsync),
+            ("The PlayStation propagation probe stays bounded and stops when Sony pushes back", CheckPropagationProbeBoundsAsync),
+            ("The state-only trophy poll never touches the definitions endpoint", CheckStateOnlyTrophyPollAsync),
         };
 
         foreach (var check in checks)
@@ -2649,6 +2652,143 @@ internal static partial class Program
         True(mainVm.Contains("sessionName);", StringComparison.Ordinal));
         True(!mainVm.Contains("$\"App {running}\"", StringComparison.Ordinal));
         return Task.CompletedTask;
+    }
+
+    // The bounded read-only propagation probe (docs/RTA-PLAYSTATION.md, owner-scheduled
+    // 1 August 2026): the gate in front of any ~15 s PSN fast-poll design. Deterministic
+    // via the probe's injected clock/delay seams — no wall-clock waits.
+    private static async Task CheckPropagationProbeTimingAsync()
+    {
+        var t0 = new DateTimeOffset(2026, 8, 1, 21, 0, 0, TimeSpan.Zero);
+        var now = t0;
+        var probe = new PsnPropagationProbe(
+            utcNow: () => now,
+            delay: (d, _) => { now += d; return Task.CompletedTask; });
+
+        // Trophy 1 is earned at BASELINE and must never count as the probe's answer.
+        // Trophy 2 becomes visible at 12 s (first seen by the 15 s poll); the title-list
+        // stamp advances at 28 s (first seen by the 30 s list poll).
+        var stamp0 = t0.AddDays(-3);
+        var report = await probe.RunAsync(
+            _ => Task.FromResult<IReadOnlyList<PsnTrophyState>>(
+            [
+                new PsnTrophyState(1, true, null, null, null),
+                new PsnTrophyState(2, now >= t0.AddSeconds(12), null, null, null),
+            ]),
+            _ => Task.FromResult<DateTimeOffset?>(now >= t0.AddSeconds(28) ? stamp0.AddDays(3) : stamp0));
+
+        Equal(PsnProbeOutcome.BothSignalsSeen, report.Outcome);
+        Equal(15.0, report.StateVisibleAfter!.Value.TotalSeconds);
+        Equal(30.0, report.ListAdvancedAfter!.Value.TotalSeconds);
+        Equal(2, report.NewlyEarnedTrophyId);          // trophy 1's baseline unlock never counted
+        Equal(3, report.StatePolls);                   // 5, 10, 15 — state polling stops once seen
+        Equal(2, report.ListPolls);                    // 15, 30
+        Equal(7, report.TotalRequests);                // + the two baseline snapshots
+        True(report.Elapsed == TimeSpan.FromSeconds(30)); // both seen => stops early, well inside 2 min
+        True(report.Line.Contains("after 15 s", StringComparison.Ordinal));
+        True(report.Line.Contains("after 30 s", StringComparison.Ordinal));
+    }
+
+    private static async Task CheckPropagationProbeBoundsAsync()
+    {
+        var t0 = new DateTimeOffset(2026, 8, 1, 21, 0, 0, TimeSpan.Zero);
+
+        static PsnPropagationProbe Make(Func<DateTimeOffset> utcNow, Action<TimeSpan> advance) =>
+            new(utcNow: utcNow, delay: (d, _) => { advance(d); return Task.CompletedTask; });
+
+        // (a) Nothing ever changes: the run is HARD-BOUNDED — 24 state polls, 8 list
+        // polls, 2 baselines, exactly the 34-request worst case the research doc commits to.
+        var now = t0;
+        var fetches = 0;
+        var idle = await Make(() => now, d => now += d).RunAsync(
+            _ => { fetches++; return Task.FromResult<IReadOnlyList<PsnTrophyState>>(
+                [new PsnTrophyState(1, true, null, null, null)]); },
+            _ => Task.FromResult<DateTimeOffset?>(t0.AddDays(-3)));
+        Equal(PsnProbeOutcome.TimedOut, idle.Outcome);
+        Equal(24, idle.StatePolls);
+        Equal(8, idle.ListPolls);
+        Equal(34, idle.TotalRequests);
+
+        // (b) A rate limit stops the run INSTANTLY — no further requests after the throw.
+        now = t0;
+        fetches = 0;
+        var limited = await Make(() => now, d => now += d).RunAsync(
+            _ =>
+            {
+                fetches++;
+                if (fetches >= 3) throw new PsnApiException("limited", retryAfter: TimeSpan.FromSeconds(30));
+                return Task.FromResult<IReadOnlyList<PsnTrophyState>>([]);
+            },
+            _ => Task.FromResult<DateTimeOffset?>(null));
+        Equal(PsnProbeOutcome.RateLimited, limited.Outcome);
+        Equal(3, fetches); // baseline + poll 1 + the throwing poll — nothing after
+
+        // (c) Authentication trouble stops the run instantly too.
+        now = t0;
+        fetches = 0;
+        var expired = await Make(() => now, d => now += d).RunAsync(
+            _ =>
+            {
+                fetches++;
+                if (fetches >= 2) throw new PsnApiException("expired", unauthorized: true);
+                return Task.FromResult<IReadOnlyList<PsnTrophyState>>([]);
+            },
+            _ => Task.FromResult<DateTimeOffset?>(null));
+        Equal(PsnProbeOutcome.Unauthorized, expired.Outcome);
+        Equal(2, fetches);
+
+        // (d) Three consecutive transient wobbles end the run as Faulted; two followed by
+        // a success reset the counter and the probe keeps going to its normal timeout.
+        now = t0;
+        var polls = 0;
+        var faulted = await Make(() => now, d => now += d).RunAsync(
+            _ =>
+            {
+                polls++;
+                if (polls > 1) throw new PsnApiException("wobble", kind: ApiFailureKind.Service);
+                return Task.FromResult<IReadOnlyList<PsnTrophyState>>([]);
+            },
+            _ => Task.FromResult<DateTimeOffset?>(null));
+        Equal(PsnProbeOutcome.Faulted, faulted.Outcome);
+
+        now = t0;
+        polls = 0;
+        var recovered = await Make(() => now, d => now += d).RunAsync(
+            _ =>
+            {
+                polls++;
+                if (polls is 2 or 3) throw new PsnApiException("wobble", kind: ApiFailureKind.Service);
+                return Task.FromResult<IReadOnlyList<PsnTrophyState>>([]);
+            },
+            _ => Task.FromResult<DateTimeOffset?>(null));
+        Equal(PsnProbeOutcome.TimedOut, recovered.Outcome); // two-in-a-row did not kill it
+    }
+
+    // The probe (and any future fast poll) must pay for ONE endpoint, not two:
+    // docs/RTA-PLAYSTATION.md rules out a 5-second cadence that re-downloads the full
+    // definitions walk. This pins GetTrophyEarnedStatesAsync to the users/me route.
+    private static async Task CheckStateOnlyTrophyPollAsync()
+    {
+        using var handler = new PathRoutedJsonHandler(_ =>
+            """
+            {"totalItemCount":2,"trophies":[
+              {"trophyId":1,"earned":true,"trophyType":"gold"},
+              {"trophyId":2,"earned":false,"trophyType":"silver"}
+            ]}
+            """);
+        var states = await new PsnClient(
+                new HttpClient(handler),
+                new PsnAuthenticator("fake", new HttpClient(PsnAuthResponses())))
+            .GetTrophyEarnedStatesAsync("NPWR1", "trophy2");
+
+        Equal(2, states.Count);
+        True(states.Single(s => s.TrophyId == 1).Earned);
+        True(!states.Single(s => s.TrophyId == 2).Earned);
+        True(handler.Paths.Count > 0);
+        foreach (var path in handler.Paths)
+        {
+            True(path.Contains("/users/me/npCommunicationIds/", StringComparison.Ordinal));
+        }
     }
 
     // Owner-reported 31 July 2026 (post-close), refined the same evening: a cloud-gaming

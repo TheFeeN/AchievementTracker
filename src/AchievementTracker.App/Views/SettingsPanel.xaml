@@ -617,6 +617,18 @@
                         <TextBlock x:Name="FullTrophySyncStartedText" Foreground="{StaticResource UnlockGreen}"
                                    FontSize="12" Margin="0,6,0,0" Visibility="Collapsed"
                                    Text="Started — progress shows in the PlayStation tab's status line." />
+
+                        <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
+                            <Button x:Name="PropagationProbeButton" Content="Measure trophy sync delay"
+                                    Style="{StaticResource ActionButton}" Padding="12,6"
+                                    Click="PropagationProbeButton_Click"
+                                    AutomationProperties.Name="Measure trophy sync delay" />
+                            <TextBlock Style="{StaticResource HelpGlyph}" VerticalAlignment="Center"
+                                       ToolTip="One-off, read-only: measures how quickly Sony's servers show a trophy after the console pop-up, to decide whether faster trophy detection is worth building. Get a trophy in your running PS5 game NEARLY earned, click this, then earn it — note the clock time of the console pop-up. Polls the active game's earned trophies every 5 seconds for up to 2 minutes (at most 34 requests) and reports in the PlayStation tab's status line. Stops immediately if Sony rate-limits." />
+                        </StackPanel>
+                        <TextBlock x:Name="PropagationProbeStartedText" Foreground="{StaticResource UnlockGreen}"
+                                   FontSize="12" Margin="0,6,0,0" Visibility="Collapsed"
+                                   Text="Started — watch the PlayStation tab's status line and note the console pop-up time." />
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>
