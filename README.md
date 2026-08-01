@@ -21,6 +21,9 @@ achievements, and PlayStation trophies in one cache-first interface.
 - Delivers Xbox unlocks in about a second over a real-time connection, moving the
   open row's progress bar live, and falls back to polling when that connection is
   unavailable.
+- Checks the PlayStation game you are actually playing every 15 seconds — measured
+  against Sony's own ~3-second sync delay — so trophies surface seconds after the
+  console pop-up rather than up to a minute later.
 - Automatically refreshes tracked Steam progress counters while a game is running,
   using local Steam activity as the fast trigger and periodic reconciliation as a fallback.
 - Collects a Stats tab: totals and completion, per-account roll-ups, rarest and
@@ -82,7 +85,7 @@ decrypt them, and each credential is sent only to its corresponding service.
 - `src/AchievementTracker.App` — WPF desktop UI (.NET 10).
 - `src/AchievementTracker.Checks` — offline fixture checks for all platforms.
 
-Current source is v0.51.4; the latest owner-confirmed milestone is **v0.51.0
+Current source is v0.51.9; the latest owner-confirmed milestone is **v0.51.0
 (1 August 2026)**: **achievement flags** — right-click any achievement or trophy to mark it
 Unobtainable (servers down), Co-op/partner needed, or Glitched, with a row-level
 "N unobtainable — effectively complete" courtesy that leaves the completion tick, sorting
@@ -137,14 +140,17 @@ to the next milestone, all made 1 August 2026: `0.50.1` per-group completion cou
 `0.50.3` the Stats unlock calendar, `0.50.4` the Health tab, `0.50.6` 30-second presence,
 `0.50.7` the "While you were away" digest, `0.50.8` the last-session recap card, `0.51.1`
 the unseen-recap dot, and `0.51.4` the recap PNG export fix.
-In Testing: `0.51.2` the RTA reconnect banner, `0.51.3` the backup-row layout, `0.50.2`
+In Testing: `0.51.9` 30-second PlayStation presence checks with an honest sync stamp,
+`0.51.7` the 15-second active-title trophy fast lane, `0.51.6` the trophy-propagation
+probe, `0.51.8` the unvalidated-sign-in guard, `0.51.5` the recap card's game name and
+baseline, `0.51.2` the RTA reconnect banner, `0.51.3` the backup-row layout, `0.50.2`
 the staged backup restore, `0.50.9`+`0.50.10` the cloud-gaming launch silence, the
 new-content event candidates (`0.49.5`/`0.49.7`/`0.49.8`/`0.49.11`), the remaining
 `0.48.x` candidates
 (mostly event-dependent hardening from the July audit and review — see
 `FeatureRequests.md` for each one's confirm/disconfirm signature), plus the long-carried
 retry-banner counter, PSN expiry reminder, and cache-interference message. The
-deterministic suite is 259/259
+deterministic suite is 269/269
 with clean Debug and Release warnings-as-errors builds, run as one command via
 `tools/validate.ps1`; the check-suite convention (including the deterministic
 watcher-clock harness) is documented in
