@@ -434,14 +434,32 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
     private void ConfigureRta()
     {
         var refreshToken = SettingsStore.TryGetXboxLiveRefreshToken(_settings);
-        if (refreshToken is null || !_settings.XboxRtaEnabled) return;
+        if (refreshToken is null || !_settings.XboxRtaEnabled)
+        {
+            // Owner-reported (1 Aug 2026): a token that had VANISHED left this gate
+            // silently, so nothing on screen said real-time unlocks were off — the
+            // poll-cadence line was the only hint and it took a diagnostics session
+            // to spot. A previously-connected sign-in now missing rides the existing
+            // amber banner; the fresh-(re)configuration clear above resets it once
+            // a reconnect brings the token back.
+            if (XboxRtaStatus.DisconnectedAlert(
+                    _settings.XboxRtaEnabled,
+                    tokenPresent: refreshToken is not null,
+                    _settings.XboxRtaWasConnected) is { } alert)
+            {
+                ConnectionAlert = alert;
+            }
+            return;
+        }
 
         _rtaAuth = new XboxLiveAuth(refreshToken, expectedXuid: _settings.XboxXuid);
         _rtaAuth.RefreshTokenUpdated += token => RunOnUi(() =>
         {
             // Microsoft rotates refresh tokens; the newest one must be the saved one or
-            // the next silent resume fails and nags for a reconnect.
+            // the next silent resume fails and nags for a reconnect. A rotation is also
+            // proof of a working sign-in, which retroactively marks pre-flag sign-ins.
             SettingsStore.SetXboxLiveRefreshToken(_settings, token);
+            _settings.XboxRtaWasConnected = true;
             SettingsStore.Save(_settings);
         });
         _rtaConnection = new RtaConnection(

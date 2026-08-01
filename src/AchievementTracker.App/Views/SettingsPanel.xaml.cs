@@ -808,6 +808,7 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
         // succeeds — backing out of Settings without Save must not discard it. HasSaved
         // makes the main window reconfigure on close so the connection starts now.
         SettingsStore.SetXboxLiveRefreshToken(_settings, dialog.RefreshToken);
+        _settings.XboxRtaWasConnected = true;
         SettingsStore.Save(_settings);
         HasSaved = true;
         UpdateXboxRtaStatus();
@@ -819,7 +820,10 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
     private void XboxRtaDisconnectButton_Click(object sender, RoutedEventArgs e)
     {
         // Symmetric with connect: the removal persists immediately (only this field).
+        // Clearing the was-connected marker too keeps a DELIBERATE disconnect quiet —
+        // the amber reconnect banner is only for a sign-in that disappears on its own.
         _settings.XboxLiveRefreshTokenProtected = null;
+        _settings.XboxRtaWasConnected = false;
         SettingsStore.Save(_settings);
         HasSaved = true;
         UpdateXboxRtaStatus();

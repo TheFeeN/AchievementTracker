@@ -146,6 +146,15 @@ public sealed class AppSettings
     /// </summary>
     public bool XboxRtaEnabled { get; set; } = true;
 
+    /// <summary>
+    /// A real-time unlocks sign-in succeeded at some point (1 Aug 2026). Lets
+    /// startup tell "connected before, token now missing" (the amber reconnect
+    /// banner) apart from "never set up" (silent — <see cref="XboxRtaEnabled"/>
+    /// defaults on for everyone). The explicit Disconnect button clears it; a
+    /// token that merely vanishes does not.
+    /// </summary>
+    public bool XboxRtaWasConnected { get; set; }
+
     /// <summary>Sony NPSSO token, DPAPI-encrypted (current user), base64. Null = PlayStation not connected.</summary>
     public string? PsnNpssoProtected { get; set; }
 

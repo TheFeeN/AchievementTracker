@@ -159,6 +159,7 @@ internal static partial class Program
             ("The Stats goals section and dialog are wired", CheckGoalsWiringAsync),
             ("The goal deadline picks from a Monday-first month grid", CheckDeadlineMonthGridAsync),
             ("A waiting session recap dots the Stats tab until it is opened", CheckRecapDotAsync),
+            ("A vanished Xbox Live sign-in raises the reconnect banner", CheckRtaDisconnectedAlertAsync),
             ("SQLite busy policy waits through a brief writer overlap", CheckCacheBusyTimeoutAsync),
             ("SQLite cache restores backups and preserves corrupt evidence", CheckCacheRecoveryAsync),
             ("Cache recovery names external interference when the main file re-appears", CheckCacheRecoveryInterferenceAsync),
@@ -5660,6 +5661,42 @@ internal static partial class Program
         True(!statsHeader.Contains("PlayingGreen", StringComparison.Ordinal));
         var windowCode = File.ReadAllText(Path.Combine(root, "MainWindow.xaml.cs"));
         True(windowCode.Contains("viewModel.Stats.MarkRecapSeen();", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
+    // Owner-reported (1 Aug 2026): the stored Xbox Live sign-in vanished and NOTHING
+    // on screen said real-time unlocks were off — the state was visible only in a
+    // hover tooltip and the Settings drawer. A previously-connected sign-in that is
+    // now missing must ride the existing amber banner; someone who NEVER connected
+    // must stay un-nagged, because the enable toggle defaults on for everyone.
+    private static Task CheckRtaDisconnectedAlertAsync()
+    {
+        var alert = XboxRtaStatus.DisconnectedAlert(
+            enabled: true, tokenPresent: false, wasConnected: true);
+        True(alert is not null);
+        True(alert!.Contains("not connected", StringComparison.Ordinal));
+        True(alert.Contains("Settings > Xbox", StringComparison.Ordinal));
+        Equal(null, XboxRtaStatus.DisconnectedAlert(
+            enabled: true, tokenPresent: false, wasConnected: false)); // never set up
+        Equal(null, XboxRtaStatus.DisconnectedAlert(
+            enabled: true, tokenPresent: true, wasConnected: true));   // healthy
+        Equal(null, XboxRtaStatus.DisconnectedAlert(
+            enabled: false, tokenPresent: false, wasConnected: true)); // deliberately off
+
+        // The marker: default false, survives serialization, set by BOTH proof paths
+        // (device-code connect, silent-resume rotation), cleared ONLY by Disconnect.
+        True(!new AppSettings().XboxRtaWasConnected);
+        var settings = new AppSettings { XboxRtaWasConnected = true };
+        True(JsonSerializer.Deserialize<AppSettings>(
+            JsonSerializer.Serialize(settings))!.XboxRtaWasConnected);
+
+        var root = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var xboxVm = File.ReadAllText(Path.Combine(root, "ViewModels", "XboxViewModel.cs"));
+        True(xboxVm.Contains("XboxRtaStatus.DisconnectedAlert(", StringComparison.Ordinal));
+        True(xboxVm.Contains("_settings.XboxRtaWasConnected = true;", StringComparison.Ordinal));
+        var panel = File.ReadAllText(Path.Combine(root, "Views", "SettingsPanel.xaml.cs"));
+        True(panel.Contains("_settings.XboxRtaWasConnected = true;", StringComparison.Ordinal));
+        True(panel.Contains("_settings.XboxRtaWasConnected = false;", StringComparison.Ordinal));
         return Task.CompletedTask;
     }
 
