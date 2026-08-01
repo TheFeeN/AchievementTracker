@@ -154,6 +154,9 @@ internal static partial class Program
             ("Unobtainable-locked counts join each platform's real identity keys", CheckUnobtainableLockedCountsAsync),
             ("The effectively-complete courtesy is display-only on every game row", CheckEffectivelyCompleteCourtesyAsync),
             ("Flag badges, menu, and per-platform routing are wired", CheckFlagWiringAsync),
+            ("Goal progress math refuses lower bounds and ends deadlines quietly", CheckGoalProgressMathAsync),
+            ("Goals evaluate from the cache and stamp completion once", CheckGoalEvaluationAsync),
+            ("The Stats goals section and dialog are wired", CheckGoalsWiringAsync),
             ("SQLite busy policy waits through a brief writer overlap", CheckCacheBusyTimeoutAsync),
             ("SQLite cache restores backups and preserves corrupt evidence", CheckCacheRecoveryAsync),
             ("Cache recovery names external interference when the main file re-appears", CheckCacheRecoveryInterferenceAsync),
@@ -5427,6 +5430,159 @@ internal static partial class Program
         True(psnSource.Contains(
             "_cache.SetPsnFlag(_settings.PsnAccountId, SelectedGame.NpCommunicationId, trophyId, flag, next)",
             StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
+    // The v12 goal templates (owner-approved 31 July 2026): complete-game refuses
+    // an inexact total exactly like the row's ✔ (the Xbox lower bound), deadlines
+    // are soft ("Ended", quietly — never a warning), and PlayStation goals keep
+    // trophy terminology.
+    private static Task CheckGoalProgressMathAsync()
+    {
+        True(GoalProgress.CompleteGame(40, 40, totalIsExact: true).Complete);
+        True(!GoalProgress.CompleteGame(40, 40, totalIsExact: false).Complete);
+        True(!GoalProgress.CompleteGame(38, 40, totalIsExact: true).Complete);
+        True(!GoalProgress.CompleteGame(0, 0, totalIsExact: true).Complete);
+        True(GoalProgress.ScoreTarget(350_000, 350_000).Complete);
+        True(!GoalProgress.ScoreTarget(349_999, 350_000).Complete);
+        True(!GoalProgress.ScoreTarget(5, 0).Complete);
+        True(GoalProgress.FinishPinned(5, 5).Complete);
+        True(!GoalProgress.FinishPinned(4, 5).Complete);
+        True(!GoalProgress.FinishPinned(0, 0).Complete);
+        Equal(1.0, GoalProgress.Fraction(50, 40));
+        Equal(0.0, GoalProgress.Fraction(2, 0));
+
+        var now = DateTimeOffset.FromUnixTimeSeconds(1_800_000_000);
+        True(GoalProgress.StatusLine(true, 1_799_000_000, null, now)
+            .StartsWith("✓ Completed ", StringComparison.Ordinal));
+        True(GoalProgress.StatusLine(false, null, now.AddDays(10).ToUnixTimeSeconds(), now)
+            .StartsWith("By ", StringComparison.Ordinal));
+        var ended = GoalProgress.StatusLine(false, null, now.AddDays(-10).ToUnixTimeSeconds(), now);
+        True(ended.StartsWith("Ended ", StringComparison.Ordinal));
+        True(!ended.Contains('!', StringComparison.Ordinal)); // never a warning
+        Equal("", GoalProgress.StatusLine(false, null, null, now));
+
+        var psnGoal = new GoalRecord(1, GoalKind.CompleteGame, GoalPlatforms.Psn, "p",
+            "NPWR1", null, null, null, "t", 0, null, null);
+        True(GoalProgress.ProgressLine(psnGoal, 38, 40).Contains("trophies", StringComparison.Ordinal));
+        var steamGoal = psnGoal with { Platform = GoalPlatforms.Steam, GameKey = "42" };
+        True(GoalProgress.ProgressLine(steamGoal, 38, 40).Contains("achievements", StringComparison.Ordinal));
+        var scoreGoal = new GoalRecord(2, GoalKind.ScoreTarget, GoalPlatforms.Xbox, "x",
+            null, GoalMetrics.Gamerscore, 350_000, null, "t", 0, null, null);
+        True(GoalProgress.ProgressLine(scoreGoal, 342_495, 350_000).Contains(" G (", StringComparison.Ordinal));
+        var pinnedGoal = new GoalRecord(3, GoalKind.FinishPinned, GoalPlatforms.Xbox, "x",
+            "t1", null, null, null, "t", 0, null, null);
+        True(GoalProgress.ProgressLine(pinnedGoal, 1, 2).Contains("pinned", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
+    // Composed: the evaluator reads real cache rows through each template's real
+    // identity path, stamps a first-observed completion in the database, and a
+    // later evaluation with REGRESSED data neither un-completes nor re-dates it.
+    private static Task CheckGoalEvaluationAsync()
+    {
+        var dir = Path.Combine(
+            Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(dir, "cache.db");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var cache = new CacheDb(path);
+            SqliteConnection.ClearAllPools();
+            using (var connection = OpenUnpooledCache(path))
+            {
+                using var seed = connection.CreateCommand();
+                seed.CommandText = """
+                    INSERT INTO steam_games_v2(account_id, app_id, name, ach_unlocked, ach_total, ach_synced, ach_attempted)
+                    VALUES ('acct', 42, 'Done Game', 40, 40, 1000, 1000);
+                    INSERT INTO steam_player_achievements_v2(account_id, app_id, api_name, unlocked)
+                    VALUES ('acct', 43, 'ACH_A', 1), ('acct', 43, 'ACH_B', 0);
+                    INSERT INTO xbox_games_v2(account_id, title_id, name, ach_unlocked, ach_total, defs_complete)
+                    VALUES ('xacct', 't1', 'Partial Game', 10, 10, 0);
+                    """;
+                seed.ExecuteNonQuery();
+            }
+
+            var completeGame = cache.AddGoal(new GoalRecord(
+                0, GoalKind.CompleteGame, GoalPlatforms.Steam, "acct",
+                "42", null, null, null, "Complete Done Game", 500, null, null));
+            var pinned = cache.AddGoal(new GoalRecord(
+                0, GoalKind.FinishPinned, GoalPlatforms.Steam, "acct",
+                "43", null, null, null, "Finish the pinned", 500,
+                DeadlineUnix: 900, CompletedAtUnix: null), ["ach_a", "ACH_B"]);
+            var lowerBound = cache.AddGoal(new GoalRecord(
+                0, GoalKind.CompleteGame, GoalPlatforms.Xbox, "xacct",
+                "t1", null, null, null, "Complete Partial Game", 500, null, null));
+            var score = cache.AddGoal(new GoalRecord(
+                0, GoalKind.ScoreTarget, GoalPlatforms.Xbox, "xacct",
+                null, GoalMetrics.Gamerscore, 100, 90, "Reach 100 G", 500, null, null));
+
+            var now1 = DateTimeOffset.FromUnixTimeSeconds(1_000);
+            var metrics = new GoalMetricValues(150, null, null, null, null);
+            var cards = GoalEvaluator.Evaluate(cache, "acct", "xacct", null, metrics, now1);
+            Equal(4, cards.Count);
+            var completeCard = cards.Single(c => c.Goal.Id == completeGame);
+            True(completeCard.IsComplete);
+            Equal<long?>(1_000, completeCard.CompletedAtUnix);
+            var pinnedCard = cards.Single(c => c.Goal.Id == pinned);
+            True(!pinnedCard.IsComplete);
+            Equal(1, (int)pinnedCard.Current); // 'ach_a' matched ACH_A case-insensitively
+            Equal(2, (int)pinnedCard.Target);
+            True(pinnedCard.StatusLine.StartsWith("Ended ", StringComparison.Ordinal));
+            True(!cards.Single(c => c.Goal.Id == lowerBound).IsComplete); // defs not read in full
+            True(cards.Single(c => c.Goal.Id == score).IsComplete);      // 150 >= 100
+
+            // Regress the completed game, evaluate later: the stamp holds.
+            SqliteConnection.ClearAllPools();
+            using (var connection = OpenUnpooledCache(path))
+            {
+                using var regress = connection.CreateCommand();
+                regress.CommandText =
+                    "UPDATE steam_games_v2 SET ach_unlocked = 39 WHERE app_id = 42;";
+                regress.ExecuteNonQuery();
+            }
+            var later = GoalEvaluator.Evaluate(
+                cache, "acct", "xacct", null, metrics, DateTimeOffset.FromUnixTimeSeconds(9_000));
+            var stillComplete = later.Single(c => c.Goal.Id == completeGame);
+            True(stillComplete.IsComplete);
+            Equal<long?>(1_000, stillComplete.CompletedAtUnix);
+
+            // Metric resolution prefers the service-reported settings values.
+            Equal(3, GoalEvaluator.CurrentMetricValue(cache, null, null, null,
+                new GoalMetricValues(null, 3, 2, 1, 4), GoalMetrics.TrophiesPlatinum));
+            Equal(10, GoalEvaluator.CurrentMetricValue(cache, null, null, null,
+                new GoalMetricValues(null, 3, 2, 1, 4), GoalMetrics.TrophiesTotal));
+            return Task.CompletedTask;
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(dir, true);
+        }
+    }
+
+    // The goals surface: the Stats section, the shared card template, the delete
+    // confirm seam, the dialog's snapshot-at-creation rule, and the evaluator
+    // hookup in the Stats refresh.
+    private static Task CheckGoalsWiringAsync()
+    {
+        var root = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var window = File.ReadAllText(Path.Combine(root, "MainWindow.xaml"));
+        Equal(2, window.Split("GoalCardTemplate").Length - 1); // active + completed lists
+        True(window.Contains("New goal…", StringComparison.Ordinal));
+        True(window.Contains("OnNewGoal", StringComparison.Ordinal));
+        var app = File.ReadAllText(Path.Combine(root, "App.xaml"));
+        True(app.Contains("x:Key=\"GoalCardTemplate\"", StringComparison.Ordinal));
+        True(app.Contains("DeleteGoalCommand", StringComparison.Ordinal));
+        var windowCode = File.ReadAllText(Path.Combine(root, "MainWindow.xaml.cs"));
+        True(windowCode.Contains(
+            "new Views.GoalWindow(context.Settings, context.Cache)", StringComparison.Ordinal));
+        True(windowCode.Contains("DeleteConfirmer", StringComparison.Ordinal));
+        var stats = File.ReadAllText(Path.Combine(root, "ViewModels", "StatsViewModel.cs"));
+        True(stats.Contains("GoalEvaluator.Evaluate", StringComparison.Ordinal));
+        var dialog = File.ReadAllText(Path.Combine(root, "Views", "GoalWindow.xaml.cs"));
+        True(dialog.Contains("PinnedItems(platformId, game.Key)", StringComparison.Ordinal));
+        True(dialog.Contains("GoalEvaluator.CurrentMetricValue", StringComparison.Ordinal));
         return Task.CompletedTask;
     }
 

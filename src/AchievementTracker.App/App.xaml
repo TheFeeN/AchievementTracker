@@ -511,6 +511,55 @@
                 </Style.Triggers>
             </Style>
 
+            <!-- Hunting-goal card (the v12 pair): platform logo, title, progress
+                 bar + line, quiet status (soft deadlines), delete with confirm. -->
+            <DataTemplate x:Key="GoalCardTemplate">
+                <Grid Margin="0,4">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Image Source="{Binding LogoSource}" Width="16" Height="16"
+                           VerticalAlignment="Center" Margin="0,0,10,0"
+                           RenderOptions.BitmapScalingMode="HighQuality" />
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Title}" Foreground="{StaticResource TextPrimary}"
+                                   FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                        <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
+                            <ProgressBar Width="220" Height="6" Minimum="0" Maximum="100"
+                                         Value="{Binding Percent, Mode=OneWay}"
+                                         Background="{DynamicResource BgDark}"
+                                         Foreground="{DynamicResource Accent}" BorderThickness="0"
+                                         VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding ProgressLine}" FontSize="11"
+                                       Foreground="{StaticResource TextMuted}" Margin="8,0,0,0"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                    </StackPanel>
+                    <TextBlock Grid.Column="2" Text="{Binding StatusLine}" FontSize="12"
+                               VerticalAlignment="Center" Margin="12,0,0,0"
+                               Visibility="{Binding HasStatus, Converter={StaticResource BoolToVis}}">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Foreground" Value="{StaticResource TextMuted}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsComplete}" Value="True">
+                                        <Setter Property="Foreground" Value="{StaticResource UnlockGreen}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                    <Button Grid.Column="3" Content="✕" Margin="12,0,0,0" Padding="6,2"
+                            Style="{StaticResource ActionButton}" ToolTip="Delete this goal"
+                            AutomationProperties.Name="Delete goal"
+                            Command="{Binding DataContext.Stats.DeleteGoalCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                            CommandParameter="{Binding}" />
+                </Grid>
+            </DataTemplate>
+
             <!-- Achievement row: shared by all three platforms. -->
             <DataTemplate x:Key="AchievementRowTemplate">
                 <Border Background="{DynamicResource BgItem}" CornerRadius="6" Padding="10" Margin="0,3"

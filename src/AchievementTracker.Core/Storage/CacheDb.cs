@@ -3003,6 +3003,42 @@ public sealed class CacheDb
     }
 
     /// <summary>
+    /// The unlocked achievement identities of one game, keyed exactly the way
+    /// <c>goal_items</c> snapshots them (Steam api_name, Xbox "SCID:achievementId",
+    /// PSN trophy-id-as-text; case-insensitive set) — the finish-the-pinned
+    /// evaluator intersects the goal's snapshot with this.
+    /// </summary>
+    public IReadOnlySet<string> GetUnlockedItemKeys(string platform, string accountId, string gameKey)
+    {
+        var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = platform switch
+        {
+            GoalPlatforms.Steam => """
+                SELECT api_name FROM steam_player_achievements_v2
+                WHERE account_id = $account AND app_id = $game AND unlocked = 1;
+                """,
+            GoalPlatforms.Xbox => """
+                SELECT scid || ':' || achievement_id FROM xbox_player_achievements_v2
+                WHERE account_id = $account AND title_id = $game AND LOWER(state) = 'achieved';
+                """,
+            GoalPlatforms.Psn => """
+                SELECT CAST(trophy_id AS TEXT) FROM psn_player_trophies
+                WHERE account_id = $account AND np_comm_id = $game AND earned = 1;
+                """,
+            _ => throw new ArgumentException($"Unknown goal platform '{platform}'.", nameof(platform)),
+        };
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$game", platform == GoalPlatforms.Steam
+            ? long.Parse(gameKey, NumberStyles.None, CultureInfo.InvariantCulture)
+            : gameKey);
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read()) keys.Add(reader.GetString(0));
+        return keys;
+    }
+
+    /// <summary>
     /// Persists a new goal (the Id on the input record is ignored) plus its
     /// finish-the-pinned snapshot, atomically. Returns the new goal id.
     /// </summary>

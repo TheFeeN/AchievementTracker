@@ -784,6 +784,7 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
                         <!-- Scope filter: every block narrows to the selected platform. -->
@@ -948,9 +949,38 @@
                             </StackPanel>
                         </Border>
 
+                        <!-- Hunting goals (owner request, 31 July 2026, approved queue #7;
+                             the v12 pair): active goal cards plus a completed history.
+                             Deadlines are soft — an expired goal quietly reads "Ended",
+                             never a warning, and Stats numbers stay strictly honest. -->
+                        <Border Grid.Row="3" Grid.Column="0" Grid.ColumnSpan="2"
+                                Background="{DynamicResource BgPanel}"
+                                CornerRadius="8" Padding="14" Margin="0,8,0,0">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,8">
+                                    <Button DockPanel.Dock="Right" Content="New goal…"
+                                            Style="{StaticResource ActionButton}"
+                                            AutomationProperties.Name="New goal"
+                                            Click="OnNewGoal" />
+                                    <TextBlock Text="Goals" Foreground="{DynamicResource Accent}"
+                                               FontSize="15" FontWeight="Bold" VerticalAlignment="Center" />
+                                </DockPanel>
+                                <TextBlock Text="No goals yet — set one with New goal."
+                                           Foreground="{StaticResource TextMuted}" FontSize="12"
+                                           Visibility="{Binding Stats.HasGoals, Converter={StaticResource InvBoolToVis}}" />
+                                <ItemsControl ItemsSource="{Binding Stats.ActiveGoals}"
+                                              ItemTemplate="{StaticResource GoalCardTemplate}" />
+                                <TextBlock Text="Completed" Foreground="{StaticResource TextMuted}"
+                                           FontSize="12" FontWeight="SemiBold" Margin="0,10,0,2"
+                                           Visibility="{Binding Stats.HasCompletedGoals, Converter={StaticResource BoolToVis}}" />
+                                <ItemsControl ItemsSource="{Binding Stats.CompletedGoals}"
+                                              ItemTemplate="{StaticResource GoalCardTemplate}" />
+                            </StackPanel>
+                        </Border>
+
                         <!-- Unlocks over time: a full-width bottom row so the chart is
                              large and easy to read (owner request, 25 July 2026). -->
-                        <Border Grid.Row="3" Grid.Column="0" Grid.ColumnSpan="2"
+                        <Border Grid.Row="4" Grid.Column="0" Grid.ColumnSpan="2"
                                 Background="{DynamicResource BgPanel}"
                                 CornerRadius="8" Padding="14" Margin="0,8,0,0">
                             <StackPanel>
@@ -1020,7 +1050,7 @@
                              a year of days, columns as weeks, today's week in the last
                              column. Click a day for its unlocks. Streaks are opt-in, off
                              by default, and never punitive. -->
-                        <Border Grid.Row="4" Grid.Column="0" Grid.ColumnSpan="2"
+                        <Border Grid.Row="5" Grid.Column="0" Grid.ColumnSpan="2"
                                 Background="{DynamicResource BgPanel}"
                                 CornerRadius="8" Padding="14" Margin="0,8,0,0">
                             <StackPanel>
@@ -1119,7 +1149,7 @@
                              card designed to screenshot or export — no toast, by owner
                              decision. Hidden until a session with something to show ends;
                              short empty sessions never produce one. -->
-                        <Border Grid.Row="6" Grid.Column="0" Grid.ColumnSpan="2"
+                        <Border Grid.Row="7" Grid.Column="0" Grid.ColumnSpan="2"
                                 x:Name="LastSessionCard"
                                 Background="{DynamicResource BgPanel}"
                                 CornerRadius="8" Padding="18" Margin="0,8,0,0">
@@ -1158,7 +1188,7 @@
                              unlocks dated in the closed period — console play the app
                              could not toast live. Hidden entirely when there is nothing
                              to show; the window freezes at launch (see AwayDigest). -->
-                        <Border Grid.Row="5" Grid.Column="0" Grid.ColumnSpan="2"
+                        <Border Grid.Row="6" Grid.Column="0" Grid.ColumnSpan="2"
                                 Background="{DynamicResource BgPanel}"
                                 CornerRadius="8" Padding="14" Margin="0,8,0,0">
                             <Border.Style>

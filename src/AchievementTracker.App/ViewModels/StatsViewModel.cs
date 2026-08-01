@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using AchievementTracker.Core.Models;
 using AchievementTracker.Core.Services;
 using AchievementTracker.Core.Storage;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -33,6 +34,24 @@ public sealed record CalendarCellViewModel(CalendarCell Cell)
     public int Level => Cell.Level;
     public string ToolTipText => Cell.Tooltip;
     public bool InRange => Cell.InRange;
+}
+
+/// <summary>One hunting-goal card (the v12 pair); wraps the evaluated Core card.</summary>
+public sealed record GoalCardViewModel(GoalCard Card)
+{
+    public long GoalId => Card.Goal.Id;
+    public string Title => Card.Goal.Title;
+    public string ProgressLine => Card.ProgressLine;
+    public string StatusLine => Card.StatusLine;
+    public bool HasStatus => Card.StatusLine.Length > 0;
+    public double Percent => Card.Fraction * 100;
+    public bool IsComplete => Card.IsComplete;
+    public string LogoSource => Card.Goal.Platform switch
+    {
+        GoalPlatforms.Steam => "/Assets/platform-steam.png",
+        GoalPlatforms.Xbox => "/Assets/platform-xbox.png",
+        _ => "/Assets/platform-psn.png",
+    };
 }
 
 /// <summary>
@@ -98,6 +117,35 @@ public sealed partial class StatsViewModel : ObservableObject
     private DateTimeOffset? _digestSince;
     private DateTimeOffset _digestUntil;
     private bool _digestWindowSet;
+
+    // Hunting goals (the v12 pair, 0.50.13): evaluated on every Stats refresh,
+    // globally scoped like the away digest — a goal list that vanished under a
+    // platform filter would read as deleted goals.
+    public ObservableCollection<GoalCardViewModel> ActiveGoals { get; } = [];
+    public ObservableCollection<GoalCardViewModel> CompletedGoals { get; } = [];
+
+    [ObservableProperty]
+    private bool hasGoals;
+
+    [ObservableProperty]
+    private bool hasCompletedGoals;
+
+    /// <summary>Confirms a goal delete; MainWindow wires a MessageBox, checks leave it null.</summary>
+    public Func<string, bool>? DeleteConfirmer { get; set; }
+
+    /// <summary>The settings/cache pair the goal dialog needs; null until configured.</summary>
+    public (AppSettings Settings, CacheDb Cache)? GoalDialogContext =>
+        _cache is { } cache ? (_settings, cache) : null;
+
+    [RelayCommand]
+    private async Task DeleteGoalAsync(GoalCardViewModel? card)
+    {
+        if (card is null || _cache is null) return;
+        if (DeleteConfirmer is { } confirm && !confirm(card.Title)) return;
+        var cache = _cache;
+        await Task.Run(() => cache.DeleteGoal(card.GoalId));
+        await RefreshAsync();
+    }
 
     // The last-session recap card (0.50.8): last session only, by owner decision.
     public ObservableCollection<string> LastSessionLines { get; } = [];
@@ -295,6 +343,22 @@ public sealed partial class StatsViewModel : ObservableObject
                     AwayUnlocks.Add(new UnlockFeedItemViewModel(row));
                 AwayTitle = AwayDigest.Title(digestSince, awayRows.Count);
             }
+
+            // Hunting goals: evaluate every stored goal against the cache; the
+            // evaluator stamps first-observed completions (stamp-once in SQL).
+            var goalCards = await Task.Run(() => GoalEvaluator.Evaluate(
+                cache, _settings.SteamId64, _settings.XboxXuid, _settings.PsnAccountId,
+                new GoalMetricValues(
+                    _settings.XboxGamerscore,
+                    _settings.PsnPlatinumTrophies, _settings.PsnGoldTrophies,
+                    _settings.PsnSilverTrophies, _settings.PsnBronzeTrophies),
+                DateTimeOffset.Now));
+            ActiveGoals.Clear();
+            CompletedGoals.Clear();
+            foreach (var card in goalCards)
+                (card.IsComplete ? CompletedGoals : ActiveGoals).Add(new GoalCardViewModel(card));
+            HasGoals = goalCards.Count > 0;
+            HasCompletedGoals = CompletedGoals.Count > 0;
 
             Months.Clear();
             var filled = StatsOverview.FillMonths(

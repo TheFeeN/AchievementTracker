@@ -1,0 +1,62 @@
+<Window x:Class="AchievementTracker.App.Views.GoalWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="New goal" Width="480" SizeToContent="Height"
+        WindowStartupLocation="CenterOwner" ResizeMode="NoResize" ShowInTaskbar="False"
+        Background="{DynamicResource BgPanel}">
+    <StackPanel Margin="18">
+        <TextBlock Text="What kind of goal?" Foreground="{StaticResource TextMuted}"
+                   FontSize="12" Margin="0,0,0,4" />
+        <ComboBox x:Name="KindBox" AutomationProperties.Name="Goal kind"
+                  SelectionChanged="OnChoiceChanged" />
+
+        <TextBlock x:Name="PlatformLabel" Text="Platform" Foreground="{StaticResource TextMuted}"
+                   FontSize="12" Margin="0,12,0,4" />
+        <ComboBox x:Name="PlatformBox" AutomationProperties.Name="Goal platform"
+                  SelectionChanged="OnChoiceChanged" />
+
+        <TextBlock x:Name="GameLabel" Text="Game" Foreground="{StaticResource TextMuted}"
+                   FontSize="12" Margin="0,12,0,4" />
+        <ComboBox x:Name="GameBox" DisplayMemberPath="Name" AutomationProperties.Name="Goal game"
+                  SelectionChanged="OnChoiceChanged" />
+
+        <TextBlock x:Name="MetricLabel" Text="Target type" Foreground="{StaticResource TextMuted}"
+                   FontSize="12" Margin="0,12,0,4" />
+        <ComboBox x:Name="MetricBox" DisplayMemberPath="Label" AutomationProperties.Name="Goal target type"
+                  SelectionChanged="OnChoiceChanged" />
+
+        <TextBlock x:Name="TargetLabel" Text="Target value" Foreground="{StaticResource TextMuted}"
+                   FontSize="12" Margin="0,12,0,4" />
+        <TextBox x:Name="TargetBox" Padding="6,4" FontSize="14"
+                 Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
+                 BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}"
+                 AutomationProperties.Name="Goal target value" TextChanged="OnTargetChanged" />
+
+        <TextBlock Text="Deadline (optional — passing it only marks the goal ended, never a warning)"
+                   Foreground="{StaticResource TextMuted}" FontSize="12" Margin="0,12,0,4"
+                   TextWrapping="Wrap" />
+        <TextBox x:Name="DeadlineBox" Padding="6,4" FontSize="14"
+                 Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
+                 BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}"
+                 AutomationProperties.Name="Goal deadline"
+                 ToolTip="A date like 2026-09-30; leave empty for no deadline" />
+
+        <TextBlock Text="Goal name" Foreground="{StaticResource TextMuted}"
+                   FontSize="12" Margin="0,12,0,4" />
+        <TextBox x:Name="TitleBox" Padding="6,4" FontSize="14"
+                 Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
+                 BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}"
+                 AutomationProperties.Name="Goal name" />
+
+        <TextBlock x:Name="HintText" Foreground="{StaticResource TextMuted}"
+                   TextWrapping="Wrap" Margin="0,10,0,0" Visibility="Collapsed" />
+
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
+            <Button x:Name="CreateButton" Content="Create" IsDefault="True"
+                    Style="{StaticResource ActionButton}" MinWidth="72" Margin="0,0,8,0"
+                    Click="OnCreate" />
+            <Button Content="Cancel" IsCancel="True" MinWidth="72"
+                    Style="{StaticResource ActionButton}" />
+        </StackPanel>
+    </StackPanel>
+</Window>

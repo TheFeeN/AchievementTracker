@@ -227,6 +227,13 @@ public partial class MainWindow : Window
         HookStatusAnnouncement(XboxStatusBarText);
         HookStatusAnnouncement(PsnStatusBarText);
 
+        // Hunting goals (the v12 pair): deleting a goal is irreversible, so the
+        // view model's confirm seam gets a real dialog here.
+        viewModel.Stats.DeleteConfirmer = title => MessageBox.Show(
+            this, $"Delete the goal \"{title}\"?",
+            "Achievement Tracker — delete goal",
+            MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
+
         // The Stats tab recomputes its cache-only aggregates each time it is
         // selected. SelectionChanged bubbles from child selectors (lists, combos),
         // so only react to the TabControl's own selection.
@@ -256,6 +263,17 @@ public partial class MainWindow : Window
         // watchers/services drain, bounded so a stalled disposal can never keep
         // the window open. Re-entrant close clicks during cleanup are ignored.
         InstallClosingHandler(viewModel);
+    }
+
+    /// <summary>"New goal…" on the Stats tab: the dialog persists the goal, and a
+    /// created one repaints Stats so its card appears immediately.</summary>
+    private void OnNewGoal(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainViewModel viewModel ||
+            viewModel.Stats.GoalDialogContext is not { } context)
+            return;
+        var dialog = new Views.GoalWindow(context.Settings, context.Cache) { Owner = this };
+        if (dialog.ShowDialog() == true) _ = viewModel.Stats.RefreshAsync();
     }
 
     /// <summary>Now-playing toast click: restore from minimized, front and focus the
