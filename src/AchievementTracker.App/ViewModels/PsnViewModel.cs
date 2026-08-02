@@ -1188,8 +1188,17 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
     {
         MarkAchievementsRefreshed();
         var earned = snapshot.PlayerState.Values.Count(s => s.Earned);
+        // Audit chunk 2 (2 August 2026) — the only known FALSE-FIRE route in the repo, and
+        // the hard constraints forbid those outright. This assigned the row's counts RAW,
+        // while PsnWatcher raises StateRefreshed BEFORE TrophyEarned on the same snapshot
+        // and OnTrophyEarned reads `row.IsCompleted` to decide the celebration. So a
+        // snapshot that dropped trophy rows lowered the DENOMINATOR, the row read complete,
+        // and the trophy arriving a moment later celebrated a completion that had not
+        // happened. RaiseCounts is the monotonic writer OnTitlesRefreshed already uses
+        // (CR-20, 0.48.24): the defined total keeps its high-water mark, so a short snapshot
+        // can no longer manufacture completion. Under-fire, never false-fire.
         Games.FirstOrDefault(g => g.NpCommunicationId.Equals(snapshot.NpCommunicationId, StringComparison.OrdinalIgnoreCase))
-            ?.SetCounts(earned, snapshot.Defs.Count);
+            ?.RaiseCounts(earned, snapshot.Defs.Count);
 
         if (SelectedGame?.NpCommunicationId != snapshot.NpCommunicationId || Achievements.Count == 0) return;
 
@@ -1215,7 +1224,9 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
         if (changed)
         {
             RecalculateCounts();
-            SelectedGame?.SetCounts(UnlockedCount, TotalCount);
+            // Same rule as above: the open list may honestly render a short snapshot's fewer
+            // rows, but the library row must not move backwards because of it.
+            SelectedGame?.RaiseCounts(UnlockedCount, TotalCount);
             AchievementsView.Refresh();
         }
     }

@@ -326,6 +326,9 @@ internal static partial class Program
             ("A resumed session excludes the time nothing was running", CheckSessionResumeDurationAsync),
             ("A live unlock raises the row's Gamerscore, not just its count", CheckXboxUnlockRaisesScoreAsync),
             ("The finished recap survives a restart", CheckLastRecapPersistsAsync),
+            ("A short PlayStation snapshot cannot manufacture a completion", CheckPsnStateRefreshNoFalseFireAsync),
+            ("The Xbox unlocked aggregate counts definitions, once each", CheckXboxUnlockedAggregateJoinsAsync),
+            ("The RTA subscription SCID is chosen deterministically", CheckRtaScidTieBreakAsync),
         };
 
         foreach (var check in checks)
@@ -3227,6 +3230,165 @@ internal static partial class Program
         var renderer = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src",
             "AchievementTracker.App", "SessionCardRenderer.cs"));
         True(renderer.Contains("SafeRemoteImage.CreateMutedSource(colour)", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
+    // AUDIT CHUNK 2, finding 1 — the only known FALSE-FIRE route in the repo, which the
+    // hard constraints forbid outright. PsnWatcher raises StateRefreshed BEFORE TrophyEarned
+    // on the same snapshot, and OnTrophyEarned reads row.IsCompleted to pick the
+    // celebration. OnStateRefreshed assigned the row's counts RAW, so a snapshot that
+    // dropped trophy rows lowered the DENOMINATOR, the row read complete, and the trophy
+    // arriving a moment later celebrated a completion that had not happened.
+    //
+    // Deliberate break: put SetCounts back in OnStateRefreshed.
+    private static Task CheckPsnStateRefreshNoFalseFireAsync()
+    {
+        var row = new PsnGameItemViewModel(new PsnGame(
+            "NPWR1", "trophy2", "Sly", null, "PS5", null, 0,
+            PsnTrophyCounts.Zero, new PsnTrophyCounts(30, 5, 4, 1)));
+        row.RaiseCounts(39, 40);
+        True(!row.IsCompleted);
+
+        // A short snapshot — 39 of a DROPPED total of 39 — must not read as complete.
+        row.RaiseCounts(39, 39);
+        True(!row.IsCompleted);
+        Equal(40, row.DefinedTotal);   // the high-water total survived
+
+        // The genuine article still completes.
+        row.RaiseCounts(40, 40);
+        True(row.IsCompleted);
+
+        var vm = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src",
+            "AchievementTracker.App", "ViewModels", "PsnViewModel.cs"));
+        True(vm.Contains("?.RaiseCounts(earned, snapshot.Defs.Count)", StringComparison.Ordinal));
+        True(!vm.Contains("?.SetCounts(earned, snapshot.Defs.Count)", StringComparison.Ordinal));
+        True(vm.Contains("SelectedGame?.RaiseCounts(UnlockedCount, TotalCount)", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
+    // AUDIT CHUNK 2, finding 2 — ach_unlocked was counted from RAW player rows, with no
+    // definition join and no DISTINCT, unlike CountXboxUnlockedIncluding which the
+    // celebration path uses. No player-achievement row is ever deleted here, so a
+    // delisted-but-earned achievement counts forever; and the same id under two SCIDs counts
+    // twice. Either pushes the summary past the title's real total.
+    //
+    // Both shapes below are REAL, not contrived. The write is raise-only, so an inflated
+    // figure can never be corrected downwards afterwards — which is why each shape has to be
+    // built while the stored aggregate is still low enough for the difference to show.
+    //
+    // Deliberate break: revert either writer to COUNT(*) — they must move together, or they
+    // disagree about what "unlocked" means, which is the 0.48.11 shape.
+    private static Task CheckXboxUnlockedAggregateJoinsAsync()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks",
+            Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var cache = new CacheDb(Path.Combine(dir, "cache.db"));
+        const string xuid = "xuid-1";
+
+        static XboxAchievementState Achieved(string id, string scid) =>
+            new(id, scid, "achieved", DateTimeOffset.UtcNow.AddDays(-1), null, null);
+
+        static Dictionary<string, XboxAchievementState> StateOf(params XboxAchievementState[] states)
+        {
+            var map = new Dictionary<string, XboxAchievementState>(StringComparer.OrdinalIgnoreCase);
+            foreach (var s in states) map[s.Key] = s;
+            return map;
+        }
+
+        // SaveXboxSnapshot only ever UPDATEs xbox_games_v2 — TITLE HISTORY is what creates
+        // the row. Seeding both titles here is exactly the app's order (library upsert, then
+        // the per-game achievement fetch); without it the aggregate has no row to write to
+        // and this check cannot observe the thing it exists to pin.
+        cache.UpsertXboxGames(xuid, [
+            new XboxGame("t-orphan", "Delisted Content", null, DateTimeOffset.UtcNow, 0, 0, 0, 0),
+            new XboxGame("t-dupe", "Two Service Configs", null, DateTimeOffset.UtcNow, 0, 0, 0, 0)]);
+
+        // SHAPE 1 — a DELISTED-BUT-EARNED achievement. The title now ships one definition;
+        // the player row for a second, earned long ago, survives because nothing in this repo
+        // deletes those. Raw rows claim 2 unlocked on a 1-achievement title.
+        cache.SaveXboxSnapshot(xuid, new XboxSnapshot("t-orphan",
+            [new XboxAchievementDef("1", "scid", "A", "", "", false, "", 10, null)],
+            StateOf(Achieved("1", "scid"), Achieved("9", "scid")),
+            DateTimeOffset.UtcNow));
+
+        var orphan = cache.GetXboxGames(xuid).Single(g => g.TitleId == "t-orphan");
+        Equal(1, orphan.AchTotal);
+        Equal(1, orphan.AchUnlocked);          // COUNT(*) publishes 2 — past the title's own total
+        Equal(10, cache.GetXboxScoreEarned(xuid, "t-orphan"));  // the score query follows the same rule
+
+        // SHAPE 2 — the SAME achievement under TWO SCIDs. A complete modern save, then an
+        // INCOMPLETE save down the 360 route, whose parser hardcodes scid "x360" (see
+        // SaveXboxSnapshot's routing note). An incomplete save runs no DELETE, so both
+        // definitions and both player rows now exist for achievement 1.
+        cache.SaveXboxSnapshot(xuid, new XboxSnapshot("t-dupe",
+            [
+                new XboxAchievementDef("1", "scid", "A", "", "", false, "", 10, null),
+                new XboxAchievementDef("2", "scid", "B", "", "", false, "", 10, null),
+            ],
+            StateOf(Achieved("1", "scid"),
+                new XboxAchievementState("2", "scid", "notStarted", null, null, null)),
+            DateTimeOffset.UtcNow));
+        Equal(1, cache.GetXboxGames(xuid).Single(g => g.TitleId == "t-dupe").AchUnlocked);
+
+        cache.SaveXboxSnapshot(xuid, new XboxSnapshot("t-dupe",
+            [new XboxAchievementDef("1", "x360", "A", "", "", false, "", 10, null)],
+            StateOf(Achieved("1", "x360")),
+            DateTimeOffset.UtcNow, IsComplete: false));
+
+        var dupe = cache.GetXboxGames(xuid).Single(g => g.TitleId == "t-dupe");
+        Equal(2, dupe.AchTotal);
+        Equal(1, dupe.AchUnlocked);   // COUNT(*) publishes a false 2 / 2 — a 100% that never happened
+
+        // SHAPE 3 — the OTHER writer must reach the SAME answer. A live RTA push promotes
+        // the second achievement: two distinct achievements unlocked, not three earned rows.
+        True(cache.PromoteXboxAchievementUnlocked(xuid, "t-dupe", "2", "scid", DateTimeOffset.UtcNow));
+        Equal(2, cache.GetXboxGames(xuid).Single(g => g.TitleId == "t-dupe").AchUnlocked);
+
+        var storage = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src",
+            "AchievementTracker.Core", "Storage", "CacheDb.cs"));
+        // EVERY writer of the aggregate joins and de-duplicates, and there are exactly as
+        // many joined writers as there are writers — so a THIRD one added later with a raw
+        // count reddens this even though the three shapes above would not reach it.
+        // (Counting the joined SELECT alone would not do: CountXboxUnlockedIncluding, the
+        // reader chunk 1 already fixed, uses the same expression and is not a writer.)
+        const string aggregateWrite = @"ach_unlocked = MAX\(COALESCE\(ach_unlocked, 0\), \(";
+        Equal(2, System.Text.RegularExpressions.Regex.Matches(storage, aggregateWrite).Count);
+        Equal(2, System.Text.RegularExpressions.Regex.Matches(storage,
+            aggregateWrite
+            + @"\s*\r?\n\s*SELECT COUNT\(DISTINCT p\.achievement_id\)"
+            + @"\s*\r?\n\s*FROM xbox_player_achievements_v2 p"
+            + @"\s*\r?\n\s*JOIN xbox_achievement_defs_v2 d").Count);
+        True(!storage.Contains("SELECT COUNT(*) FROM xbox_player_achievements_v2", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
+    // AUDIT CHUNK 2, finding 3 — ResolveScid picks the majority SCID among cached
+    // definitions, and that string becomes the RTA SUBSCRIPTION URL. With no tie-break, two
+    // SCIDs holding equally many definitions left the winner to whatever order the cache
+    // returned, so real-time unlocks could attach to a different service configuration
+    // between runs of the same title.
+    //
+    // Deliberate break: drop the ThenBy from ResolveScid.
+    private static Task CheckRtaScidTieBreakAsync()
+    {
+        var watcher = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src",
+            "AchievementTracker.Core", "XboxLive", "XboxRtaWatcher.cs"));
+        True(watcher.Contains(".OrderByDescending(g => g.Count())", StringComparison.Ordinal));
+        True(watcher.Contains(".ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase)", StringComparison.Ordinal));
+
+        // The ordering itself, on the shape the watcher feeds it: a tie resolves the same
+        // way whichever order the groups arrive in.
+        static string? Pick(IEnumerable<string> scids) => scids
+            .GroupBy(s => s, StringComparer.OrdinalIgnoreCase)
+            .OrderByDescending(g => g.Count())
+            .ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
+            .FirstOrDefault()?.Key;
+
+        Equal("aaa", Pick(["bbb", "aaa"]));
+        Equal("aaa", Pick(["aaa", "bbb"]));
+        // A genuine majority still wins over the alphabetical tie-break.
+        Equal("bbb", Pick(["aaa", "bbb", "bbb"]));
         return Task.CompletedTask;
     }
 

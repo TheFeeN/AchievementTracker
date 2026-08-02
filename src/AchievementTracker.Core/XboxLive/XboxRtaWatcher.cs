@@ -370,10 +370,18 @@ public sealed class XboxRtaWatcher
         // Cached defs are authoritative (legacy titles have real GUID SCIDs — Destiny);
         // the modern derivation covers titles the cache has never seen.
         var cached = _cache.TryLoadXboxSnapshot(_xuid, titleId);
+        // The majority SCID, with a TIE-BREAK (audit chunk 2, 2 August 2026). Without one,
+        // two SCIDs holding equally many definitions left the winner to whatever order the
+        // cache happened to return — and this string becomes the RTA SUBSCRIPTION URL, so an
+        // unstable answer means real-time unlocks silently attach to a different service
+        // configuration between runs of the same title. Ordering by the id itself makes it
+        // deterministic; which of a tied pair wins matters far less than that it is always
+        // the same one.
         var fromDefs = cached?.Defs
             .Where(d => !string.IsNullOrEmpty(d.Scid))
             .GroupBy(d => d.Scid, StringComparer.OrdinalIgnoreCase)
             .OrderByDescending(g => g.Count())
+            .ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
             .FirstOrDefault()?.Key;
         return fromDefs ?? DeriveModernScid(titleId);
     }

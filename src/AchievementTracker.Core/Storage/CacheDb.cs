@@ -2622,12 +2622,23 @@ public sealed class CacheDb
             // so a title-history claim survives until the per-game rows catch up.
             // A stale snapshot can no longer publish a summary that contradicts its
             // own rows; every other writer of this column was already monotonic.
+            // Audit chunk 2 (2 August 2026): this counted RAW player rows — no definition
+            // join, no DISTINCT — unlike CountXboxUnlockedIncluding, which the celebration
+            // path uses. No player-achievement row is ever DELETED in this repo, so a
+            // delisted-but-earned achievement counts forever, and the same id stored under
+            // two SCIDs counts twice; either can push the summary past the title's real
+            // total. Both writers of this column had to change TOGETHER or they would
+            // disagree about what "unlocked" means, which is the 0.48.11 shape.
             touch.CommandText = """
                 UPDATE xbox_games_v2 SET
                     ach_unlocked = MAX(COALESCE(ach_unlocked, 0), (
-                        SELECT COUNT(*) FROM xbox_player_achievements_v2
-                        WHERE account_id = $account AND title_id = $id
-                          AND LOWER(state) = 'achieved')),
+                        SELECT COUNT(DISTINCT p.achievement_id)
+                        FROM xbox_player_achievements_v2 p
+                        JOIN xbox_achievement_defs_v2 d
+                          ON d.account_id = p.account_id AND d.title_id = p.title_id
+                         AND d.achievement_id = p.achievement_id AND d.scid = p.scid
+                        WHERE p.account_id = $account AND p.title_id = $id
+                          AND LOWER(p.state) = 'achieved')),
                     -- CR-12 §8.5c (28 July 2026): PROVENANCE fixed, TIMING deliberately NOT.
                     -- On a COMPLETE save the total is the count of definitions this transaction
                     -- actually STORED, not the rows it parsed. snapshot.Defs is a List with an
@@ -2985,9 +2996,13 @@ public sealed class CacheDb
             touch.CommandText = """
                 UPDATE xbox_games_v2 SET
                     ach_unlocked = MAX(COALESCE(ach_unlocked, 0), (
-                        SELECT COUNT(*) FROM xbox_player_achievements_v2
-                        WHERE account_id = $account AND title_id = $id
-                          AND LOWER(state) = 'achieved'))
+                        SELECT COUNT(DISTINCT p.achievement_id)
+                        FROM xbox_player_achievements_v2 p
+                        JOIN xbox_achievement_defs_v2 d
+                          ON d.account_id = p.account_id AND d.title_id = p.title_id
+                         AND d.achievement_id = p.achievement_id AND d.scid = p.scid
+                        WHERE p.account_id = $account AND p.title_id = $id
+                          AND LOWER(p.state) = 'achieved'))
                 WHERE account_id = $account AND title_id = $id
                 """;
             touch.Parameters.AddWithValue("$account", accountId);
