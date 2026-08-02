@@ -28,6 +28,14 @@
                  the brighter "gained since baseline" bar slice (owner request,
                  26 July 2026). ThemeManager re-derives it for custom accents. -->
             <SolidColorBrush x:Key="AccentProgressNew" Color="#FFD26E" />
+            <!-- The recap card's ring pair (owner decision, 2 August 2026). The card needs
+                 the OPPOSITE contrast to the bars above: lightening desaturates, so on a ring
+                 the session's slice read as washed out. The session's arc is SATURATED and
+                 deepened (AccentVivid), the standing completion DESATURATED and lifted
+                 (AccentMuted). Defaults shown for the #F28C28 accent; ThemeManager re-derives
+                 both for a custom one, so retheming keeps the pairing. -->
+            <SolidColorBrush x:Key="AccentVivid" Color="#FF7900" />
+            <SolidColorBrush x:Key="AccentMuted" Color="#E6AE77" />
             <SolidColorBrush x:Key="UnlockGreen" Color="#A4D007" />
             <SolidColorBrush x:Key="RareGold" Color="#FFD700" />
             <!-- The ONE colour for every "now playing" indicator: the three tab-header dots and

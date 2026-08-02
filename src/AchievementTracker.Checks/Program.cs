@@ -2720,6 +2720,8 @@ internal static partial class Program
         True(!SessionCardText.SessionDetail(Card(43.3, 51.2, 61, 119, true))
             .Contains('→', StringComparison.Ordinal));
         True(SessionCardText.SessionDetail(Card(43.3, 51.2, 61, 119, false))
+            .StartsWith("Played ", StringComparison.Ordinal));
+        True(SessionCardText.SessionDetail(Card(43.3, 51.2, 61, 119, false))
             .Contains("43% → 51%", StringComparison.Ordinal));
         // No decimal place survives anywhere on the card.
         True(!SessionCardText.SessionDetail(Card(38.3, 40.0, 24, 60, false))
@@ -2735,9 +2737,37 @@ internal static partial class Program
 
         // The session's own counts are NEVER suppressed by the lower bound: they are
         // direct counts of what happened, not a fraction of an unreliable denominator.
-        Equal("6 achievements · +185 G",
+        Equal("6 Achievements · +185 G",
             SessionCardText.Headline(Card(43.3, 51.2, 61, 119, true).Recap));
+
+        // The ring's two arcs come from a SATURATION pair, not a lightness one (owner
+        // decision, 2 Aug 2026: lightening desaturates, so the session's slice read washed
+        // out). The session's colour must be the more vivid of the two, and both must be
+        // derived from the accent so a custom theme keeps the pairing.
+        var accent = (System.Windows.Media.Color)System.Windows.Media.ColorConverter
+            .ConvertFromString(ThemeManager.DefaultAccent);
+        var vivid = ThemeManager.Saturate(accent, ThemeManager.VividSaturation, -ThemeManager.VividDarken);
+        var muted = ThemeManager.Saturate(accent, ThemeManager.MutedSaturation, ThemeManager.MutedLighten);
+        True(Chroma(vivid) > Chroma(accent));
+        True(Chroma(muted) < Chroma(accent));
+        True(Chroma(vivid) > Chroma(muted));
+        // The XAML defaults must be what ThemeManager derives, or the card looks different
+        // for the split second before the accent is applied at startup.
+        var appXaml = File.ReadAllText(Path.Combine(
+            FindRepositoryRoot(), "src", "AchievementTracker.App", "App.xaml"));
+        True(appXaml.Contains($"x:Key=\"AccentVivid\" Color=\"{Hex(vivid)}\"", StringComparison.OrdinalIgnoreCase));
+        True(appXaml.Contains($"x:Key=\"AccentMuted\" Color=\"{Hex(muted)}\"", StringComparison.OrdinalIgnoreCase));
+        // A near-grey accent has no saturation to amplify and must stay near-grey rather
+        // than acquiring a hue from nowhere.
+        var grey = System.Windows.Media.Color.FromRgb(128, 128, 128);
+        True(Chroma(ThemeManager.Saturate(grey, ThemeManager.VividSaturation, 0)) <= 1);
         return Task.CompletedTask;
+
+        static int Chroma(System.Windows.Media.Color c) =>
+            Math.Max(c.R, Math.Max(c.G, c.B)) - Math.Min(c.R, Math.Min(c.G, c.B));
+
+        static string Hex(System.Windows.Media.Color c) =>
+            string.Create(CultureInfo.InvariantCulture, $"#{c.R:X2}{c.G:X2}{c.B:X2}");
     }
 
     // Platform terminology is a standing owner rule: PlayStation says trophy/trophies and
@@ -2755,13 +2785,17 @@ internal static partial class Program
                 new DateTimeOffset(2026, 8, 2, 20, 30, 0, TimeSpan.Zero),
                 unlocks, score, 10, 20);
 
-        Equal("3 trophies", SessionCardText.Headline(Recap("PlayStation", 3, null)));
-        Equal("1 trophy", SessionCardText.Headline(Recap("PlayStation", 1, null)));
-        Equal("1 achievement", SessionCardText.Headline(Recap("Steam", 1, null)));
-        Equal("0 achievements", SessionCardText.Headline(Recap("Steam", 0, null)));
+        // Capitalised (owner decision, 2 Aug 2026), and PlayStation still says trophy.
+        Equal("3 Trophies", SessionCardText.Headline(Recap("PlayStation", 3, null)));
+        Equal("1 Trophy", SessionCardText.Headline(Recap("PlayStation", 1, null)));
+        Equal("1 Achievement", SessionCardText.Headline(Recap("Steam", 1, null)));
+        Equal("0 Achievements", SessionCardText.Headline(Recap("Steam", 0, null)));
         // Zero Gamerscore is omitted rather than printed as "+0 G".
-        Equal("4 achievements", SessionCardText.Headline(Recap("Xbox", 4, 0)));
-        Equal("4 achievements · +1,250 G", SessionCardText.Headline(Recap("Xbox", 4, 1250)));
+        Equal("4 Achievements", SessionCardText.Headline(Recap("Xbox", 4, 0)));
+        Equal("4 Achievements · +1,250 G", SessionCardText.Headline(Recap("Xbox", 4, 1250)));
+        // The PlayStation card never says "achievement" anywhere, capitalised or not.
+        True(!SessionCardText.Headline(Recap("PlayStation", 2, null))
+            .Contains("chievement", StringComparison.OrdinalIgnoreCase));
 
         // Playtime: absent stays absent, and the sub-hour case does not round to "0 h".
         True(SessionCardText.PlaytimeText(new(1, 2, null, null, null, null)) is null);
@@ -2897,7 +2931,8 @@ internal static partial class Program
         // stays pinned to its six fills — the card must never borrow PlayingGreen.
         var xaml = File.ReadAllText(Path.Combine(appRoot, "Views", "SessionCardTemplate.xaml"));
         True(xaml.Contains("{DynamicResource Accent}", StringComparison.Ordinal));
-        True(xaml.Contains("{DynamicResource AccentProgressNew}", StringComparison.Ordinal));
+        True(xaml.Contains("{DynamicResource AccentVivid}", StringComparison.Ordinal));
+        True(xaml.Contains("{DynamicResource AccentMuted}", StringComparison.Ordinal));
         True(!xaml.Contains("PlayingGreen", StringComparison.Ordinal));
 
         // Owner-reported 2 Aug 2026: the session's slice was not noticeable enough. The

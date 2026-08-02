@@ -53,13 +53,14 @@ public sealed partial class SessionCardTemplate : UserControl
 
         ApplyRing(SessionCardRing.For(data));
 
+        // Tile captions are capitalised too (owner decision, 2 August 2026).
         LifetimeTiles.Children.Clear();
         AddTile(SessionCardText.LifetimeUnlockedText(data),
-            data.Recap.Platform == "PlayStation" ? "trophies earned" : "unlocked");
+            data.Recap.Platform == "PlayStation" ? "Trophies earned" : "Unlocked");
         if (SessionCardText.LifetimeScoreText(data.Lifetime) is { } score)
             AddTile(score, "Gamerscore");
         if (SessionCardText.PlaytimeText(data.Lifetime) is { } played)
-            AddTile(played.Replace(" played", "", StringComparison.Ordinal), "played");
+            AddTile(played.Replace(" played", "", StringComparison.Ordinal), "Played");
 
         var firstUnlock = SessionCardText.FirstUnlockText(data.Lifetime);
         FirstUnlockText.Text = firstUnlock ?? "";

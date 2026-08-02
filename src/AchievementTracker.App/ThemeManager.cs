@@ -30,6 +30,28 @@ public static class ThemeManager
     /// request, 26 July 2026) so custom themes keep the pairing readable.</summary>
     public const byte NewProgressLighten = 70;
 
+    /// <summary>
+    /// The recap card's ring pair (owner decision, 2 August 2026). The card needed the
+    /// OPPOSITE contrast to the progress bars: there, new progress is the LIGHTER shade, but
+    /// lightening desaturates, so on the ring the session's slice read as washed out beside
+    /// the standing completion — *"instead of the progress circle going lighter, it needs to
+    /// be more vibrant"*. So the session's arc is SATURATED and slightly deepened, and the
+    /// standing completion is DESATURATED and lifted.
+    /// </summary>
+    /// <remarks>
+    /// Derived from the accent rather than hard-coded, for the same reason
+    /// <see cref="NewProgressLighten"/> is: a custom theme must keep the pairing. TheFeeN_ gave
+    /// example hexes (#f27c07 vivid, #eda258 muted against the #F28C28 accent) and explicitly
+    /// said not to use them literally — they are the DIRECTION, and these factors reproduce
+    /// it from whatever accent is set. Deliberately NOT reusing
+    /// <c>AccentProgressNew</c>: that brush is the achievement bars' contract and changing it
+    /// here would repaint every progress bar in the app.
+    /// </remarks>
+    public const double VividSaturation = 1.35;
+    public const byte VividDarken = 12;
+    public const double MutedSaturation = 0.55;
+    public const byte MutedLighten = 26;
+
     /// <summary>Swaps the app-wide Accent brush. Returns false for an unparseable colour.</summary>
     public static bool TryApplyAccent(string? hex)
     {
@@ -38,6 +60,8 @@ public static class ThemeManager
             var accent = ParseColor(hex, DefaultAccent);
             SetBrush("Accent", accent);
             SetBrush("AccentProgressNew", Lighten(accent, NewProgressLighten));
+            SetBrush("AccentVivid", Saturate(accent, VividSaturation, -VividDarken));
+            SetBrush("AccentMuted", Saturate(accent, MutedSaturation, MutedLighten));
             NativeTitleBar.ApplyToOpenWindows();
             return true;
         }
@@ -107,4 +131,27 @@ public static class ThemeManager
         (byte)Math.Min(255, c.R + amount),
         (byte)Math.Min(255, c.G + amount),
         (byte)Math.Min(255, c.B + amount));
+
+    /// <summary>
+    /// Scales a colour's saturation about its own brightness, then shifts brightness.
+    /// <paramref name="saturation"/> above 1 pushes each channel away from the colour's grey
+    /// point (more vivid); below 1 pulls them toward it (muted). <paramref name="shift"/> is
+    /// added afterwards and may be negative to deepen.
+    /// </summary>
+    /// <remarks>
+    /// Saturation is adjusted about the pixel's own mean rather than by converting to HSL:
+    /// the accent palette is a single hue at a time, the operation must be exactly
+    /// reversible in feel between the vivid and muted variants, and this keeps the hue fixed
+    /// by construction — an HSL round trip can drift it on near-grey inputs. A near-grey
+    /// accent therefore stays near-grey in both variants, which is the honest outcome: there
+    /// is no saturation to amplify.
+    /// </remarks>
+    public static Color Saturate(Color c, double saturation, int shift)
+    {
+        var grey = ((c.R * 0.299) + (c.G * 0.587) + (c.B * 0.114));
+        return Color.FromRgb(Channel(c.R), Channel(c.G), Channel(c.B));
+
+        byte Channel(byte value) =>
+            (byte)Math.Clamp(grey + ((value - grey) * saturation) + shift, 0, 255);
+    }
 }

@@ -78,9 +78,9 @@
                          The card is about the session, so the session's slice is drawn
                          thicker, brighter and with round caps so it overhangs the ring and
                          reads at a glance even when it is only a few degrees. -->
-                    <Path x:Name="RingBase" Stroke="{DynamicResource Accent}" StrokeThickness="20"
-                          Opacity="0.55" />
-                    <Path x:Name="RingGain" Stroke="{DynamicResource AccentProgressNew}"
+                    <Path x:Name="RingBase" Stroke="{DynamicResource AccentMuted}"
+                          StrokeThickness="20" />
+                    <Path x:Name="RingGain" Stroke="{DynamicResource AccentVivid}"
                           StrokeThickness="30" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                     <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                         <TextBlock x:Name="RingLabel" FontSize="38" FontWeight="SemiBold"
@@ -88,7 +88,7 @@
                                    Foreground="{DynamicResource TextPrimary}" />
                         <TextBlock x:Name="RingGainLabel" FontSize="17" FontWeight="SemiBold"
                                    HorizontalAlignment="Center" Margin="0,2,0,0"
-                                   Foreground="{DynamicResource AccentProgressNew}" />
+                                   Foreground="{DynamicResource AccentVivid}" />
                     </StackPanel>
                 </Grid>
             </Grid>

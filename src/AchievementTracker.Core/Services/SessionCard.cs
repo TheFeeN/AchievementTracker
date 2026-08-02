@@ -165,9 +165,11 @@ public static class SessionCardText
     public static string Headline(SessionRecap recap)
     {
         ArgumentNullException.ThrowIfNull(recap);
+        // Capitalised (owner decision, 2 August 2026) — the card's labels are titles, not
+        // running prose. Platform terminology is the standing rule: PlayStation says trophy.
         var word = recap.Platform == "PlayStation"
-            ? recap.UnlocksEarned == 1 ? "trophy" : "trophies"
-            : recap.UnlocksEarned == 1 ? "achievement" : "achievements";
+            ? recap.UnlocksEarned == 1 ? "Trophy" : "Trophies"
+            : recap.UnlocksEarned == 1 ? "Achievement" : "Achievements";
         var text = string.Create(CultureInfo.InvariantCulture, $"{recap.UnlocksEarned:N0} {word}");
         if (recap.ScoreEarned is { } score && score > 0)
             text += string.Create(CultureInfo.InvariantCulture, $" · +{score:N0} G");
@@ -189,7 +191,7 @@ public static class SessionCardText
     public static string SessionDetail(SessionCardData data)
     {
         ArgumentNullException.ThrowIfNull(data);
-        var text = $"played {SessionRecapText.DurationText(data.Recap.Duration)}";
+        var text = $"Played {SessionRecapText.DurationText(data.Recap.Duration)}";
         // Same 0.05 threshold the on-screen card uses, and withheld outright when the
         // denominator is a floor — the ring's rule applied to its text twin.
         if (!data.CompletionIsLowerBound &&
