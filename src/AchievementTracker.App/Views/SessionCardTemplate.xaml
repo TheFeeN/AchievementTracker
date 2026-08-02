@@ -36,11 +36,12 @@
             </Rectangle>
             <Rectangle x:Name="ArtVeil" Fill="#A6000000" />
 
-            <!-- The art itself: NEVER cropped, and StretchDirection stops a small source
-                 being blown up into a blurry slab — a 32x32 icon renders at 32x32 over its
-                 own blurred enlargement rather than filling the panel. -->
-            <Image x:Name="ArtImage" Stretch="Uniform" StretchDirection="DownOnly"
-                   Margin="34" />
+            <!-- The art itself: NEVER cropped. Upscaling is CAPPED rather than forbidden
+                 (see SessionCardTemplate.MaxArtUpscale) — console box art is small enough
+                 that refusing to enlarge it left it looking lost in the panel, but an
+                 unbounded stretch is what turned a 32px icon into a blurry slab. The cap
+                 is applied as MaxWidth/MaxHeight in Populate. -->
+            <Image x:Name="ArtImage" Stretch="Uniform" Margin="34" />
         </Grid>
 
         <Grid Grid.Column="1" Margin="52,44,52,44">

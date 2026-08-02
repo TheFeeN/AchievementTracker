@@ -2599,7 +2599,9 @@ internal static partial class Program
         True(mainVm.Contains("ObserveSession(\"Xbox\", key, name)", StringComparison.Ordinal));
         True(mainVm.Contains("ObserveSession(\"PlayStation\", key, name)", StringComparison.Ordinal));
         var xaml = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml"));
-        True(xaml.Contains("x:Name=\"LastSessionCard\"", StringComparison.Ordinal));
+        // The card moved from a small panel inside Stats to an inline image on its own
+        // Recap tab (0.51.15/0.51.17); the surface it must exist on moved with it.
+        True(xaml.Contains("x:Name=\"RecapCardImage\"", StringComparison.Ordinal));
         True(xaml.Contains("ExportLastSessionButton_Click", StringComparison.Ordinal));
         return Task.CompletedTask;
     }
@@ -2945,11 +2947,6 @@ internal static partial class Program
         var baseStroke = StrokeOf(xaml, "RingBase");
         True(gainStroke > baseStroke);
 
-        // The preview window asks for the dark caption bar; a new window does not inherit it
-        // (owner-reported 2 Aug 2026: it opened white).
-        var previewCode = File.ReadAllText(
-            Path.Combine(appRoot, "Views", "SessionCardPreviewWindow.xaml.cs"));
-        True(previewCode.Contains("NativeTitleBar.ApplyWhenReady(this)", StringComparison.Ordinal));
         return Task.CompletedTask;
 
         static double StrokeOf(string markup, string name)
@@ -2976,23 +2973,30 @@ internal static partial class Program
     {
         var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
         var window = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml.cs"));
-        var preview = File.ReadAllText(Path.Combine(appRoot, "Views", "SessionCardPreviewWindow.xaml.cs"));
         var xaml = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml"));
 
-        // Both buttons exist and both route into the one save.
-        True(xaml.Contains("Click=\"PreviewLastSessionButton_Click\"", StringComparison.Ordinal));
+        // The card is INLINE on the Recap tab (owner decision, 2 Aug 2026: "not be a popup
+        // seems as we now have it's own tab"). The separate window is deleted and must not
+        // come back.
+        True(xaml.Contains("x:Name=\"RecapCardImage\"", StringComparison.Ordinal));
         True(xaml.Contains("Click=\"ExportLastSessionButton_Click\"", StringComparison.Ordinal));
-        True(window.Contains("SaveSessionCardAsync(card, rendered: null)", StringComparison.Ordinal));
+        True(!File.Exists(Path.Combine(appRoot, "Views", "SessionCardPreviewWindow.xaml")));
+        True(!window.Contains("SessionCardPreviewWindow", StringComparison.Ordinal));
 
-        // The preview's save closes over the bitmap the window is SHOWING, never a
-        // re-render. 0.51.15 briefly took this callback from the caller instead, which
-        // quietly reintroduced the re-render — this assertion is what caught it.
-        True(window.Contains("SaveSessionCardAsync(card, rendered)", StringComparison.Ordinal));
-        True(!window.Contains("ShowRecapCardAsync(card, () =>", StringComparison.Ordinal));
-        True(preview.Contains("CardImage.Source = card;", StringComparison.Ordinal));
+        // Export writes the bitmap that is ON SCREEN, never a re-render — one field holds
+        // the card and its bitmap together. 0.51.15 reintroduced a re-render through a
+        // refactor once already, which is why this is still asserted rather than trusted.
+        True(window.Contains("_shownRecap = (card, rendered);", StringComparison.Ordinal));
+        True(window.Contains("RecapCardImage.Source = rendered;", StringComparison.Ordinal));
+        True(window.Contains("SaveSessionCardAsync(shown.Card, shown.Bitmap)", StringComparison.Ordinal));
+        // The save takes a NON-NULLABLE bitmap, so "render one if it is missing" cannot
+        // creep back without changing the signature.
+        True(window.Contains(
+            "Core.Services.SessionCardData card, System.Windows.Media.Imaging.BitmapSource rendered)",
+            StringComparison.Ordinal));
 
-        // Saving stays delegated: the preview window owns no dialog of its own.
-        True(!preview.Contains("SaveFileDialog", StringComparison.Ordinal));
+        // Auto-open selects the tab; no window appears over a running game.
+        True(window.Contains("PlatformTabs.SelectedItem = RecapTab", StringComparison.Ordinal));
         return Task.CompletedTask;
     }
 
@@ -3040,8 +3044,33 @@ internal static partial class Program
         var xaml = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src",
             "AchievementTracker.App", "Views", "SessionCardTemplate.xaml"));
         True(xaml.Contains("BlurEffect", StringComparison.Ordinal));
-        True(xaml.Contains("StretchDirection=\"DownOnly\"", StringComparison.Ordinal));
         True(xaml.Contains("x:Name=\"ArtImage\" Stretch=\"Uniform\"", StringComparison.Ordinal));
+        // Upscaling is CAPPED, not banned (owner-reported 2 Aug: 360 box art too small).
+        // Both halves matter: no cap and a 32px icon becomes a slab; no upscale at all and
+        // console box art is lost in the panel.
+        True(AchievementTracker.App.Views.SessionCardTemplate.MaxArtUpscale > 1.0);
+        True(AchievementTracker.App.Views.SessionCardTemplate.MaxArtUpscale <= 3.0);
+        var templateCode = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src",
+            "AchievementTracker.App", "Views", "SessionCardTemplate.xaml.cs"));
+        True(templateCode.Contains("bitmap.PixelWidth * MaxArtUpscale", StringComparison.Ordinal));
+        True(templateCode.Contains("bitmap.PixelHeight * MaxArtUpscale", StringComparison.Ordinal));
+
+        // The card names the GENERATION, while SessionRecap.Platform stays the internal key
+        // that drives trophy wording and the row lookup (owner request, 2 Aug 2026).
+        Equal("PS4/PS5", SessionCardText.PlayStationLabel("PS4,PS5"));
+        Equal("PS3", SessionCardText.PlayStationLabel(" ps3 "));
+        Equal("PS5", SessionCardText.PlayStationLabel("PS5,PS5"));
+        True(SessionCardText.PlayStationLabel(null) is null);
+        True(SessionCardText.PlayStationLabel("  ") is null);
+
+        var labelled = card with { PlatformLabel = "Xbox 360" };
+        True(SessionCardText.Attribution(labelled)
+            .Contains("Xbox 360", StringComparison.Ordinal));
+        // A null label falls back to the internal key rather than printing nothing.
+        True(SessionCardText.Attribution(card with { PlatformLabel = null })
+            .Contains("Steam", StringComparison.Ordinal));
+        // …and the label never leaks into the platform key, which behaviour depends on.
+        Equal("Steam", labelled.Recap.Platform);
         return Task.CompletedTask;
     }
 

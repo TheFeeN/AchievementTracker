@@ -88,13 +88,8 @@ public partial class MainWindow : Window
     {
         try
         {
-            if (DataContext is not ViewModels.MainViewModel vm ||
-                vm.Stats.LastSessionCard is not { } card)
-            {
-                return;
-            }
-
-            await SaveSessionCardAsync(card, rendered: null);
+            if (_shownRecap is not { } shown) return;
+            await SaveSessionCardAsync(shown.Card, shown.Bitmap);
         }
         catch (Exception ex)
         {
@@ -102,54 +97,37 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>
-    /// Shows the exported card at size before saving (owner decision, 2 August 2026). The
-    /// bitmap the preview displays is the one it hands to the save, so the preview cannot
-    /// disagree with the file.
-    /// </summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification =
-        "The preview is a fail-soft owner action; failures are logged and surfaced in a dialog.")]
-    private async void PreviewLastSessionButton_Click(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            if (DataContext is not ViewModels.MainViewModel vm ||
-                vm.Stats.LastSessionCard is not { } card)
-            {
-                return;
-            }
-
-            await ShowRecapCardAsync(card, canSave: true);
-        }
-        catch (Exception ex)
-        {
-            ReportCardFailure("SessionRecap.Preview", ex);
-        }
-    }
+    /// <summary>The card currently drawn on the Recap tab, and the data behind it.</summary>
+    /// <remarks>
+    /// The Export button writes THIS bitmap. Keeping the displayed image and the saved file
+    /// as one object is the invariant that used to need a check to defend when the card
+    /// lived in a separate window — inline, it is true by construction.
+    /// </remarks>
+    private (Core.Services.SessionCardData Card, System.Windows.Media.Imaging.BitmapSource Bitmap)? _shownRecap;
 
     /// <summary>
-    /// Renders a card and shows it. Modeless on purpose: the auto-open can fire while a game
-    /// is still running, and a modal dialog appearing over a game — or behind it, holding
-    /// input — is the failure mode that would make the feature worth switching off.
+    /// Renders a card onto the Recap tab (owner decision, 2 August 2026: the card is present
+    /// on the page rather than opening a window, now that it has a tab of its own).
     /// </summary>
+    /// <param name="canSave">
+    /// False hides Export. The sample card is a design-review stand-in, so it must not offer
+    /// to write a file that looks like a real session.
+    /// </param>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification =
         "Showing the recap is fail-soft; failures are logged and surfaced in a dialog.")]
-    /// <param name="canSave">
-    /// False hides the Save button. The sample card is a design-review stand-in, so it must
-    /// not offer to write a file that looks like a real session.
-    /// </param>
     private async Task ShowRecapCardAsync(Core.Services.SessionCardData card, bool canSave)
     {
         try
         {
             var art = await SessionCardRenderer.LoadArtAsync(card);
             var rendered = SessionCardRenderer.Render(card, art);
-            // The save closes over the bitmap THIS window is showing — never a re-render.
-            // An earlier revision of this method took the callback from its caller, which
-            // quietly reintroduced the re-render and was caught by the check that exists for
-            // exactly that.
-            var save = canSave ? () => SaveSessionCardAsync(card, rendered) : (Func<Task>?)null;
-            new Views.SessionCardPreviewWindow(rendered, save) { Owner = this }.Show();
+            _shownRecap = (card, rendered);
+            RecapCardImage.Source = rendered;
+            RecapEmptyText.Visibility = Visibility.Collapsed;
+            RecapActions.Visibility = Visibility.Visible;
+            ExportLastSessionButton.Visibility = canSave ? Visibility.Visible : Visibility.Collapsed;
+            RecapSizeNote.Text = string.Create(System.Globalization.CultureInfo.CurrentCulture,
+                $"Exports at {rendered.PixelWidth} × {rendered.PixelHeight} px. Nothing is uploaded or shared.");
         }
         catch (Exception ex)
         {
@@ -186,15 +164,12 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// The single save implementation, shared by the card's Export button and the preview.
+    /// Writes the card currently on the Recap tab. It saves the DISPLAYED bitmap — never a
+    /// re-render — so the file cannot differ from what was on screen, and no second artwork
+    /// request is made.
     /// </summary>
-    /// <param name="rendered">
-    /// An already-rendered card to reuse, or null to render now. The preview passes what the
-    /// owner actually looked at, so the file can never differ from the preview — and it also
-    /// avoids a second artwork fetch.
-    /// </param>
     private async Task SaveSessionCardAsync(
-        Core.Services.SessionCardData card, System.Windows.Media.Imaging.BitmapSource? rendered)
+        Core.Services.SessionCardData card, System.Windows.Media.Imaging.BitmapSource rendered)
     {
         var dialog = new Microsoft.Win32.SaveFileDialog
         {
@@ -203,17 +178,6 @@ public partial class MainWindow : Window
             FileName = Core.Services.SessionCardText.FileName(card.Recap),
         };
         if (dialog.ShowDialog(this) != true) return;
-
-        // The export no longer re-draws the on-screen card: it renders the dedicated
-        // 1200x675 template off-screen (0.51.11), so the PNG is the same size and layout
-        // whatever the Stats tab is showing and whatever the UI scale is. Artwork is
-        // fetched before the render, which must stay synchronous — a half-drawn template
-        // is not something to encode.
-        if (rendered is null)
-        {
-            var art = await SessionCardRenderer.LoadArtAsync(card);
-            rendered = SessionCardRenderer.Render(card, art);
-        }
 
         await System.IO.File.WriteAllBytesAsync(
             dialog.FileName, SessionCardRenderer.ToPng(rendered));
@@ -346,21 +310,30 @@ public partial class MainWindow : Window
             // The dot belongs to the Recap tab now (2 Aug 2026), so opening THAT tab is
             // what clears it — opening Stats no longer does.
             if (ReferenceEquals(PlatformTabs.SelectedItem, RecapTab))
+            {
                 viewModel.Stats.MarkRecapSeen();
+                // Render on arrival at the tab rather than the moment a session ends: the
+                // render costs an artwork request, and a card nobody has looked at yet does
+                // not need one.
+                if (_shownRecap is null && viewModel.Stats.LastSessionCard is { } pending)
+                    _ = ShowRecapCardAsync(pending, canSave: true);
+            }
         };
 
         // RECAP_CARD_SAMPLE — TEMPORARY (2 Aug 2026); grep to remove.
         SamplePlatformBox.ItemsSource = ViewModels.MainViewModel.SamplePlatforms;
         SamplePlatformBox.SelectedIndex = 0;
 
-        // The opt-in auto-open (owner decision, 2 Aug 2026). Deliberately checked at the
-        // moment the card arrives rather than captured once: the owner can turn it on or
-        // off mid-session and the next card must honour that. It is never modal, so a card
-        // landing while a game is still running cannot trap input.
+        // A new card always replaces whatever the tab was showing — including a temporary
+        // sample — so the tab can never present a stale card as the latest session.
         viewModel.Stats.LastSessionArrived += card =>
         {
-            if (!viewModel.RecapAutoOpen) return;
-            _ = ShowRecapCardAsync(card, canSave: true);
+            _shownRecap = null;
+            // The opt-in auto-open (owner decision, 2 Aug 2026). Now that the card lives on
+            // its own tab, "open" means SELECT that tab — no window appears, so a session
+            // ending while another game runs cannot put anything over it or steal focus.
+            // Read at arrival rather than captured, so toggling it applies to the next card.
+            if (viewModel.RecapAutoOpen) PlatformTabs.SelectedItem = RecapTab;
         };
         Loaded += async (_, _) =>
         {

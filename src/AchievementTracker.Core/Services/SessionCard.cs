@@ -70,6 +70,20 @@ public sealed record SessionCardData(
     /// <see cref="SteamArtwork"/>. Null everywhere else.
     /// </summary>
     public string? ArtFallbackUrl { get; init; }
+
+    /// <summary>
+    /// What the card CALLS the platform — "Xbox 360", "PS4" — where
+    /// <see cref="SessionRecap.Platform"/> is the internal key ("Xbox", "PlayStation",
+    /// "Steam"). Null falls back to the key.
+    /// </summary>
+    /// <remarks>
+    /// Deliberately a separate value rather than a nicer <c>Platform</c>: that key is
+    /// load-bearing behaviour, not a label. It decides trophy-versus-achievement wording,
+    /// which library the session's row is looked up in, and which lifetime fields exist.
+    /// Renaming it to "PS4" would quietly break all three. Owner request, 2 August 2026 —
+    /// he wants the generation on the card, not the family.
+    /// </remarks>
+    public string? PlatformLabel { get; init; }
 }
 
 /// <summary>
@@ -190,7 +204,9 @@ public static class SessionCardText
         ArgumentNullException.ThrowIfNull(data);
         var parts = new List<string>(3);
         if (!string.IsNullOrWhiteSpace(data.PlayerName)) parts.Add(data.PlayerName.Trim());
-        parts.Add(data.Recap.Platform);
+        parts.Add(string.IsNullOrWhiteSpace(data.PlatformLabel)
+            ? data.Recap.Platform
+            : data.PlatformLabel.Trim());
         parts.Add(data.Recap.EndedAt.ToString("d MMMM yyyy", CultureInfo.CurrentCulture));
         return string.Join(" · ", parts);
     }
@@ -255,6 +271,22 @@ public static class SessionCardText
         return lifetime.FirstUnlockAt is { } at
             ? $"First unlock {at.ToString("d MMMM yyyy", CultureInfo.CurrentCulture)}"
             : null;
+    }
+
+    /// <summary>
+    /// Tidies Sony's platform string for display: "PS4,PS5" becomes "PS4/PS5", and a single
+    /// value passes through. A cross-generation trophy set genuinely belongs to both, so
+    /// neither is dropped — picking one would be a guess presented as fact.
+    /// </summary>
+    public static string? PlayStationLabel(string? platform)
+    {
+        if (string.IsNullOrWhiteSpace(platform)) return null;
+        var parts = platform
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(p => p.ToUpperInvariant())
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        return parts.Length == 0 ? null : string.Join("/", parts);
     }
 
     /// <summary>The generated file name for the configured screenshot folder.</summary>

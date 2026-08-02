@@ -1289,7 +1289,10 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                     xboxRow?.IconUrl,
                     // The one platform that can under-report a total, and the whole reason
                     // the ring can be withheld. A row we cannot find claims nothing either way.
-                    CompletionIsLowerBound: xboxRow is { DefinitionsComplete: false });
+                    CompletionIsLowerBound: xboxRow is { DefinitionsComplete: false })
+                {
+                    PlatformLabel = XboxGenerationLabel(xboxRow),
+                };
             default:
                 var psnRow = Psn.Games.FirstOrDefault(g =>
                     g.NpCommunicationId.Equals(key, StringComparison.OrdinalIgnoreCase));
@@ -1298,9 +1301,28 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                         psnRow?.EarnedTotal ?? 0, psnRow?.DefinedTotal ?? 0,
                         null, null, psnRow?.PlaytimeMinutes,
                         _cache?.GetFirstUnlockAt("PlayStation", _settings.PsnAccountId, key ?? "")),
-                    psnRow?.IconUrl, CompletionIsLowerBound: false);
+                    psnRow?.IconUrl, CompletionIsLowerBound: false)
+                {
+                    PlatformLabel = SessionCardText.PlayStationLabel(psnRow?.Platform),
+                };
         }
     }
+
+    /// <summary>
+    /// "Xbox 360" or "Xbox" for the card's attribution line (owner request, 2 August 2026).
+    /// </summary>
+    /// <remarks>
+    /// <b>This is a HEURISTIC and can be wrong.</b> Nothing in the cache records an Xbox
+    /// generation. The one signal already stored is the behaviour <c>XboxGame</c> documents:
+    /// the stats service silently omits Xbox 360-era titles, so a null playtime correlates
+    /// with 360 — but a modern title the stats fetch has simply never covered looks the same.
+    /// The exact answer exists at FETCH time (<c>OpenXblClient</c> knows when it fell back to
+    /// the x360 route) and would need persisting to be trustworthy; that is a schema change,
+    /// so it waits for one that is already happening. Until then the label is a best effort
+    /// and the owner has been told so.
+    /// </remarks>
+    private static string XboxGenerationLabel(XboxGameItemViewModel? row) =>
+        row is { PlaytimeMinutes: null } ? "Xbox 360" : "Xbox";
 
     // ---- RECAP_CARD_SAMPLE — TEMPORARY (2 August 2026) ----------------------------------
     // A stand-in recap so the exported card's design can be reviewed without playing a game
@@ -1339,7 +1361,10 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                 new SessionCardLifetime(
                     psn.EarnedTotal, psn.DefinedTotal, null, null, psn.PlaytimeMinutes,
                     _cache?.GetFirstUnlockAt("PlayStation", _settings.PsnAccountId, psn.NpCommunicationId)),
-                psn.IconUrl, CompletionIsLowerBound: false);
+                psn.IconUrl, CompletionIsLowerBound: false)
+            {
+                PlatformLabel = SessionCardText.PlayStationLabel(psn.Platform),
+            };
         }
 
         if (platform.StartsWith("Xbox", StringComparison.Ordinal))
@@ -1390,7 +1415,10 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                 xbox.AchievementUnlocked, xbox.AchievementTotal,
                 xbox.ScoreEarned, xbox.ScoreTotal, xbox.PlaytimeMinutes,
                 _cache?.GetFirstUnlockAt("Xbox", _settings.XboxXuid, xbox.TitleId)),
-            xbox.IconUrl, CompletionIsLowerBound: !xbox.DefinitionsComplete);
+            xbox.IconUrl, CompletionIsLowerBound: !xbox.DefinitionsComplete)
+        {
+            PlatformLabel = XboxGenerationLabel(xbox),
+        };
     }
 
     private static SessionRecap SampleRecap(

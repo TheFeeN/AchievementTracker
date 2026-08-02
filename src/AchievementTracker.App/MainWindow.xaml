@@ -1229,62 +1229,30 @@
                     </StackPanel>
                 </TabItem.Header>
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="14">
-                    <StackPanel Width="820" HorizontalAlignment="Center">
-                        <Border x:Name="LastSessionCard"
-                                Background="{DynamicResource BgPanel}"
-                                CornerRadius="8" Padding="18" Margin="0,8,0,0">
-                            <Border.Style>
-                                <Style TargetType="Border">
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding Stats.LastSessionTitle}" Value="">
-                                            <Setter Property="Visibility" Value="Collapsed" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </Border.Style>
-                            <DockPanel>
-                                <Button DockPanel.Dock="Right" Content="Export PNG"
-                                        Style="{StaticResource ActionButton}" Padding="12,5"
-                                        VerticalAlignment="Top" Margin="6,0,0,0"
-                                        Click="ExportLastSessionButton_Click"
-                                        ToolTip="Save this card as a PNG image — nothing is uploaded or shared" />
-                                <Button DockPanel.Dock="Right" Content="Preview"
-                                        x:Name="PreviewLastSessionButton"
-                                        Style="{StaticResource ActionButton}" Padding="12,5"
-                                        VerticalAlignment="Top"
-                                        Click="PreviewLastSessionButton_Click"
-                                        ToolTip="See the exported card at full size before saving it" />
-                                <StackPanel>
-                                    <TextBlock Text="{Binding Stats.LastSessionTitle}"
-                                               Foreground="{DynamicResource Accent}"
-                                               FontSize="16" FontWeight="Bold" Margin="0,0,0,6" />
-                                    <ItemsControl ItemsSource="{Binding Stats.LastSessionLines}">
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate>
-                                                <TextBlock Text="{Binding}" Foreground="{StaticResource TextPrimary}"
-                                                           FontSize="13" Margin="0,1" />
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-                                </StackPanel>
-                            </DockPanel>
-                        </Border>
+                    <StackPanel Width="900" HorizontalAlignment="Center">
+                        <!-- The card is shown INLINE (owner decision, 2 Aug 2026: "not be a
+                             popup seems as we now have it's own tab"). This is the rendered
+                             1200x675 bitmap scaled down, so what is on screen is exactly the
+                             PNG the Export button writes — no second layout to disagree. -->
+                        <Image x:Name="RecapCardImage" Stretch="Uniform"
+                               HorizontalAlignment="Center" Margin="0,4,0,0"
+                               AutomationProperties.Name="Session recap card" />
+
+                        <DockPanel x:Name="RecapActions" Margin="0,12,0,0" LastChildFill="False">
+                            <TextBlock x:Name="RecapSizeNote" DockPanel.Dock="Left"
+                                       Foreground="{StaticResource TextMuted}" FontSize="12"
+                                       VerticalAlignment="Center" />
+                            <Button DockPanel.Dock="Right" Content="Export PNG"
+                                    x:Name="ExportLastSessionButton"
+                                    Style="{StaticResource ActionButton}" Padding="12,5"
+                                    Click="ExportLastSessionButton_Click"
+                                    ToolTip="Save this card as a PNG image — nothing is uploaded or shared" />
+                        </DockPanel>
 
                         <!-- Shown only when there is no card yet, so the tab never looks broken. -->
-                        <TextBlock Foreground="{StaticResource TextMuted}" Margin="4,10,0,0"
-                                   TextWrapping="Wrap"
-                                   Text="No session recorded yet. Play a game with the app running, then close the game — a recap appears here.">
-                            <TextBlock.Style>
-                                <Style TargetType="TextBlock">
-                                    <Setter Property="Visibility" Value="Collapsed" />
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding Stats.LastSessionTitle}" Value="">
-                                            <Setter Property="Visibility" Value="Visible" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </TextBlock.Style>
-                        </TextBlock>
+                        <TextBlock x:Name="RecapEmptyText" Foreground="{StaticResource TextMuted}"
+                                   Margin="4,10,0,0" TextWrapping="Wrap"
+                                   Text="No session recorded yet. Play a game with the app running, then close the game — a recap appears here." />
 
                         <!-- RECAP_CARD_SAMPLE — TEMPORARY (2 Aug 2026). Builds a stand-in
                              session from a real library row so the exported card's design

@@ -2,6 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using AchievementTracker.Core.Services;
 
 namespace AchievementTracker.App.Views;
@@ -34,6 +35,19 @@ public sealed partial class SessionCardTemplate : UserControl
     public const int CardWidth = 1200;
     public const int CardHeight = 675;
 
+    /// <summary>
+    /// How far the art may be enlarged past its own pixels before the panel stops growing it
+    /// (owner-reported 2 August 2026: Xbox 360 box art "a bit small").
+    /// </summary>
+    /// <remarks>
+    /// A cap rather than a ban. Refusing to upscale at all left console box art — typically
+    /// a couple of hundred pixels — looking lost in a 400×675 panel; allowing an unbounded
+    /// stretch is what made a 32×32 Steam icon a blurry slab. At 2× a real box fills the
+    /// panel's width while a tiny icon still renders tiny, which is the honest outcome for
+    /// both. This is the single number to change if the art wants to be larger or smaller.
+    /// </remarks>
+    public const double MaxArtUpscale = 2.0;
+
     public SessionCardTemplate() => InitializeComponent();
 
     /// <summary>Fills the template in. Every optional line is removed, never blanked.</summary>
@@ -52,6 +66,16 @@ public sealed partial class SessionCardTemplate : UserControl
         var hasArt = art is not null ? Visibility.Visible : Visibility.Collapsed;
         ArtBackdrop.Visibility = hasArt;
         ArtVeil.Visibility = hasArt;
+        if (art is BitmapSource bitmap && bitmap.PixelWidth > 0 && bitmap.PixelHeight > 0)
+        {
+            ArtImage.MaxWidth = bitmap.PixelWidth * MaxArtUpscale;
+            ArtImage.MaxHeight = bitmap.PixelHeight * MaxArtUpscale;
+        }
+        else
+        {
+            ArtImage.ClearValue(MaxWidthProperty);
+            ArtImage.ClearValue(MaxHeightProperty);
+        }
         AttributionText.Text = SessionCardText.Attribution(data);
         GameNameText.Text = data.Recap.GameName;
         HeadlineText.Text = SessionCardText.Headline(data.Recap);
