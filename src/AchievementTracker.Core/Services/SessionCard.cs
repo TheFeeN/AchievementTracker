@@ -359,14 +359,18 @@ public static class SessionCardText
     }
 
     /// <summary>
-    /// The generated file name: <c>Destiny - Xbox - 4Ach - 2114 - 02-08-2026.png</c>.
+    /// The generated file name: <c>Destiny - Xbox - 4Ach - 21.14 02_08_2026.png</c>.
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The owner's format (2 August 2026), with one forced change: he wrote the date as
-    /// <c>02/08/2026</c>, and <b>a forward slash cannot appear in a file name on any
-    /// platform</b> — it is a path separator. Hyphens are used instead, which keeps the
-    /// day-month-year order he asked for.
+    /// The owner's format, settled 2 August 2026. He first wrote the date as
+    /// <c>02/08/2026</c>; <b>a forward slash cannot appear in a file name on any platform</b>
+    /// — it is a path separator — so the separators became underscores, with the time joined
+    /// to the date by a plain space and dotted as <c>21.14</c>.
+    /// </para>
+    /// <para>
+    /// The dot in the time is safe: an extension is taken from the LAST dot, so the file is
+    /// still a <c>.png</c>. Nothing else in the name may introduce one.
     /// </para>
     /// <para>
     /// The unit follows the platform terminology rule: <c>Ach</c> on Steam and Xbox,
@@ -397,7 +401,7 @@ public static class SessionCardText
             : data.PlatformLabel);
         var unit = data.Recap.Platform == "PlayStation" ? "Tph" : "Ach";
         return string.Create(CultureInfo.InvariantCulture,
-            $"{name} - {platform} - {data.Recap.UnlocksEarned}{unit} - {data.Recap.EndedAt:HHmm} - {data.Recap.EndedAt:dd-MM-yyyy}.png");
+            $"{name} - {platform} - {data.Recap.UnlocksEarned}{unit} - {data.Recap.EndedAt:HH.mm dd_MM_yyyy}.png");
     }
 
     private static string Clean(string? value)
