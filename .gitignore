@@ -21,3 +21,5 @@ AchievementTracker-FullBackup-*.zip
 # OS metadata
 Thumbs.db
 Desktop.ini
+
+artifacts/
