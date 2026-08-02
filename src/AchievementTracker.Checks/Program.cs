@@ -3465,8 +3465,22 @@ internal static partial class Program
     // unnoticed: it needs a brand-new title whose history row arrived at 0 G, unlocked while
     // already on screen, so nothing reloads afterwards.
     //
-    // Deliberate breaks: delete the GetXboxScoreEarned heal from OnAchievementUnlocked; or
-    // make GetXboxScoreEarned add to the stored value instead of recomputing.
+    // 0.51.31 fixed that and DID NOT WORK — owner-reported, then diagnosed against the live
+    // cache (score_earned 50 against a true 60). Its heal called a plain "sum what is
+    // achieved" reader from a handler that runs BEFORE the row is promoted, so the sum came
+    // back equal to the stored figure and the raise guard skipped it in silence.
+    //
+    // THIS CHECK'S PREDECESSOR COULD NOT HAVE CAUGHT THAT, and that is the point of the
+    // rewrite. It promoted the row FIRST and read the score SECOND — the exact opposite of
+    // the live order — so it only ever exercised a state the handler never sees, and its
+    // view-model assertions were vm.Contains(...), which pin that the call EXISTS and say
+    // nothing about WHEN it runs. The ordering-independence below is the property that
+    // actually distinguishes the fix from the bug: the same answer before and after
+    // promotion. A check built from the fix's own assumptions cannot falsify the fix.
+    //
+    // Deliberate breaks: point the handler back at GetXboxScoreEarned; drop the incoming
+    // achievement's own Gamerscore from the query; drop the <> $id exclusion (a replayed
+    // frame then double-counts); or restore the DISTINCT pair in place of GROUP BY + MIN.
     private static async Task CheckXboxUnlockRaisesScoreAsync()
     {
         var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks",
@@ -3488,25 +3502,101 @@ internal static partial class Program
 
         cache.SaveXboxSnapshot(xuid, new XboxSnapshot(title, defs, locked, DateTimeOffset.UtcNow));
 
+        var pushed = DateTimeOffset.UnixEpoch.AddDays(1);
+
         // Nothing achieved yet.
         Equal(0, cache.GetXboxScoreEarned(xuid, title));
 
-        // The RTA push promotes one row; the derived score follows it.
-        True(cache.PromoteXboxAchievementUnlocked(xuid, title, "1", "scid", DateTimeOffset.UnixEpoch.AddDays(1)));
+        // THE LIVE ORDER. XboxRtaWatcher raises the unlock event and THEN promotes the row,
+        // so the handler reads the cache while achievement 1 is still notStarted. The reader
+        // it uses has to answer 10 ALREADY — otherwise it returns the stored figure, the
+        // handler's `scoreNow > row.ScoreEarned` guard is false, and the heal never runs.
+        Equal(10, cache.GetXboxScoreEarnedIncluding(xuid, title, "1"));
+        True(cache.PromoteXboxAchievementUnlocked(xuid, title, "1", "scid", pushed));
+        // ...and the SAME answer once the row lands. Ordering-independent, exactly as
+        // CountXboxUnlockedIncluding is, which is what lets the count and the score agree.
+        Equal(10, cache.GetXboxScoreEarnedIncluding(xuid, title, "1"));
         Equal(10, cache.GetXboxScoreEarned(xuid, title));
 
-        // Idempotent: a replayed frame promotes nothing and cannot inflate the total. This is
-        // the whole reason the value is DERIVED rather than added to.
-        True(!cache.PromoteXboxAchievementUnlocked(xuid, title, "1", "scid", DateTimeOffset.UnixEpoch.AddDays(1)));
+        // The second unlock, read at the same instant the handler would read it.
+        Equal(100, cache.GetXboxScoreEarnedIncluding(xuid, title, "2"));
+        // The plain reader is one unlock behind at that instant — 10, not 100. THIS is the
+        // assertion the old check could not make, and the bug in one line: 0.51.31 healed
+        // from this number, so it healed from a figure that had not moved.
         Equal(10, cache.GetXboxScoreEarned(xuid, title));
-
-        True(cache.PromoteXboxAchievementUnlocked(xuid, title, "2", "scid", DateTimeOffset.UnixEpoch.AddDays(1)));
+        True(cache.PromoteXboxAchievementUnlocked(xuid, title, "2", "scid", pushed));
         Equal(100, cache.GetXboxScoreEarned(xuid, title));
 
-        // The view model heals the row from that figure rather than adding the unlock's own.
+        // Idempotent: a replayed frame promotes nothing, and counting the incoming
+        // achievement in must not add it a second time now that its row IS achieved. This is
+        // the whole reason the value is DERIVED rather than added to.
+        True(!cache.PromoteXboxAchievementUnlocked(xuid, title, "1", "scid", pushed));
+        Equal(100, cache.GetXboxScoreEarnedIncluding(xuid, title, "1"));
+        Equal(100, cache.GetXboxScoreEarned(xuid, title));
+
+        // An achievement the definitions do not know adds NOTHING. An RTA frame for an
+        // unknown achievement is synthesised with Gamerscore 0, so there is no honest number
+        // to add — under-fire, and the next reconciliation heals it.
+        Equal(100, cache.GetXboxScoreEarnedIncluding(xuid, title, "99"));
+
+        // The same id under two SCIDs counts ONCE. A complete modern save, then an INCOMPLETE
+        // 360-route save (no DELETE) that re-stores achievement 1 under "x360" at a different
+        // Gamerscore: `SELECT DISTINCT p.achievement_id, d.gamerscore` is DISTINCT over the
+        // PAIR, so it yields two rows and sums 100 — the inflation the de-duplication exists
+        // to prevent. GROUP BY + MIN resolves the disagreement downwards.
+        const string twin = "t2";
+        cache.SaveXboxSnapshot(xuid, new XboxSnapshot(twin, [Def("1", 10)],
+            new Dictionary<string, XboxAchievementState>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["scid:1"] = new("1", "scid", "achieved", pushed, null, null),
+            },
+            DateTimeOffset.UtcNow));
+        cache.SaveXboxSnapshot(xuid, new XboxSnapshot(twin,
+            [new XboxAchievementDef("1", "x360", "Ach 1", "", "", false, "", 90, null)],
+            new Dictionary<string, XboxAchievementState>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["x360:1"] = new("1", "x360", "achieved", pushed, null, null),
+            },
+            DateTimeOffset.UtcNow, IsComplete: false));
+        Equal(10, cache.GetXboxScoreEarned(xuid, twin));
+
+        // THE HANDLER ITSELF, DRIVEN IN THE LIVE ORDER. Everything above pins the reader;
+        // this pins the thing that actually broke. OnAchievementUnlocked is called exactly as
+        // XboxRtaWatcher calls it — with the row still notStarted, BEFORE PromoteUnlock — and
+        // both the visible row and the cache must come out healed. 0.51.31 passed a check
+        // that promoted first and asserted a source string; it could not fail here.
+        const string live = "t3";
+        cache.UpsertXboxGames(xuid, [new XboxGame(live, "Live", null, null, 1, 2, 10, 100)]);
+        cache.SaveXboxSnapshot(xuid, new XboxSnapshot(live, [Def("1", 10), Def("2", 90)],
+            new Dictionary<string, XboxAchievementState>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["scid:1"] = new("1", "scid", "achieved", pushed, null, null),
+                ["scid:2"] = new("2", "scid", "notStarted", null, null, null),
+            },
+            DateTimeOffset.UtcNow));
+
+        await using (var xbox = new XboxViewModel())
+        {
+            // No API key ⇒ IsXboxConfigured is false ⇒ no client, no watcher, no request.
+            await xbox.InitializeAsync(new AppSettings { XboxXuid = xuid }, cache);
+            var row = new XboxGameItemViewModel(
+                new XboxGame(live, "Live", null, null, 1, 2, 10, 100));
+            xbox.Games.Add(row);
+
+            xbox.OnAchievementUnlocked(live, Def("2", 90), pushed);
+
+            Equal(2, row.AchievementUnlocked);   // the count moved (it always did)
+            Equal(100, row.ScoreEarned);         // ...and now so does the Gamerscore
+            Equal(100, cache.GetXboxGames(xuid).Single(g => g.TitleId == live).ScoreEarned);
+        }
+
+        // The view model heals from the ORDERING-SAFE reader, and never from the plain one:
+        // on the push path that is the difference between healing and doing nothing.
         var vm = await File.ReadAllTextAsync(Path.Combine(FindRepositoryRoot(), "src",
             "AchievementTracker.App", "ViewModels", "XboxViewModel.cs"));
-        True(vm.Contains("_cache.GetXboxScoreEarned(xuid, titleId)", StringComparison.Ordinal));
+        True(vm.Contains("_cache.GetXboxScoreEarnedIncluding(xuid, titleId, def.Id)",
+            StringComparison.Ordinal));
+        True(!vm.Contains("_cache.GetXboxScoreEarned(xuid, titleId)", StringComparison.Ordinal));
         True(vm.Contains("_cache.RepairXboxGameScore(xuid, titleId, scoreNow, row.ScoreTotal)",
             StringComparison.Ordinal));
         True(!vm.Contains("row.ScoreEarned + def.Gamerscore", StringComparison.Ordinal));

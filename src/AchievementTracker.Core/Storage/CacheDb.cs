@@ -2914,27 +2914,71 @@ public sealed class CacheDb
     /// <b>Derived, never accumulated.</b> Adding the unlocked achievement's Gamerscore to the
     /// stored figure would be simpler and would double-count the moment a frame replayed;
     /// this recomputes, so it is idempotent however many times it runs. Joined to the
-    /// definitions and DISTINCT on the achievement id for the same reason
+    /// definitions and de-duplicated by achievement id for the same reason
     /// <see cref="CountXboxUnlockedIncluding"/> is: an orphan player row, or the same id
     /// under two SCIDs, would otherwise inflate the total past what the title is worth.
     /// </remarks>
     public int GetXboxScoreEarned(string accountId, string titleId)
+        => GetXboxScoreEarnedIncluding(accountId, titleId, null);
+
+    /// <summary>
+    /// A title's earned Gamerscore with <paramref name="achievementId"/> counted in exactly
+    /// once, whether or not its row has been promoted yet — the score twin of
+    /// <see cref="CountXboxUnlockedIncluding"/>. Pass null for the plain "what is earned now"
+    /// reading (<see cref="GetXboxScoreEarned"/>).
+    /// </summary>
+    /// <remarks>
+    /// <b>This exists because of a WRITE-ORDERING fault, diagnosed 2 August 2026 against the
+    /// live cache, and it is the same fault CR-09(a) fixed for the count.</b>
+    /// <see cref="XboxLive.XboxRtaWatcher"/> raises its unlock event and promotes the player
+    /// row IN THAT ORDER, deliberately — the toast must never queue behind a SQLite write.
+    /// So a plain "sum what is achieved" reader, called from the unlock handler, runs while
+    /// the achievement that just unlocked is still <c>notStarted</c>, returns the score
+    /// ALREADY STORED, and the handler's <c>scoreNow &gt; row.ScoreEarned</c> guard then
+    /// skips the heal entirely — no error, no change. Measured on Halo: Campaign Evolved:
+    /// <c>score_earned</c> 50 against a true 60, four minutes after a 10 G unlock the COUNT
+    /// beside it had already recorded, because the count had this compensation and the score
+    /// did not. Excluding the incoming id and adding its own Gamerscore back once is what
+    /// makes the answer identical before and after promotion, so the caller never depends on
+    /// write ordering. <b>Do not "simplify" this back to a plain sum on the unlock path, and
+    /// do not reorder the watcher instead</b> — that ordering is load-bearing for the toast,
+    /// and the dedupe row is already committed by then.
+    ///
+    /// The incoming achievement's Gamerscore comes from the DEFINITIONS, never from the
+    /// event payload: an RTA frame for an achievement the cache does not know is synthesised
+    /// with a Gamerscore of 0, so trusting it would write a confident wrong number. An
+    /// unknown id therefore adds nothing and the next reconciliation heals it — under-fire,
+    /// never false-fire.
+    ///
+    /// The per-achievement score is taken with GROUP BY + MIN rather than
+    /// <c>SELECT DISTINCT p.achievement_id, d.gamerscore</c>, which was the shape 0.51.31
+    /// shipped: that DISTINCT is over the PAIR, so the same id stored under two SCIDs with
+    /// DIFFERENT Gamerscores yields two rows and sums both — the very inflation the
+    /// de-duplication is there to prevent. MIN keeps the disagreement resolving downwards.
+    /// </remarks>
+    public int GetXboxScoreEarnedIncluding(string accountId, string titleId, string? achievementId)
     {
         using var conn = Open();
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
-            SELECT IFNULL(SUM(d.gamerscore), 0) FROM (
-                SELECT DISTINCT p.achievement_id, d.gamerscore
-                FROM xbox_player_achievements_v2 p
-                JOIN xbox_achievement_defs_v2 d
-                  ON d.account_id = p.account_id AND d.title_id = p.title_id
-                 AND d.achievement_id = p.achievement_id AND d.scid = p.scid
-                WHERE p.account_id = $account AND p.title_id = $title
-                  AND LOWER(p.state) = 'achieved'
-            ) d
+            SELECT
+                (SELECT IFNULL(SUM(score), 0) FROM (
+                    SELECT p.achievement_id, MIN(d.gamerscore) AS score
+                    FROM xbox_player_achievements_v2 p
+                    JOIN xbox_achievement_defs_v2 d
+                      ON d.account_id = p.account_id AND d.title_id = p.title_id
+                     AND d.achievement_id = p.achievement_id AND d.scid = p.scid
+                    WHERE p.account_id = $account AND p.title_id = $title
+                      AND LOWER(p.state) = 'achieved'
+                      AND ($id IS NULL OR p.achievement_id <> $id)
+                    GROUP BY p.achievement_id))
+              + (SELECT IFNULL(MIN(gamerscore), 0) FROM xbox_achievement_defs_v2
+                  WHERE account_id = $account AND title_id = $title
+                    AND $id IS NOT NULL AND achievement_id = $id)
             """;
         cmd.Parameters.AddWithValue("$account", accountId);
         cmd.Parameters.AddWithValue("$title", titleId);
+        cmd.Parameters.AddWithValue("$id", (object?)achievementId ?? DBNull.Value);
         return Convert.ToInt32(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
     }
 

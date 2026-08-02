@@ -1410,9 +1410,24 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
                 // at 0 G, unlocked while already on screen, is the case with no reload after.
                 // Derived from the cache rather than added to, so a replayed frame cannot
                 // double-count; RepairScore and RepairXboxGameScore are both raise-only.
+                //
+                // 0.51.35, and this is the half 0.51.31 GOT WRONG — owner-reported as still
+                // broken, then diagnosed against the live cache. It called the plain
+                // GetXboxScoreEarned, which sums what is ALREADY achieved. On the RTA push
+                // path this handler runs BEFORE PromoteUnlock (deliberately: the toast must
+                // not queue behind a SQLite write), so the achievement that just unlocked is
+                // still notStarted, the sum came back equal to the stored figure, the
+                // greater-than guard below was false, and the heal was skipped in silence.
+                // Halo: Campaign Evolved measured score_earned 50 against a true 60, four
+                // minutes after the 10 G unlock the count on the line above had recorded.
+                // ...which is the same fault CR-09(a) fixed for the count, and the reason the
+                // line above says CountXboxUnlockedIncluding rather than a plain count. The
+                // score now uses its twin, so BOTH numbers read the same instant and neither
+                // depends on write ordering. The poll path saves its snapshot first and is
+                // unaffected either way — the incoming id is counted in exactly once.
                 if (row is not null)
                 {
-                    var scoreNow = _cache.GetXboxScoreEarned(xuid, titleId);
+                    var scoreNow = _cache.GetXboxScoreEarnedIncluding(xuid, titleId, def.Id);
                     if (scoreNow > row.ScoreEarned
                         && row.RepairScore(scoreNow, row.ScoreTotal))
                     {
