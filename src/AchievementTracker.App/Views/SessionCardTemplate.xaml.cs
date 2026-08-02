@@ -61,6 +61,17 @@ public sealed partial class SessionCardTemplate : UserControl
     public const double MinNameFontSize = 30;
 
     /// <summary>
+    /// The largest size a name is allowed once it needs a SECOND line.
+    /// </summary>
+    /// <remarks>
+    /// The card is a fixed 675px tall and the layout below the name is not compressible —
+    /// the ring alone is 196px. A second line at the full 52px cost about 70px and pushed
+    /// the session block past the bottom edge, which cropped the ring (owner-reported
+    /// 2 August 2026). Wrapping is still allowed; it just has to pay for itself.
+    /// </remarks>
+    public const double MaxWrappedNameFontSize = 44;
+
+    /// <summary>
     /// The largest size at which <paramref name="name"/> fits in two lines, down to
     /// <see cref="MinNameFontSize"/> (owner-reported 2 August 2026: "Minecraft:
     /// PlayStation®5 Edition" was ellipsised).
@@ -76,7 +87,16 @@ public sealed partial class SessionCardTemplate : UserControl
         if (string.IsNullOrWhiteSpace(name)) return MaxNameFontSize;
         var typeface = new Typeface(
             new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+        // Pass 1: the largest size that fits on ONE line keeps the headline at full size.
         for (var size = MaxNameFontSize; size > MinNameFontSize; size -= 2)
+        {
+            if (WrappedHeight(name, typeface, size) <= SingleLineHeight(typeface, size) + 0.5)
+                return size;
+        }
+
+        // Pass 2: it has to wrap, so it drops to the two-line ceiling first — a second line
+        // at full size overflows the card and crops the ring.
+        for (var size = MaxWrappedNameFontSize; size > MinNameFontSize; size -= 2)
         {
             if (WrappedHeight(name, typeface, size) <= (SingleLineHeight(typeface, size) * 2) + 0.5)
                 return size;

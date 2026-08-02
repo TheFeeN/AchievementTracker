@@ -45,11 +45,17 @@
         </Grid>
 
         <Grid Grid.Column="1" Margin="52,44,52,44">
+            <!-- The session block is Auto, NOT star, and the slack lives in a spacer row of
+                 its own. As a star row it was whatever space the rows above left over, so a
+                 game name that wrapped to a second line squeezed it below the ring's 196px
+                 and cropped the ring (owner-reported 2 August 2026). Auto means the block
+                 always gets its natural height and any spare space goes to the spacer. -->
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
-                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" MinHeight="0" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
@@ -63,7 +69,7 @@
                  size — set just under it, the block trimmed to one line instead of
                  wrapping (owner-reported 2 Aug 2026 on "Minecraft: PlayStation®5 Edition"). -->
             <TextBlock x:Name="GameNameText" Grid.Row="1" FontWeight="SemiBold"
-                       Margin="0,10,0,0" TextWrapping="Wrap" MaxHeight="150"
+                       Margin="0,10,0,0" TextWrapping="Wrap" MaxHeight="130"
                        TextTrimming="CharacterEllipsis"
                        Foreground="{DynamicResource TextPrimary}" />
 
@@ -92,14 +98,15 @@
                 <Grid x:Name="RingHost" Grid.Column="1" Width="196" Height="196"
                       Margin="24,0,0,0" VerticalAlignment="Top">
                     <Path x:Name="RingTrack" Stroke="{DynamicResource BgItem}" StrokeThickness="20" />
-                    <!-- The standing completion is deliberately the QUIETER of the two arcs.
-                         The card is about the session, so the session's slice is drawn
-                         thicker, brighter and with round caps so it overhangs the ring and
-                         reads at a glance even when it is only a few degrees. -->
+                    <!-- Both arcs are the SAME weight. The session's slice was briefly drawn
+                         thicker to make it noticeable, but once the vivid/muted colour pair
+                         landed the extra weight was redundant and read as a mis-drawn ring
+                         (owner-reported 2 August 2026). Emphasis is carried by colour and by
+                         the caption under the percentage — never by size. -->
                     <Path x:Name="RingBase" Stroke="{DynamicResource AccentMuted}"
                           StrokeThickness="20" />
                     <Path x:Name="RingGain" Stroke="{DynamicResource AccentVivid}"
-                          StrokeThickness="30" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                          StrokeThickness="20" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                     <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                         <TextBlock x:Name="RingLabel" FontSize="38" FontWeight="SemiBold"
                                    HorizontalAlignment="Center"
@@ -111,10 +118,10 @@
                 </Grid>
             </Grid>
 
-            <Border Grid.Row="4" Height="1" Margin="0,0,0,26" HorizontalAlignment="Stretch"
+            <Border Grid.Row="5" Height="1" Margin="0,0,0,26" HorizontalAlignment="Stretch"
                     Background="{DynamicResource BgItem}" />
 
-            <StackPanel Grid.Row="5">
+            <StackPanel Grid.Row="6">
                 <TextBlock Text="All time" FontSize="22" Margin="0,0,0,14"
                            Foreground="{DynamicResource TextMuted}" />
                 <StackPanel x:Name="LifetimeTiles" Orientation="Horizontal" />

@@ -2939,14 +2939,14 @@ internal static partial class Program
         True(xaml.Contains("{DynamicResource AccentMuted}", StringComparison.Ordinal));
         True(!xaml.Contains("PlayingGreen", StringComparison.Ordinal));
 
-        // Owner-reported 2 Aug 2026: the session's slice was not noticeable enough. The
-        // standing completion is now the quieter arc and the session's is drawn thicker, so
-        // the card emphasises the thing it is about.
+        // Owner-reported 2 Aug 2026: the session's slice was not noticeable enough — then,
+        // once the vivid/muted pair landed, that a thicker slice "looks unnatural and off".
+        // So emphasis is carried by COLOUR and by the caption, and the two arcs must stay
+        // the SAME weight; a heavier one reads as a mis-drawn ring.
         True(xaml.Contains("x:Name=\"RingGain\"", StringComparison.Ordinal));
         True(xaml.Contains("x:Name=\"RingGainLabel\"", StringComparison.Ordinal));
-        var gainStroke = StrokeOf(xaml, "RingGain");
-        var baseStroke = StrokeOf(xaml, "RingBase");
-        True(gainStroke > baseStroke);
+        Equal(StrokeOf(xaml, "RingBase"), StrokeOf(xaml, "RingGain"));
+        Equal(StrokeOf(xaml, "RingTrack"), StrokeOf(xaml, "RingGain"));
 
         return Task.CompletedTask;
 
@@ -3101,6 +3101,36 @@ internal static partial class Program
             True(shrunk <= full);
             True(huge >= AchievementTracker.App.Views.SessionCardTemplate.MinNameFontSize);
             True(huge < full);
+
+            // A name that WRAPS must also drop to the two-line ceiling: a second line at
+            // full size overflowed the fixed-height card and cropped the ring
+            // (owner-reported 2 Aug 2026). Anything that still fits one line is exempt.
+            var oneLineAtShrunk = new System.Windows.Media.FormattedText(
+                LongName, CultureInfo.CurrentCulture,
+                System.Windows.FlowDirection.LeftToRight,
+                new System.Windows.Media.Typeface(
+                    new System.Windows.Media.FontFamily("Segoe UI"),
+                    System.Windows.FontStyles.Normal, System.Windows.FontWeights.SemiBold,
+                    System.Windows.FontStretches.Normal),
+                shrunk, System.Windows.Media.Brushes.Black, pixelsPerDip: 1.0)
+            {
+                MaxTextWidth = AchievementTracker.App.Views.SessionCardTemplate.NameWidth,
+            };
+            var probeHeight = new System.Windows.Media.FormattedText(
+                "Ag", CultureInfo.CurrentCulture,
+                System.Windows.FlowDirection.LeftToRight,
+                new System.Windows.Media.Typeface(
+                    new System.Windows.Media.FontFamily("Segoe UI"),
+                    System.Windows.FontStyles.Normal, System.Windows.FontWeights.SemiBold,
+                    System.Windows.FontStretches.Normal),
+                shrunk, System.Windows.Media.Brushes.Black, pixelsPerDip: 1.0).Height;
+            if (oneLineAtShrunk.Height > probeHeight + 0.5)
+            {
+                True(shrunk <= AchievementTracker.App.Views.SessionCardTemplate
+                    .MaxWrappedNameFontSize);
+            }
+
+            True(huge <= AchievementTracker.App.Views.SessionCardTemplate.MaxWrappedNameFontSize);
             // An empty or absent name must not fall through to the floor.
             Equal(AchievementTracker.App.Views.SessionCardTemplate.MaxNameFontSize,
                 AchievementTracker.App.Views.SessionCardTemplate.FitGameNameSize(null));
@@ -3129,13 +3159,18 @@ internal static partial class Program
             // before the shrink is ever consulted — the original bug.
             var xaml = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src",
                 "AchievementTracker.App", "Views", "SessionCardTemplate.xaml"));
-            True(xaml.Contains("MaxHeight=\"150\"", StringComparison.Ordinal));
-            var lineHeight = new System.Windows.Media.FormattedText(
+            True(xaml.Contains("MaxHeight=\"130\"", StringComparison.Ordinal));
+            var wrappedLine = new System.Windows.Media.FormattedText(
                 "Ag", CultureInfo.CurrentCulture,
                 System.Windows.FlowDirection.LeftToRight, typeface,
-                AchievementTracker.App.Views.SessionCardTemplate.MaxNameFontSize,
-                System.Windows.Media.Brushes.Black, pixelsPerDip: 1.0).LineHeight;
-            True(150 >= lineHeight * 2);
+                AchievementTracker.App.Views.SessionCardTemplate.MaxWrappedNameFontSize,
+                System.Windows.Media.Brushes.Black, pixelsPerDip: 1.0).Height;
+            True(130 >= wrappedLine * 2);
+
+            // The session block sits in an Auto row with the slack in a spacer, so a wrapped
+            // name can never squeeze the ring's fixed 196px and crop it.
+            True(!xaml.Contains("<RowDefinition Height=\"*\" />", StringComparison.Ordinal));
+            True(xaml.Contains("<RowDefinition Height=\"*\" MinHeight=\"0\" />", StringComparison.Ordinal));
         });
     }
 
