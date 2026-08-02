@@ -2820,6 +2820,39 @@ public sealed class CacheDb
     }
 
     /// <summary>
+    /// A title's earned Gamerscore, summed from the definitions of its achieved achievements
+    /// (owner-reported 2 August 2026: a live unlock raised the row's count but left its
+    /// Gamerscore at 0).
+    /// </summary>
+    /// <remarks>
+    /// <b>Derived, never accumulated.</b> Adding the unlocked achievement's Gamerscore to the
+    /// stored figure would be simpler and would double-count the moment a frame replayed;
+    /// this recomputes, so it is idempotent however many times it runs. Joined to the
+    /// definitions and DISTINCT on the achievement id for the same reason
+    /// <see cref="CountXboxUnlockedIncluding"/> is: an orphan player row, or the same id
+    /// under two SCIDs, would otherwise inflate the total past what the title is worth.
+    /// </remarks>
+    public int GetXboxScoreEarned(string accountId, string titleId)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT IFNULL(SUM(d.gamerscore), 0) FROM (
+                SELECT DISTINCT p.achievement_id, d.gamerscore
+                FROM xbox_player_achievements_v2 p
+                JOIN xbox_achievement_defs_v2 d
+                  ON d.account_id = p.account_id AND d.title_id = p.title_id
+                 AND d.achievement_id = p.achievement_id AND d.scid = p.scid
+                WHERE p.account_id = $account AND p.title_id = $title
+                  AND LOWER(p.state) = 'achieved'
+            ) d
+            """;
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$title", titleId);
+        return Convert.ToInt32(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>
     /// Writes a pushed RTA unlock through to the player-state row (CR-09(b), and the step
     /// `docs/RTA-IMPLEMENTATION-PLAN.md` specified for the event handler but which was
     /// never built). Without it a push left the row `notStarted` until a REST

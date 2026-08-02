@@ -324,6 +324,7 @@ internal static partial class Program
             ("The card announces a content group only when this session finished it", CheckRecapCardGroupMilestoneAsync),
             ("An interrupted session resumes instead of ending", CheckSessionResumeAsync),
             ("A resumed session excludes the time nothing was running", CheckSessionResumeDurationAsync),
+            ("A live unlock raises the row's Gamerscore, not just its count", CheckXboxUnlockRaisesScoreAsync),
         };
 
         foreach (var check in checks)
@@ -3225,6 +3226,61 @@ internal static partial class Program
             "AchievementTracker.App", "SessionCardRenderer.cs"));
         True(renderer.Contains("SafeRemoteImage.CreateMutedSource(colour)", StringComparison.Ordinal));
         return Task.CompletedTask;
+    }
+
+    // Owner-reported 2 Aug 2026: Halo showed "1 / 58" with "0 / 1000 G" straight after a 10 G
+    // unlock. SetCounts takes unlocked and total and has NO score argument, and no cache
+    // writer touched score_earned either — PromoteXboxAchievementUnlocked and
+    // SaveXboxSnapshot both leave it alone. So a live unlock moved the count and left the
+    // Gamerscore behind, healing only when the game was next OPENED. That is why it had gone
+    // unnoticed: it needs a brand-new title whose history row arrived at 0 G, unlocked while
+    // already on screen, so nothing reloads afterwards.
+    //
+    // Deliberate breaks: delete the GetXboxScoreEarned heal from OnAchievementUnlocked; or
+    // make GetXboxScoreEarned add to the stored value instead of recomputing.
+    private static async Task CheckXboxUnlockRaisesScoreAsync()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks",
+            Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var cache = new CacheDb(Path.Combine(dir, "cache.db"));
+        const string xuid = "xuid-1";
+        const string title = "t1";
+
+        static XboxAchievementDef Def(string id, int score) =>
+            new(id, "scid", $"Ach {id}", "", "", false, "", score, null);
+        var defs = new List<XboxAchievementDef> { Def("1", 10), Def("2", 90) };
+        var locked = new Dictionary<string, XboxAchievementState>(StringComparer.OrdinalIgnoreCase);
+        foreach (var d in defs)
+        {
+            var s = new XboxAchievementState(d.Id, d.Scid, "notStarted", null, null, null);
+            locked[s.Key] = s;
+        }
+
+        cache.SaveXboxSnapshot(xuid, new XboxSnapshot(title, defs, locked, DateTimeOffset.UtcNow));
+
+        // Nothing achieved yet.
+        Equal(0, cache.GetXboxScoreEarned(xuid, title));
+
+        // The RTA push promotes one row; the derived score follows it.
+        True(cache.PromoteXboxAchievementUnlocked(xuid, title, "1", "scid", DateTimeOffset.UnixEpoch.AddDays(1)));
+        Equal(10, cache.GetXboxScoreEarned(xuid, title));
+
+        // Idempotent: a replayed frame promotes nothing and cannot inflate the total. This is
+        // the whole reason the value is DERIVED rather than added to.
+        True(!cache.PromoteXboxAchievementUnlocked(xuid, title, "1", "scid", DateTimeOffset.UnixEpoch.AddDays(1)));
+        Equal(10, cache.GetXboxScoreEarned(xuid, title));
+
+        True(cache.PromoteXboxAchievementUnlocked(xuid, title, "2", "scid", DateTimeOffset.UnixEpoch.AddDays(1)));
+        Equal(100, cache.GetXboxScoreEarned(xuid, title));
+
+        // The view model heals the row from that figure rather than adding the unlock's own.
+        var vm = await File.ReadAllTextAsync(Path.Combine(FindRepositoryRoot(), "src",
+            "AchievementTracker.App", "ViewModels", "XboxViewModel.cs"));
+        True(vm.Contains("_cache.GetXboxScoreEarned(xuid, titleId)", StringComparison.Ordinal));
+        True(vm.Contains("_cache.RepairXboxGameScore(xuid, titleId, scoreNow, row.ScoreTotal)",
+            StringComparison.Ordinal));
+        True(!vm.Contains("row.ScoreEarned + def.Gamerscore", StringComparison.Ordinal));
     }
 
     // Resumable play sessions (owner design, 2 Aug 2026). A session must not end the moment

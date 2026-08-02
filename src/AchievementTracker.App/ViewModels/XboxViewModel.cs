@@ -1399,6 +1399,26 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
                 // what the user can see. Monotonic — this never lowers a known count.
                 if (row is not null && unlockedNow > row.AchievementUnlocked)
                     row.SetCounts(unlockedNow, row.AchievementTotal);
+
+                // Owner-reported 2 August 2026: Halo showed "1 / 58" with "0 / 1000 G" after
+                // a 10 G unlock. SetCounts takes unlocked and total — it has NO score
+                // argument — and no cache writer touched score_earned either
+                // (PromoteXboxAchievementUnlocked and SaveXboxSnapshot both leave it alone),
+                // so a live unlock raised the count and left the Gamerscore behind. It
+                // healed only when the game was next OPENED, via TryRepairGamerscore, which
+                // is why it had gone unnoticed: a brand-new title whose history row arrived
+                // at 0 G, unlocked while already on screen, is the case with no reload after.
+                // Derived from the cache rather than added to, so a replayed frame cannot
+                // double-count; RepairScore and RepairXboxGameScore are both raise-only.
+                if (row is not null)
+                {
+                    var scoreNow = _cache.GetXboxScoreEarned(xuid, titleId);
+                    if (scoreNow > row.ScoreEarned
+                        && row.RepairScore(scoreNow, row.ScoreTotal))
+                    {
+                        _cache.RepairXboxGameScore(xuid, titleId, scoreNow, row.ScoreTotal);
+                    }
+                }
                 MarkOpenAchievementUnlocked(titleId, def, unlockedAt);
             }
         }
