@@ -95,6 +95,7 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
         UnlockSoundBox.IsChecked = settings.UnlockSoundEnabled;
         RaiseOnUnlockBox.IsChecked = settings.RaiseWindowOnUnlock;
         NowPlayingToastBox.IsChecked = settings.ShowNowPlayingToast;
+        RecapAutoOpenBox.IsChecked = settings.RecapAutoOpen;
         _toastPositionOptions =
         [
             (ToastPosTopLeft, "TopLeft"), (ToastPosTopMiddle, "TopMiddle"),
@@ -767,6 +768,7 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
         _settings.UnlockSoundEnabled = UnlockSoundBox.IsChecked == true;
         _settings.RaiseWindowOnUnlock = RaiseOnUnlockBox.IsChecked == true;
         _settings.ShowNowPlayingToast = NowPlayingToastBox.IsChecked == true;
+        _settings.RecapAutoOpen = RecapAutoOpenBox.IsChecked == true;
         _settings.UnlockToastPosition = SelectedToastPosition();
         _settings.SteamShowOnlyAchievementGames = SteamOnlyAchievementsBox.IsChecked == true;
         _settings.SteamHideInactiveGames = SteamHideInactiveBox.IsChecked == true;

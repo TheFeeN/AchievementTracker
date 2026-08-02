@@ -76,6 +76,16 @@ public sealed class AppSettings
     public bool StatsShowStreaks { get; set; }
 
     /// <summary>
+    /// Opens the session recap at full size by itself when one arrives (owner decision,
+    /// 2 August 2026). OPT-IN and off by default: the Recap tab and its unseen dot are the
+    /// quiet route, and a window that appears on its own can land while the owner is in
+    /// another application. This is the deliberate, narrow reversal of the 31 July 2026
+    /// "the recap card gets no toast" decision — the card still never toasts; it only opens
+    /// when this is switched on.
+    /// </summary>
+    public bool RecapAutoOpen { get; set; }
+
+    /// <summary>
     /// The away-digest watermark (0.50.7): stamped at app close, so the next
     /// launch's "While you were away" window covers exactly the closed period.
     /// Null until the first close — the first-ever launch shows no digest

@@ -145,6 +145,19 @@
                             </StackPanel>
                         </CheckBox>
 
+                        <!-- Opt-in, off by default (owner decision, 2 Aug 2026). The Recap
+                             tab and its dot are the quiet route; this is for when the card
+                             should come to you instead. -->
+                        <CheckBox x:Name="RecapAutoOpenBox" Margin="0,0,0,12"
+                                  Foreground="{StaticResource TextPrimary}"
+                                  AutomationProperties.Name="Open the session recap automatically">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Open the session recap automatically" />
+                                <TextBlock Style="{StaticResource HelpGlyph}"
+                                           ToolTip="Shows the full-size recap card as soon as a play session produces one, instead of waiting on the Recap tab. The window never takes over the screen, so it is safe to leave on while playing." />
+                            </StackPanel>
+                        </CheckBox>
+
                         <CheckBox x:Name="NowPlayingToastBox" Margin="0,0,0,12"
                                   Foreground="{StaticResource TextPrimary}"
                                   AutomationProperties.Name="Show a popup when a game starts">

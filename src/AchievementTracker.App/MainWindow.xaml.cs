@@ -119,18 +119,41 @@ public partial class MainWindow : Window
                 return;
             }
 
-            var art = await SessionCardRenderer.LoadArtAsync(card.ArtUrl);
-            var rendered = SessionCardRenderer.Render(card, art);
-            var preview = new Views.SessionCardPreviewWindow(
-                rendered, () => SaveSessionCardAsync(card, rendered))
-            {
-                Owner = this,
-            };
-            preview.ShowDialog();
+            await ShowRecapCardAsync(card, canSave: true);
         }
         catch (Exception ex)
         {
             ReportCardFailure("SessionRecap.Preview", ex);
+        }
+    }
+
+    /// <summary>
+    /// Renders a card and shows it. Modeless on purpose: the auto-open can fire while a game
+    /// is still running, and a modal dialog appearing over a game — or behind it, holding
+    /// input — is the failure mode that would make the feature worth switching off.
+    /// </summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification =
+        "Showing the recap is fail-soft; failures are logged and surfaced in a dialog.")]
+    /// <param name="canSave">
+    /// False hides the Save button. The sample card is a design-review stand-in, so it must
+    /// not offer to write a file that looks like a real session.
+    /// </param>
+    private async Task ShowRecapCardAsync(Core.Services.SessionCardData card, bool canSave)
+    {
+        try
+        {
+            var art = await SessionCardRenderer.LoadArtAsync(card.ArtUrl);
+            var rendered = SessionCardRenderer.Render(card, art);
+            // The save closes over the bitmap THIS window is showing — never a re-render.
+            // An earlier revision of this method took the callback from its caller, which
+            // quietly reintroduced the re-render and was caught by the check that exists for
+            // exactly that.
+            var save = canSave ? () => SaveSessionCardAsync(card, rendered) : (Func<Task>?)null;
+            new Views.SessionCardPreviewWindow(rendered, save) { Owner = this }.Show();
+        }
+        catch (Exception ex)
+        {
+            ReportCardFailure("SessionRecap.Show", ex);
         }
     }
 
@@ -144,18 +167,17 @@ public partial class MainWindow : Window
         try
         {
             if (DataContext is not ViewModels.MainViewModel vm) return;
-            if (vm.BuildSampleSessionCard() is not { } sample)
+            var platform = SamplePlatformBox.SelectedItem as string ?? "Steam";
+            if (vm.BuildSampleSessionCard(platform) is not { } sample)
             {
                 MessageBox.Show(this,
-                    "No game with achievements and artwork has loaded yet, so there is " +
-                    "nothing to build a sample card from.",
+                    $"No {platform} game with unlocked achievements and artwork is loaded, " +
+                    "so there is nothing to build a sample card from.",
                     "Achievement Tracker", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
 
-            var art = await SessionCardRenderer.LoadArtAsync(sample.ArtUrl);
-            var rendered = SessionCardRenderer.Render(sample, art);
-            new Views.SessionCardPreviewWindow(rendered, save: null) { Owner = this }.ShowDialog();
+            await ShowRecapCardAsync(sample, canSave: false);
         }
         catch (Exception ex)
         {
@@ -320,10 +342,25 @@ public partial class MainWindow : Window
         {
             if (!ReferenceEquals(e.Source, PlatformTabs)) return;
             if (ReferenceEquals(PlatformTabs.SelectedItem, StatsTab))
-            {
-                viewModel.Stats.MarkRecapSeen();
                 _ = viewModel.Stats.RefreshAsync();
-            }
+            // The dot belongs to the Recap tab now (2 Aug 2026), so opening THAT tab is
+            // what clears it — opening Stats no longer does.
+            if (ReferenceEquals(PlatformTabs.SelectedItem, RecapTab))
+                viewModel.Stats.MarkRecapSeen();
+        };
+
+        // RECAP_CARD_SAMPLE — TEMPORARY (2 Aug 2026); grep to remove.
+        SamplePlatformBox.ItemsSource = ViewModels.MainViewModel.SamplePlatforms;
+        SamplePlatformBox.SelectedIndex = 0;
+
+        // The opt-in auto-open (owner decision, 2 Aug 2026). Deliberately checked at the
+        // moment the card arrives rather than captured once: the owner can turn it on or
+        // off mid-session and the next card must honour that. It is never modal, so a card
+        // landing while a game is still running cannot trap input.
+        viewModel.Stats.LastSessionArrived += card =>
+        {
+            if (!viewModel.RecapAutoOpen) return;
+            _ = ShowRecapCardAsync(card, canSave: true);
         };
         Loaded += async (_, _) =>
         {

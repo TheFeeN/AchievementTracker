@@ -2982,10 +2982,12 @@ internal static partial class Program
         True(xaml.Contains("Click=\"PreviewLastSessionButton_Click\"", StringComparison.Ordinal));
         True(xaml.Contains("Click=\"ExportLastSessionButton_Click\"", StringComparison.Ordinal));
         True(window.Contains("SaveSessionCardAsync(card, rendered: null)", StringComparison.Ordinal));
-        True(window.Contains("SaveSessionCardAsync(card, rendered)", StringComparison.Ordinal));
 
-        // The preview passes the bitmap it displayed, so the file matches what was seen.
-        True(window.Contains("rendered, () => SaveSessionCardAsync(card, rendered)", StringComparison.Ordinal));
+        // The preview's save closes over the bitmap the window is SHOWING, never a
+        // re-render. 0.51.15 briefly took this callback from the caller instead, which
+        // quietly reintroduced the re-render — this assertion is what caught it.
+        True(window.Contains("SaveSessionCardAsync(card, rendered)", StringComparison.Ordinal));
+        True(!window.Contains("ShowRecapCardAsync(card, () =>", StringComparison.Ordinal));
         True(preview.Contains("CardImage.Source = card;", StringComparison.Ordinal));
 
         // Saving stays delegated: the preview window owns no dialog of its own.

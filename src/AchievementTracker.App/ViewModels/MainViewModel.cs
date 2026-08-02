@@ -1302,49 +1302,98 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     //
     // DELETE THE WHOLE ARC WHEN THE DESIGN IS SIGNED OFF: grep RECAP_CARD_SAMPLE. It spans
     // this method, the Stats-tab button in MainWindow.xaml, and its click handler.
-    internal SessionCardData? BuildSampleSessionCard()
+    /// <summary>
+    /// The six art sources the card has to cope with. Xbox and PlayStation each ship more
+    /// than one shape, and the whole point of the picker is to see them side by side.
+    /// </summary>
+    internal static IReadOnlyList<string> SamplePlatforms { get; } =
+        ["Steam", "Xbox 360", "Xbox One/Series", "PS3", "PS4", "PS5"];
+
+    internal SessionCardData? BuildSampleSessionCard(string platform)
     {
         var now = DateTimeOffset.Now;
-        var xbox = Xbox.Games
-            .Where(g => g.AchievementTotal > 0 && !string.IsNullOrEmpty(g.IconUrl))
-            .OrderByDescending(g => g.LastPlayedUnix)
-            .FirstOrDefault();
-        if (xbox is not null)
+
+        if (platform.StartsWith("PS", StringComparison.Ordinal))
         {
-            var after = xbox.AchievementUnlocked * 100.0 / xbox.AchievementTotal;
+            // PsnGame.Platform is Sony's own string and can be comma-joined for a
+            // cross-generation trophy set, so match on containment rather than equality.
+            var psn = Psn.Games
+                .Where(g => g.DefinedTotal > 0 && g.EarnedTotal > 0
+                    && !string.IsNullOrEmpty(g.IconUrl)
+                    && g.Platform.Contains(platform, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(g => g.LastPlayedUnix)
+                .FirstOrDefault();
+            if (psn is null) return null;
+            var psnAfter = psn.EarnedTotal * 100.0 / psn.DefinedTotal;
             return new SessionCardData(
-                Sample("Xbox", xbox.Name, 1, 20, after, now),
-                Xbox.Gamertag,
+                SampleRecap("PlayStation", psn.Name, 1, null, psnAfter, now),
+                Psn.OnlineId,
                 new SessionCardLifetime(
-                    xbox.AchievementUnlocked, xbox.AchievementTotal,
-                    xbox.ScoreEarned, xbox.ScoreTotal, xbox.PlaytimeMinutes,
-                    _cache?.GetFirstUnlockAt("Xbox", _settings.XboxXuid, xbox.TitleId)),
-                xbox.IconUrl, CompletionIsLowerBound: !xbox.DefinitionsComplete);
+                    psn.EarnedTotal, psn.DefinedTotal, null, null, psn.PlaytimeMinutes,
+                    _cache?.GetFirstUnlockAt("PlayStation", _settings.PsnAccountId, psn.NpCommunicationId)),
+                psn.IconUrl, CompletionIsLowerBound: false);
         }
 
-        var steam = Games
-            .Where(g => g.AchievementTotal is > 0 && !string.IsNullOrEmpty(g.IconUrl))
+        if (platform.StartsWith("Xbox", StringComparison.Ordinal))
+        {
+            // There is no stored Xbox generation flag. The one discriminator the cache
+            // already has is documented in XboxGame: the stats service silently omits
+            // Xbox 360-era titles, so a null playtime correlates with 360. That is a
+            // HEURISTIC and good enough for a temporary art-preview tool — do not promote
+            // it into anything that matters.
+            var want360 = platform.Contains("360", StringComparison.Ordinal);
+            var pick = Xbox.Games
+                .Where(g => g.AchievementTotal > 0 && g.AchievementUnlocked > 0
+                    && !string.IsNullOrEmpty(g.IconUrl)
+                    && (g.PlaytimeMinutes is null) == want360)
+                .OrderByDescending(g => g.LastPlayedUnix)
+                .FirstOrDefault();
+            return pick is null ? null : XboxCard(pick, now);
+        }
+
+        var steamPick = Games
+            .Where(g => g.AchievementTotal is > 0 && g.AchievementUnlocked is > 0
+                && !string.IsNullOrEmpty(g.IconUrl))
             .OrderByDescending(g => g.LastPlayedUnix)
             .FirstOrDefault();
-        if (steam is null) return null;
-        var steamAfter = (steam.AchievementUnlocked ?? 0) * 100.0 / steam.AchievementTotal!.Value;
+        if (steamPick is null) return null;
+        var pickAfter = (steamPick.AchievementUnlocked ?? 0) * 100.0 / steamPick.AchievementTotal!.Value;
         return new SessionCardData(
-            Sample("Steam", steam.Name, 1, null, steamAfter, now),
+            SampleRecap("Steam", steamPick.Name, 1, null, pickAfter, now),
             PersonaName,
             new SessionCardLifetime(
-                steam.AchievementUnlocked ?? 0, steam.AchievementTotal ?? 0,
-                null, null, steam.PlaytimeMinutes,
+                steamPick.AchievementUnlocked ?? 0, steamPick.AchievementTotal ?? 0,
+                null, null, steamPick.PlaytimeMinutes,
                 _cache?.GetFirstUnlockAt("Steam", _settings.SteamId64,
-                    steam.AppId.ToString(System.Globalization.CultureInfo.InvariantCulture))),
-            steam.IconUrl, CompletionIsLowerBound: false);
-
-        static SessionRecap Sample(
-            string platform, string name, int unlocks, int? score, double after, DateTimeOffset now) =>
-            new(platform, name, now.AddHours(-1), now, unlocks, score,
-                Math.Max(0, after - 2), after);
+                    steamPick.AppId.ToString(System.Globalization.CultureInfo.InvariantCulture))),
+            steamPick.IconUrl, CompletionIsLowerBound: false);
     }
+
+    private SessionCardData XboxCard(XboxGameItemViewModel xbox, DateTimeOffset now)
+    {
+        var after = xbox.AchievementUnlocked * 100.0 / xbox.AchievementTotal;
+        return new SessionCardData(
+            SampleRecap("Xbox", xbox.Name, 1, 20, after, now),
+            Xbox.Gamertag,
+            new SessionCardLifetime(
+                xbox.AchievementUnlocked, xbox.AchievementTotal,
+                xbox.ScoreEarned, xbox.ScoreTotal, xbox.PlaytimeMinutes,
+                _cache?.GetFirstUnlockAt("Xbox", _settings.XboxXuid, xbox.TitleId)),
+            xbox.IconUrl, CompletionIsLowerBound: !xbox.DefinitionsComplete);
+    }
+
+    private static SessionRecap SampleRecap(
+        string platform, string name, int unlocks, int? score, double after, DateTimeOffset now) =>
+        new(platform, name, now.AddHours(-1), now, unlocks, score, Math.Max(0, after - 2), after);
+
     // ---- end RECAP_CARD_SAMPLE ---------------------------------------------------------
 
+
+    /// <summary>
+    /// The opt-in "open the recap by itself" setting (0.51.15). Read live rather than
+    /// captured, so switching it in Settings takes effect on the very next card.
+    /// </summary>
+    internal bool RecapAutoOpen => _settings.RecapAutoOpen;
 
     /// <summary>The game row's current counts — the recorder diffs these at start vs end.</summary>
     private SessionSnapshot? SnapshotFor(string platform, string gameKey)

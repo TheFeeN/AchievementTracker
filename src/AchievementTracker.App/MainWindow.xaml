@@ -773,10 +773,6 @@
                          presence brush, and it clears the moment the tab is opened. -->
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Text="Stats" FontSize="14" FontWeight="Bold" VerticalAlignment="Center" />
-                        <Ellipse Width="8" Height="8" Margin="7,1,0,0" VerticalAlignment="Center"
-                                 Fill="{DynamicResource Accent}"
-                                 ToolTip="A new Last-session recap is waiting"
-                                 Visibility="{Binding Stats.HasUnseenRecap, Converter={StaticResource BoolToVis}}" />
                     </StackPanel>
                 </TabItem.Header>
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
@@ -1159,65 +1155,9 @@
                             </StackPanel>
                         </Border>
 
-                        <!-- RECAP_CARD_SAMPLE — TEMPORARY (2 Aug 2026). Opens the exported
-                             card with a stand-in session so its design can be reviewed
-                             without playing and closing a game each time. DELETE THIS BLOCK
-                             when the design is signed off; grep RECAP_CARD_SAMPLE. -->
-                        <Button Grid.Row="8" Grid.Column="0" Grid.ColumnSpan="2"
-                                x:Name="SampleRecapButton"
-                                Content="Preview a sample recap card (temporary)"
-                                Style="{StaticResource ActionButton}"
-                                HorizontalAlignment="Left" Padding="12,5" Margin="0,10,0,0"
-                                Click="SampleRecapButton_Click"
-                                ToolTip="Design review only — builds a stand-in session from your most recently played game" />
-
-                        <!-- Last session (owner request, 31 July 2026, recap arc): a quiet
-                             card designed to screenshot or export — no toast, by owner
-                             decision. Hidden until a session with something to show ends;
-                             short empty sessions never produce one. -->
-                        <Border Grid.Row="7" Grid.Column="0" Grid.ColumnSpan="2"
-                                x:Name="LastSessionCard"
-                                Background="{DynamicResource BgPanel}"
-                                CornerRadius="8" Padding="18" Margin="0,8,0,0">
-                            <Border.Style>
-                                <Style TargetType="Border">
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding Stats.LastSessionTitle}" Value="">
-                                            <Setter Property="Visibility" Value="Collapsed" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </Border.Style>
-                            <DockPanel>
-                                <Button DockPanel.Dock="Right" Content="Export PNG"
-                                        Style="{StaticResource ActionButton}" Padding="12,5"
-                                        VerticalAlignment="Top" Margin="6,0,0,0"
-                                        Click="ExportLastSessionButton_Click"
-                                        ToolTip="Save this card as a PNG image — nothing is uploaded or shared" />
-                                <!-- Owner decision (2 Aug 2026): the exported card is a
-                                     dedicated 1200x675 template, far bigger than this one,
-                                     so there is a way to see it at size before saving. -->
-                                <Button DockPanel.Dock="Right" Content="Preview"
-                                        x:Name="PreviewLastSessionButton"
-                                        Style="{StaticResource ActionButton}" Padding="12,5"
-                                        VerticalAlignment="Top"
-                                        Click="PreviewLastSessionButton_Click"
-                                        ToolTip="See the exported card at full size before saving it" />
-                                <StackPanel>
-                                    <TextBlock Text="{Binding Stats.LastSessionTitle}"
-                                               Foreground="{DynamicResource Accent}"
-                                               FontSize="16" FontWeight="Bold" Margin="0,0,0,6" />
-                                    <ItemsControl ItemsSource="{Binding Stats.LastSessionLines}">
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate>
-                                                <TextBlock Text="{Binding}" Foreground="{StaticResource TextPrimary}"
-                                                           FontSize="13" Margin="0,1" />
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-                                </StackPanel>
-                            </DockPanel>
-                        </Border>
+                        <!-- The Last-session card MOVED to its own Recap tab (owner decision,
+                             2 August 2026) so it is not something to go looking for inside
+                             Stats. Row 7 is now free. -->
 
                         <!-- While you were away (owner request, 31 July 2026, recap arc):
                              unlocks dated in the closed period — console play the app
@@ -1269,6 +1209,106 @@
                             </StackPanel>
                         </Border>
                     </Grid>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- Recap tab (owner decision, 2 August 2026): the Last-session card was inside
+                 Stats, which meant going looking for it. It now has its own home, and the
+                 unseen dot moved here with it — this is the quiet route. The opt-in
+                 "open it automatically" setting is the loud one. -->
+            <TabItem x:Name="RecapTab" AutomationProperties.Name="Recap">
+                <TabItem.Header>
+                    <!-- Composed like the platform tabs, so the emphasis must be explicit
+                         (the 0.36.3 lesson). Accent, never the presence brush. -->
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="Recap" FontSize="14" FontWeight="Bold" VerticalAlignment="Center" />
+                        <Ellipse Width="8" Height="8" Margin="7,1,0,0" VerticalAlignment="Center"
+                                 Fill="{DynamicResource Accent}"
+                                 ToolTip="A new Last-session recap is waiting"
+                                 Visibility="{Binding Stats.HasUnseenRecap, Converter={StaticResource BoolToVis}}" />
+                    </StackPanel>
+                </TabItem.Header>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="14">
+                    <StackPanel Width="820" HorizontalAlignment="Center">
+                        <Border x:Name="LastSessionCard"
+                                Background="{DynamicResource BgPanel}"
+                                CornerRadius="8" Padding="18" Margin="0,8,0,0">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Stats.LastSessionTitle}" Value="">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Content="Export PNG"
+                                        Style="{StaticResource ActionButton}" Padding="12,5"
+                                        VerticalAlignment="Top" Margin="6,0,0,0"
+                                        Click="ExportLastSessionButton_Click"
+                                        ToolTip="Save this card as a PNG image — nothing is uploaded or shared" />
+                                <Button DockPanel.Dock="Right" Content="Preview"
+                                        x:Name="PreviewLastSessionButton"
+                                        Style="{StaticResource ActionButton}" Padding="12,5"
+                                        VerticalAlignment="Top"
+                                        Click="PreviewLastSessionButton_Click"
+                                        ToolTip="See the exported card at full size before saving it" />
+                                <StackPanel>
+                                    <TextBlock Text="{Binding Stats.LastSessionTitle}"
+                                               Foreground="{DynamicResource Accent}"
+                                               FontSize="16" FontWeight="Bold" Margin="0,0,0,6" />
+                                    <ItemsControl ItemsSource="{Binding Stats.LastSessionLines}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding}" Foreground="{StaticResource TextPrimary}"
+                                                           FontSize="13" Margin="0,1" />
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+
+                        <!-- Shown only when there is no card yet, so the tab never looks broken. -->
+                        <TextBlock Foreground="{StaticResource TextMuted}" Margin="4,10,0,0"
+                                   TextWrapping="Wrap"
+                                   Text="No session recorded yet. Play a game with the app running, then close the game — a recap appears here.">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Stats.LastSessionTitle}" Value="">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+
+                        <!-- RECAP_CARD_SAMPLE — TEMPORARY (2 Aug 2026). Builds a stand-in
+                             session from a real library row so the exported card's design
+                             can be reviewed without playing and closing a game, and the
+                             picker covers every art source the card has to cope with.
+                             DELETE THIS BLOCK when the design is signed off; grep
+                             RECAP_CARD_SAMPLE. -->
+                        <Border Background="{DynamicResource BgPanel}" CornerRadius="8"
+                                Padding="14" Margin="0,18,0,0">
+                            <StackPanel>
+                                <TextBlock Text="Card design review (temporary)"
+                                           Foreground="{StaticResource TextMuted}"
+                                           FontSize="12" Margin="0,0,0,8" />
+                                <StackPanel Orientation="Horizontal">
+                                    <ComboBox x:Name="SamplePlatformBox" Width="170"
+                                              AutomationProperties.Name="Sample card platform"
+                                              VerticalAlignment="Center" />
+                                    <Button x:Name="SampleRecapButton" Content="Preview sample card"
+                                            Style="{StaticResource ActionButton}" Padding="12,5"
+                                            Margin="8,0,0,0" Click="SampleRecapButton_Click" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
                 </ScrollViewer>
             </TabItem>
         </TabControl>

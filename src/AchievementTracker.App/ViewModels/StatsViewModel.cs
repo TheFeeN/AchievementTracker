@@ -161,6 +161,13 @@ public sealed partial class StatsViewModel : ObservableObject
     /// </summary>
     public SessionCardData? LastSessionCard { get; private set; }
 
+    /// <summary>
+    /// Raised when a finished session produces a card. The window uses it for the opt-in
+    /// auto-open (0.51.15); it fires whether or not that setting is on, so the decision to
+    /// act stays with the one place that knows the owner's preference.
+    /// </summary>
+    public event Action<SessionCardData>? LastSessionArrived;
+
     public void SetLastSession(SessionCardData card)
     {
         ArgumentNullException.ThrowIfNull(card);
@@ -170,6 +177,7 @@ public sealed partial class StatsViewModel : ObservableObject
         foreach (var line in SessionRecapText.Lines(card.Recap))
             LastSessionLines.Add(line);
         HasUnseenRecap = true;
+        LastSessionArrived?.Invoke(card);
     }
 
     /// <summary>

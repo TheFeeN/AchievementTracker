@@ -2339,13 +2339,15 @@ internal static partial class Program
         // Only COMPOSED headers need the explicit attribute — a plain string header
         // becomes its own automation name natively. The Stats tab left the plain-
         // string exemption on 1 Aug 2026 when it gained the composed recap-dot
-        // header, so all four composed tabs must carry their names now.
+        // header. On 2 Aug 2026 the recap moved to its OWN tab and took the dot with
+        // it, so Recap is now the composed one and Stats keeps a composed header for
+        // its explicit emphasis. Five tabs, all named.
         var names = document.Descendants(presentation + "TabItem")
             .Select(tab => tab.Attribute("AutomationProperties.Name")?.Value)
             .Where(name => name is not null)
             .ToArray();
-        Equal(4, names.Length);
-        True(names.SequenceEqual(new[] { "Steam", "Xbox", "PlayStation", "Stats" }));
+        Equal(5, names.Length);
+        True(names.SequenceEqual(new[] { "Steam", "Xbox", "PlayStation", "Stats", "Recap" }));
 
         await RunOnStaAsync(() =>
         {
