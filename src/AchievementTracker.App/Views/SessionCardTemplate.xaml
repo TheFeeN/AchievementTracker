@@ -57,8 +57,13 @@
             <TextBlock x:Name="AttributionText" Grid.Row="0" FontSize="24"
                        Foreground="{DynamicResource TextMuted}" />
 
-            <TextBlock x:Name="GameNameText" Grid.Row="1" FontSize="52" FontWeight="SemiBold"
-                       Margin="0,10,0,0" TextWrapping="Wrap" MaxHeight="132"
+            <!-- The size is chosen in Populate to fit the name in at most two lines; the
+                 trimming below is only the last-resort guard for a name that will not fit
+                 even at the smallest size. MaxHeight must clear TWO lines at the largest
+                 size — set just under it, the block trimmed to one line instead of
+                 wrapping (owner-reported 2 Aug 2026 on "Minecraft: PlayStation®5 Edition"). -->
+            <TextBlock x:Name="GameNameText" Grid.Row="1" FontWeight="SemiBold"
+                       Margin="0,10,0,0" TextWrapping="Wrap" MaxHeight="150"
                        TextTrimming="CharacterEllipsis"
                        Foreground="{DynamicResource TextPrimary}" />
 

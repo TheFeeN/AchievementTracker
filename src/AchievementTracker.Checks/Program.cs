@@ -322,6 +322,7 @@ internal static partial class Program
             ("The export renders the dedicated card template, not the on-screen card", CheckRecapExportUsesTemplateAsync),
             ("The recap preview shows the exact bitmap it would save", CheckRecapPreviewMatchesExportAsync),
             ("Steam card art comes from the store box, never the 32px icon", CheckRecapCardSteamArtAsync),
+            ("A long game name shrinks to fit the card instead of being cut off", CheckRecapCardNameFitsAsync),
         };
 
         foreach (var check in checks)
@@ -3072,6 +3073,70 @@ internal static partial class Program
         // …and the label never leaks into the platform key, which behaviour depends on.
         Equal("Steam", labelled.Recap.Platform);
         return Task.CompletedTask;
+    }
+
+    // Owner-reported 2 Aug 2026: "Minecraft: PlayStation®5 Edition" rendered as
+    // "Minecraft: PlayStation®5 E…". The block wrapped and trimmed, but its MaxHeight sat
+    // just UNDER two lines at 52px, so only one line ever fitted. Two halves to the fix:
+    // the height now clears two lines, and the size shrinks for a name that still will not
+    // fit. Measured at a fixed 1.0 pixels-per-dip because the card always renders into a
+    // 96 DPI bitmap — the answer must not depend on the monitor.
+    //
+    // Deliberate breaks: return MaxNameFontSize unconditionally from FitGameNameSize; or
+    // put MainWindow.xaml's MaxHeight back under two lines (the second is caught by the
+    // pinned value below, since headless WPF cannot lay the card out to observe trimming).
+    private static Task CheckRecapCardNameFitsAsync()
+    {
+        return RunOnStaAsync(() =>
+        {
+            const string LongName = "Minecraft: PlayStation®5 Edition";
+            var full = AchievementTracker.App.Views.SessionCardTemplate.FitGameNameSize("Destiny");
+            var shrunk = AchievementTracker.App.Views.SessionCardTemplate.FitGameNameSize(LongName);
+            var huge = AchievementTracker.App.Views.SessionCardTemplate.FitGameNameSize(
+                string.Join(' ', Enumerable.Repeat("Exceptionally", 20)));
+
+            // A short name keeps the full size; a long one gives ground; nothing goes below
+            // the floor, where the trimming guard takes over.
+            Equal(AchievementTracker.App.Views.SessionCardTemplate.MaxNameFontSize, full);
+            True(shrunk <= full);
+            True(huge >= AchievementTracker.App.Views.SessionCardTemplate.MinNameFontSize);
+            True(huge < full);
+            // An empty or absent name must not fall through to the floor.
+            Equal(AchievementTracker.App.Views.SessionCardTemplate.MaxNameFontSize,
+                AchievementTracker.App.Views.SessionCardTemplate.FitGameNameSize(null));
+
+            // The chosen size genuinely fits two lines at the card's content width.
+            var typeface = new System.Windows.Media.Typeface(
+                new System.Windows.Media.FontFamily("Segoe UI"),
+                System.Windows.FontStyles.Normal, System.Windows.FontWeights.SemiBold,
+                System.Windows.FontStretches.Normal);
+            var measured = new System.Windows.Media.FormattedText(
+                LongName, CultureInfo.CurrentCulture,
+                System.Windows.FlowDirection.LeftToRight, typeface,
+                shrunk, System.Windows.Media.Brushes.Black, pixelsPerDip: 1.0)
+            {
+                MaxTextWidth = AchievementTracker.App.Views.SessionCardTemplate.NameWidth,
+            };
+            // LineHeight is an OVERRIDE setter, not the font's natural spacing — comparing
+            // against it makes every name "not fit". Measure a real line instead.
+            var oneLine = new System.Windows.Media.FormattedText(
+                "Ag", CultureInfo.CurrentCulture,
+                System.Windows.FlowDirection.LeftToRight, typeface,
+                shrunk, System.Windows.Media.Brushes.Black, pixelsPerDip: 1.0).Height;
+            True(measured.Height <= (oneLine * 2) + 0.5);
+
+            // The block's ceiling must clear two lines at the LARGEST size, or it trims
+            // before the shrink is ever consulted — the original bug.
+            var xaml = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src",
+                "AchievementTracker.App", "Views", "SessionCardTemplate.xaml"));
+            True(xaml.Contains("MaxHeight=\"150\"", StringComparison.Ordinal));
+            var lineHeight = new System.Windows.Media.FormattedText(
+                "Ag", CultureInfo.CurrentCulture,
+                System.Windows.FlowDirection.LeftToRight, typeface,
+                AchievementTracker.App.Views.SessionCardTemplate.MaxNameFontSize,
+                System.Windows.Media.Brushes.Black, pixelsPerDip: 1.0).LineHeight;
+            True(150 >= lineHeight * 2);
+        });
     }
 
     // The bounded read-only propagation probe (docs/RTA-PLAYSTATION.md, owner-scheduled

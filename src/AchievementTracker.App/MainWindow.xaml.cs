@@ -104,6 +104,36 @@ public partial class MainWindow : Window
     /// lived in a separate window — inline, it is true by construction.
     /// </remarks>
     private (Core.Services.SessionCardData Card, System.Windows.Media.Imaging.BitmapSource Bitmap)? _shownRecap;
+    private bool _recapRenderInFlight;
+
+    /// <summary>
+    /// Draws the latest card on the Recap tab if it is not already there.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Rendering is deferred to the tab rather than done when a session ends, because a
+    /// render costs an artwork request and a card nobody has looked at does not need one.
+    /// </para>
+    /// <para>
+    /// The in-flight flag matters: the render is asynchronous, so without it a tab switch
+    /// arriving while the first render is still fetching artwork would start a second one.
+    /// </para>
+    /// </remarks>
+    private void RefreshShownRecap()
+    {
+        if (_recapRenderInFlight || _shownRecap is not null) return;
+        if (!ReferenceEquals(PlatformTabs.SelectedItem, RecapTab)) return;
+        if (DataContext is not ViewModels.MainViewModel vm ||
+            vm.Stats.LastSessionCard is not { } card)
+        {
+            return;
+        }
+
+        _recapRenderInFlight = true;
+        _ = ShowRecapCardAsync(card, canSave: true)
+            .ContinueWith(_ => _recapRenderInFlight = false,
+                TaskScheduler.FromCurrentSynchronizationContext());
+    }
 
     /// <summary>
     /// Renders a card onto the Recap tab (owner decision, 2 August 2026: the card is present
@@ -312,11 +342,7 @@ public partial class MainWindow : Window
             if (ReferenceEquals(PlatformTabs.SelectedItem, RecapTab))
             {
                 viewModel.Stats.MarkRecapSeen();
-                // Render on arrival at the tab rather than the moment a session ends: the
-                // render costs an artwork request, and a card nobody has looked at yet does
-                // not need one.
-                if (_shownRecap is null && viewModel.Stats.LastSessionCard is { } pending)
-                    _ = ShowRecapCardAsync(pending, canSave: true);
+                RefreshShownRecap();
             }
         };
 
@@ -326,7 +352,7 @@ public partial class MainWindow : Window
 
         // A new card always replaces whatever the tab was showing — including a temporary
         // sample — so the tab can never present a stale card as the latest session.
-        viewModel.Stats.LastSessionArrived += card =>
+        viewModel.Stats.LastSessionArrived += _ =>
         {
             _shownRecap = null;
             // The opt-in auto-open (owner decision, 2 Aug 2026). Now that the card lives on
@@ -334,6 +360,11 @@ public partial class MainWindow : Window
             // ending while another game runs cannot put anything over it or steal focus.
             // Read at arrival rather than captured, so toggling it applies to the next card.
             if (viewModel.RecapAutoOpen) PlatformTabs.SelectedItem = RecapTab;
+            // Selecting a tab that is ALREADY selected raises no SelectionChanged, and a
+            // session can end while the owner is sitting on this tab — either way the
+            // render has to be asked for here, or the tab keeps showing the previous
+            // session's card while Export silently has nothing to write.
+            RefreshShownRecap();
         };
         Loaded += async (_, _) =>
         {

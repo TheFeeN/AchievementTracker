@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -48,6 +49,63 @@ public sealed partial class SessionCardTemplate : UserControl
     /// </remarks>
     public const double MaxArtUpscale = 2.0;
 
+    /// <summary>The game name's largest and smallest sizes, and the width it has to fit.</summary>
+    /// <remarks>
+    /// The width is the content column (1200 − the 400 art panel) less its 52px margins.
+    /// It is a constant rather than a measurement because <see cref="FitGameNameSize"/> runs
+    /// before layout — the template is filled, then measured, then rendered — and because a
+    /// fixed-size card should not have its typography depend on when it is asked.
+    /// </remarks>
+    public const double NameWidth = 696;
+    public const double MaxNameFontSize = 52;
+    public const double MinNameFontSize = 30;
+
+    /// <summary>
+    /// The largest size at which <paramref name="name"/> fits in two lines, down to
+    /// <see cref="MinNameFontSize"/> (owner-reported 2 August 2026: "Minecraft:
+    /// PlayStation®5 Edition" was ellipsised).
+    /// </summary>
+    /// <remarks>
+    /// Measured at 1.0 pixels-per-dip on purpose: the card is always rendered into a 96 DPI
+    /// bitmap, so the answer must not vary with the monitor the app happens to be on. Two
+    /// lines rather than more because the name sits above a fixed layout — a third line
+    /// would push the session block down.
+    /// </remarks>
+    public static double FitGameNameSize(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return MaxNameFontSize;
+        var typeface = new Typeface(
+            new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+        for (var size = MaxNameFontSize; size > MinNameFontSize; size -= 2)
+        {
+            if (WrappedHeight(name, typeface, size) <= (SingleLineHeight(typeface, size) * 2) + 0.5)
+                return size;
+        }
+
+        return MinNameFontSize;
+    }
+
+    /// <summary>
+    /// One line's height for this typeface and size.
+    /// </summary>
+    /// <remarks>
+    /// Measured from a probe string rather than read from <c>FormattedText.LineHeight</c>,
+    /// which is a SETTER for an override and does not report the font's natural line
+    /// spacing until something assigns it. Comparing against it silently made every name
+    /// "not fit", so every card fell to the smallest size — the first cut of this method
+    /// did exactly that.
+    /// </remarks>
+    private static double SingleLineHeight(Typeface typeface, double size) =>
+        new FormattedText("Ag", CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+            typeface, size, Brushes.Black, pixelsPerDip: 1.0).Height;
+
+    private static double WrappedHeight(string name, Typeface typeface, double size) =>
+        new FormattedText(name, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+            typeface, size, Brushes.Black, pixelsPerDip: 1.0)
+        {
+            MaxTextWidth = NameWidth,
+        }.Height;
+
     public SessionCardTemplate() => InitializeComponent();
 
     /// <summary>Fills the template in. Every optional line is removed, never blanked.</summary>
@@ -78,6 +136,7 @@ public sealed partial class SessionCardTemplate : UserControl
         }
         AttributionText.Text = SessionCardText.Attribution(data);
         GameNameText.Text = data.Recap.GameName;
+        GameNameText.FontSize = FitGameNameSize(data.Recap.GameName);
         HeadlineText.Text = SessionCardText.Headline(data.Recap);
         SessionDetailText.Text = SessionCardText.SessionDetail(data);
 
