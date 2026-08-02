@@ -323,6 +323,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         // Before any watcher reports presence, so a game still running is seen as a REVIVAL
         // of the restored session rather than the start of a new one.
         RestoreSessions();
+        RestoreLastRecap();
 
         // PlayStation starts first so its configured identity and cached
         // library are visible before any live platform initialization finishes.
@@ -1199,7 +1200,12 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         var recap = Sessions.Observe(platform, gameKey, gameName,
             key => SnapshotFor(platform, key), DateTimeOffset.Now,
             TimeSpan.FromMinutes(AppSettings.ClampSessionResumeMinutes(_settings.SessionResumeMinutes)));
-        if (recap is not null) Stats.SetLastSession(BuildSessionCard(recap));
+        if (recap is not null)
+        {
+            Stats.SetLastSession(BuildSessionCard(recap));
+            SaveLastRecap(recap);
+        }
+
         PersistSessions();
     }
 
@@ -1238,6 +1244,51 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     /// session finalises at its last heartbeat once the window passes, which is the honest
     /// end time. A restore never overwrites a session already live in this run.
     /// </remarks>
+    [SuppressMessage("Design", "CA1031", Justification =
+        "Persisting the recap is a convenience; a cache hiccup must never break the presence path.")]
+    private void SaveLastRecap(SessionRecap recap)
+    {
+        try
+        {
+            _cache?.SaveLastRecap(recap);
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLog.Current.WriteException(
+                "Application", "Recap.Persist", ex, severity: "Warning");
+        }
+    }
+
+    /// <summary>
+    /// Puts the last finished recap back on the Recap tab after a restart (owner request,
+    /// 2 August 2026).
+    /// </summary>
+    /// <remarks>
+    /// The CARD is rebuilt from the stored session rather than stored whole, so it reflects
+    /// the library as it is now — and nothing here needs migrating when the card gains a
+    /// field. The unseen dot is deliberately NOT re-armed: this card has been seen, and
+    /// dotting the tab on every launch would train the owner to ignore the marker.
+    /// </remarks>
+    [SuppressMessage("Design", "CA1031", Justification =
+        "A failed restore must not block startup; the tab simply shows its empty state.")]
+    private void RestoreLastRecap()
+    {
+        if (_cache is not { } cache) return;
+        try
+        {
+            if (cache.LoadLastRecap() is { } recap)
+            {
+                Stats.SetLastSession(BuildSessionCard(recap));
+                Stats.MarkRecapSeen();
+            }
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLog.Current.WriteException(
+                "Application", "Recap.Restore", ex, severity: "Warning");
+        }
+    }
+
     [SuppressMessage("Design", "CA1031", Justification =
         "A failed restore must not block startup; the session is simply lost, as it was before.")]
     private void RestoreSessions()

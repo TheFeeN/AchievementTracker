@@ -1342,6 +1342,81 @@ public sealed class CacheDb
         tx.Commit();
     }
 
+    /// <summary>
+    /// Stores the finished recap so the Recap tab is not empty after a restart (0.51.32).
+    /// One row, replaced each time: the tab shows the last session and only the last.
+    /// </summary>
+    public void SaveLastRecap(Services.SessionRecap recap)
+    {
+        ArgumentNullException.ThrowIfNull(recap);
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO last_recap(
+                id, platform, game_key, game_name, started_at, ended_at, duration_seconds,
+                unlocks, score, completion_before, completion_after, platinum_earned,
+                groups_completed)
+            VALUES (1, $platform, $key, $name, $started, $ended, $duration,
+                    $unlocks, $score, $before, $after, $platinum, $groups)
+            ON CONFLICT(id) DO UPDATE SET
+                platform = excluded.platform, game_key = excluded.game_key,
+                game_name = excluded.game_name, started_at = excluded.started_at,
+                ended_at = excluded.ended_at, duration_seconds = excluded.duration_seconds,
+                unlocks = excluded.unlocks, score = excluded.score,
+                completion_before = excluded.completion_before,
+                completion_after = excluded.completion_after,
+                platinum_earned = excluded.platinum_earned,
+                groups_completed = excluded.groups_completed;
+            """;
+        cmd.Parameters.AddWithValue("$platform", recap.Platform);
+        cmd.Parameters.AddWithValue("$key", (object?)recap.GameKey ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$name", recap.GameName);
+        cmd.Parameters.AddWithValue("$started", recap.StartedAt.ToUnixTimeSeconds());
+        cmd.Parameters.AddWithValue("$ended", recap.EndedAt.ToUnixTimeSeconds());
+        cmd.Parameters.AddWithValue("$duration", (long)recap.Duration.TotalSeconds);
+        cmd.Parameters.AddWithValue("$unlocks", recap.UnlocksEarned);
+        cmd.Parameters.AddWithValue("$score", (object?)recap.ScoreEarned ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$before", recap.CompletionBefore);
+        cmd.Parameters.AddWithValue("$after", recap.CompletionAfter);
+        cmd.Parameters.AddWithValue("$platinum", recap.PlatinumEarned ? 1 : 0);
+        cmd.Parameters.AddWithValue("$groups", recap.GroupsCompleted.Count == 0
+            ? DBNull.Value
+            : string.Join(GroupSeparator, recap.GroupsCompleted));
+        cmd.ExecuteNonQuery();
+    }
+
+    /// <summary>The last finished recap, or null if none has been recorded.</summary>
+    public Services.SessionRecap? LoadLastRecap()
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT platform, game_key, game_name, started_at, ended_at, duration_seconds,
+                   unlocks, score, completion_before, completion_after, platinum_earned,
+                   groups_completed
+            FROM last_recap WHERE id = 1
+            """;
+        using var reader = cmd.ExecuteReader();
+        if (!reader.Read()) return null;
+        return new Services.SessionRecap(
+            reader.GetString(0),
+            reader.GetString(2),
+            DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(3)),
+            DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(4)),
+            reader.GetInt32(6),
+            reader.IsDBNull(7) ? null : reader.GetInt32(7),
+            reader.GetDouble(8),
+            reader.GetDouble(9))
+        {
+            Duration = TimeSpan.FromSeconds(reader.GetInt64(5)),
+            GameKey = reader.IsDBNull(1) ? null : reader.GetString(1),
+            PlatinumEarned = reader.GetInt32(10) != 0,
+            GroupsCompleted = reader.IsDBNull(11)
+                ? []
+                : [.. reader.GetString(11).Split(GroupSeparator, StringSplitOptions.RemoveEmptyEntries)],
+        };
+    }
+
     /// <summary>The sessions a previous run left behind, keyed by platform.</summary>
     public IReadOnlyDictionary<string, Services.SessionRecorder.Active> LoadPlaySessions()
     {

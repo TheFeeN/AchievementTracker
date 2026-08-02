@@ -325,6 +325,7 @@ internal static partial class Program
             ("An interrupted session resumes instead of ending", CheckSessionResumeAsync),
             ("A resumed session excludes the time nothing was running", CheckSessionResumeDurationAsync),
             ("A live unlock raises the row's Gamerscore, not just its count", CheckXboxUnlockRaisesScoreAsync),
+            ("The finished recap survives a restart", CheckLastRecapPersistsAsync),
         };
 
         foreach (var check in checks)
@@ -3225,6 +3226,71 @@ internal static partial class Program
         var renderer = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src",
             "AchievementTracker.App", "SessionCardRenderer.cs"));
         True(renderer.Contains("SafeRemoteImage.CreateMutedSource(colour)", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
+    // Owner request 2 Aug 2026, straight after v13 made in-flight sessions durable: the
+    // FINISHED card was still memory-only, so closing the app emptied the Recap tab even
+    // though the session had ended properly. Only the session facts are stored — the card is
+    // rebuilt from the library on load, so it reflects the library as it is now and nothing
+    // needs migrating when the card gains a field.
+    //
+    // Deliberate breaks: drop the SaveLastRecap call from ObserveSession; or re-arm the
+    // unseen dot on restore.
+    private static Task CheckLastRecapPersistsAsync()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks",
+            Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var cache = new CacheDb(Path.Combine(dir, "cache.db"));
+
+        True(cache.LoadLastRecap() is null);   // nothing recorded yet
+
+        var recap = new SessionRecap("Xbox", "Halo: Campaign Evolved",
+            DateTimeOffset.FromUnixTimeSeconds(1_770_000_000),
+            DateTimeOffset.FromUnixTimeSeconds(1_770_007_200),
+            UnlocksEarned: 3, ScoreEarned: 60, CompletionBefore: 12.5, CompletionAfter: 18.25)
+        {
+            Duration = TimeSpan.FromMinutes(96),
+            GameKey = "t1",
+            PlatinumEarned = false,
+            GroupsCompleted = ["Base game"],
+        };
+        cache.SaveLastRecap(recap);
+
+        var back = cache.LoadLastRecap();
+        True(back is not null);
+        Equal(recap.Platform, back!.Platform);
+        Equal(recap.GameName, back.GameName);
+        Equal(recap.GameKey, back.GameKey);
+        Equal(recap.StartedAt, back.StartedAt);
+        Equal(recap.EndedAt, back.EndedAt);
+        Equal(recap.UnlocksEarned, back.UnlocksEarned);
+        Equal(recap.ScoreEarned, back.ScoreEarned);
+        Equal(recap.CompletionBefore, back.CompletionBefore);
+        Equal(recap.CompletionAfter, back.CompletionAfter);
+        Equal(1, back.GroupsCompleted.Count);
+        Equal("Base game", back.GroupsCompleted[0]);
+        // The accumulated duration is the point of storing it: it is NOT the bookend span.
+        Equal(TimeSpan.FromMinutes(96), back.Duration);
+        True(back.Duration != back.EndedAt - back.StartedAt);
+
+        // One row only — a second save replaces rather than accumulates.
+        cache.SaveLastRecap(recap with { GameName = "Destiny", UnlocksEarned = 1 });
+        var replaced = cache.LoadLastRecap();
+        Equal("Destiny", replaced!.GameName);
+        Equal(1, replaced.UnlocksEarned);
+        // A PlayStation platinum survives too.
+        cache.SaveLastRecap(recap with { Platform = "PlayStation", PlatinumEarned = true });
+        True(cache.LoadLastRecap()!.PlatinumEarned);
+
+        var vm = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src",
+            "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
+        True(vm.Contains("SaveLastRecap(recap);", StringComparison.Ordinal));
+        True(vm.Contains("RestoreLastRecap();", StringComparison.Ordinal));
+        // The restored card is NOT unseen: dotting the tab on every launch would train the
+        // owner to ignore the marker.
+        True(vm.Contains("Stats.MarkRecapSeen();", StringComparison.Ordinal));
         return Task.CompletedTask;
     }
 

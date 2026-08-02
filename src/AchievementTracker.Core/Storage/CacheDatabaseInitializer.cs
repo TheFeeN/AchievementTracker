@@ -29,7 +29,7 @@ internal sealed record CacheDatabaseInitialization(
 /// </summary>
 internal static class CacheDatabaseInitializer
 {
-    internal const int CurrentSchemaVersion = 13;
+    internal const int CurrentSchemaVersion = 14;
     internal const int BusyTimeoutMilliseconds = 5_000;
 
     private static readonly string[] RequiredTables =
@@ -247,6 +247,9 @@ internal static class CacheDatabaseInitializer
                     case 13:
                         AddPlaySessions(connection, transaction);
                         break;
+                    case 14:
+                        AddLastRecap(connection, transaction);
+                        break;
                     default:
                         throw new CacheDatabaseException(
                             $"No cache migration is registered for schema version {targetVersion}.");
@@ -269,6 +272,7 @@ internal static class CacheDatabaseInitializer
                     11 => "PRAGMA user_version = 11;",
                     12 => "PRAGMA user_version = 12;",
                     13 => "PRAGMA user_version = 13;",
+                    14 => "PRAGMA user_version = 14;",
                     _ => throw new CacheDatabaseException(
                         $"No cache version pragma is registered for schema version {targetVersion}."),
                 };
@@ -711,6 +715,42 @@ internal static class CacheDatabaseInitializer
             Execute(connection, transaction,
                 "UPDATE xbox_content_batches SET seen = 1 WHERE seen IS NULL;");
         }
+    }
+
+    private static void AddLastRecap(
+        SqliteConnection connection,
+        SqliteTransaction transaction)
+    {
+        // The finished recap card survives a restart (owner request, 2 August 2026, straight
+        // after v13: "if the recap isn't saved then yes i want that to persist just incase").
+        // v13 made in-flight SESSIONS durable; the completed card was still memory-only, so
+        // closing the app emptied the Recap tab even though the session had ended properly.
+        //
+        // ONE row, enforced by a constant primary key: the tab shows the last session and
+        // only the last, so a second row could only ever be stale.
+        //
+        // Only the SESSION facts are stored, not the rendered card. Everything else the card
+        // shows — lifetime counts, artwork, the platform label, the platinum — is rebuilt
+        // from the library on load, so a card restored tomorrow reflects the library as it is
+        // then rather than a frozen copy, and nothing here has to be migrated when the card
+        // gains a field.
+        Execute(connection, transaction, """
+            CREATE TABLE IF NOT EXISTS last_recap(
+                id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
+                platform TEXT NOT NULL,
+                game_key TEXT,
+                game_name TEXT NOT NULL,
+                started_at INTEGER NOT NULL,
+                ended_at INTEGER NOT NULL,
+                duration_seconds INTEGER NOT NULL,
+                unlocks INTEGER NOT NULL,
+                score INTEGER,
+                completion_before REAL NOT NULL,
+                completion_after REAL NOT NULL,
+                platinum_earned INTEGER NOT NULL,
+                groups_completed TEXT
+            );
+            """);
     }
 
     private static void AddPlaySessions(
