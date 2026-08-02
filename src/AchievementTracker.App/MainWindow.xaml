@@ -1236,7 +1236,16 @@
                              PNG the Export button writes — no second layout to disagree. -->
                         <Image x:Name="RecapCardImage" Stretch="Uniform"
                                HorizontalAlignment="Center" Margin="0,4,0,0"
-                               AutomationProperties.Name="Session recap card" />
+                               AutomationProperties.Name="Session recap card">
+                            <!-- Right-click the card itself, which is where the hand goes
+                                 first (owner request, 2 August 2026). -->
+                            <Image.ContextMenu>
+                                <ContextMenu>
+                                    <MenuItem Header="Copy image" Click="CopyRecapCard_Click" />
+                                    <MenuItem Header="Save as PNG…" Click="ExportLastSessionButton_Click" />
+                                </ContextMenu>
+                            </Image.ContextMenu>
+                        </Image>
 
                         <DockPanel x:Name="RecapActions" Margin="0,12,0,0" LastChildFill="False">
                             <TextBlock x:Name="RecapSizeNote" DockPanel.Dock="Left"
@@ -1247,6 +1256,15 @@
                                     Style="{StaticResource ActionButton}" Padding="12,5"
                                     Click="ExportLastSessionButton_Click"
                                     ToolTip="Save this card as a PNG image — nothing is uploaded or shared" />
+                            <Button DockPanel.Dock="Right" Content="Copy image"
+                                    Style="{StaticResource ActionButton}" Padding="12,5"
+                                    Margin="0,0,8,0"
+                                    Click="CopyRecapCard_Click"
+                                    ToolTip="Copy the card to the clipboard, ready to paste into a chat or a post" />
+                            <TextBlock x:Name="RecapStatusText" DockPanel.Dock="Right"
+                                       Foreground="{StaticResource UnlockGreen}" FontSize="12"
+                                       Margin="12,0,12,0" TextTrimming="CharacterEllipsis"
+                                       VerticalAlignment="Center" />
                         </DockPanel>
 
                         <!-- Shown only when there is no card yet, so the tab never looks broken. -->

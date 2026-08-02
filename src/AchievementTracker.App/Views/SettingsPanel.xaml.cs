@@ -89,6 +89,7 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
         SteamHideInactiveBox.IsChecked = settings.SteamHideInactiveGames;
         SteamShowHiddenNamesBox.IsChecked = settings.SteamShowHiddenNames;
         BackupFolderBox.Text = settings.BackupFolder ?? "";
+        ScreenshotFolderBox.Text = settings.ScreenshotFolder ?? "";
         LastBackupText.Text = DataBackup.DescribeLastBackup(
             settings.LastAutoBackupAt, settings.LastManualBackupAt);
 
@@ -323,6 +324,32 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
         _settings.BackupFolder = dialog.FolderName;
         SettingsStore.Save(_settings);
         BackupStatusText.Text = "Backup folder saved.";
+    }
+
+    /// <summary>
+    /// The recap-card screenshot folder. Saved the moment it is chosen, for the same reason
+    /// the backup folder is: exporting a card is a thing the owner does from the Recap tab,
+    /// not from Settings, so it must not depend on remembering to press Save here.
+    /// </summary>
+    private void ChooseScreenshotFolderButton_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "Choose the screenshot folder" };
+        var current = ScreenshotFolderBox.Text.Trim();
+        if (current.Length > 0 && Directory.Exists(current))
+            dialog.InitialDirectory = current;
+        if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;
+        ScreenshotFolderBox.Text = dialog.FolderName;
+        _settings.ScreenshotFolder = dialog.FolderName;
+        SettingsStore.Save(_settings);
+        BackupStatusText.Text = "Screenshot folder saved.";
+    }
+
+    private void ClearScreenshotFolderButton_Click(object sender, RoutedEventArgs e)
+    {
+        ScreenshotFolderBox.Text = "";
+        _settings.ScreenshotFolder = null;
+        SettingsStore.Save(_settings);
+        BackupStatusText.Text = "Screenshot folder cleared — exports will ask where to save.";
     }
 
     [SuppressMessage("Design", "CA1031", Justification =
@@ -738,6 +765,9 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
         _settings.RaiseWindowOnUnlock = RaiseOnUnlockBox.IsChecked == true;
         _settings.ShowNowPlayingToast = NowPlayingToastBox.IsChecked == true;
         _settings.RecapAutoOpen = RecapAutoOpenBox.IsChecked == true;
+        _settings.ScreenshotFolder = string.IsNullOrWhiteSpace(ScreenshotFolderBox.Text)
+            ? null
+            : ScreenshotFolderBox.Text.Trim();
         _settings.UnlockToastPosition = SelectedToastPosition();
         _settings.SteamShowOnlyAchievementGames = SteamOnlyAchievementsBox.IsChecked == true;
         _settings.SteamHideInactiveGames = SteamHideInactiveBox.IsChecked == true;

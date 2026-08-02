@@ -86,6 +86,13 @@ public sealed class AppSettings
     public bool RecapAutoOpen { get; set; }
 
     /// <summary>
+    /// Where exported recap cards are written (owner request, 1 August 2026, built
+    /// 2 August). Empty means ask each time with a save dialog — which is the behaviour
+    /// before this existed, so leaving it unset changes nothing.
+    /// </summary>
+    public string? ScreenshotFolder { get; set; }
+
+    /// <summary>
     /// The away-digest watermark (0.50.7): stamped at app close, so the next
     /// launch's "While you were away" window covers exactly the closed period.
     /// Null until the first close — the first-ever launch shows no digest

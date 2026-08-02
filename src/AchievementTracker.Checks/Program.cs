@@ -2828,25 +2828,52 @@ internal static partial class Program
     }
 
     // The export writes into a folder the owner configures, so the file name is generated
-    // rather than typed. Real game titles carry trademark symbols, colons, slashes and
-    // non-Latin script — merely stripping Path.GetInvalidFileNameChars would still leave
-    // "Borderlands® 3" and "NieR:Automata™" as file names. Reduce to letters/digits.
+    // rather than typed. His format (2 Aug 2026): "Destiny - Xbox - 4Ach - 02-08-2026".
     //
-    // Deliberate break: return the raw game name — the invalid-character leg reddens.
+    // He wrote the date with SLASHES, which cannot appear in a file name on any platform —
+    // it is the path separator. Hyphens are used instead, keeping his day-month-year order.
+    // The same trap bites the platform label: a cross-generation PlayStation set is "PS4/PS5".
+    // Real titles also carry trademark symbols and colons, so everything that reaches the
+    // name is sanitised rather than trusted.
+    //
+    // Deliberate breaks: return the raw game name; or drop the Clean() call on the platform.
     private static Task CheckRecapCardFileNameAsync()
     {
-        static SessionRecap Named(string name) =>
-            new("Steam", name,
-                new DateTimeOffset(2026, 8, 2, 19, 0, 0, TimeSpan.Zero),
-                new DateTimeOffset(2026, 8, 2, 21, 14, 0, TimeSpan.Zero),
-                1, null, 0, 0);
+        static SessionCardData Named(string name, string platform = "Steam", string? label = null,
+            int unlocks = 4) =>
+            new(new SessionRecap(platform, name,
+                    new DateTimeOffset(2026, 8, 2, 19, 0, 0, TimeSpan.Zero),
+                    new DateTimeOffset(2026, 8, 2, 21, 14, 0, TimeSpan.Zero),
+                    unlocks, null, 0, 0),
+                "TheFeeN_", new SessionCardLifetime(1, 2, null, null, null, null), null, false)
+            { PlatformLabel = label };
 
-        Equal("idle-slayer-20260802-2114.png", SessionCardText.FileName(Named("Idle Slayer")));
-        Equal("borderlands-3-20260802-2114.png", SessionCardText.FileName(Named("Borderlands® 3")));
-        Equal("nier-automata-20260802-2114.png", SessionCardText.FileName(Named("NieR:Automata™")));
-        // A title with nothing usable still produces a valid name rather than ".png".
-        Equal("session-20260802-2114.png", SessionCardText.FileName(Named("★☆★")));
-        Equal("session-20260802-2114.png", SessionCardText.FileName(Named("")));
+        // The owner's own example, verbatim.
+        Equal("Destiny - Xbox - 4Ach - 02-08-2026.png",
+            SessionCardText.FileName(Named("Destiny", "Xbox", "Xbox")));
+        // PlayStation says trophies.
+        Equal("Astro Bot - PS5 - 4Tph - 02-08-2026.png",
+            SessionCardText.FileName(Named("Astro Bot", "PlayStation", "PS5")));
+        Equal("Halo - Xbox 360 - 1Ach - 02-08-2026.png",
+            SessionCardText.FileName(Named("Halo", "Xbox", "Xbox 360", unlocks: 1)));
+        // A zero-unlock session still names itself honestly.
+        Equal("Halo - Xbox - 0Ach - 02-08-2026.png",
+            SessionCardText.FileName(Named("Halo", "Xbox", "Xbox", unlocks: 0)));
+        // The label falls back to the platform key when there is none.
+        Equal("Halo - Steam - 4Ach - 02-08-2026.png", SessionCardText.FileName(Named("Halo")));
+
+        // The slash in a cross-generation label must not create a directory.
+        var crossGen = SessionCardText.FileName(Named("Minecraft", "PlayStation", "PS4/PS5"));
+        True(!crossGen.Contains('/', StringComparison.Ordinal));
+        True(crossGen.Contains("PS4 PS5", StringComparison.Ordinal));
+
+        // Real titles keep their readable shape; only the illegal characters go.
+        Equal("Borderlands® 3 - Steam - 4Ach - 02-08-2026.png",
+            SessionCardText.FileName(Named("Borderlands® 3")));
+        Equal("NieR Automata™ - Steam - 4Ach - 02-08-2026.png",
+            SessionCardText.FileName(Named("NieR:Automata™")));
+        // A title with nothing usable still produces a valid name rather than " - Steam - …".
+        True(SessionCardText.FileName(Named("")).StartsWith("Session - ", StringComparison.Ordinal));
 
         var invalid = Path.GetInvalidFileNameChars();
         foreach (var name in new[] { "Idle Slayer", "Borderlands® 3", "NieR:Automata™", "★☆★", "a/b\\c*?" })
@@ -2998,6 +3025,21 @@ internal static partial class Program
 
         // Auto-open selects the tab; no window appears over a running game.
         True(window.Contains("PlatformTabs.SelectedItem = RecapTab", StringComparison.Ordinal));
+
+        // The card can be copied to the clipboard as well as saved (owner request, 2 Aug
+        // 2026: "saves having to download multiple .PNGs"), from a right-click on the card
+        // itself as well as a button — and it copies the bitmap that is ON SCREEN.
+        True(xaml.Contains("Click=\"CopyRecapCard_Click\"", StringComparison.Ordinal));
+        True(xaml.Contains("<MenuItem Header=\"Copy image\"", StringComparison.Ordinal));
+        True(window.Contains("Clipboard.SetImage(shown.Bitmap)", StringComparison.Ordinal));
+
+        // A configured screenshot folder saves in one click; without one the dialog stays,
+        // which is the behaviour that existed before the setting.
+        True(window.Contains("ScreenshotFolder", StringComparison.Ordinal));
+        True(window.Contains("new Microsoft.Win32.SaveFileDialog", StringComparison.Ordinal));
+        // An existing file is never overwritten — two sessions of the same game on the same
+        // day with the same count generate the same name, and losing the first is silent.
+        True(window.Contains("UniquePath(", StringComparison.Ordinal));
         return Task.CompletedTask;
     }
 

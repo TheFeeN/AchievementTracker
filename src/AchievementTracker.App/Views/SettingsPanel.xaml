@@ -279,6 +279,33 @@
                                     Click="RestoreBackupButton_Click"
                                     ToolTip="Pick a backup zip; settings and cached data restore together when the app next starts" />
                         </Grid>
+                        <!-- Where exported recap cards go (owner request, 1 August 2026).
+                             Empty keeps the save dialog, which is the behaviour that
+                             existed before this setting. -->
+                        <TextBlock Text="Session recap screenshots" Margin="0,14,0,4"
+                                   Foreground="{StaticResource TextPrimary}" />
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="ScreenshotFolderBox" MinWidth="120" IsReadOnly="True"
+                                     AutomationProperties.Name="Screenshot folder"
+                                     Padding="6,4" VerticalAlignment="Center"
+                                     Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
+                                     BorderBrush="{DynamicResource BorderMuted}"
+                                     ToolTip="Where exported recap cards are written" />
+                            <Button Grid.Column="1" Content="Choose folder…" Style="{StaticResource ActionButton}"
+                                    Padding="14,7" Margin="10,0,0,0"
+                                    Click="ChooseScreenshotFolderButton_Click"
+                                    ToolTip="Pick the folder recap cards are saved to. Export then saves in one click with no dialog." />
+                            <Button Grid.Column="2" Content="Clear" Style="{StaticResource ActionButton}"
+                                    Padding="14,7" Margin="10,0,0,0"
+                                    Click="ClearScreenshotFolderButton_Click"
+                                    ToolTip="Go back to being asked where to save each card" />
+                        </Grid>
+
                         <TextBlock x:Name="LastBackupText" Foreground="{StaticResource TextMuted}"
                                    TextWrapping="Wrap" Margin="0,0,0,3"
                                    ToolTip="The newest backup of either kind; the weekly automatic backup still runs on its own clock" />

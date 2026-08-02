@@ -358,23 +358,49 @@ public static class SessionCardText
         return parts.Length == 0 ? null : string.Join("/", parts);
     }
 
-    /// <summary>The generated file name for the configured screenshot folder.</summary>
+    /// <summary>
+    /// The generated file name: <c>Destiny - Xbox - 4Ach - 02-08-2026.png</c>.
+    /// </summary>
     /// <remarks>
-    /// The game name is reduced to letters, digits and single hyphens rather than merely
-    /// stripping <c>Path.GetInvalidFileNameChars</c>: real titles carry trademark symbols,
-    /// colons and non-Latin script, and the export is a file the owner shares.
+    /// <para>
+    /// The owner's format (2 August 2026), with one forced change: he wrote the date as
+    /// <c>02/08/2026</c>, and <b>a forward slash cannot appear in a file name on any
+    /// platform</b> — it is a path separator. Hyphens are used instead, which keeps the
+    /// day-month-year order he asked for.
+    /// </para>
+    /// <para>
+    /// The unit follows the platform terminology rule: <c>Ach</c> on Steam and Xbox,
+    /// <c>Tph</c> on PlayStation.
+    /// </para>
+    /// <para>
+    /// Everything that reaches the name is sanitised rather than trusted. Real titles carry
+    /// trademark symbols, colons and non-Latin script, and a cross-generation PlayStation
+    /// label is <c>PS4/PS5</c> — which contains the very character that cannot be there.
+    /// Invalid characters become spaces and runs of whitespace collapse, so the result stays
+    /// readable instead of merely legal.
+    /// </para>
     /// </remarks>
-    public static string FileName(SessionRecap recap)
+    public static string FileName(SessionCardData data)
     {
-        ArgumentNullException.ThrowIfNull(recap);
-        var slug = new string([.. recap.GameName
-            .Select(c => char.IsLetterOrDigit(c) ? char.ToLowerInvariant(c) : '-')]);
-        while (slug.Contains("--", StringComparison.Ordinal))
-            slug = slug.Replace("--", "-", StringComparison.Ordinal);
-        slug = slug.Trim('-');
-        if (slug.Length > 60) slug = slug[..60].TrimEnd('-');
-        if (slug.Length == 0) slug = "session";
+        ArgumentNullException.ThrowIfNull(data);
+        var name = Clean(data.Recap.GameName);
+        if (name.Length > 60) name = name[..60].TrimEnd();
+        if (name.Length == 0) name = "Session";
+        var platform = Clean(string.IsNullOrWhiteSpace(data.PlatformLabel)
+            ? data.Recap.Platform
+            : data.PlatformLabel);
+        var unit = data.Recap.Platform == "PlayStation" ? "Tph" : "Ach";
         return string.Create(CultureInfo.InvariantCulture,
-            $"{slug}-{recap.EndedAt:yyyyMMdd-HHmm}.png");
+            $"{name} - {platform} - {data.Recap.UnlocksEarned}{unit} - {data.Recap.EndedAt:dd-MM-yyyy}.png");
+    }
+
+    private static string Clean(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return "";
+        var invalid = Path.GetInvalidFileNameChars();
+        var cleaned = new string([.. value.Select(c => invalid.Contains(c) ? ' ' : c)]);
+        while (cleaned.Contains("  ", StringComparison.Ordinal))
+            cleaned = cleaned.Replace("  ", " ", StringComparison.Ordinal);
+        return cleaned.Trim();
     }
 }

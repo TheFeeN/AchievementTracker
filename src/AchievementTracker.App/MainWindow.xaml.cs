@@ -174,16 +174,73 @@ public partial class MainWindow : Window
     private async Task SaveSessionCardAsync(
         Core.Services.SessionCardData card, System.Windows.Media.Imaging.BitmapSource rendered)
     {
-        var dialog = new Microsoft.Win32.SaveFileDialog
+        var name = Core.Services.SessionCardText.FileName(card);
+        var folder = (DataContext as ViewModels.MainViewModel)?.ScreenshotFolder;
+        string path;
+        if (!string.IsNullOrWhiteSpace(folder) && System.IO.Directory.Exists(folder))
         {
-            Title = "Export the session recap",
-            Filter = "PNG image|*.png",
-            FileName = Core.Services.SessionCardText.FileName(card.Recap),
-        };
-        if (dialog.ShowDialog(this) != true) return;
+            // A configured folder means one click and no dialog (owner request). The file
+            // is never overwritten: two sessions of the same game, on the same day, with the
+            // same count produce the same name, and losing the first would be silent.
+            path = UniquePath(System.IO.Path.Combine(folder, name));
+        }
+        else
+        {
+            var dialog = new Microsoft.Win32.SaveFileDialog
+            {
+                Title = "Export the session recap",
+                Filter = "PNG image|*.png",
+                FileName = name,
+            };
+            if (dialog.ShowDialog(this) != true) return;
+            path = dialog.FileName;
+        }
 
-        await System.IO.File.WriteAllBytesAsync(
-            dialog.FileName, SessionCardRenderer.ToPng(rendered));
+        await System.IO.File.WriteAllBytesAsync(path, SessionCardRenderer.ToPng(rendered));
+        RecapStatusText.Text =$"Recap saved to {path}";
+    }
+
+    /// <summary>The given path, or the first " (2)", " (3)" variant that does not exist.</summary>
+    private static string UniquePath(string path)
+    {
+        if (!System.IO.File.Exists(path)) return path;
+        var dir = System.IO.Path.GetDirectoryName(path) ?? "";
+        var stem = System.IO.Path.GetFileNameWithoutExtension(path);
+        var ext = System.IO.Path.GetExtension(path);
+        for (var n = 2; n < 1000; n++)
+        {
+            var candidate = System.IO.Path.Combine(dir, $"{stem} ({n}){ext}");
+            if (!System.IO.File.Exists(candidate)) return candidate;
+        }
+
+        return path;
+    }
+
+    /// <summary>
+    /// Puts the card on the clipboard for pasting straight into a chat or a post (owner
+    /// request, 2 August 2026: "saves having to download multiple .PNGs").
+    /// </summary>
+    /// <remarks>
+    /// The bitmap is the one on screen, so what is pasted is what was seen — the same rule
+    /// the Export button follows. Clipboard writes can fail transiently when another process
+    /// holds it open, which is a normal Windows condition and not worth a dialog.
+    /// </remarks>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification =
+        "A clipboard write is fail-soft; another process holding the clipboard is ordinary.")]
+    private void CopyRecapCard_Click(object sender, RoutedEventArgs e)
+    {
+        if (_shownRecap is not { } shown) return;
+        try
+        {
+            Clipboard.SetImage(shown.Bitmap);
+            RecapStatusText.Text ="Recap card copied — paste it anywhere that takes an image.";
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLog.Current.WriteException(
+                "Application", "SessionRecap.Copy", ex, severity: "Warning");
+            RecapStatusText.Text ="The card could not be copied — try again in a moment.";
+        }
     }
 
     private void ReportCardFailure(string operation, Exception ex)

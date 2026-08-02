@@ -1315,6 +1315,12 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     /// </summary>
     internal bool RecapAutoOpen => _settings.RecapAutoOpen;
 
+    /// <summary>
+    /// Where exported recap cards go, or null to ask each time (0.51.27). Read live so a
+    /// folder chosen in Settings applies to the very next export without a restart.
+    /// </summary>
+    internal string? ScreenshotFolder => _settings.ScreenshotFolder;
+
     /// <summary>The game row's current counts — the recorder diffs these at start vs end.</summary>
     private SessionSnapshot? SnapshotFor(string platform, string gameKey)
     {
