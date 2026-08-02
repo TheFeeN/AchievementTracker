@@ -168,12 +168,15 @@ public sealed partial class SessionCardTemplate : UserControl
 
         ApplyRing(SessionCardRing.For(data));
 
-        // Tile captions are capitalised too (owner decision, 2 August 2026).
+        // Tile captions are capitalised too (owner decision, 2 August 2026). The ORDER is
+        // the point: count, then the platform's own middle figure — Gamerscore on Xbox, the
+        // platinum on PlayStation — then playtime, so all three platforms read alike.
         LifetimeTiles.Children.Clear();
         AddTile(SessionCardText.LifetimeUnlockedText(data),
             data.Recap.Platform == "PlayStation" ? "Trophies earned" : "Unlocked");
         if (SessionCardText.LifetimeScoreText(data.Lifetime) is { } score)
             AddTile(score, "Gamerscore");
+        AddPlatinumTile(data, platinum);
         if (SessionCardText.PlaytimeText(data.Lifetime) is { } played)
             AddTile(played.Replace(" played", "", StringComparison.Ordinal), "Played");
 
@@ -193,15 +196,54 @@ public sealed partial class SessionCardTemplate : UserControl
         PlatinumBannerText.Text = banner ?? "";
         // The banner always shows the platinum in FULL colour — it was just earned.
         PlatinumBannerIcon.Source = banner is null ? null : platinum;
+    }
 
-        // No platinum defined ⇒ no tile. A greyed platinum on a game that cannot have one
-        // reads as a failure rather than an absence.
-        var hasPlatinum = data.PlatinumIconUrl is { Length: > 0 };
-        PlatinumTile.Visibility = hasPlatinum ? Visibility.Visible : Visibility.Collapsed;
-        PlatinumTileIcon.Source = hasPlatinum ? platinum : null;
-        PlatinumTileValue.Text = SessionCardText.PlatinumStatusText(data.PlatinumHeld);
-        PlatinumTileValue.Foreground = (Brush)FindResource(
-            data.PlatinumHeld ? "TextPrimary" : "TextMuted");
+    /// <summary>
+    /// The all-time platinum tile, in the same slot Gamerscore occupies on Xbox.
+    /// </summary>
+    /// <remarks>
+    /// Adds NOTHING when the game defines no platinum. A greyed platinum on a game that
+    /// cannot have one reads as a failure rather than an absence, and an empty tile would
+    /// leave a gap where the other platforms have a figure.
+    /// </remarks>
+    private void AddPlatinumTile(SessionCardData data, ImageSource? platinum)
+    {
+        if (data.PlatinumIconUrl is not { Length: > 0 }) return;
+
+        var row = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Margin = new Thickness(0, 0, 56, 0),
+            VerticalAlignment = VerticalAlignment.Top,
+        };
+        row.Children.Add(new Image
+        {
+            Source = platinum,
+            Width = 52,
+            Height = 52,
+            VerticalAlignment = VerticalAlignment.Top,
+        });
+        var text = new StackPanel
+        {
+            Margin = new Thickness(10, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Top,
+        };
+        text.Children.Add(new TextBlock
+        {
+            Text = SessionCardText.PlatinumStatusText(data.PlatinumHeld),
+            FontSize = 26,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = (Brush)FindResource(data.PlatinumHeld ? "TextPrimary" : "TextMuted"),
+        });
+        text.Children.Add(new TextBlock
+        {
+            Text = "Platinum",
+            FontSize = 21,
+            Margin = new Thickness(0, 4, 0, 0),
+            Foreground = (Brush)FindResource("TextMuted"),
+        });
+        row.Children.Add(text);
+        LifetimeTiles.Children.Add(row);
     }
 
     private void AddTile(string value, string label)

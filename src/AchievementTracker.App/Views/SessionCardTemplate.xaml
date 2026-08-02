@@ -139,24 +139,11 @@
             <StackPanel Grid.Row="6">
                 <TextBlock Text="All time" FontSize="22" Margin="0,0,0,14"
                            Foreground="{DynamicResource TextMuted}" />
-                <StackPanel Orientation="Horizontal">
-                    <StackPanel x:Name="LifetimeTiles" Orientation="Horizontal" />
-                    <!-- The game's OWN platinum trophy, full colour when held and greyed
-                         when not. Absent entirely for a game with no platinum — a greyed
-                         one there would read as a failure rather than an absence. -->
-                    <StackPanel x:Name="PlatinumTile" Orientation="Horizontal"
-                                VerticalAlignment="Top">
-                        <Image x:Name="PlatinumTileIcon" Width="52" Height="52"
-                               VerticalAlignment="Top" />
-                        <StackPanel Margin="10,0,0,0" VerticalAlignment="Top">
-                            <TextBlock x:Name="PlatinumTileValue" FontSize="26"
-                                       FontWeight="SemiBold"
-                                       Foreground="{DynamicResource TextPrimary}" />
-                            <TextBlock Text="Trophy" FontSize="21" Margin="0,4,0,0"
-                                       Foreground="{DynamicResource TextMuted}" />
-                        </StackPanel>
-                    </StackPanel>
-                </StackPanel>
+                <!-- Every all-time figure is a tile in ONE row, built in order by Populate.
+                     The platinum takes the MIDDLE slot — the one Gamerscore occupies on
+                     Xbox — so the three platforms read the same way (owner request,
+                     2 August 2026). -->
+                <StackPanel x:Name="LifetimeTiles" Orientation="Horizontal" />
                 <TextBlock x:Name="FirstUnlockText" FontSize="21" Margin="0,16,0,0"
                            Foreground="{DynamicResource TextMuted}" />
             </StackPanel>

@@ -233,8 +233,12 @@ public static class SessionCardText
         return recap.PlatinumEarned ? "Platinum obtained" : null;
     }
 
-    /// <summary>The all-time platinum caption: held, or still to win.</summary>
-    public static string PlatinumStatusText(bool held) => held ? "Platinum" : "No platinum yet";
+    /// <summary>
+    /// The all-time platinum tile's VALUE — the word beside the trophy image. Owner's
+    /// wording, 2 August 2026: the tile reads "Unlocked" over the caption "Platinum", so it
+    /// has the same value-over-label shape as the count and playtime tiles beside it.
+    /// </summary>
+    public static string PlatinumStatusText(bool held) => held ? "Unlocked" : "Locked";
 
     /// <summary>"Th3 FeeN · Xbox · 2 August 2026" — the attribution line; the name is dropped when absent.</summary>
     public static string Attribution(SessionCardData data)

@@ -3130,8 +3130,12 @@ internal static partial class Program
 
         // The all-time caption states the position either way, and the tile is present only
         // when the game defines a platinum at all.
-        Equal("Platinum", SessionCardText.PlatinumStatusText(held: true));
-        Equal("No platinum yet", SessionCardText.PlatinumStatusText(held: false));
+        // Value over label, matching the tiles beside it: "Unlocked" above "Platinum".
+        Equal("Unlocked", SessionCardText.PlatinumStatusText(held: true));
+        Equal("Locked", SessionCardText.PlatinumStatusText(held: false));
+        True(File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src",
+            "AchievementTracker.App", "Views", "SessionCardTemplate.xaml.cs"))
+            .Contains("Text = \"Platinum\",", StringComparison.Ordinal));
         var card = new SessionCardData(wonRecap!, "TheFeeN_",
             new SessionCardLifetime(40, 40, null, null, null, null), null, false);
         True(card.PlatinumIconUrl is null);           // nothing defined ⇒ the tile is absent
@@ -3145,10 +3149,17 @@ internal static partial class Program
 
         var templateCode = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src",
             "AchievementTracker.App", "Views", "SessionCardTemplate.xaml.cs"));
-        // A game with no platinum collapses the tile rather than greying one in.
+        // A game with no platinum adds no tile at all rather than greying one in.
         True(templateCode.Contains(
-            "PlatinumTile.Visibility = hasPlatinum ? Visibility.Visible : Visibility.Collapsed;",
-            StringComparison.Ordinal));
+            "if (data.PlatinumIconUrl is not { Length: > 0 }) return;", StringComparison.Ordinal));
+        // The platinum takes the MIDDLE slot — Gamerscore's position on Xbox — so the three
+        // platforms read alike (owner request, 2 Aug 2026). Order is asserted by position:
+        // the count, then the platform's middle figure, then playtime.
+        var order = templateCode.IndexOf("AddPlatinumTile(data, platinum);", StringComparison.Ordinal);
+        var scoreAt = templateCode.IndexOf("AddTile(score, \"Gamerscore\");", StringComparison.Ordinal);
+        var playedAt = templateCode.IndexOf("\"Played\");", StringComparison.Ordinal);
+        True(order > scoreAt && scoreAt > 0);
+        True(playedAt > order);
         // The locked look reuses the app's existing greyscale, not a bespoke one.
         var renderer = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src",
             "AchievementTracker.App", "SessionCardRenderer.cs"));
