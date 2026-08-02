@@ -315,6 +315,9 @@ internal static partial class Program
             ("The PlayStation tracking line names the fast checks honestly", CheckPsnTrackingLineAsync),
             ("An unvalidated sign-in shows guidance instead of crashing the pane", CheckUnvalidatedSignInGuardAsync),
             ("PlayStation presence polls on its own faster cadence", CheckPsnPresenceCadenceAsync),
+            ("The recap card never draws a completion ring it cannot support", CheckRecapCardRingHonestyAsync),
+            ("The recap card's wording matches the platform and hides what is unknown", CheckRecapCardTextAsync),
+            ("The recap card's exported file name is safe for any real game title", CheckRecapCardFileNameAsync),
         };
 
         foreach (var check in checks)
@@ -2657,6 +2660,140 @@ internal static partial class Program
         True(mainVm.Contains("sessionName = name;", StringComparison.Ordinal));
         True(mainVm.Contains("sessionName);", StringComparison.Ordinal));
         True(!mainVm.Contains("$\"App {running}\"", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
+    // The exported recap card (0.51.10). A completion RING is the largest thing on a card
+    // the owner shares, and it is a claim — so it must obey the same rule every other
+    // completion claim in this app obeys. SessionRecap.CompletionBefore/After divide
+    // unlocked by total unconditionally, which was tolerable as one small text line and is
+    // not as a 200-pixel arc: on a title whose definitions were last read SHORT
+    // (defs_complete = 0) the stored total is a FLOOR, so the true percentage is at most
+    // the computed one and the arc would be drawn too far round. XboxAchievementTotal,
+    // the withheld Stats 100% column and the "30 / 30+" rendering all already refuse this.
+    //
+    // Deliberate breaks: (1) drop `|| data.CompletionIsLowerBound` from SessionCardRing.For
+    // — the lower-bound leg reddens; (2) drop the `Total <= 0` leg — the unknown-total leg
+    // reddens; (3) remove the Min() pinning `before` to `after` — the stale-arc leg reddens.
+    private static Task CheckRecapCardRingHonestyAsync()
+    {
+        static SessionCardData Card(double before, double after, int unlocked, int total, bool lowerBound) =>
+            new(new SessionRecap("Xbox", "Forza Horizon 5",
+                    new DateTimeOffset(2026, 8, 2, 19, 0, 0, TimeSpan.Zero),
+                    new DateTimeOffset(2026, 8, 2, 21, 14, 0, TimeSpan.Zero),
+                    6, 185, before, after),
+                "Th3 FeeN",
+                new SessionCardLifetime(unlocked, total, 1240, 2000, 5040, null),
+                null, lowerBound);
+
+        // A complete title draws the ring, and the bright slice is exactly the session's gain.
+        var honest = SessionCardRing.For(Card(43.3, 51.2, 61, 119, lowerBound: false));
+        True(honest.Shown);
+        Equal(0.433, Math.Round(honest.BaseFraction, 3));
+        Equal(0.079, Math.Round(honest.GainFraction, 3));
+        Equal("51.2%", honest.Label);
+
+        // A LOWER-BOUND total draws NO ring and claims no percentage — the whole point.
+        var floor = SessionCardRing.For(Card(43.3, 51.2, 61, 119, lowerBound: true));
+        True(!floor.Shown);
+        True(floor.Label is null);
+        Equal(0.0, floor.BaseFraction);
+        Equal(0.0, floor.GainFraction);
+        // …and the counts say why, using the established "+" idiom.
+        Equal("61 / 119+", SessionCardText.LifetimeUnlockedText(Card(43.3, 51.2, 61, 119, true)));
+        Equal("61 / 119", SessionCardText.LifetimeUnlockedText(Card(43.3, 51.2, 61, 119, false)));
+        // The text twin withholds the arrow too, rather than contradicting the missing ring.
+        True(!SessionCardText.SessionDetail(Card(43.3, 51.2, 61, 119, true))
+            .Contains('→', StringComparison.Ordinal));
+        True(SessionCardText.SessionDetail(Card(43.3, 51.2, 61, 119, false))
+            .Contains("43.3% → 51.2%", StringComparison.Ordinal));
+
+        // An unknown total is nothing to be a fraction OF.
+        True(!SessionCardRing.For(Card(0, 0, 0, 0, lowerBound: false)).Shown);
+
+        // A stale "before" ahead of "after" can never produce a negative slice.
+        var reordered = SessionCardRing.For(Card(60, 51.2, 61, 119, lowerBound: false));
+        True(reordered.GainFraction >= 0);
+        True(reordered.BaseFraction <= reordered.BaseFraction + reordered.GainFraction);
+
+        // The session's own counts are NEVER suppressed by the lower bound: they are
+        // direct counts of what happened, not a fraction of an unreliable denominator.
+        Equal("6 achievements · +185 G",
+            SessionCardText.Headline(Card(43.3, 51.2, 61, 119, true).Recap));
+        return Task.CompletedTask;
+    }
+
+    // Platform terminology is a standing owner rule: PlayStation says trophy/trophies and
+    // never achievement. The card also refuses to invent values it does not hold — a null
+    // playtime prints NOTHING rather than "0 h", because the platforms genuinely omit it
+    // (Xbox 360-era titles, PS3/Vita) and zero would be a claim.
+    //
+    // Deliberate breaks: swap the PlayStation branch in Headline; return "0 h played"
+    // instead of null from PlaytimeText; drop the `total <= 0` guard in LifetimeScoreText.
+    private static Task CheckRecapCardTextAsync()
+    {
+        static SessionRecap Recap(string platform, int unlocks, int? score) =>
+            new(platform, "Astro Bot",
+                new DateTimeOffset(2026, 8, 2, 19, 0, 0, TimeSpan.Zero),
+                new DateTimeOffset(2026, 8, 2, 20, 30, 0, TimeSpan.Zero),
+                unlocks, score, 10, 20);
+
+        Equal("3 trophies", SessionCardText.Headline(Recap("PlayStation", 3, null)));
+        Equal("1 trophy", SessionCardText.Headline(Recap("PlayStation", 1, null)));
+        Equal("1 achievement", SessionCardText.Headline(Recap("Steam", 1, null)));
+        Equal("0 achievements", SessionCardText.Headline(Recap("Steam", 0, null)));
+        // Zero Gamerscore is omitted rather than printed as "+0 G".
+        Equal("4 achievements", SessionCardText.Headline(Recap("Xbox", 4, 0)));
+        Equal("4 achievements · +1,250 G", SessionCardText.Headline(Recap("Xbox", 4, 1250)));
+
+        // Playtime: absent stays absent, and the sub-hour case does not round to "0 h".
+        True(SessionCardText.PlaytimeText(new(1, 2, null, null, null, null)) is null);
+        True(SessionCardText.PlaytimeText(new(1, 2, null, null, 0, null)) is null);
+        Equal("40 min played", SessionCardText.PlaytimeText(new(1, 2, null, null, 40, null)));
+        Equal("84 h played", SessionCardText.PlaytimeText(new(1, 2, null, null, 5040, null)));
+
+        // Gamerscore is Xbox-only, and a title with no score available shows no tile.
+        True(SessionCardText.LifetimeScoreText(new(1, 2, null, null, null, null)) is null);
+        True(SessionCardText.LifetimeScoreText(new(1, 2, 100, 0, null, null)) is null);
+        Equal("1,240 G of 2,000", SessionCardText.LifetimeScoreText(new(1, 2, 1240, 2000, null, null)));
+
+        // First unlock is optional; undated libraries simply do not get the line.
+        True(SessionCardText.FirstUnlockText(new(1, 2, null, null, null, null)) is null);
+
+        // Attribution drops a missing player name instead of leaving a stray separator.
+        var noName = new SessionCardData(Recap("Steam", 1, null), null,
+            new SessionCardLifetime(1, 2, null, null, null, null), null, false);
+        True(!SessionCardText.Attribution(noName).StartsWith(" ·", StringComparison.Ordinal));
+        True(SessionCardText.Attribution(noName).StartsWith("Steam ·", StringComparison.Ordinal));
+        True(SessionCardText.Attribution(noName with { PlayerName = "  TheFeeN_  " })
+            .StartsWith("TheFeeN_ · Steam ·", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
+    // The export writes into a folder the owner configures, so the file name is generated
+    // rather than typed. Real game titles carry trademark symbols, colons, slashes and
+    // non-Latin script — merely stripping Path.GetInvalidFileNameChars would still leave
+    // "Borderlands® 3" and "NieR:Automata™" as file names. Reduce to letters/digits.
+    //
+    // Deliberate break: return the raw game name — the invalid-character leg reddens.
+    private static Task CheckRecapCardFileNameAsync()
+    {
+        static SessionRecap Named(string name) =>
+            new("Steam", name,
+                new DateTimeOffset(2026, 8, 2, 19, 0, 0, TimeSpan.Zero),
+                new DateTimeOffset(2026, 8, 2, 21, 14, 0, TimeSpan.Zero),
+                1, null, 0, 0);
+
+        Equal("idle-slayer-20260802-2114.png", SessionCardText.FileName(Named("Idle Slayer")));
+        Equal("borderlands-3-20260802-2114.png", SessionCardText.FileName(Named("Borderlands® 3")));
+        Equal("nier-automata-20260802-2114.png", SessionCardText.FileName(Named("NieR:Automata™")));
+        // A title with nothing usable still produces a valid name rather than ".png".
+        Equal("session-20260802-2114.png", SessionCardText.FileName(Named("★☆★")));
+        Equal("session-20260802-2114.png", SessionCardText.FileName(Named("")));
+
+        var invalid = Path.GetInvalidFileNameChars();
+        foreach (var name in new[] { "Idle Slayer", "Borderlands® 3", "NieR:Automata™", "★☆★", "a/b\\c*?" })
+            True(SessionCardText.FileName(Named(name)).IndexOfAny(invalid) < 0);
         return Task.CompletedTask;
     }
 

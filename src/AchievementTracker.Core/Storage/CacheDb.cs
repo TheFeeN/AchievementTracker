@@ -1153,6 +1153,64 @@ public sealed class CacheDb
         return Convert.ToInt32(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
     }
 
+    /// <summary>
+    /// The earliest dated unlock stored for ONE game — the recap card's "first unlock" line
+    /// (0.51.10). Null when the game has no dated unlock, which is a normal answer: some
+    /// Xbox 360 rows carry no time at all, and a game can be owned and never played.
+    /// </summary>
+    /// <remarks>
+    /// Deliberately three targeted queries rather than a filter over <c>UnlockFeedUnion</c>:
+    /// the union touches all three player tables on every call, and this runs per exported
+    /// card for one game on one platform. The date filters match the union's exactly, so the
+    /// card and the history feed can never disagree about what counts as a dated unlock.
+    /// </remarks>
+    /// <param name="platform">"Steam", "Xbox", or "PlayStation".</param>
+    /// <param name="gameKey">Steam app id, Xbox title id, or PSN npCommunicationId.</param>
+    public DateTimeOffset? GetFirstUnlockAt(string platform, string? accountId, string gameKey)
+    {
+        if (string.IsNullOrEmpty(accountId) || string.IsNullOrEmpty(gameKey)) return null;
+
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        switch (platform)
+        {
+            case "Steam":
+                // The column is INTEGER; a non-numeric key cannot match a row, so refuse
+                // rather than binding a string SQLite would silently compare as text.
+                if (!uint.TryParse(gameKey, NumberStyles.None, CultureInfo.InvariantCulture, out var appId))
+                    return null;
+                cmd.CommandText = """
+                    SELECT MIN(unlock_time) FROM steam_player_achievements_v2
+                    WHERE account_id = $account AND app_id = $id
+                      AND unlocked = 1 AND IFNULL(unlock_time, 0) > 0
+                    """;
+                cmd.Parameters.AddWithValue("$id", (long)appId);
+                break;
+            case "Xbox":
+                cmd.CommandText = """
+                    SELECT MIN(unlock_time) FROM xbox_player_achievements_v2
+                    WHERE account_id = $account AND title_id = $id
+                      AND LOWER(state) = 'achieved' AND IFNULL(unlock_time, 0) > 0
+                    """;
+                cmd.Parameters.AddWithValue("$id", gameKey);
+                break;
+            default:
+                cmd.CommandText = """
+                    SELECT MIN(earned_at) FROM psn_player_trophies
+                    WHERE account_id = $account AND np_comm_id = $id
+                      AND earned = 1 AND IFNULL(earned_at, 0) > 0
+                    """;
+                cmd.Parameters.AddWithValue("$id", gameKey);
+                break;
+        }
+
+        cmd.Parameters.AddWithValue("$account", accountId);
+        // MIN over no matching rows returns NULL, not 0 — DBNull is the empty answer.
+        return cmd.ExecuteScalar() is long unix && unix > 0
+            ? DateTimeOffset.FromUnixTimeSeconds(unix)
+            : null;
+    }
+
     private static List<UnlockHistoryEntry> ReadFeedRows(SqliteCommand cmd)
     {
         var results = new List<UnlockHistoryEntry>();

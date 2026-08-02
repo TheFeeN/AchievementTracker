@@ -1,0 +1,239 @@
+using System.Globalization;
+
+namespace AchievementTracker.Core.Services;
+
+/// <summary>
+/// The game's standing over its whole life, as the exported recap card shows it beside
+/// the session (owner decision, 2 August 2026: lifetime context is THIS GAME, never the
+/// account — the card is about one session of one game, and account totals both dilute it
+/// and duplicate the Stats tab).
+/// </summary>
+/// <param name="Unlocked">Achievements/trophies earned in this game to date.</param>
+/// <param name="Total">
+/// The game's defined count. On Xbox this can be a LOWER BOUND — see
+/// <see cref="SessionCardData.CompletionIsLowerBound"/>.
+/// </param>
+/// <param name="ScoreEarned">Gamerscore earned (Xbox only; null elsewhere).</param>
+/// <param name="ScoreTotal">Gamerscore available (Xbox only; null elsewhere).</param>
+/// <param name="PlaytimeMinutes">
+/// Null where the platform has never reported it — Xbox 360-era titles are omitted from the
+/// stats service, and Sony only tracks playtime from the PS4 era onward. Null means the
+/// line is absent, never "0 h".
+/// </param>
+/// <param name="FirstUnlockAt">Earliest dated unlock for this game, or null if none is stored.</param>
+public sealed record SessionCardLifetime(
+    int Unlocked,
+    int Total,
+    int? ScoreEarned,
+    int? ScoreTotal,
+    int? PlaytimeMinutes,
+    DateTimeOffset? FirstUnlockAt);
+
+/// <summary>
+/// Everything the exported 1200x675 recap card renders (owner-approved redesign, briefed
+/// 1 August 2026, designed 2 August 2026). Layout B — "split panel": a fixed art panel on
+/// the left, the content column on the right.
+/// </summary>
+/// <remarks>
+/// <para>
+/// The layout was chosen over a full-bleed alternative on a platform-coverage argument
+/// worth preserving: <b>only Steam can supply true wide art</b> (derived from the app id at
+/// no API cost), while Xbox title icons and PSN trophy-title icons are square. A fixed
+/// panel takes a square or portrait image in the same slot without the layout moving, so
+/// the card does not look markedly better for one platform than the other two.
+/// </para>
+/// <para>
+/// The reference TheFeeN_ supplied was a TrueAchievements card. <b>Layout inspiration only:
+/// their branding and wordmark are not reproduced, and their star rating and
+/// TrueAchievement points are never faked</b> — this app does not have them, and scraping
+/// TA is a standing rejected item.
+/// </para>
+/// </remarks>
+/// <param name="PlayerName">Steam persona, Xbox gamertag, or PSN online id; null hides the line.</param>
+/// <param name="ArtUrl">Resolved artwork, or null — the card renders a flat panel instead.</param>
+/// <param name="CompletionIsLowerBound">
+/// True when the definitions behind <see cref="SessionCardLifetime.Total"/> were last read
+/// INCOMPLETELY (Xbox <c>defs_complete = 0</c>), so the total is a floor and the real
+/// percentage is at most the computed one. The card must not claim a completion figure it
+/// cannot support — see <see cref="SessionCardRing.For"/>.
+/// </param>
+public sealed record SessionCardData(
+    SessionRecap Recap,
+    string? PlayerName,
+    SessionCardLifetime Lifetime,
+    string? ArtUrl,
+    bool CompletionIsLowerBound);
+
+/// <summary>
+/// The completion ring's two arcs: the standing the session started from, and the bright
+/// slice earned during it.
+/// </summary>
+/// <param name="Shown">
+/// False means the card draws NO ring. The caller must honour this — see
+/// <see cref="SessionCardRing.For"/> for the two cases that produce it.
+/// </param>
+/// <param name="BaseFraction">0..1 of the circle for the completion already held at session start.</param>
+/// <param name="GainFraction">0..1 of the circle earned during the session, drawn after the base.</param>
+/// <param name="Label">The centre text ("51%"), or null when nothing may be claimed.</param>
+public readonly record struct SessionCardRingArcs(
+    bool Shown, double BaseFraction, double GainFraction, string? Label);
+
+/// <summary>
+/// The ring's geometry and — more importantly — the rule for when there must not be one.
+/// </summary>
+public static class SessionCardRing
+{
+    /// <summary>
+    /// <para>
+    /// Builds the ring, or refuses to. <b>A ring is a completion CLAIM, and the biggest
+    /// thing on a card the owner shares</b>, so it is withheld in two cases:
+    /// </para>
+    /// <list type="number">
+    /// <item>the game has no known total (nothing to be a fraction of); and</item>
+    /// <item>the total is a LOWER BOUND — Xbox <c>defs_complete = 0</c>, meaning the last
+    /// definition read was short, so the stored total is a floor and the true percentage is
+    /// at most the computed one.</item>
+    /// </list>
+    /// <para>
+    /// Case 2 is the one that matters. <c>SessionRecap.CompletionBefore/After</c> divide
+    /// unlocked by total unconditionally, which was tolerable when the figure was one small
+    /// text line but is not when it becomes a 200-pixel ring: the app would be drawing an
+    /// arc it knows is too far round. The repo already refuses this claim everywhere else it
+    /// is made — <c>XboxAchievementTotal.ProvesCompletion</c>, the withheld Stats 100%
+    /// column, and the "30 / 30+" lower-bound rendering — under the standing doctrine that a
+    /// celebration must UNDER-fire rather than fake a completion. The card follows it: no
+    /// ring, and <see cref="SessionCardText.LifetimeUnlockedText"/> prints "61 / 119+"
+    /// so the reader can see why.
+    /// </para>
+    /// <para>
+    /// The session's own earned counts are NOT suppressed by this — they are direct counts
+    /// of what happened, not a fraction of an unreliable denominator.
+    /// </para>
+    /// </summary>
+    public static SessionCardRingArcs For(SessionCardData data)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        if (data.Lifetime.Total <= 0 || data.CompletionIsLowerBound)
+            return new SessionCardRingArcs(false, 0, 0, null);
+
+        var after = Clamp01(data.Recap.CompletionAfter / 100.0);
+        var before = Math.Min(Clamp01(data.Recap.CompletionBefore / 100.0), after);
+        return new SessionCardRingArcs(
+            true, before, after - before,
+            string.Create(CultureInfo.InvariantCulture, $"{data.Recap.CompletionAfter:0.#}%"));
+    }
+
+    private static double Clamp01(double value) =>
+        double.IsFinite(value) ? Math.Clamp(value, 0, 1) : 0;
+}
+
+/// <summary>
+/// The exported card's wording: platform-terminology-correct, culture-stable, and pinned by
+/// checks so a future edit cannot quietly change what the card claims.
+/// </summary>
+public static class SessionCardText
+{
+    /// <summary>"6 achievements · +185 G" — the session headline, the card's whole point.</summary>
+    public static string Headline(SessionRecap recap)
+    {
+        ArgumentNullException.ThrowIfNull(recap);
+        var word = recap.Platform == "PlayStation"
+            ? recap.UnlocksEarned == 1 ? "trophy" : "trophies"
+            : recap.UnlocksEarned == 1 ? "achievement" : "achievements";
+        var text = string.Create(CultureInfo.InvariantCulture, $"{recap.UnlocksEarned:N0} {word}");
+        if (recap.ScoreEarned is { } score && score > 0)
+            text += string.Create(CultureInfo.InvariantCulture, $" · +{score:N0} G");
+        return text;
+    }
+
+    /// <summary>"Th3 FeeN · Xbox · 2 August 2026" — the attribution line; the name is dropped when absent.</summary>
+    public static string Attribution(SessionCardData data)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        var parts = new List<string>(3);
+        if (!string.IsNullOrWhiteSpace(data.PlayerName)) parts.Add(data.PlayerName.Trim());
+        parts.Add(data.Recap.Platform);
+        parts.Add(data.Recap.EndedAt.ToString("d MMMM yyyy", CultureInfo.CurrentCulture));
+        return string.Join(" · ", parts);
+    }
+
+    /// <summary>"played 2 h 14 min · 43.3% → 51.2%", dropping the completion half when it did not move.</summary>
+    public static string SessionDetail(SessionCardData data)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        var text = $"played {SessionRecapText.DurationText(data.Recap.Duration)}";
+        // Same 0.05 threshold the on-screen card uses, and withheld outright when the
+        // denominator is a floor — the ring's rule applied to its text twin.
+        if (!data.CompletionIsLowerBound &&
+            Math.Abs(data.Recap.CompletionAfter - data.Recap.CompletionBefore) >= 0.05)
+        {
+            text += string.Create(CultureInfo.InvariantCulture,
+                $" · {data.Recap.CompletionBefore:0.#}% → {data.Recap.CompletionAfter:0.#}%");
+        }
+
+        return text;
+    }
+
+    /// <summary>
+    /// "61 / 119", or "61 / 119+" when the total is a lower bound — the same "+" idiom
+    /// <c>XboxAchievementTotal</c> established, and the visible reason the ring is missing.
+    /// </summary>
+    public static string LifetimeUnlockedText(SessionCardData data)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        var suffix = data.CompletionIsLowerBound ? "+" : "";
+        return string.Create(CultureInfo.InvariantCulture,
+            $"{data.Lifetime.Unlocked:N0} / {data.Lifetime.Total:N0}{suffix}");
+    }
+
+    /// <summary>"1,240 G of 2,000" — Xbox only; null hides the tile.</summary>
+    public static string? LifetimeScoreText(SessionCardLifetime lifetime)
+    {
+        ArgumentNullException.ThrowIfNull(lifetime);
+        if (lifetime.ScoreEarned is not { } earned || lifetime.ScoreTotal is not { } total || total <= 0)
+            return null;
+        return string.Create(CultureInfo.InvariantCulture, $"{earned:N0} G of {total:N0}");
+    }
+
+    /// <summary>
+    /// "84 h played", or "40 min played" under the hour. Null — never "0 h" — when the
+    /// platform has not reported playtime, because zero would be a claim the app cannot make.
+    /// </summary>
+    public static string? PlaytimeText(SessionCardLifetime lifetime)
+    {
+        ArgumentNullException.ThrowIfNull(lifetime);
+        if (lifetime.PlaytimeMinutes is not { } minutes || minutes <= 0) return null;
+        return minutes >= 60
+            ? string.Create(CultureInfo.InvariantCulture, $"{minutes / 60:N0} h played")
+            : string.Create(CultureInfo.InvariantCulture, $"{minutes} min played");
+    }
+
+    /// <summary>"first unlock 12 March 2024", or null when no dated unlock is stored.</summary>
+    public static string? FirstUnlockText(SessionCardLifetime lifetime)
+    {
+        ArgumentNullException.ThrowIfNull(lifetime);
+        return lifetime.FirstUnlockAt is { } at
+            ? $"first unlock {at.ToString("d MMMM yyyy", CultureInfo.CurrentCulture)}"
+            : null;
+    }
+
+    /// <summary>The generated file name for the configured screenshot folder.</summary>
+    /// <remarks>
+    /// The game name is reduced to letters, digits and single hyphens rather than merely
+    /// stripping <c>Path.GetInvalidFileNameChars</c>: real titles carry trademark symbols,
+    /// colons and non-Latin script, and the export is a file the owner shares.
+    /// </remarks>
+    public static string FileName(SessionRecap recap)
+    {
+        ArgumentNullException.ThrowIfNull(recap);
+        var slug = new string([.. recap.GameName
+            .Select(c => char.IsLetterOrDigit(c) ? char.ToLowerInvariant(c) : '-')]);
+        while (slug.Contains("--", StringComparison.Ordinal))
+            slug = slug.Replace("--", "-", StringComparison.Ordinal);
+        slug = slug.Trim('-');
+        if (slug.Length > 60) slug = slug[..60].TrimEnd('-');
+        if (slug.Length == 0) slug = "session";
+        return string.Create(CultureInfo.InvariantCulture,
+            $"{slug}-{recap.EndedAt:yyyyMMdd-HHmm}.png");
+    }
+}
