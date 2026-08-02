@@ -279,6 +279,24 @@
                                     Click="RestoreBackupButton_Click"
                                     ToolTip="Pick a backup zip; settings and cached data restore together when the app next starts" />
                         </Grid>
+                        <!-- Resumable play sessions (owner design, 2 August 2026). A slider
+                             rather than a text box, matching the UI-scale precedent, and the
+                             readout says "off" at 0 so the disabled state needs no tooltip. -->
+                        <TextBlock Text="Resume an interrupted session for" Margin="0,14,0,4"
+                                   Foreground="{StaticResource TextPrimary}" />
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                            <Slider x:Name="SessionResumeSlider" Width="220"
+                                    Minimum="0" Maximum="10" TickFrequency="1"
+                                    IsSnapToTickEnabled="True" VerticalAlignment="Center"
+                                    AutomationProperties.Name="Resume an interrupted session for"
+                                    ValueChanged="SessionResumeSlider_ValueChanged" />
+                            <TextBlock x:Name="SessionResumeText" Margin="12,0,0,0"
+                                       VerticalAlignment="Center" FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextPrimary}" />
+                            <TextBlock Style="{StaticResource HelpGlyph}" VerticalAlignment="Center"
+                                       ToolTip="If the app closes while a game is running, or the game closes and restarts, the session carries on instead of ending — so the time and achievements roll into one recap. Time spent with nothing running is not counted. Set to 0 to switch it off." />
+                        </StackPanel>
+
                         <!-- Where exported recap cards go (owner request, 1 August 2026).
                              Empty keeps the save dialog, which is the behaviour that
                              existed before this setting. -->

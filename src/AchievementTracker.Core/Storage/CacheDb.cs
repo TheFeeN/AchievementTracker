@@ -1281,6 +1281,109 @@ public sealed class CacheDb
         return (reader.GetString(0), !reader.IsDBNull(1) && reader.GetInt32(1) != 0);
     }
 
+    /// <summary>
+    /// Joins a session baseline's completed group names. ASCII unit separator: a real group
+    /// name is DLC or update text ("Forsaken", "Title Update 3") and can legitimately contain
+    /// commas, semicolons and pipes, so any printable delimiter could corrupt one.
+    /// </summary>
+    private const char GroupSeparator = '\u001f';
+
+    /// <summary>
+    /// Persists the recorder's sessions so a restart can pick them up (0.51.30). The table is
+    /// replaced wholesale: the recorder is the authority on what exists, and a platform whose
+    /// session has ended must not linger as a row nobody clears.
+    /// </summary>
+    public void SavePlaySessions(IReadOnlyDictionary<string, Services.SessionRecorder.Active> sessions)
+    {
+        ArgumentNullException.ThrowIfNull(sessions);
+        using var conn = Open();
+        using var tx = conn.BeginTransaction();
+        using (var clear = conn.CreateCommand())
+        {
+            clear.Transaction = tx;
+            clear.CommandText = "DELETE FROM play_sessions";
+            clear.ExecuteNonQuery();
+        }
+
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                INSERT INTO play_sessions(
+                    platform, game_key, game_name, started_at, accumulated_seconds,
+                    active_since, dormant_since,
+                    base_unlocked, base_total, base_score, base_has_platinum, base_groups)
+                VALUES ($platform, $key, $name, $started, $accumulated,
+                        $active, $dormant, $bu, $bt, $bs, $bp, $bg)
+                """;
+            foreach (var (platform, s) in sessions)
+            {
+                cmd.Parameters.Clear();
+                cmd.Parameters.AddWithValue("$platform", platform);
+                cmd.Parameters.AddWithValue("$key", s.GameKey);
+                cmd.Parameters.AddWithValue("$name", s.GameName);
+                cmd.Parameters.AddWithValue("$started", s.StartedAt.ToUnixTimeSeconds());
+                cmd.Parameters.AddWithValue("$accumulated", (long)s.Accumulated.TotalSeconds);
+                cmd.Parameters.AddWithValue("$active",
+                    s.ActiveSince is { } a ? a.ToUnixTimeSeconds() : DBNull.Value);
+                cmd.Parameters.AddWithValue("$dormant",
+                    s.DormantSince is { } d ? d.ToUnixTimeSeconds() : DBNull.Value);
+                cmd.Parameters.AddWithValue("$bu", (object?)s.Baseline?.Unlocked ?? DBNull.Value);
+                cmd.Parameters.AddWithValue("$bt", (object?)s.Baseline?.Total ?? DBNull.Value);
+                cmd.Parameters.AddWithValue("$bs", (object?)s.Baseline?.Score ?? DBNull.Value);
+                cmd.Parameters.AddWithValue("$bp",
+                    s.Baseline?.HasPlatinum is { } p ? (p ? 1 : 0) : DBNull.Value);
+                cmd.Parameters.AddWithValue("$bg",
+                    s.Baseline?.CompleteGroups is { } g ? string.Join(GroupSeparator, g) : DBNull.Value);
+                cmd.ExecuteNonQuery();
+            }
+        }
+
+        tx.Commit();
+    }
+
+    /// <summary>The sessions a previous run left behind, keyed by platform.</summary>
+    public IReadOnlyDictionary<string, Services.SessionRecorder.Active> LoadPlaySessions()
+    {
+        var sessions = new Dictionary<string, Services.SessionRecorder.Active>(StringComparer.Ordinal);
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT platform, game_key, game_name, started_at, accumulated_seconds,
+                   active_since, dormant_since,
+                   base_unlocked, base_total, base_score, base_has_platinum, base_groups
+            FROM play_sessions
+            """;
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            Services.SessionSnapshot? baseline = null;
+            if (!reader.IsDBNull(7) && !reader.IsDBNull(8))
+            {
+                baseline = new Services.SessionSnapshot(
+                    reader.GetInt32(7), reader.GetInt32(8),
+                    reader.IsDBNull(9) ? null : reader.GetInt32(9),
+                    reader.IsDBNull(10) ? null : reader.GetInt32(10) != 0,
+                    reader.IsDBNull(11)
+                        ? null
+                        : new HashSet<string>(
+                            reader.GetString(11).Split(GroupSeparator, StringSplitOptions.RemoveEmptyEntries),
+                            StringComparer.Ordinal));
+            }
+
+            sessions[reader.GetString(0)] = new Services.SessionRecorder.Active(
+                reader.GetString(1),
+                reader.GetString(2),
+                DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(3)),
+                baseline,
+                TimeSpan.FromSeconds(reader.GetInt64(4)),
+                reader.IsDBNull(5) ? null : DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(5)),
+                reader.IsDBNull(6) ? null : DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(6)));
+        }
+
+        return sessions;
+    }
+
     private static List<UnlockHistoryEntry> ReadFeedRows(SqliteCommand cmd)
     {
         var results = new List<UnlockHistoryEntry>();

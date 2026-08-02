@@ -320,6 +320,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
 
         Stats.Configure(_settings, _cache);
         Stats.NamesProvider = () => (PersonaName, Xbox.Gamertag, Psn.OnlineId);
+        // Before any watcher reports presence, so a game still running is seen as a REVIVAL
+        // of the restored session rather than the start of a new one.
+        RestoreSessions();
 
         // PlayStation starts first so its configured identity and cached
         // library are visible before any live platform initialization finishes.
@@ -1191,9 +1194,72 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
 
     private void ObserveSession(string platform, string? gameKey, string? gameName)
     {
+        // The window is read LIVE so changing it in Settings applies to the session already
+        // in progress, not just the next one.
         var recap = Sessions.Observe(platform, gameKey, gameName,
-            key => SnapshotFor(platform, key), DateTimeOffset.Now);
+            key => SnapshotFor(platform, key), DateTimeOffset.Now,
+            TimeSpan.FromMinutes(AppSettings.ClampSessionResumeMinutes(_settings.SessionResumeMinutes)));
         if (recap is not null) Stats.SetLastSession(BuildSessionCard(recap));
+        PersistSessions();
+    }
+
+    /// <summary>
+    /// Writes the recorder's sessions to the cache after every observation.
+    /// </summary>
+    /// <remarks>
+    /// After EVERY one, not just at shutdown: the whole point is surviving a close the app
+    /// did not choose — a crash, or being killed for a build — and neither runs a shutdown
+    /// path. The write is one small transaction against a table with at most three rows.
+    /// </remarks>
+    [SuppressMessage("Design", "CA1031", Justification =
+        "Session persistence is a convenience; a cache hiccup must never break the presence path.")]
+    private void PersistSessions()
+    {
+        if (_cache is not { } cache) return;
+        try
+        {
+            cache.SavePlaySessions(Sessions.Sessions);
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLog.Current.WriteException(
+                "Application", "Session.Persist", ex, severity: "Warning");
+        }
+    }
+
+    /// <summary>
+    /// Reloads sessions a previous run left behind, so play that spanned an app close is not
+    /// lost (owner request, 2 August 2026).
+    /// </summary>
+    /// <remarks>
+    /// Restored sessions arrive DORMANT — whatever they were when the app stopped, the app
+    /// was not watching in between, so the active stretch cannot still be running. If the
+    /// game is genuinely still on, the next presence report revives it; if it is not, the
+    /// session finalises at its last heartbeat once the window passes, which is the honest
+    /// end time. A restore never overwrites a session already live in this run.
+    /// </remarks>
+    [SuppressMessage("Design", "CA1031", Justification =
+        "A failed restore must not block startup; the session is simply lost, as it was before.")]
+    private void RestoreSessions()
+    {
+        if (_cache is not { } cache) return;
+        try
+        {
+            foreach (var (platform, session) in cache.LoadPlaySessions())
+            {
+                Sessions.Restore(platform, session with
+                {
+                    Accumulated = session.ActiveFor(session.ActiveSince ?? session.StartedAt),
+                    ActiveSince = null,
+                    DormantSince = session.DormantSince ?? session.ActiveSince ?? session.StartedAt,
+                });
+            }
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLog.Current.WriteException(
+                "Application", "Session.Restore", ex, severity: "Warning");
+        }
     }
 
     /// <summary>

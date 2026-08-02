@@ -30,7 +30,19 @@ public sealed record SessionRecap(
     double CompletionBefore,
     double CompletionAfter)
 {
-    public TimeSpan Duration => EndedAt - StartedAt;
+    /// <summary>
+    /// Time actually IN the game, with every dormant gap subtracted (owner decision,
+    /// 2 August 2026: "don't count the dormant gaps").
+    /// </summary>
+    /// <remarks>
+    /// <b>This is NOT <c>EndedAt - StartedAt</c> any more.</b> A session can now go dormant —
+    /// the app closed with the game running, or the game closed and restarted — and be
+    /// revived, so the wall-clock span between the bookends includes time the owner was not
+    /// playing. <see cref="StartedAt"/> and <see cref="EndedAt"/> remain the true bookends
+    /// because they answer "when did I play", which the card's date line needs; this answers
+    /// "for how long", which is a different question and now has its own value.
+    /// </remarks>
+    public TimeSpan Duration { get; init; }
 
     /// <summary>
     /// The platform key this session was recorded against (Steam app id, Xbox title id, PSN
@@ -65,37 +77,103 @@ public sealed record SessionRecap(
 }
 
 /// <summary>
-/// The session recorder (owner request, 31 July 2026, recap arc): one active
-/// session per platform, seeded from the presence signals the watchers already
-/// raise, diffing the game row's cached counts at start vs end. Last-session-
-/// only by design (owner decision: no persistence in v1). The ~10-minute
-/// silence rule discards short nothing-happened sessions — menu checks and
-/// false starts — but a LONG empty session still reports honestly.
+/// One play session per platform, seeded from the presence signals the watchers already
+/// raise and diffing the game row's cached counts between its two ends.
 /// </summary>
+/// <remarks>
+/// <para>
+/// <b>Sessions survive interruption (owner request, 2 August 2026).</b> A session does not
+/// end the moment its signal disappears; it goes DORMANT and can be revived by anything
+/// proving the same game is still being played. Two things interrupt one, and they are the
+/// same mechanism: the app closing while the game runs, and the game closing while the app
+/// runs. Revival is repeatable — five Destiny error-code restarts in an evening are ONE
+/// session, not six.
+/// </para>
+/// <para>
+/// The trigger was real: the app was closed for a build while TheFeeN_ was mid-session, and an
+/// hour of play and an unlock went unrecorded.
+/// </para>
+/// <para>
+/// <b>Three rules make it honest.</b> A dormant session finalises at the moment it went
+/// dormant — its last heartbeat — never at the moment the window expired, so closing a game
+/// at 21:04 and never returning ends the session at 21:04. Dormant gaps are subtracted from
+/// the duration, so error-code limbo is not counted as play. And the silence rule is applied
+/// to the MERGED session, so a four-minute fragment inside a three-hour evening is not binned
+/// on its own.
+/// </para>
+/// <para>
+/// The window is supplied per call rather than stored, because it is an owner setting that
+/// can change mid-session; <see cref="TimeSpan.Zero"/> restores the original
+/// die-on-disappearance behaviour exactly.
+/// </para>
+/// </remarks>
 public sealed class SessionRecorder
 {
     public static readonly TimeSpan EmptySessionSilence = TimeSpan.FromMinutes(10);
 
-    private sealed record Active(
-        string GameKey, string GameName, DateTimeOffset StartedAt, SessionSnapshot? Baseline);
+    /// <param name="Accumulated">Active time banked from earlier stretches, excluding the current one.</param>
+    /// <param name="ActiveSince">When the current active stretch began, or null while dormant.</param>
+    /// <param name="DormantSince">
+    /// The last moment the session was known alive. Null while active. This is the honest end
+    /// time if the session is never revived.
+    /// </param>
+    public sealed record Active(
+        string GameKey,
+        string GameName,
+        DateTimeOffset StartedAt,
+        SessionSnapshot? Baseline,
+        TimeSpan Accumulated,
+        DateTimeOffset? ActiveSince,
+        DateTimeOffset? DormantSince)
+    {
+        /// <summary>Total in-game time as at <paramref name="now"/>, dormant gaps excluded.</summary>
+        public TimeSpan ActiveFor(DateTimeOffset now) =>
+            Accumulated + (ActiveSince is { } since && now > since ? now - since : TimeSpan.Zero);
+    }
 
     private readonly object _gate = new();
     private readonly Dictionary<string, Active> _active = new(StringComparer.Ordinal);
 
+    /// <summary>Every session currently held, active or dormant — for persisting across a restart.</summary>
+    public IReadOnlyDictionary<string, Active> Sessions
+    {
+        get { lock (_gate) { return new Dictionary<string, Active>(_active, StringComparer.Ordinal); } }
+    }
+
     /// <summary>
-    /// Reports a platform's current active game (null = nothing running).
-    /// Idempotent while the game is unchanged. Returns the finished recap when
-    /// a session just ended and has something worth showing, else null.
+    /// Restores a session persisted by a previous run. Never overwrites a live one, so a
+    /// restore arriving after play has already resumed cannot rewind it.
     /// </summary>
+    public void Restore(string platform, Active session)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        lock (_gate)
+        {
+            if (!_active.ContainsKey(platform)) _active[platform] = session;
+        }
+    }
+
+    /// <summary>
+    /// Reports a platform's current active game (null = nothing running). Idempotent while
+    /// the game is unchanged. Returns a finished recap when a session has genuinely ended —
+    /// which, with a resume window, may be several calls after the game disappeared.
+    /// </summary>
+    /// <param name="resumeWindow">
+    /// How long a session may stay dormant before it is finalised. Zero ends sessions the
+    /// moment their signal disappears, exactly as before this existed.
+    /// </param>
     public SessionRecap? Observe(
         string platform, string? gameKey, string? gameName,
-        Func<string, SessionSnapshot?> snapshotOf, DateTimeOffset now)
+        Func<string, SessionSnapshot?> snapshotOf, DateTimeOffset now,
+        TimeSpan resumeWindow = default)
     {
         lock (_gate)
         {
-            _active.TryGetValue(platform, out var active);
-            if (active is not null && gameKey is not null
-                && gameKey.Equals(active.GameKey, StringComparison.Ordinal))
+            _active.TryGetValue(platform, out var held);
+
+            // The same game again: keep the heartbeat alive, and revive it if it was dormant.
+            if (held is not null && gameKey is not null
+                && gameKey.Equals(held.GameKey, StringComparison.Ordinal))
             {
                 // Late baseline (0.51.5, owner decision "adopt it late"): every platform
                 // watcher starts before its library finishes loading, so a game already
@@ -106,22 +184,58 @@ public sealed class SessionRecorder
                 // on that fabricated zero. Take the counts on a later report instead.
                 // Never overwrite a baseline already taken: the "before" must stay the
                 // earliest state actually observed, so this can only ever fill a gap.
-                if (active.Baseline is null && snapshotOf(gameKey) is { } late)
-                    _active[platform] = active with { Baseline = late };
+                var baseline = held.Baseline ?? snapshotOf(gameKey);
+                _active[platform] = held with
+                {
+                    Baseline = baseline,
+                    // Time is banked on EVERY observation rather than only when the session
+                    // goes dormant, which makes ActiveSince double as the heartbeat: it is
+                    // always the last moment the session was known alive. That is what lets a
+                    // restore after a crash — where nothing got to run a shutdown path —
+                    // finalise at the truth instead of guessing.
+                    Accumulated = held.ActiveFor(now),
+                    // Reviving starts a NEW active stretch; the dormant gap is simply never
+                    // added to Accumulated, which is what excludes it from the duration.
+                    ActiveSince = now,
+                    DormantSince = null,
+                };
                 return null;
             }
 
             SessionRecap? recap = null;
-            if (active is not null)
+            if (held is not null)
             {
+                // Going dormant is not ending. The session is banked with its active time so
+                // far and the moment it stopped being alive, and only becomes a recap once
+                // the window has passed — or immediately, if a DIFFERENT game has started,
+                // since that proves the old one is over.
+                var startingDifferentGame = gameKey is not null;
+                var dormant = held with
+                {
+                    Accumulated = held.ActiveFor(now),
+                    ActiveSince = null,
+                    DormantSince = held.DormantSince ?? now,
+                };
+
+                if (!startingDifferentGame && resumeWindow > TimeSpan.Zero
+                    && now - dormant.DormantSince!.Value < resumeWindow)
+                {
+                    _active[platform] = dormant;
+                    return null;
+                }
+
                 _active.Remove(platform);
-                recap = Build(platform, active, snapshotOf(active.GameKey), now);
+                // Finalised at the dormant stamp, NEVER at now: the session ended when the
+                // game did, not when the timer gave up waiting for it.
+                recap = Build(platform, dormant, snapshotOf(dormant.GameKey),
+                    dormant.DormantSince!.Value);
             }
 
             if (gameKey is not null)
             {
                 _active[platform] = new Active(
-                    gameKey, gameName ?? gameKey, now, snapshotOf(gameKey));
+                    gameKey, gameName ?? gameKey, now, snapshotOf(gameKey),
+                    TimeSpan.Zero, now, null);
             }
 
             return recap;
@@ -137,7 +251,10 @@ public sealed class SessionRecorder
         int? score = end?.Score is { } endScore && active.Baseline?.Score is { } baseScore
             ? Math.Max(0, endScore - baseScore)
             : null;
-        if (now - active.StartedAt < EmptySessionSilence && unlocks == 0 && (score ?? 0) == 0)
+        // The silence rule judges the MERGED session's active time, not the last fragment:
+        // a four-minute stretch inside a three-hour evening must not be binned on its own.
+        var played = active.ActiveFor(now);
+        if (played < EmptySessionSilence && unlocks == 0 && (score ?? 0) == 0)
             return null;
 
         static double Completion(SessionSnapshot? snap) =>
@@ -146,6 +263,7 @@ public sealed class SessionRecorder
             platform, active.GameName, active.StartedAt, now, unlocks, score,
             Completion(active.Baseline), Completion(end ?? active.Baseline))
         {
+            Duration = played,
             GameKey = active.GameKey,
             // Earned DURING the session, so it needs both ends: held now and not held at the
             // baseline. A null baseline (the game was already running at app start) cannot

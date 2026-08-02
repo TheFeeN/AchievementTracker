@@ -322,6 +322,8 @@ internal static partial class Program
             ("A long game name shrinks to fit the card instead of being cut off", CheckRecapCardNameFitsAsync),
             ("The card announces a platinum only when this session won it", CheckRecapCardPlatinumAsync),
             ("The card announces a content group only when this session finished it", CheckRecapCardGroupMilestoneAsync),
+            ("An interrupted session resumes instead of ending", CheckSessionResumeAsync),
+            ("A resumed session excludes the time nothing was running", CheckSessionResumeDurationAsync),
         };
 
         foreach (var check in checks)
@@ -3222,6 +3224,130 @@ internal static partial class Program
         var renderer = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src",
             "AchievementTracker.App", "SessionCardRenderer.cs"));
         True(renderer.Contains("SafeRemoteImage.CreateMutedSource(colour)", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
+    // Resumable play sessions (owner design, 2 Aug 2026). A session must not end the moment
+    // its signal disappears: the app closing with the game running, and the game closing and
+    // restarting, both leave it DORMANT and revivable. The trigger was real — the app was
+    // closed for a build mid-session and an hour of play went unrecorded.
+    //
+    // Deliberate breaks: finalise immediately instead of going dormant (drop the dormant
+    // branch); or finalise at `now` instead of the dormant stamp.
+    private static Task CheckSessionResumeAsync()
+    {
+        var t0 = new DateTimeOffset(2026, 8, 2, 20, 0, 0, TimeSpan.Zero);
+        var window = TimeSpan.FromMinutes(5);
+        var snaps = new Dictionary<string, SessionSnapshot>(StringComparer.Ordinal)
+        {
+            ["g"] = new(10, 50, null),
+        };
+        SessionSnapshot? Lookup(string key) => snaps.TryGetValue(key, out var s) ? s : null;
+
+        // The game stops, then restarts inside the window: ONE session, not two.
+        var r = new SessionRecorder();
+        True(r.Observe("Xbox", "g", "Destiny", Lookup, t0, window) is null);
+        True(r.Observe("Xbox", null, null, Lookup, t0.AddMinutes(30), window) is null); // dormant, not ended
+        True(r.Observe("Xbox", "g", "Destiny", Lookup, t0.AddMinutes(32), window) is null); // revived
+        snaps["g"] = new(12, 50, null);
+        var ended = r.Observe("Xbox", null, null, Lookup, t0.AddMinutes(90), window);
+        True(ended is null); // still only dormant
+        var final = r.Observe("Xbox", null, null, Lookup, t0.AddMinutes(96), window);
+        True(final is not null);
+        Equal(2, final!.UnlocksEarned);            // both stretches counted as one session
+        Equal(t0, final.StartedAt);                // the ORIGINAL start survives
+        // Finalised at the dormant stamp, never at the expiry: it ended when the game did.
+        Equal(t0.AddMinutes(90), final.EndedAt);
+
+        // Repeatable — five restarts in an evening stay one session.
+        var many = new SessionRecorder();
+        True(many.Observe("Xbox", "g", "Destiny", Lookup, t0, window) is null);
+        for (var i = 1; i <= 5; i++)
+        {
+            True(many.Observe("Xbox", null, null, Lookup, t0.AddMinutes(i * 10), window) is null);
+            True(many.Observe("Xbox", "g", "Destiny", Lookup, t0.AddMinutes((i * 10) + 2), window) is null);
+        }
+        var once = many.Observe("Xbox", null, null, Lookup, t0.AddMinutes(120), window);
+        True(once is null);
+        True(many.Observe("Xbox", null, null, Lookup, t0.AddMinutes(126), window) is not null);
+
+        // A DIFFERENT game proves the old one is over — no waiting.
+        snaps["h"] = new(0, 20, null);
+        var swapped = new SessionRecorder();
+        True(swapped.Observe("Xbox", "g", "Destiny", Lookup, t0, window) is null);
+        var immediate = swapped.Observe("Xbox", "h", "Halo", Lookup, t0.AddMinutes(30), window);
+        True(immediate is not null && immediate!.GameName == "Destiny");
+
+        // Zero window is the old behaviour, byte for byte: the session ends at once.
+        var off = new SessionRecorder();
+        True(off.Observe("Xbox", "g", "Destiny", Lookup, t0, TimeSpan.Zero) is null);
+        True(off.Observe("Xbox", null, null, Lookup, t0.AddMinutes(30), TimeSpan.Zero) is not null);
+
+        // A restored session is revived by the game still running, rather than starting anew.
+        var restored = new SessionRecorder();
+        restored.Restore("Xbox", new SessionRecorder.Active(
+            "g", "Destiny", t0, new SessionSnapshot(10, 50, null),
+            TimeSpan.FromMinutes(20), null, t0.AddMinutes(20)));
+        snaps["g"] = new(13, 50, null);
+        True(restored.Observe("Xbox", "g", "Destiny", Lookup, t0.AddMinutes(22), window) is null);
+        var afterRestart = restored.Observe("Xbox", null, null, Lookup, t0.AddMinutes(52), window);
+        True(afterRestart is null);
+        var done = restored.Observe("Xbox", null, null, Lookup, t0.AddMinutes(58), window);
+        True(done is not null);
+        Equal(t0, done!.StartedAt);      // the pre-restart start survived the app close
+        Equal(3, done.UnlocksEarned);    // and so did its baseline
+        return Task.CompletedTask;
+    }
+
+    // "Don't count the dormant gaps" (owner decision, 2 Aug 2026). Duration is therefore NO
+    // LONGER EndedAt - StartedAt: it is time actually in the game. The bookends stay
+    // wall-clock because they answer "when did I play", which the card's date line needs.
+    //
+    // Deliberate break: restore `Duration => EndedAt - StartedAt`.
+    private static Task CheckSessionResumeDurationAsync()
+    {
+        var t0 = new DateTimeOffset(2026, 8, 2, 20, 0, 0, TimeSpan.Zero);
+        var window = TimeSpan.FromMinutes(5);
+        var snaps = new Dictionary<string, SessionSnapshot>(StringComparer.Ordinal)
+        {
+            ["g"] = new(10, 50, null),
+        };
+        SessionSnapshot? Lookup(string key) => snaps.TryGetValue(key, out var s) ? s : null;
+
+        // 30 minutes played, 4 minutes of error-code limbo, 26 more minutes played.
+        var r = new SessionRecorder();
+        True(r.Observe("Xbox", "g", "Destiny", Lookup, t0, window) is null);
+        True(r.Observe("Xbox", null, null, Lookup, t0.AddMinutes(30), window) is null);
+        True(r.Observe("Xbox", "g", "Destiny", Lookup, t0.AddMinutes(34), window) is null);
+        snaps["g"] = new(11, 50, null);
+        True(r.Observe("Xbox", null, null, Lookup, t0.AddMinutes(60), window) is null);
+        var recap = r.Observe("Xbox", null, null, Lookup, t0.AddMinutes(66), window);
+        True(recap is not null);
+        Equal(TimeSpan.FromMinutes(56), recap!.Duration);            // the 4-minute gap is gone
+        Equal(TimeSpan.FromMinutes(60), recap.EndedAt - recap.StartedAt); // bookends span it
+        True(recap.Duration < recap.EndedAt - recap.StartedAt);
+
+        // The silence rule judges the MERGED session: a 4-minute fragment inside a long
+        // evening must not be binned, and a genuinely brief empty session still is.
+        var brief = new SessionRecorder();
+        True(brief.Observe("Steam", "g", "Game", Lookup, t0, window) is null);
+        True(brief.Observe("Steam", null, null, Lookup, t0.AddMinutes(3), window) is null);
+        True(brief.Observe("Steam", null, null, Lookup, t0.AddMinutes(9), window) is null);
+
+        var merged = new SessionRecorder();
+        snaps["g"] = new(10, 50, null);
+        True(merged.Observe("Steam", "g", "Game", Lookup, t0, window) is null);
+        True(merged.Observe("Steam", null, null, Lookup, t0.AddMinutes(8), window) is null);
+        True(merged.Observe("Steam", "g", "Game", Lookup, t0.AddMinutes(10), window) is null);
+        True(merged.Observe("Steam", null, null, Lookup, t0.AddMinutes(14), window) is null);
+        // 8 + 4 = 12 minutes of play with nothing earned: over the silence threshold, so it
+        // reports — where the last 4-minute fragment alone would have been discarded.
+        True(merged.Observe("Steam", null, null, Lookup, t0.AddMinutes(20), window) is not null);
+
+        // The setting's bounds and its off value.
+        Equal(0, AppSettings.ClampSessionResumeMinutes(-3));
+        Equal(10, AppSettings.ClampSessionResumeMinutes(99));
+        Equal(5, AppSettings.DefaultSessionResumeMinutes);
         return Task.CompletedTask;
     }
 

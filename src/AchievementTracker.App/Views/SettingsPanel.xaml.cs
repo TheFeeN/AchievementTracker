@@ -90,6 +90,8 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
         SteamShowHiddenNamesBox.IsChecked = settings.SteamShowHiddenNames;
         BackupFolderBox.Text = settings.BackupFolder ?? "";
         ScreenshotFolderBox.Text = settings.ScreenshotFolder ?? "";
+        SessionResumeSlider.Value = AppSettings.ClampSessionResumeMinutes(settings.SessionResumeMinutes);
+        UpdateSessionResumeText();
         LastBackupText.Text = DataBackup.DescribeLastBackup(
             settings.LastAutoBackupAt, settings.LastManualBackupAt);
 
@@ -342,6 +344,25 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
         _settings.ScreenshotFolder = dialog.FolderName;
         SettingsStore.Save(_settings);
         BackupStatusText.Text = "Screenshot folder saved.";
+    }
+
+    /// <summary>
+    /// The readout says "off" at zero rather than "0 minutes", so the disabled state is
+    /// obvious without reading the tooltip.
+    /// </summary>
+    private void UpdateSessionResumeText()
+    {
+        var minutes = (int)SessionResumeSlider.Value;
+        SessionResumeText.Text = minutes == 0
+            ? "off"
+            : minutes == 1 ? "1 minute" : $"{minutes} minutes";
+    }
+
+    private void SessionResumeSlider_ValueChanged(
+        object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        // The text block does not exist while the XAML is still being constructed.
+        if (SessionResumeText is not null) UpdateSessionResumeText();
     }
 
     private void ClearScreenshotFolderButton_Click(object sender, RoutedEventArgs e)
@@ -768,6 +789,8 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
         _settings.ScreenshotFolder = string.IsNullOrWhiteSpace(ScreenshotFolderBox.Text)
             ? null
             : ScreenshotFolderBox.Text.Trim();
+        _settings.SessionResumeMinutes =
+            AppSettings.ClampSessionResumeMinutes((int)SessionResumeSlider.Value);
         _settings.UnlockToastPosition = SelectedToastPosition();
         _settings.SteamShowOnlyAchievementGames = SteamOnlyAchievementsBox.IsChecked == true;
         _settings.SteamHideInactiveGames = SteamHideInactiveBox.IsChecked == true;

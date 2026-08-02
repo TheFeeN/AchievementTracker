@@ -92,6 +92,26 @@ public sealed class AppSettings
     /// </summary>
     public string? ScreenshotFolder { get; set; }
 
+    public const int MinSessionResumeMinutes = 0;
+    public const int MaxSessionResumeMinutes = 10;
+    public const int DefaultSessionResumeMinutes = 5;
+
+    /// <summary>
+    /// How long a play session may stay dormant — the app closed with the game running, or
+    /// the game closed and restarted — before it is finalised (owner design, 2 August 2026).
+    /// </summary>
+    /// <remarks>
+    /// <b>0 means off</b>, and off is byte-for-byte the behaviour before this existed: a
+    /// session ends the moment its signal disappears. Deliberately ONE window covering both
+    /// interruptions — it is one concept, and two knobs would be clutter.
+    /// The default is 5 minutes: enough to clear a Destiny error-code restart, including the
+    /// console presence latency at each end, without merging genuinely separate evenings.
+    /// </remarks>
+    public int SessionResumeMinutes { get; set; } = DefaultSessionResumeMinutes;
+
+    public static int ClampSessionResumeMinutes(int minutes) =>
+        Math.Clamp(minutes, MinSessionResumeMinutes, MaxSessionResumeMinutes);
+
     /// <summary>
     /// The away-digest watermark (0.50.7): stamped at app close, so the next
     /// launch's "While you were away" window covers exactly the closed period.

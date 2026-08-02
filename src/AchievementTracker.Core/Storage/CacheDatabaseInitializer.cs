@@ -29,7 +29,7 @@ internal sealed record CacheDatabaseInitialization(
 /// </summary>
 internal static class CacheDatabaseInitializer
 {
-    internal const int CurrentSchemaVersion = 12;
+    internal const int CurrentSchemaVersion = 13;
     internal const int BusyTimeoutMilliseconds = 5_000;
 
     private static readonly string[] RequiredTables =
@@ -244,6 +244,9 @@ internal static class CacheDatabaseInitializer
                     case 12:
                         AddFlagsAndGoals(connection, transaction);
                         break;
+                    case 13:
+                        AddPlaySessions(connection, transaction);
+                        break;
                     default:
                         throw new CacheDatabaseException(
                             $"No cache migration is registered for schema version {targetVersion}.");
@@ -265,6 +268,7 @@ internal static class CacheDatabaseInitializer
                     10 => "PRAGMA user_version = 10;",
                     11 => "PRAGMA user_version = 11;",
                     12 => "PRAGMA user_version = 12;",
+                    13 => "PRAGMA user_version = 13;",
                     _ => throw new CacheDatabaseException(
                         $"No cache version pragma is registered for schema version {targetVersion}."),
                 };
@@ -707,6 +711,45 @@ internal static class CacheDatabaseInitializer
             Execute(connection, transaction,
                 "UPDATE xbox_content_batches SET seen = 1 WHERE seen IS NULL;");
         }
+    }
+
+    private static void AddPlaySessions(
+        SqliteConnection connection,
+        SqliteTransaction transaction)
+    {
+        // Resumable play sessions (owner request, 2 August 2026). The session recorder was
+        // in-memory only, so closing the app mid-session lost it — which is exactly what
+        // happened when the app was closed for a build while he was playing.
+        //
+        // ONE row per platform, because the recorder holds one session per platform: the
+        // primary key IS the platform, so a restore cannot resurrect a stale second session
+        // and there is nothing to prune.
+        //
+        // The baseline counts are stored alongside, not just the timings. Without them a
+        // restored session would report 0 unlocks and a 0% "before" however much was earned
+        // while the app was shut — the 0.51.5 lesson, which is the whole reason the feature
+        // is worth having. Nullable because a session that started before its library loaded
+        // has no baseline yet and must be allowed to adopt one later.
+        //
+        // dormant_since NULL means active. accumulated_seconds banks the active stretches
+        // already completed, so dormant gaps are excluded from the reported duration by
+        // never being added rather than by being subtracted later.
+        Execute(connection, transaction, """
+            CREATE TABLE IF NOT EXISTS play_sessions(
+                platform TEXT NOT NULL PRIMARY KEY,
+                game_key TEXT NOT NULL,
+                game_name TEXT NOT NULL,
+                started_at INTEGER NOT NULL,
+                accumulated_seconds INTEGER NOT NULL,
+                active_since INTEGER,
+                dormant_since INTEGER,
+                base_unlocked INTEGER,
+                base_total INTEGER,
+                base_score INTEGER,
+                base_has_platinum INTEGER,
+                base_groups TEXT
+            );
+            """);
     }
 
     private static void AddFlagsAndGoals(
