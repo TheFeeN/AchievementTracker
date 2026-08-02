@@ -133,9 +133,15 @@ public sealed partial class SessionCardTemplate : UserControl
     /// Already-decoded artwork, or null — a null renders the flat panel, which is the
     /// designed fallback and not an error state.
     /// </param>
-    public void Populate(SessionCardData data, ImageSource? art)
+    /// <param name="platinum">
+    /// The game's decoded platinum trophy icon, or null. Already muted by the caller when
+    /// the platinum is not held — muting is a pixel operation, so it belongs with the decode
+    /// rather than here.
+    /// </param>
+    public void Populate(SessionCardData data, ImageSource? art, ImageSource? platinum = null)
     {
         ArgumentNullException.ThrowIfNull(data);
+        ApplyPlatinum(data, platinum);
 
         // Both layers share one decode. With no art the backdrop and veil come off entirely
         // so the panel is the flat themed block, not a dark rectangle over nothing.
@@ -174,6 +180,28 @@ public sealed partial class SessionCardTemplate : UserControl
         var firstUnlock = SessionCardText.FirstUnlockText(data.Lifetime);
         FirstUnlockText.Text = firstUnlock ?? "";
         FirstUnlockText.Visibility = firstUnlock is null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    /// <summary>
+    /// The two platinum surfaces: the session banner (only when won THIS session) and the
+    /// all-time tile (only when the game has a platinum at all).
+    /// </summary>
+    private void ApplyPlatinum(SessionCardData data, ImageSource? platinum)
+    {
+        var banner = SessionCardText.PlatinumBanner(data.Recap);
+        PlatinumBanner.Visibility = banner is null ? Visibility.Collapsed : Visibility.Visible;
+        PlatinumBannerText.Text = banner ?? "";
+        // The banner always shows the platinum in FULL colour — it was just earned.
+        PlatinumBannerIcon.Source = banner is null ? null : platinum;
+
+        // No platinum defined ⇒ no tile. A greyed platinum on a game that cannot have one
+        // reads as a failure rather than an absence.
+        var hasPlatinum = data.PlatinumIconUrl is { Length: > 0 };
+        PlatinumTile.Visibility = hasPlatinum ? Visibility.Visible : Visibility.Collapsed;
+        PlatinumTileIcon.Source = hasPlatinum ? platinum : null;
+        PlatinumTileValue.Text = SessionCardText.PlatinumStatusText(data.PlatinumHeld);
+        PlatinumTileValue.Foreground = (Brush)FindResource(
+            data.PlatinumHeld ? "TextPrimary" : "TextMuted");
     }
 
     private void AddTile(string value, string label)

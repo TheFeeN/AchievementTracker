@@ -91,6 +91,21 @@
                     <TextBlock x:Name="SessionDetailText" FontSize="26" Margin="0,14,0,0"
                                TextWrapping="Wrap"
                                Foreground="{DynamicResource TextPrimary}" />
+
+                    <!-- Only ever present when the platinum was won in THIS session. -->
+                    <Border x:Name="PlatinumBanner" Margin="0,16,0,0" CornerRadius="6"
+                            Padding="14,7" HorizontalAlignment="Left"
+                            Background="{DynamicResource BgItem}"
+                            BorderThickness="1" BorderBrush="{DynamicResource AccentVivid}">
+                        <StackPanel Orientation="Horizontal">
+                            <Image x:Name="PlatinumBannerIcon" Width="34" Height="34"
+                                   VerticalAlignment="Center" />
+                            <TextBlock x:Name="PlatinumBannerText" FontSize="26"
+                                       FontWeight="SemiBold" Margin="10,0,0,0"
+                                       VerticalAlignment="Center"
+                                       Foreground="{DynamicResource AccentVivid}" />
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
 
                 <!-- The completion ring. Hidden outright when the app cannot support the
@@ -124,7 +139,24 @@
             <StackPanel Grid.Row="6">
                 <TextBlock Text="All time" FontSize="22" Margin="0,0,0,14"
                            Foreground="{DynamicResource TextMuted}" />
-                <StackPanel x:Name="LifetimeTiles" Orientation="Horizontal" />
+                <StackPanel Orientation="Horizontal">
+                    <StackPanel x:Name="LifetimeTiles" Orientation="Horizontal" />
+                    <!-- The game's OWN platinum trophy, full colour when held and greyed
+                         when not. Absent entirely for a game with no platinum — a greyed
+                         one there would read as a failure rather than an absence. -->
+                    <StackPanel x:Name="PlatinumTile" Orientation="Horizontal"
+                                VerticalAlignment="Top">
+                        <Image x:Name="PlatinumTileIcon" Width="52" Height="52"
+                               VerticalAlignment="Top" />
+                        <StackPanel Margin="10,0,0,0" VerticalAlignment="Top">
+                            <TextBlock x:Name="PlatinumTileValue" FontSize="26"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextPrimary}" />
+                            <TextBlock Text="Trophy" FontSize="21" Margin="0,4,0,0"
+                                       Foreground="{DynamicResource TextMuted}" />
+                        </StackPanel>
+                    </StackPanel>
+                </StackPanel>
                 <TextBlock x:Name="FirstUnlockText" FontSize="21" Margin="0,16,0,0"
                            Foreground="{DynamicResource TextMuted}" />
             </StackPanel>

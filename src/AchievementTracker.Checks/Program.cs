@@ -323,6 +323,7 @@ internal static partial class Program
             ("The recap preview shows the exact bitmap it would save", CheckRecapPreviewMatchesExportAsync),
             ("Steam card art comes from the store box, never the 32px icon", CheckRecapCardSteamArtAsync),
             ("A long game name shrinks to fit the card instead of being cut off", CheckRecapCardNameFitsAsync),
+            ("The card announces a platinum only when this session won it", CheckRecapCardPlatinumAsync),
         };
 
         foreach (var check in checks)
@@ -2918,7 +2919,7 @@ internal static partial class Program
         var template = File.ReadAllText(Path.Combine(appRoot, "Views", "SessionCardTemplate.xaml.cs"));
 
         // The export goes through the renderer, and no longer re-draws the on-screen card.
-        True(window.Contains("SessionCardRenderer.Render(card, art)", StringComparison.Ordinal));
+        True(window.Contains("SessionCardRenderer.Render(card, art, platinum)", StringComparison.Ordinal));
         True(!window.Contains("VisualBrush(LastSessionCard)", StringComparison.Ordinal));
 
         // The 0.51.4 layout-offset fix survives in the renderer.
@@ -2929,6 +2930,7 @@ internal static partial class Program
         True(template.Contains("CardWidth = 1200", StringComparison.Ordinal));
         True(template.Contains("CardHeight = 675", StringComparison.Ordinal));
         True(template.Contains("SessionCardRing.For(data)", StringComparison.Ordinal));
+        True(renderer.Contains("template.Populate(data, art, platinum)", StringComparison.Ordinal));
         True(template.Contains("RingHost.Visibility = Visibility.Collapsed", StringComparison.Ordinal));
 
         // Colours follow the app accent (owner decision, 2 Aug 2026) and the presence brush
@@ -3072,6 +3074,85 @@ internal static partial class Program
             .Contains("Steam", StringComparison.Ordinal));
         // …and the label never leaks into the platform key, which behaviour depends on.
         Equal("Steam", labelled.Recap.Platform);
+        return Task.CompletedTask;
+    }
+
+    // Owner request 2 Aug 2026: a platinum won in THIS session gets its own announcement,
+    // and the all-time half shows whether the platinum is held at all. Two honesty rules
+    // matter more than the presentation:
+    //   1. A platinum already held when the session STARTED is not news — the session half
+    //      says nothing about it. That needs both ends of the diff, so a session whose
+    //      baseline was never taken (game already running at app start) cannot claim one.
+    //   2. A game with NO platinum shows nothing, not a greyed one: a locked platinum on a
+    //      game that can never have one reads as a failure rather than an absence.
+    //
+    // Deliberate breaks: drop the baseline half of the PlatinumEarned condition in
+    // SessionRecorder.Build; make PlatinumBanner return its text unconditionally.
+    private static Task CheckRecapCardPlatinumAsync()
+    {
+        var t0 = new DateTimeOffset(2026, 8, 2, 20, 0, 0, TimeSpan.Zero);
+        var state = new Dictionary<string, SessionSnapshot>(StringComparer.Ordinal);
+        SessionSnapshot? Lookup(string key) => state.TryGetValue(key, out var s) ? s : null;
+
+        // Won during the session: baseline says no, the end says yes.
+        var won = new SessionRecorder();
+        state["np"] = new(30, 40, null, HasPlatinum: false);
+        True(won.Observe("PlayStation", "np", "Sly 1", Lookup, t0) is null);
+        state["np"] = new(40, 40, null, HasPlatinum: true);
+        var wonRecap = won.Observe("PlayStation", null, null, Lookup, t0.AddMinutes(40));
+        True(wonRecap is not null && wonRecap!.PlatinumEarned);
+        Equal("Platinum obtained", SessionCardText.PlatinumBanner(wonRecap!));
+
+        // Already held before the session: nothing to announce.
+        var held = new SessionRecorder();
+        state["np2"] = new(40, 40, null, HasPlatinum: true);
+        True(held.Observe("PlayStation", "np2", "Sly 2", Lookup, t0) is null);
+        state["np2"] = new(40, 40, null, HasPlatinum: true);
+        var heldRecap = held.Observe("PlayStation", null, null, Lookup, t0.AddMinutes(40));
+        True(heldRecap is not null && !heldRecap!.PlatinumEarned);
+        True(SessionCardText.PlatinumBanner(heldRecap!) is null);
+
+        // No baseline (the game was already running at app start) cannot prove it is new.
+        var blind = new SessionRecorder();
+        True(blind.Observe("PlayStation", "np3", "Sly 3", Lookup, t0) is null);
+        state["np3"] = new(40, 40, null, HasPlatinum: true);
+        var blindRecap = blind.Observe("PlayStation", null, null, Lookup, t0.AddMinutes(40));
+        True(blindRecap is not null && !blindRecap!.PlatinumEarned);
+
+        // Platforms that have no platinum never claim one.
+        var steam = new SessionRecorder();
+        state["s"] = new(1, 10, null);
+        True(steam.Observe("Steam", "s", "Game", Lookup, t0) is null);
+        state["s"] = new(10, 10, null);
+        var steamRecap = steam.Observe("Steam", null, null, Lookup, t0.AddMinutes(40));
+        True(steamRecap is not null && !steamRecap!.PlatinumEarned);
+        True(SessionCardText.PlatinumBanner(steamRecap!) is null);
+
+        // The all-time caption states the position either way, and the tile is present only
+        // when the game defines a platinum at all.
+        Equal("Platinum", SessionCardText.PlatinumStatusText(held: true));
+        Equal("No platinum yet", SessionCardText.PlatinumStatusText(held: false));
+        var card = new SessionCardData(wonRecap!, "TheFeeN_",
+            new SessionCardLifetime(40, 40, null, null, null, null), null, false);
+        True(card.PlatinumIconUrl is null);           // nothing defined ⇒ the tile is absent
+        True(!card.PlatinumHeld);
+        var withPlatinum = card with
+        {
+            PlatinumIconUrl = "https://image.api.playstation.com/trophy/x.png",
+            PlatinumHeld = true,
+        };
+        True(withPlatinum.PlatinumIconUrl is { Length: > 0 } && withPlatinum.PlatinumHeld);
+
+        var templateCode = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src",
+            "AchievementTracker.App", "Views", "SessionCardTemplate.xaml.cs"));
+        // A game with no platinum collapses the tile rather than greying one in.
+        True(templateCode.Contains(
+            "PlatinumTile.Visibility = hasPlatinum ? Visibility.Visible : Visibility.Collapsed;",
+            StringComparison.Ordinal));
+        // The locked look reuses the app's existing greyscale, not a bespoke one.
+        var renderer = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src",
+            "AchievementTracker.App", "SessionCardRenderer.cs"));
+        True(renderer.Contains("SafeRemoteImage.CreateMutedSource(colour)", StringComparison.Ordinal));
         return Task.CompletedTask;
     }
 

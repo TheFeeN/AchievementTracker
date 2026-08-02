@@ -3,7 +3,11 @@ using System.Globalization;
 namespace AchievementTracker.Core.Services;
 
 /// <summary>A game row's counts at a moment in time; Score is Xbox Gamerscore, null elsewhere.</summary>
-public sealed record SessionSnapshot(int Unlocked, int Total, int? Score);
+/// <param name="HasPlatinum">
+/// Whether the account holds this game's platinum at this moment. PlayStation only; null
+/// everywhere else, and null on PlayStation means "not known", never "no".
+/// </param>
+public sealed record SessionSnapshot(int Unlocked, int Total, int? Score, bool? HasPlatinum = null);
 
 /// <summary>One finished play session, ready for the Stats card.</summary>
 public sealed record SessionRecap(
@@ -31,6 +35,13 @@ public sealed record SessionRecap(
     /// deliberately: the positional shape stays source-compatible with every existing caller.
     /// </remarks>
     public string? GameKey { get; init; }
+
+    /// <summary>
+    /// True only when the platinum was earned DURING this session (owner request, 2 August
+    /// 2026). A platinum already held when the session began is not news and says nothing
+    /// here — it belongs in the card's all-time half instead.
+    /// </summary>
+    public bool PlatinumEarned { get; init; }
 }
 
 /// <summary>
@@ -116,6 +127,10 @@ public sealed class SessionRecorder
             Completion(active.Baseline), Completion(end ?? active.Baseline))
         {
             GameKey = active.GameKey,
+            // Earned DURING the session, so it needs both ends: held now and not held at the
+            // baseline. A null baseline (the game was already running at app start) cannot
+            // prove the platinum is new, so it does not claim one.
+            PlatinumEarned = end?.HasPlatinum == true && active.Baseline?.HasPlatinum == false,
         };
     }
 }

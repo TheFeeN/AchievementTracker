@@ -1211,6 +1211,39 @@ public sealed class CacheDb
             : null;
     }
 
+    /// <summary>
+    /// A PlayStation game's platinum trophy: its icon and whether it is earned. Null when the
+    /// game defines no platinum at all — which is a real answer, not a missing one, and the
+    /// recap card renders nothing rather than a greyed platinum the game can never have.
+    /// </summary>
+    /// <remarks>
+    /// Sony ships at most one platinum per trophy set, but the query is defensive about it:
+    /// the earned state is aggregated with MAX so a duplicate definition row cannot make an
+    /// earned platinum read as unearned.
+    /// </remarks>
+    public (string? IconUrl, bool Earned)? GetPsnPlatinum(string? accountId, string npCommunicationId)
+    {
+        if (string.IsNullOrEmpty(accountId) || string.IsNullOrEmpty(npCommunicationId)) return null;
+
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT d.icon_url, MAX(COALESCE(p.earned, 0))
+            FROM psn_trophy_defs d
+            LEFT JOIN psn_player_trophies p
+              ON p.account_id = d.account_id AND p.np_comm_id = d.np_comm_id
+             AND p.trophy_id = d.trophy_id
+            WHERE d.account_id = $account AND d.np_comm_id = $comm
+              AND LOWER(d.type) = 'platinum'
+            """;
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$comm", npCommunicationId);
+        using var reader = cmd.ExecuteReader();
+        // The aggregate always returns one row; a NULL icon means no platinum row matched.
+        if (!reader.Read() || reader.IsDBNull(0)) return null;
+        return (reader.GetString(0), !reader.IsDBNull(1) && reader.GetInt32(1) != 0);
+    }
+
     private static List<UnlockHistoryEntry> ReadFeedRows(SqliteCommand cmd)
     {
         var results = new List<UnlockHistoryEntry>();

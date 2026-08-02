@@ -150,7 +150,8 @@ public partial class MainWindow : Window
         try
         {
             var art = await SessionCardRenderer.LoadArtAsync(card);
-            var rendered = SessionCardRenderer.Render(card, art);
+            var platinum = await SessionCardRenderer.LoadPlatinumAsync(card);
+            var rendered = SessionCardRenderer.Render(card, art, platinum);
             _shownRecap = (card, rendered);
             RecapCardImage.Source = rendered;
             RecapEmptyText.Visibility = Visibility.Collapsed;
@@ -176,7 +177,8 @@ public partial class MainWindow : Window
         {
             if (DataContext is not ViewModels.MainViewModel vm) return;
             var platform = SamplePlatformBox.SelectedItem as string ?? "Steam";
-            if (vm.BuildSampleSessionCard(platform) is not { } sample)
+            var platinum = SamplePlatinumBox.IsChecked == true;
+            if (vm.BuildSampleSessionCard(platform, platinum) is not { } sample)
             {
                 MessageBox.Show(this,
                     $"No {platform} game with unlocked achievements and artwork is loaded, " +

@@ -1270,9 +1270,15 @@
                                     <ComboBox x:Name="SamplePlatformBox" Width="170"
                                               AutomationProperties.Name="Sample card platform"
                                               VerticalAlignment="Center" />
+                                    <CheckBox x:Name="SamplePlatinumBox" Margin="12,0,0,0"
+                                              VerticalAlignment="Center"
+                                              Foreground="{StaticResource TextPrimary}"
+                                              Content="Platinum unlocked"
+                                              AutomationProperties.Name="Sample card platinum unlocked"
+                                              ToolTip="PlayStation only — shows the card with the platinum won this session, and with it still to win" />
                                     <Button x:Name="SampleRecapButton" Content="Preview sample card"
                                             Style="{StaticResource ActionButton}" Padding="12,5"
-                                            Margin="8,0,0,0" Click="SampleRecapButton_Click" />
+                                            Margin="12,0,0,0" Click="SampleRecapButton_Click" />
                                 </StackPanel>
                             </StackPanel>
                         </Border>

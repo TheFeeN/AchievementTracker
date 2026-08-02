@@ -34,12 +34,12 @@ public static class SessionCardRenderer
     /// fault on whatever it is posted to.
     /// </para>
     /// </remarks>
-    public static BitmapSource Render(SessionCardData data, ImageSource? art)
+    public static BitmapSource Render(SessionCardData data, ImageSource? art, ImageSource? platinum = null)
     {
         ArgumentNullException.ThrowIfNull(data);
 
         var template = new SessionCardTemplate();
-        template.Populate(data, art);
+        template.Populate(data, art, platinum);
 
         var size = new Size(SessionCardTemplate.CardWidth, SessionCardTemplate.CardHeight);
         template.Measure(size);
@@ -97,6 +97,26 @@ public static class SessionCardRenderer
         // has nothing.
         return await LoadOneAsync(card.ArtUrl, ct).ConfigureAwait(false)
             ?? await LoadOneAsync(card.ArtFallbackUrl, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The game's platinum trophy icon, greyed when the platinum is not held.
+    /// </summary>
+    /// <remarks>
+    /// Muting reuses <see cref="SafeRemoteImage.CreateMutedSource"/> — the same greyscale
+    /// the achievement lists already apply to locked rows, so a locked platinum looks locked
+    /// in exactly the way the rest of the app has taught. Null when the game defines no
+    /// platinum, which the template renders as nothing at all.
+    /// </remarks>
+    public static async Task<ImageSource?> LoadPlatinumAsync(
+        SessionCardData card, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(card);
+        if (card.PlatinumIconUrl is not { Length: > 0 } url) return null;
+        var loaded = await LoadOneAsync(url, ct).ConfigureAwait(false);
+        if (card.PlatinumHeld || loaded is not BitmapSource colour) return loaded;
+        var muted = SafeRemoteImage.CreateMutedSource(colour);
+        return muted;
     }
 
     private static async Task<ImageSource?> LoadOneAsync(string? url, CancellationToken ct)

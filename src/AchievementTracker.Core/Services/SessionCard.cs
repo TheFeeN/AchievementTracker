@@ -84,6 +84,27 @@ public sealed record SessionCardData(
     /// he wants the generation on the card, not the family.
     /// </remarks>
     public string? PlatformLabel { get; init; }
+
+    /// <summary>
+    /// The game's own platinum trophy icon, or null when the game defines no platinum.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// This is the GAME's platinum icon from Sony's trophy definitions — the same image the
+    /// trophy list already shows — not a generic per-console trophy graphic. Sony's own
+    /// console trophy artwork is theirs and is not reproduced here, the same rule that keeps
+    /// TrueAchievements' branding off this card; the per-game icon is already cached, already
+    /// displayed elsewhere in the app, and identifies the game as well as the tier.
+    /// </para>
+    /// <para>
+    /// Null is meaningful: a game with no platinum shows NOTHING rather than a muted one,
+    /// because a greyed platinum on a game that cannot have one reads as a failure.
+    /// </para>
+    /// </remarks>
+    public string? PlatinumIconUrl { get; init; }
+
+    /// <summary>Whether the platinum is held, at any time — drives muted versus full colour.</summary>
+    public bool PlatinumHeld { get; init; }
 }
 
 /// <summary>
@@ -197,6 +218,23 @@ public static class SessionCardText
             text += string.Create(CultureInfo.InvariantCulture, $" · +{score:N0} G");
         return text;
     }
+
+    /// <summary>
+    /// "Platinum obtained" when the platinum was won in THIS session, else null.
+    /// </summary>
+    /// <remarks>
+    /// Owner request, 2 August 2026, and deliberately absent otherwise: a platinum already
+    /// held before the session started is not something this session did, so the session
+    /// half of the card says nothing about it.
+    /// </remarks>
+    public static string? PlatinumBanner(SessionRecap recap)
+    {
+        ArgumentNullException.ThrowIfNull(recap);
+        return recap.PlatinumEarned ? "Platinum obtained" : null;
+    }
+
+    /// <summary>The all-time platinum caption: held, or still to win.</summary>
+    public static string PlatinumStatusText(bool held) => held ? "Platinum" : "No platinum yet";
 
     /// <summary>"Th3 FeeN · Xbox · 2 August 2026" — the attribution line; the name is dropped when absent.</summary>
     public static string Attribution(SessionCardData data)

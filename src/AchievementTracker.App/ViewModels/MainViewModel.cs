@@ -1296,6 +1296,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             default:
                 var psnRow = Psn.Games.FirstOrDefault(g =>
                     g.NpCommunicationId.Equals(key, StringComparison.OrdinalIgnoreCase));
+                var psnPlatinum = psnRow is null
+                    ? null
+                    : _cache?.GetPsnPlatinum(_settings.PsnAccountId, psnRow.NpCommunicationId);
                 return new SessionCardData(recap, Psn.OnlineId,
                     new SessionCardLifetime(
                         psnRow?.EarnedTotal ?? 0, psnRow?.DefinedTotal ?? 0,
@@ -1304,6 +1307,8 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                     psnRow?.IconUrl, CompletionIsLowerBound: false)
                 {
                     PlatformLabel = SessionCardText.PlayStationLabel(psnRow?.Platform),
+                    PlatinumIconUrl = psnPlatinum?.IconUrl,
+                    PlatinumHeld = psnPlatinum?.Earned ?? false,
                 };
         }
     }
@@ -1339,7 +1344,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     internal static IReadOnlyList<string> SamplePlatforms { get; } =
         ["Steam", "Xbox 360", "Xbox One/Series", "PS3", "PS4", "PS5"];
 
-    internal SessionCardData? BuildSampleSessionCard(string platform)
+    internal SessionCardData? BuildSampleSessionCard(string platform, bool platinum = false)
     {
         var now = DateTimeOffset.Now;
 
@@ -1354,16 +1359,31 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                 .OrderByDescending(g => g.LastPlayedUnix)
                 .FirstOrDefault();
             if (psn is null) return null;
-            var psnAfter = psn.EarnedTotal * 100.0 / psn.DefinedTotal;
+            // Prefer a row that actually HAS a platinum defined, so the toggle has something
+            // to show; fall back to the first match rather than refusing to build a card.
+            var row = Psn.Games
+                .Where(g => g.DefinedTotal > 0 && g.EarnedTotal > 0
+                    && !string.IsNullOrEmpty(g.IconUrl) && g.DefinesPlatinum
+                    && g.Platform.Contains(platform, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(g => g.LastPlayedUnix)
+                .FirstOrDefault() ?? psn;
+            var psnAfter = row.EarnedTotal * 100.0 / row.DefinedTotal;
+            var platinumIcon = _cache?.GetPsnPlatinum(
+                _settings.PsnAccountId, row.NpCommunicationId);
             return new SessionCardData(
-                SampleRecap("PlayStation", psn.Name, 1, null, psnAfter, now),
+                SampleRecap("PlayStation", row.Name, 1, null, psnAfter, now)
+                    with { PlatinumEarned = platinum },
                 Psn.OnlineId,
                 new SessionCardLifetime(
-                    psn.EarnedTotal, psn.DefinedTotal, null, null, psn.PlaytimeMinutes,
-                    _cache?.GetFirstUnlockAt("PlayStation", _settings.PsnAccountId, psn.NpCommunicationId)),
-                psn.IconUrl, CompletionIsLowerBound: false)
+                    row.EarnedTotal, row.DefinedTotal, null, null, row.PlaytimeMinutes,
+                    _cache?.GetFirstUnlockAt("PlayStation", _settings.PsnAccountId, row.NpCommunicationId)),
+                row.IconUrl, CompletionIsLowerBound: false)
             {
-                PlatformLabel = SessionCardText.PlayStationLabel(psn.Platform),
+                PlatformLabel = SessionCardText.PlayStationLabel(row.Platform),
+                PlatinumIconUrl = platinumIcon?.IconUrl,
+                // The toggle drives the HELD state too, so both looks are reachable
+                // regardless of what the real library happens to contain.
+                PlatinumHeld = platinum || (platinumIcon?.Earned ?? false),
             };
         }
 
@@ -1454,7 +1474,8 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             default:
                 return Psn.Games.FirstOrDefault(g =>
                         g.NpCommunicationId.Equals(gameKey, StringComparison.OrdinalIgnoreCase)) is { } psnRow
-                    ? new SessionSnapshot(psnRow.EarnedTotal, psnRow.DefinedTotal, null)
+                    ? new SessionSnapshot(
+                        psnRow.EarnedTotal, psnRow.DefinedTotal, null, psnRow.HasPlatinum)
                     : null;
         }
     }
