@@ -3133,9 +3133,14 @@ internal static partial class Program
         // Value over label, matching the tiles beside it: "Unlocked" above "Platinum".
         Equal("Unlocked", SessionCardText.PlatinumStatusText(held: true));
         Equal("Locked", SessionCardText.PlatinumStatusText(held: false));
-        True(File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src",
-            "AchievementTracker.App", "Views", "SessionCardTemplate.xaml.cs"))
-            .Contains("Text = \"Platinum\",", StringComparison.Ordinal));
+        var tileCode = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src",
+            "AchievementTracker.App", "Views", "SessionCardTemplate.xaml.cs"));
+        True(tileCode.Contains("Text = \"Platinum\",", StringComparison.Ordinal));
+        // Every all-time tile shares the 34/21 value-over-label pair. The platinum tile is
+        // built separately from AddTile, so a smaller value silently lifted its caption
+        // above its neighbours' (owner-reported 2 Aug 2026) — the sizes must match.
+        Equal(2, System.Text.RegularExpressions.Regex.Matches(tileCode, @"FontSize = 34,").Count);
+        Equal(2, System.Text.RegularExpressions.Regex.Matches(tileCode, @"FontSize = 21,").Count);
         var card = new SessionCardData(wonRecap!, "TheFeeN_",
             new SessionCardLifetime(40, 40, null, null, null, null), null, false);
         True(card.PlatinumIconUrl is null);           // nothing defined ⇒ the tile is absent
@@ -3157,7 +3162,7 @@ internal static partial class Program
         // the count, then the platform's middle figure, then playtime.
         var order = templateCode.IndexOf("AddPlatinumTile(data, platinum);", StringComparison.Ordinal);
         var scoreAt = templateCode.IndexOf("AddTile(score, \"Gamerscore\");", StringComparison.Ordinal);
-        var playedAt = templateCode.IndexOf("\"Played\");", StringComparison.Ordinal);
+        var playedAt = templateCode.IndexOf("\"Play time\");", StringComparison.Ordinal);
         True(order > scoreAt && scoreAt > 0);
         True(playedAt > order);
         // The locked look reuses the app's existing greyscale, not a bespoke one.

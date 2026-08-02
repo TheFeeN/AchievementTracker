@@ -178,7 +178,7 @@ public sealed partial class SessionCardTemplate : UserControl
             AddTile(score, "Gamerscore");
         AddPlatinumTile(data, platinum);
         if (SessionCardText.PlaytimeText(data.Lifetime) is { } played)
-            AddTile(played.Replace(" played", "", StringComparison.Ordinal), "Played");
+            AddTile(played.Replace(" played", "", StringComparison.Ordinal), "Play time");
 
         var firstUnlock = SessionCardText.FirstUnlockText(data.Lifetime);
         FirstUnlockText.Text = firstUnlock ?? "";
@@ -228,10 +228,13 @@ public sealed partial class SessionCardTemplate : UserControl
             Margin = new Thickness(10, 0, 0, 0),
             VerticalAlignment = VerticalAlignment.Top,
         };
+        // The same 34/21 pair AddTile uses. At 26 the value was shorter, which lifted the
+        // caption above its neighbours' (owner-reported 2 August 2026) — the tiles share a
+        // baseline only while they share these sizes.
         text.Children.Add(new TextBlock
         {
             Text = SessionCardText.PlatinumStatusText(data.PlatinumHeld),
-            FontSize = 26,
+            FontSize = 34,
             FontWeight = FontWeights.SemiBold,
             Foreground = (Brush)FindResource(data.PlatinumHeld ? "TextPrimary" : "TextMuted"),
         });
