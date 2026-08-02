@@ -1178,9 +1178,18 @@
                             <DockPanel>
                                 <Button DockPanel.Dock="Right" Content="Export PNG"
                                         Style="{StaticResource ActionButton}" Padding="12,5"
-                                        VerticalAlignment="Top"
+                                        VerticalAlignment="Top" Margin="6,0,0,0"
                                         Click="ExportLastSessionButton_Click"
                                         ToolTip="Save this card as a PNG image — nothing is uploaded or shared" />
+                                <!-- Owner decision (2 Aug 2026): the exported card is a
+                                     dedicated 1200x675 template, far bigger than this one,
+                                     so there is a way to see it at size before saving. -->
+                                <Button DockPanel.Dock="Right" Content="Preview"
+                                        x:Name="PreviewLastSessionButton"
+                                        Style="{StaticResource ActionButton}" Padding="12,5"
+                                        VerticalAlignment="Top"
+                                        Click="PreviewLastSessionButton_Click"
+                                        ToolTip="See the exported card at full size before saving it" />
                                 <StackPanel>
                                     <TextBlock Text="{Binding Stats.LastSessionTitle}"
                                                Foreground="{DynamicResource Accent}"

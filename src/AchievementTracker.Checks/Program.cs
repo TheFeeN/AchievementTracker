@@ -320,6 +320,7 @@ internal static partial class Program
             ("The recap card's exported file name is safe for any real game title", CheckRecapCardFileNameAsync),
             ("A finished session carries the key its library row is found by", CheckSessionRecapCarriesGameKeyAsync),
             ("The export renders the dedicated card template, not the on-screen card", CheckRecapExportUsesTemplateAsync),
+            ("The recap preview shows the exact bitmap it would save", CheckRecapPreviewMatchesExportAsync),
         };
 
         foreach (var check in checks)
@@ -2881,6 +2882,36 @@ internal static partial class Program
         True(xaml.Contains("{DynamicResource Accent}", StringComparison.Ordinal));
         True(xaml.Contains("{DynamicResource AccentProgressNew}", StringComparison.Ordinal));
         True(!xaml.Contains("PlayingGreen", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
+    // Owner decision (2 Aug 2026): "export only, plus a preview button". A preview that
+    // re-laid the card out could differ from the file and would be worse than no preview at
+    // all, so the window displays the ALREADY-RENDERED bitmap and hands that same bitmap to
+    // the save. One save implementation serves both buttons, so the dialog, the file name
+    // rule and the write can never drift apart between them.
+    //
+    // Deliberate breaks: (1) have the preview render its own bitmap for the save instead of
+    // passing `rendered`; (2) give SessionCardPreviewWindow its own SaveFileDialog.
+    private static Task CheckRecapPreviewMatchesExportAsync()
+    {
+        var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var window = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml.cs"));
+        var preview = File.ReadAllText(Path.Combine(appRoot, "Views", "SessionCardPreviewWindow.xaml.cs"));
+        var xaml = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml"));
+
+        // Both buttons exist and both route into the one save.
+        True(xaml.Contains("Click=\"PreviewLastSessionButton_Click\"", StringComparison.Ordinal));
+        True(xaml.Contains("Click=\"ExportLastSessionButton_Click\"", StringComparison.Ordinal));
+        True(window.Contains("SaveSessionCardAsync(card, rendered: null)", StringComparison.Ordinal));
+        True(window.Contains("SaveSessionCardAsync(card, rendered)", StringComparison.Ordinal));
+
+        // The preview passes the bitmap it displayed, so the file matches what was seen.
+        True(window.Contains("rendered, () => SaveSessionCardAsync(card, rendered)", StringComparison.Ordinal));
+        True(preview.Contains("CardImage.Source = card;", StringComparison.Ordinal));
+
+        // Saving stays delegated: the preview window owns no dialog of its own.
+        True(!preview.Contains("SaveFileDialog", StringComparison.Ordinal));
         return Task.CompletedTask;
     }
 

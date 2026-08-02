@@ -94,30 +94,85 @@ public partial class MainWindow : Window
                 return;
             }
 
-            var dialog = new Microsoft.Win32.SaveFileDialog
-            {
-                Title = "Export the session recap",
-                Filter = "PNG image|*.png",
-                FileName = Core.Services.SessionCardText.FileName(card.Recap),
-            };
-            if (dialog.ShowDialog(this) != true) return;
-
-            // The export no longer re-draws the on-screen card: it renders the dedicated
-            // 1200x675 template off-screen (0.51.11), so the PNG is the same size and
-            // layout whatever the Stats tab is showing and whatever the UI scale is.
-            // Artwork is fetched first because the render itself must stay synchronous —
-            // a half-drawn template is not something to encode.
-            var art = await SessionCardRenderer.LoadArtAsync(card.ArtUrl);
-            var png = SessionCardRenderer.ToPng(SessionCardRenderer.Render(card, art));
-            await System.IO.File.WriteAllBytesAsync(dialog.FileName, png);
+            await SaveSessionCardAsync(card, rendered: null);
         }
         catch (Exception ex)
         {
-            DiagnosticLog.Current.WriteException(
-                "Application", "SessionRecap.Export", ex, severity: "Warning");
-            MessageBox.Show(this, $"The PNG could not be saved: {ex.Message}",
-                "Achievement Tracker", MessageBoxButton.OK, MessageBoxImage.Warning);
+            ReportCardFailure("SessionRecap.Export", ex);
         }
+    }
+
+    /// <summary>
+    /// Shows the exported card at size before saving (owner decision, 2 August 2026). The
+    /// bitmap the preview displays is the one it hands to the save, so the preview cannot
+    /// disagree with the file.
+    /// </summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification =
+        "The preview is a fail-soft owner action; failures are logged and surfaced in a dialog.")]
+    private async void PreviewLastSessionButton_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (DataContext is not ViewModels.MainViewModel vm ||
+                vm.Stats.LastSessionCard is not { } card)
+            {
+                return;
+            }
+
+            var art = await SessionCardRenderer.LoadArtAsync(card.ArtUrl);
+            var rendered = SessionCardRenderer.Render(card, art);
+            var preview = new Views.SessionCardPreviewWindow(
+                rendered, () => SaveSessionCardAsync(card, rendered))
+            {
+                Owner = this,
+            };
+            preview.ShowDialog();
+        }
+        catch (Exception ex)
+        {
+            ReportCardFailure("SessionRecap.Preview", ex);
+        }
+    }
+
+    /// <summary>
+    /// The single save implementation, shared by the card's Export button and the preview.
+    /// </summary>
+    /// <param name="rendered">
+    /// An already-rendered card to reuse, or null to render now. The preview passes what the
+    /// owner actually looked at, so the file can never differ from the preview — and it also
+    /// avoids a second artwork fetch.
+    /// </param>
+    private async Task SaveSessionCardAsync(
+        Core.Services.SessionCardData card, System.Windows.Media.Imaging.BitmapSource? rendered)
+    {
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = "Export the session recap",
+            Filter = "PNG image|*.png",
+            FileName = Core.Services.SessionCardText.FileName(card.Recap),
+        };
+        if (dialog.ShowDialog(this) != true) return;
+
+        // The export no longer re-draws the on-screen card: it renders the dedicated
+        // 1200x675 template off-screen (0.51.11), so the PNG is the same size and layout
+        // whatever the Stats tab is showing and whatever the UI scale is. Artwork is
+        // fetched before the render, which must stay synchronous — a half-drawn template
+        // is not something to encode.
+        if (rendered is null)
+        {
+            var art = await SessionCardRenderer.LoadArtAsync(card.ArtUrl);
+            rendered = SessionCardRenderer.Render(card, art);
+        }
+
+        await System.IO.File.WriteAllBytesAsync(
+            dialog.FileName, SessionCardRenderer.ToPng(rendered));
+    }
+
+    private void ReportCardFailure(string operation, Exception ex)
+    {
+        DiagnosticLog.Current.WriteException("Application", operation, ex, severity: "Warning");
+        MessageBox.Show(this, $"The PNG could not be saved: {ex.Message}",
+            "Achievement Tracker", MessageBoxButton.OK, MessageBoxImage.Warning);
     }
 
     /// <summary>
