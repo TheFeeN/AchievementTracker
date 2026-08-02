@@ -142,7 +142,7 @@ public partial class MainWindow : Window
     {
         try
         {
-            var art = await SessionCardRenderer.LoadArtAsync(card.ArtUrl);
+            var art = await SessionCardRenderer.LoadArtAsync(card);
             var rendered = SessionCardRenderer.Render(card, art);
             // The save closes over the bitmap THIS window is showing — never a re-render.
             // An earlier revision of this method took the callback from its caller, which
@@ -211,7 +211,7 @@ public partial class MainWindow : Window
         // is not something to encode.
         if (rendered is null)
         {
-            var art = await SessionCardRenderer.LoadArtAsync(card.ArtUrl);
+            var art = await SessionCardRenderer.LoadArtAsync(card);
             rendered = SessionCardRenderer.Render(card, art);
         }
 

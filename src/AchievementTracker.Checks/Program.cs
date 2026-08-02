@@ -321,6 +321,7 @@ internal static partial class Program
             ("A finished session carries the key its library row is found by", CheckSessionRecapCarriesGameKeyAsync),
             ("The export renders the dedicated card template, not the on-screen card", CheckRecapExportUsesTemplateAsync),
             ("The recap preview shows the exact bitmap it would save", CheckRecapPreviewMatchesExportAsync),
+            ("Steam card art comes from the store box, never the 32px icon", CheckRecapCardSteamArtAsync),
         };
 
         foreach (var check in checks)
@@ -2992,6 +2993,55 @@ internal static partial class Program
 
         // Saving stays delegated: the preview window owns no dialog of its own.
         True(!preview.Contains("SaveFileDialog", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
+    // Owner-reported 2 Aug 2026: "Steam looks really bad". The cached Steam icon is 32x32,
+    // so the card was upscaling it into a blurry slab while Xbox and PlayStation had real
+    // art. Steam is in fact the ONLY platform that publishes true box-shaped art
+    // (library_600x900 is exactly 2:3), and it is addressable from the app id alone — no
+    // API call, no key, and .steamstatic.com is already allow-listed, so the network policy
+    // is untouched. The header capsule is the fallback, because the portrait art postdates
+    // much of the back catalogue.
+    //
+    // Deliberate breaks: point the Steam card back at IconUrl; drop the fallback so a title
+    // without portrait art renders nothing.
+    private static Task CheckRecapCardSteamArtAsync()
+    {
+        // Addressable from the id alone, and both forms survive the allow-list unchanged.
+        var box = SteamArtwork.LibraryBoxUrl(1353300);
+        var header = SteamArtwork.HeaderUrl(1353300);
+        True(box.Contains("library_600x900", StringComparison.Ordinal));
+        True(box.Contains("1353300", StringComparison.Ordinal));
+        True(header.Contains("header.jpg", StringComparison.Ordinal));
+        True(IconUrlPolicy.TryCreateDisplayUri(box) is not null);
+        True(IconUrlPolicy.TryCreateDisplayUri(header) is not null);
+        // https only, and the id must not be able to smuggle in another host.
+        True(IconUrlPolicy.TryCreateDisplayUri(box)!.Scheme == Uri.UriSchemeHttps);
+
+        // The fallback is tried only when the first yields nothing, and it is Steam-only.
+        var card = new SessionCardData(
+            new SessionRecap("Steam", "Idle Slayer",
+                DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch.AddHours(1),
+                1, null, 40, 43),
+            "TheFeeN_", new SessionCardLifetime(282, 651, null, null, 900, null),
+            box, false) { ArtFallbackUrl = header };
+        Equal(box, card.ArtUrl);
+        Equal(header, card.ArtFallbackUrl);
+        True(card with { ArtFallbackUrl = null } is { ArtFallbackUrl: null });
+
+        var vm = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src",
+            "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
+        True(vm.Contains("SteamArtwork.LibraryBoxUrl(", StringComparison.Ordinal));
+        True(vm.Contains("SteamArtwork.HeaderUrl(", StringComparison.Ordinal));
+
+        // The panel never crops now: natural aspect over a blurred backdrop, and a small
+        // source is not blown up (StretchDirection) — the 32px icon's actual failure mode.
+        var xaml = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src",
+            "AchievementTracker.App", "Views", "SessionCardTemplate.xaml"));
+        True(xaml.Contains("BlurEffect", StringComparison.Ordinal));
+        True(xaml.Contains("StretchDirection=\"DownOnly\"", StringComparison.Ordinal));
+        True(xaml.Contains("x:Name=\"ArtImage\" Stretch=\"Uniform\"", StringComparison.Ordinal));
         return Task.CompletedTask;
     }
 

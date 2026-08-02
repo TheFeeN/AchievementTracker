@@ -62,7 +62,15 @@ public sealed record SessionCardData(
     string? PlayerName,
     SessionCardLifetime Lifetime,
     string? ArtUrl,
-    bool CompletionIsLowerBound);
+    bool CompletionIsLowerBound)
+{
+    /// <summary>
+    /// Tried when <see cref="ArtUrl"/> yields nothing. Only Steam uses it: its portrait box
+    /// art postdates much of the back catalogue, so the header capsule stands in — see
+    /// <see cref="SteamArtwork"/>. Null everywhere else.
+    /// </summary>
+    public string? ArtFallbackUrl { get; init; }
+}
 
 /// <summary>
 /// The completion ring's two arcs: the standing the session started from, and the bright

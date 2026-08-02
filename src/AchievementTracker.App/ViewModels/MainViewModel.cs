@@ -1269,7 +1269,15 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                         steamRow?.AchievementUnlocked ?? 0, steamRow?.AchievementTotal ?? 0,
                         null, null, steamRow?.PlaytimeMinutes,
                         _cache?.GetFirstUnlockAt("Steam", _settings.SteamId64, key ?? "")),
-                    steamRow?.IconUrl, CompletionIsLowerBound: false);
+                    // Steam's stored icon is 32x32 — unusable at card scale. The store's
+                    // portrait box comes free from the app id (0.51.16).
+                    steamRow is not null ? SteamArtwork.LibraryBoxUrl(steamRow.AppId) : null,
+                    CompletionIsLowerBound: false)
+                {
+                    ArtFallbackUrl = steamRow is not null
+                        ? SteamArtwork.HeaderUrl(steamRow.AppId)
+                        : null,
+                };
             case "Xbox":
                 var xboxRow = Xbox.Games.FirstOrDefault(g =>
                     g.TitleId.Equals(key, StringComparison.OrdinalIgnoreCase));
@@ -1366,7 +1374,10 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                 null, null, steamPick.PlaytimeMinutes,
                 _cache?.GetFirstUnlockAt("Steam", _settings.SteamId64,
                     steamPick.AppId.ToString(System.Globalization.CultureInfo.InvariantCulture))),
-            steamPick.IconUrl, CompletionIsLowerBound: false);
+            SteamArtwork.LibraryBoxUrl(steamPick.AppId), CompletionIsLowerBound: false)
+        {
+            ArtFallbackUrl = SteamArtwork.HeaderUrl(steamPick.AppId),
+        };
     }
 
     private SessionCardData XboxCard(XboxGameItemViewModel xbox, DateTimeOffset now)

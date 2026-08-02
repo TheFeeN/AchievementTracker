@@ -45,7 +45,13 @@ public sealed partial class SessionCardTemplate : UserControl
     {
         ArgumentNullException.ThrowIfNull(data);
 
+        // Both layers share one decode. With no art the backdrop and veil come off entirely
+        // so the panel is the flat themed block, not a dark rectangle over nothing.
+        ArtImage.Source = art;
         ArtBrush.ImageSource = art;
+        var hasArt = art is not null ? Visibility.Visible : Visibility.Collapsed;
+        ArtBackdrop.Visibility = hasArt;
+        ArtVeil.Visibility = hasArt;
         AttributionText.Text = SessionCardText.Attribution(data);
         GameNameText.Text = data.Recap.GameName;
         HeadlineText.Text = SessionCardText.Headline(data.Recap);

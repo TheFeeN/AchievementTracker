@@ -88,7 +88,18 @@ public static class SessionCardRenderer
     /// </remarks>
     [SuppressMessage("Design", "CA1031", Justification =
         "Card artwork is cosmetic: any failure must fall back to the flat panel, never fail the export.")]
-    public static async Task<ImageSource?> LoadArtAsync(string? url, CancellationToken ct = default)
+    public static async Task<ImageSource?> LoadArtAsync(
+        SessionCardData card, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(card);
+        // Steam's portrait box art does not exist for much of the back catalogue, so the
+        // header capsule stands in. The second request only happens when the first genuinely
+        // has nothing.
+        return await LoadOneAsync(card.ArtUrl, ct).ConfigureAwait(false)
+            ?? await LoadOneAsync(card.ArtFallbackUrl, ct).ConfigureAwait(false);
+    }
+
+    private static async Task<ImageSource?> LoadOneAsync(string? url, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(url)) return null;
         try
@@ -110,29 +121,36 @@ public static class SessionCardRenderer
     }
 
     /// <summary>
-    /// Decodes to cover the 400x675 panel: the constraining dimension is decoded to size so
-    /// a square Xbox tile and a portrait Steam image are both sharp, and neither is upscaled
-    /// from a smaller decode.
+    /// Decodes once for both layers of the art panel — the sharp centred image and the
+    /// blurred backdrop behind it.
     /// </summary>
+    /// <remarks>
+    /// The longest edge is capped rather than a fixed dimension being forced, and a source
+    /// already smaller than the cap is decoded at its NATIVE size. Forcing a decode
+    /// dimension upscales a small source during decode, which is how a 32×32 Steam icon
+    /// became a blurry slab; the template pairs this with
+    /// <c>StretchDirection="DownOnly"</c> so such a source stays small and sharp instead.
+    /// The cap is generous because the same bitmap also feeds the backdrop, which is scaled
+    /// up to cover the panel before being blurred.
+    /// </remarks>
     private static BitmapSource DecodeForPanel(byte[] bytes)
     {
-        const double PanelAspect = 400.0 / 675.0;
-        double sourceAspect;
+        const int LongestEdge = 900;
+        int width, height;
         using (var headerStream = new MemoryStream(bytes, writable: false))
         {
             var header = BitmapDecoder.Create(
                 headerStream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None).Frames[0];
-            sourceAspect = header.PixelHeight > 0
-                ? (double)header.PixelWidth / header.PixelHeight
-                : PanelAspect;
+            width = header.PixelWidth;
+            height = header.PixelHeight;
         }
 
         using var stream = new MemoryStream(bytes, writable: false);
         var image = new BitmapImage();
         image.BeginInit();
         image.CacheOption = BitmapCacheOption.OnLoad;
-        if (sourceAspect >= PanelAspect) image.DecodePixelHeight = 675;
-        else image.DecodePixelWidth = 400;
+        if (width >= height && width > LongestEdge) image.DecodePixelWidth = LongestEdge;
+        else if (height > width && height > LongestEdge) image.DecodePixelHeight = LongestEdge;
         image.StreamSource = stream;
         image.EndInit();
         image.Freeze();

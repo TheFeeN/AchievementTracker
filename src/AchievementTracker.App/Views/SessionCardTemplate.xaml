@@ -18,17 +18,29 @@
             <Grid.Clip>
                 <RectangleGeometry Rect="0,0,400,675" />
             </Grid.Clip>
-            <!-- An ImageBrush, not an Image: Image + UniformToFill clips the RIGHT and
-                 BOTTOM, so a wide source shows its left edge rather than its middle
-                 (owner-reported 2 Aug 2026 on the card, and 24 July 2026 on the PlayStation
-                 banners — same bug, same fix). A brush honours AlignmentX/Y, so the crop is
-                 taken from the centre. -->
-            <Rectangle>
+            <!-- The backdrop: the same art, blurred and darkened, so the panel is filled
+                 whatever shape the source is (owner decision, 2 Aug 2026). It is a brush
+                 rather than an Image because Image + UniformToFill clips the RIGHT and
+                 BOTTOM — a wide source would show its left edge, not its middle (the bug
+                 reported on the card on 2 Aug and on the PlayStation banners on 24 July).
+                 The negative margin pushes the blurred edges outside the clip; without it
+                 the blur samples transparency at the boundary and leaves a pale vignette. -->
+            <Rectangle x:Name="ArtBackdrop" Margin="-70">
                 <Rectangle.Fill>
                     <ImageBrush x:Name="ArtBrush" Stretch="UniformToFill"
                                 AlignmentX="Center" AlignmentY="Center" />
                 </Rectangle.Fill>
+                <Rectangle.Effect>
+                    <BlurEffect Radius="55" KernelType="Gaussian" />
+                </Rectangle.Effect>
             </Rectangle>
+            <Rectangle x:Name="ArtVeil" Fill="#A6000000" />
+
+            <!-- The art itself: NEVER cropped, and StretchDirection stops a small source
+                 being blown up into a blurry slab — a 32x32 icon renders at 32x32 over its
+                 own blurred enlargement rather than filling the panel. -->
+            <Image x:Name="ArtImage" Stretch="Uniform" StretchDirection="DownOnly"
+                   Margin="34" />
         </Grid>
 
         <Grid Grid.Column="1" Margin="52,44,52,44">
