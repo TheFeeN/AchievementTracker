@@ -281,7 +281,7 @@ internal static partial class Program
             ("The Xbox parser's completeness verdict reaches the library row", CheckParserCompletenessReachesTheRowAsync),
             ("Stats aggregates compute totals, rarest, and monthly counts", CheckStatsOverviewAsync),
             ("Embedded image and audio resources resolve through pack URIs", CheckEmbeddedResourcesResolveAsync),
-            ("Artless Xbox title-history responses keep stored icons", CheckXboxIconUrlNoShrinkAsync),
+            ("Artless library responses keep stored icons on Xbox and PlayStation", CheckLibraryIconUrlNoShrinkAsync),
             ("Hidden reveal wiring targets schema-blank Steam rows only", CheckHiddenRevealWiringAsync),
             ("Steam live snapshots preserve previously confirmed unlocks", CheckSteamLiveSnapshotPreservesUnlockAsync),
             ("Steam provisional unlocks survive stale rebuilds without duplicate confirmation", CheckSteamProvisionalUnlockPersistenceAsync),

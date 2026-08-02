@@ -6385,7 +6385,15 @@ internal static partial class Program
     // permanently wiped a stored icon (live-observed 23 July 2026: 39 blanked rows,
     // including recently played titles). Same no-shrink class as CR-M01. The guard
     // keeps the stored icon on empty/null and still accepts genuinely new artwork.
-    private static Task CheckXboxIconUrlNoShrinkAsync()
+    //
+    // BOTH LIBRARY SINKS, deliberately in ONE check (audit chunk 1 carried item, closed
+    // 2 August 2026). PlayStation had the identical unconditional write and never got the
+    // guard, so a Sony activity page that omitted artwork wiped the stored trophy-title
+    // icon. Testing the two platforms in separate checks is what lets one drift for weeks
+    // after the other is fixed — which is precisely what happened here.
+    //
+    // Deliberate breaks: revert either sink's icon_url to `excluded.icon_url`.
+    private static Task CheckLibraryIconUrlNoShrinkAsync()
     {
         WithCache(cache =>
         {
@@ -6403,6 +6411,24 @@ internal static partial class Program
             const string newer = "https://store-images.s-microsoft.com/b.png";
             cache.UpsertXboxGames("acct", [new XboxGame("t1", "Game", newer, null, 1, 10, 100, 1000)]);
             Equal(newer, cache.GetXboxGames("acct").Single().IconUrl);
+
+            // PlayStation, same rule at its own sink.
+            const string trophyIcon = "https://image.api.playstation.com/trophy/a.png";
+            static PsnGame Psn(string? iconUrl) => new("NPWR1_00", "trophy2", "Game", iconUrl,
+                "PS5", DateTimeOffset.UnixEpoch.AddDays(1), 10,
+                new PsnTrophyCounts(1, 0, 0, 0), new PsnTrophyCounts(10, 0, 0, 0));
+
+            cache.UpsertPsnGames("acct", [Psn(trophyIcon)]);
+            Equal(trophyIcon, cache.GetPsnGames("acct").Single().IconUrl);
+
+            cache.UpsertPsnGames("acct", [Psn("")]);
+            Equal(trophyIcon, cache.GetPsnGames("acct").Single().IconUrl);
+            cache.UpsertPsnGames("acct", [Psn(null)]);
+            Equal(trophyIcon, cache.GetPsnGames("acct").Single().IconUrl);
+
+            const string trophyNewer = "https://image.api.playstation.com/trophy/b.png";
+            cache.UpsertPsnGames("acct", [Psn(trophyNewer)]);
+            Equal(trophyNewer, cache.GetPsnGames("acct").Single().IconUrl);
         });
         return Task.CompletedTask;
     }

@@ -1779,6 +1779,7 @@ public sealed class CacheDb
                 -- No-shrink guard (0.45.19): title history intermittently omits a
                 -- title's artwork; an artless response must not wipe a stored icon.
                 -- Live-observed 23 July 2026: 39 rows blanked, incl. recent titles.
+                -- UpsertPsnGames carries the same guard since 0.51.36 — they are one rule.
                 icon_url = CASE
                     WHEN IFNULL(excluded.icon_url, '') = '' THEN xbox_games_v2.icon_url
                     ELSE excluded.icon_url
@@ -2046,13 +2047,27 @@ public sealed class CacheDb
             -- Per-column MAX, deliberately NOT a row-level "skip if the page is older" WHERE clause:
             -- a single bogus-high timestamp would then block every later update forever, which is
             -- the stale-forever lock shape that got two earlier designs refuted. Metadata
-            -- (service/name/icon/platform) and last_synced still overwrite -- they carry no
+            -- (service/name/platform) and last_synced still overwrite -- they carry no
             -- ordering meaning. Accepted cost, matching the Xbox precedent: if a trophy list is
             -- genuinely deleted or reduced, the row keeps its high-water values.
+            --
+            -- Audit chunk 1 carried item, closed 2 August 2026: icon_url was in that
+            -- overwrite list and should never have been. It is not ordering data, but it is
+            -- not free-form metadata either -- an ABSENT icon is not a NEW icon. Xbox learned
+            -- this the expensive way (0.45.19, live-observed: one artless title-history
+            -- response blanked 39 rows including recent titles) and UpsertXboxGames has
+            -- carried the guard ever since; the PlayStation sink was simply never given it,
+            -- so an activity page that omitted artwork wiped the stored trophy-title icon and
+            -- only a later page carrying it could heal the row. Same rule, same shape, both
+            -- sinks -- a guard one platform has and its twin does not is how CR-10 and
+            -- 0.48.11 both started.
             ON CONFLICT(account_id, np_comm_id) DO UPDATE SET
                 service = excluded.service,
                 name = excluded.name,
-                icon_url = excluded.icon_url,
+                icon_url = CASE
+                    WHEN IFNULL(excluded.icon_url, '') = '' THEN psn_games.icon_url
+                    ELSE excluded.icon_url
+                END,
                 platform = excluded.platform,
                 last_updated = MAX(COALESCE(psn_games.last_updated, 0), COALESCE(excluded.last_updated, 0)),
                 progress = MAX(COALESCE(psn_games.progress, 0), COALESCE(excluded.progress, 0)),
