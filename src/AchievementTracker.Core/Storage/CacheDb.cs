@@ -395,6 +395,43 @@ public sealed class CacheDb
         return apps;
     }
 
+    /// <summary>
+    /// Achievement id → the name of the content group it belongs to, for the achievements
+    /// that have one. Empty for a title whose achievements were never grouped.
+    /// </summary>
+    /// <remarks>
+    /// These are the REAL groups — a dated delta batch the app watched arrive, an imported
+    /// PlayStation DLC name, or a label the owner typed — as opposed to the inferred
+    /// launch/post-launch split. The recap card prefers these precisely because they are
+    /// data rather than a guess (0.51.24), which mirrors the display's own
+    /// batch-beats-launch-split precedence.
+    /// </remarks>
+    public IReadOnlyDictionary<string, string> GetXboxAchievementGroups(
+        string? accountId, string titleId)
+    {
+        var groups = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrEmpty(accountId) || string.IsNullOrEmpty(titleId)) return groups;
+
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT d.achievement_id, b.label
+            FROM xbox_achievement_defs_v2 d
+            JOIN xbox_content_batches b
+              ON b.account_id = d.account_id AND b.title_id = d.title_id
+             AND b.batch_id = d.batch_id
+            WHERE d.account_id = $account AND d.title_id = $title
+              AND d.batch_id IS NOT NULL AND IFNULL(b.label, '') <> ''
+            """;
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$title", titleId);
+        using var reader = cmd.ExecuteReader();
+        // The same achievement can be stored under two SCIDs; either row names the same
+        // group, so last-one-wins is harmless and avoids a DISTINCT over two text columns.
+        while (reader.Read()) groups[reader.GetString(0)] = reader.GetString(1);
+        return groups;
+    }
+
     /// <summary>Xbox title ids with at least one batch born unseen (the row glow).</summary>
     public IReadOnlySet<string> GetXboxTitlesWithUnseenBatches(string accountId)
     {

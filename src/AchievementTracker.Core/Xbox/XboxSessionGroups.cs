@@ -29,41 +29,52 @@ public static class XboxSessionGroups
     /// does not split, which is the honest answer rather than a fallback.
     /// </summary>
     /// <param name="achieved">Ids currently unlocked, matched case-insensitively.</param>
+    /// <param name="namedGroups">
+    /// Achievement id → real group name, where one is known: a dated delta batch, an imported
+    /// PlayStation DLC name, or the owner's own label. **These BEAT the launch heuristic**
+    /// (owner request, 2 August 2026: "I do want per DLC names to apply one exists"), which
+    /// mirrors the display's batch-beats-launch-split precedence — and means the card says
+    /// "Forsaken complete" rather than "Added after launch complete" whenever it actually
+    /// knows the name.
+    /// </param>
     public static IReadOnlySet<string> CompleteGroups(
-        IReadOnlyList<XboxAchievementDef> defs, IReadOnlySet<string> achieved)
+        IReadOnlyList<XboxAchievementDef> defs,
+        IReadOnlySet<string> achieved,
+        IReadOnlyDictionary<string, string>? namedGroups = null)
     {
         ArgumentNullException.ThrowIfNull(defs);
         ArgumentNullException.ThrowIfNull(achieved);
 
         var complete = new HashSet<string>(StringComparer.Ordinal);
-        if (XboxLaunchBoundary.LaunchSet(defs) is not { } launch) return complete;
+        var launch = XboxLaunchBoundary.LaunchSet(defs);
+        // Nothing to say about a title with neither a real grouping nor an honest split.
+        if (launch is null && (namedGroups is null || namedGroups.Count == 0)) return complete;
 
-        var launchTotal = 0;
-        var launchDone = 0;
-        var postTotal = 0;
-        var postDone = 0;
+        var total = new Dictionary<string, int>(StringComparer.Ordinal);
+        var done = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var def in defs)
         {
-            var inLaunch = launch.Contains(def.Id);
-            var done = achieved.Contains(def.Id);
-            if (inLaunch)
-            {
-                launchTotal++;
-                if (done) launchDone++;
-            }
-            else
-            {
-                postTotal++;
-                if (done) postDone++;
-            }
+            string? label = null;
+            if (namedGroups is not null && namedGroups.TryGetValue(def.Id, out var named))
+                label = named;
+            else if (launch is not null)
+                label = launch.Contains(def.Id) ? XboxLaunchBoundary.BaseLabel : XboxLaunchBoundary.PostLaunchLabel;
+
+            // An achievement with no name and no split belongs to nothing, and must not be
+            // swept into a bucket just to give it a home.
+            if (label is null) continue;
+
+            total[label] = total.GetValueOrDefault(label) + 1;
+            if (achieved.Contains(def.Id)) done[label] = done.GetValueOrDefault(label) + 1;
         }
 
-        // An empty bucket is not a completed one — "you finished a group with nothing in it"
-        // is exactly the false-fire this card refuses elsewhere.
-        if (launchTotal > 0 && launchDone == launchTotal)
-            complete.Add(XboxLaunchBoundary.BaseLabel);
-        if (postTotal > 0 && postDone == postTotal)
-            complete.Add(XboxLaunchBoundary.PostLaunchLabel);
+        foreach (var (label, count) in total)
+        {
+            // An empty bucket is not a completed one — "you finished a group with nothing in
+            // it" is exactly the false-fire this card refuses elsewhere.
+            if (count > 0 && done.GetValueOrDefault(label) == count) complete.Add(label);
+        }
+
         return complete;
     }
 }

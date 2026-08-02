@@ -1470,7 +1470,8 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                 .Where(s => s.Value.State.Equals("achieved", StringComparison.OrdinalIgnoreCase))
                 .Select(s => s.Value.Id),
             StringComparer.OrdinalIgnoreCase);
-        return Core.Xbox.XboxSessionGroups.CompleteGroups(snapshot.Defs, achieved);
+        return Core.Xbox.XboxSessionGroups.CompleteGroups(
+            snapshot.Defs, achieved, _cache.GetXboxAchievementGroups(xuid, titleId));
     }
 
     /// <summary>

@@ -3250,6 +3250,31 @@ internal static partial class Program
         var both = wonRecap! with { PlatinumEarned = true };
         Equal("Platinum obtained", SessionCardText.MilestoneBanner(both));
 
+        // A REAL group name beats the heuristic (owner request: "I do want per DLC names to
+        // apply one exists"). Same precedence the display already uses.
+        var named = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["3"] = "Forsaken",
+            ["4"] = "Forsaken",
+        };
+        var namedDone = XboxSessionGroups.CompleteGroups(defs, Ids("3", "4"), named);
+        True(namedDone.SetEquals(new[] { "Forsaken" }));
+        True(!namedDone.Contains(XboxLaunchBoundary.PostLaunchLabel));
+        // The ungrouped remainder still falls back to the split, so the base game is not lost.
+        var mixedDone = XboxSessionGroups.CompleteGroups(defs, Ids("1", "2", "3", "4"), named);
+        True(mixedDone.SetEquals(new[] { XboxLaunchBoundary.BaseLabel, "Forsaken" }));
+        // Names alone are enough — a title with no honest split still reports its real groups.
+        var flatNamed = XboxSessionGroups.CompleteGroups(
+            flat, Ids("1", "2"),
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["1"] = "Update 1" });
+        True(flatNamed.SetEquals(new[] { "Update 1" }));
+        // …and an achievement with neither a name nor a split belongs to nothing rather than
+        // being swept into a bucket to give it a home.
+        True(!flatNamed.Contains(XboxLaunchBoundary.BaseLabel));
+
+        var namedRecap = wonRecap! with { GroupsCompleted = ["Forsaken"] };
+        Equal("Forsaken complete", SessionCardText.MilestoneBanner(namedRecap));
+
         // The post-launch bucket is never called "DLC": free title updates land there too.
         True(!XboxLaunchBoundary.PostLaunchLabel.Contains("DLC", StringComparison.OrdinalIgnoreCase));
 
