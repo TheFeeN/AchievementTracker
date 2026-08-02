@@ -85,7 +85,7 @@ decrypt them, and each credential is sent only to its corresponding service.
 - `src/AchievementTracker.App` — WPF desktop UI (.NET 10).
 - `src/AchievementTracker.Checks` — offline fixture checks for all platforms.
 
-Current source is v0.51.9; the latest owner-confirmed milestone is **v0.51.0
+Current source is v0.51.36; the latest owner-confirmed milestone is **v0.51.0
 (1 August 2026)**: **achievement flags** — right-click any achievement or trophy to mark it
 Unobtainable (servers down), Co-op/partner needed, or Glitched, with a row-level
 "N unobtainable — effectively complete" courtesy that leaves the completion tick, sorting
@@ -94,9 +94,10 @@ Gamerscore/trophy target, or finish what is pinned in a game, with honest comple
 write-once stamps, and optional soft deadlines picked from a themed Monday-first month
 grid), and **instant tab switches under image load** (decoding moved off the dispatcher
 behind a bounded decoded-image memo). Design record:
-[`docs/V12-FLAGS-GOALS-PLAN.md`](docs/V12-FLAGS-GOALS-PLAN.md). The **v0.51.0
-`publish-test` artifact opens the v12 cache**, so day-to-day owner use is the Release
-artifact; Debug is only needed for post-milestone `0.51.x` candidates.
+[`docs/V12-FLAGS-GOALS-PLAN.md`](docs/V12-FLAGS-GOALS-PLAN.md). **The `v0.51.0`
+`publish-test` artifact can NO LONGER open the local cache**, which moved to schema v13 and
+then v14 on 2 August 2026, so **owner testing is Debug-only until the next milestone roll**
+(the v9/v10/v11/v12 precedent).
 
 The previous milestone was **v0.50.0 (31 July 2026) — twenty-one features in one roll**,
 the project's largest: the whole
@@ -116,7 +117,8 @@ freeze, 30-second presence while RTA pays the bill, and the session recap +
 "While you were away" cards with PNG export — have all since been owner-confirmed except
 the staged backup restore, which is still In Testing.
 
-The local cache is at **schema v12** (achievement-flag and hunting-goal storage,
+The local cache is at **schema v14** (the persisted last-session recap, 2 August 2026; v13
+resumable play sessions, 2 August 2026; v12 achievement-flag and hunting-goal storage,
 1 August 2026; v11 batch seen flag and v10 grouping storage, both 30 July 2026).
 
 Before that, milestone v0.48.0
@@ -140,7 +142,19 @@ to the next milestone, all made 1 August 2026: `0.50.1` per-group completion cou
 `0.50.3` the Stats unlock calendar, `0.50.4` the Health tab, `0.50.6` 30-second presence,
 `0.50.7` the "While you were away" digest, `0.50.8` the last-session recap card, `0.51.1`
 the unseen-recap dot, and `0.51.4` the recap PNG export fix.
-In Testing: `0.51.9` 30-second PlayStation presence checks with an honest sync stamp,
+A ninth confirmation joined them on 2 August 2026: `0.51.35`, a live Xbox unlock raising
+the row's Gamerscore at the same instant as its count.
+In Testing (2 August 2026, twenty-seven candidates `0.51.10`–`0.51.36`): the **hybrid
+recap card** built end to end and living on its own **Recap tab** — the off-screen
+1200×675 export template, Steam store artwork, the platinum and Xbox content-group
+milestones, copy-to-clipboard, the configurable screenshot folder and the owner's
+file-name format (`0.51.10`–`0.51.29`); the removal of the PlayStation propagation probe,
+"Sync all trophy lists" and the temporary sample card (`0.51.26`, archived in
+[`docs/ARCHIVED-PSN-TOOLS.md`](docs/ARCHIVED-PSN-TOOLS.md)); **resumable play sessions**
+that survive the app closing or the game restarting (`0.51.30`, schema v13 — observed
+working on real play); the **recap that survives a restart** (`0.51.32`, schema v14); the
+three-minute empty-session threshold (`0.51.33`); and the audit fixes `0.51.34` and
+`0.51.36`. Also In Testing: `0.51.9` 30-second PlayStation presence checks with an honest sync stamp,
 `0.51.7` the 15-second active-title trophy fast lane, `0.51.6` the trophy-propagation
 probe, `0.51.8` the unvalidated-sign-in guard, `0.51.5` the recap card's game name and
 baseline, `0.51.2` the RTA reconnect banner, `0.51.3` the backup-row layout, `0.50.2`
@@ -175,5 +189,5 @@ the owner's keep-the-runner decision
 ([`docs/CHECKS-CONVENTION.md`](docs/CHECKS-CONVENTION.md)) — the audit has no unbuilt
 work remaining; every Phase 3 package is now fully owner-accepted. There is no
 published build: root `publish/` is empty, and `publish-test/` contains only the owner-test
-milestone artifact at 0.51.0 — which opens the current v12 cache, so day-to-day owner use
-runs the Release artifact and Debug is only needed for post-milestone patch candidates.
+milestone artifact at 0.51.0 — which **can no longer open the local cache** now that it has
+moved to schema v14, so **owner testing runs the Debug build until the next milestone roll**.
