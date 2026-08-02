@@ -359,7 +359,7 @@ public static class SessionCardText
     }
 
     /// <summary>
-    /// The generated file name: <c>Destiny - Xbox - 4Ach - 02-08-2026.png</c>.
+    /// The generated file name: <c>Destiny - Xbox - 4Ach - 2114 - 02-08-2026.png</c>.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -371,6 +371,12 @@ public static class SessionCardText
     /// <para>
     /// The unit follows the platform terminology rule: <c>Ach</c> on Steam and Xbox,
     /// <c>Tph</c> on PlayStation.
+    /// </para>
+    /// <para>
+    /// The time is the session's END, in 24-hour <c>HHmm</c>, sitting between the count and
+    /// the date at the owner's request (2 August 2026). It also all but removes collisions:
+    /// without it, two sessions of the same game on the same day with the same count
+    /// produced an identical name.
     /// </para>
     /// <para>
     /// Everything that reaches the name is sanitised rather than trusted. Real titles carry
@@ -391,7 +397,7 @@ public static class SessionCardText
             : data.PlatformLabel);
         var unit = data.Recap.Platform == "PlayStation" ? "Tph" : "Ach";
         return string.Create(CultureInfo.InvariantCulture,
-            $"{name} - {platform} - {data.Recap.UnlocksEarned}{unit} - {data.Recap.EndedAt:dd-MM-yyyy}.png");
+            $"{name} - {platform} - {data.Recap.UnlocksEarned}{unit} - {data.Recap.EndedAt:HHmm} - {data.Recap.EndedAt:dd-MM-yyyy}.png");
     }
 
     private static string Clean(string? value)

@@ -2848,19 +2848,29 @@ internal static partial class Program
                 "TheFeeN_", new SessionCardLifetime(1, 2, null, null, null, null), null, false)
             { PlatformLabel = label };
 
-        // The owner's own example, verbatim.
-        Equal("Destiny - Xbox - 4Ach - 02-08-2026.png",
+        // The owner's own example, plus the session END time in HHmm before the date
+        // (2 Aug 2026) — which also all but removes same-day collisions.
+        Equal("Destiny - Xbox - 4Ach - 2114 - 02-08-2026.png",
             SessionCardText.FileName(Named("Destiny", "Xbox", "Xbox")));
         // PlayStation says trophies.
-        Equal("Astro Bot - PS5 - 4Tph - 02-08-2026.png",
+        Equal("Astro Bot - PS5 - 4Tph - 2114 - 02-08-2026.png",
             SessionCardText.FileName(Named("Astro Bot", "PlayStation", "PS5")));
-        Equal("Halo - Xbox 360 - 1Ach - 02-08-2026.png",
+        Equal("Halo - Xbox 360 - 1Ach - 2114 - 02-08-2026.png",
             SessionCardText.FileName(Named("Halo", "Xbox", "Xbox 360", unlocks: 1)));
         // A zero-unlock session still names itself honestly.
-        Equal("Halo - Xbox - 0Ach - 02-08-2026.png",
+        Equal("Halo - Xbox - 0Ach - 2114 - 02-08-2026.png",
             SessionCardText.FileName(Named("Halo", "Xbox", "Xbox", unlocks: 0)));
         // The label falls back to the platform key when there is none.
-        Equal("Halo - Steam - 4Ach - 02-08-2026.png", SessionCardText.FileName(Named("Halo")));
+        Equal("Halo - Steam - 4Ach - 2114 - 02-08-2026.png", SessionCardText.FileName(Named("Halo")));
+        // A midnight finish must be "0000", not blank or "12".
+        Equal("Halo - Steam - 4Ach - 0000 - 03-08-2026.png",
+            SessionCardText.FileName(Named("Halo") with
+            {
+                Recap = Named("Halo").Recap with
+                {
+                    EndedAt = new DateTimeOffset(2026, 8, 3, 0, 0, 0, TimeSpan.Zero),
+                },
+            }));
 
         // The slash in a cross-generation label must not create a directory.
         var crossGen = SessionCardText.FileName(Named("Minecraft", "PlayStation", "PS4/PS5"));
@@ -2868,9 +2878,9 @@ internal static partial class Program
         True(crossGen.Contains("PS4 PS5", StringComparison.Ordinal));
 
         // Real titles keep their readable shape; only the illegal characters go.
-        Equal("Borderlands® 3 - Steam - 4Ach - 02-08-2026.png",
+        Equal("Borderlands® 3 - Steam - 4Ach - 2114 - 02-08-2026.png",
             SessionCardText.FileName(Named("Borderlands® 3")));
-        Equal("NieR Automata™ - Steam - 4Ach - 02-08-2026.png",
+        Equal("NieR Automata™ - Steam - 4Ach - 2114 - 02-08-2026.png",
             SessionCardText.FileName(Named("NieR:Automata™")));
         // A title with nothing usable still produces a valid name rather than " - Steam - …".
         True(SessionCardText.FileName(Named("")).StartsWith("Session - ", StringComparison.Ordinal));
