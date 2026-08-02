@@ -26,34 +26,9 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
     private readonly AppSettings _settings;
     private readonly Func<IReadOnlyList<SteamUnresolvedGame>>? _listUnresolvedSteamGames;
     private readonly Action<uint, bool>? _setSteamAchievementSkip;
-    private readonly Action? _requestFullTrophySync;
-
-    /// <summary>
-    /// The one-time full trophy sync (DLC separation follow-up, 30 July 2026).
-    /// The walk runs in PsnViewModel; this button only requests it, so closing
-    /// Settings never touches it. Feedback here is one line — the live tally
-    /// lives in the PlayStation tab's status bar.
-    /// </summary>
-    private void FullTrophySyncButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (_requestFullTrophySync is null) return;
-        _requestFullTrophySync();
-        FullTrophySyncStartedText.Visibility = Visibility.Visible;
-        FullTrophySyncButton.IsEnabled = false;
-    }
-
-    /// <summary>
-    /// The propagation probe (docs/RTA-PLAYSTATION.md, owner-scheduled 1 August 2026).
-    /// Same shape as the full sync: the run lives in PsnViewModel, this button only
-    /// requests it, and the report lands in the PlayStation tab's status line. The
-    /// button stays enabled — the probe is re-runnable and the VM guards re-entry.
-    /// </summary>
-    private void PropagationProbeButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (_requestPropagationProbe is null) return;
-        _requestPropagationProbe();
-        PropagationProbeStartedText.Visibility = Visibility.Visible;
-    }
+    // The "Sync all trophy lists" and "Measure trophy sync delay" buttons were removed on
+    // 2 August 2026 — both had finished the job they existed for. See
+    // docs/ARCHIVED-PSN-TOOLS.md for what they did and how to restore them.
     private readonly (System.Windows.Controls.RadioButton Radio, string Key)[] _toastPositionOptions;
     public bool HasSaved { get; private set; }
 
@@ -65,23 +40,17 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
     private readonly Func<IReadOnlyList<HealthLine>>? _healthReport;
     private readonly Func<string>? _cacheIntegrityCheck;
 
-    private readonly Action? _requestPropagationProbe;
-
     public SettingsPanel(
         AppSettings settings,
         Func<IReadOnlyList<SteamUnresolvedGame>>? listUnresolvedSteamGames = null,
         Action<uint, bool>? setSteamAchievementSkip = null,
-        Action? requestFullTrophySync = null,
         Func<IReadOnlyList<HealthLine>>? healthReport = null,
-        Func<string>? cacheIntegrityCheck = null,
-        Action? requestPropagationProbe = null)
+        Func<string>? cacheIntegrityCheck = null)
     {
         _listUnresolvedSteamGames = listUnresolvedSteamGames;
         _setSteamAchievementSkip = setSteamAchievementSkip;
-        _requestFullTrophySync = requestFullTrophySync;
         _healthReport = healthReport;
         _cacheIntegrityCheck = cacheIntegrityCheck;
-        _requestPropagationProbe = requestPropagationProbe;
         InitializeComponent();
         // WPF's Slider starts with Maximum=10. Set the shared maximum before
         // raising Minimum to 100, otherwise RangeBase rejects the range while

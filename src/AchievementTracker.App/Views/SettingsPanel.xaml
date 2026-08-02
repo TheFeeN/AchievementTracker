@@ -619,29 +619,10 @@
                             </StackPanel>
                         </CheckBox>
 
-                        <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
-                            <Button x:Name="FullTrophySyncButton" Content="Sync all trophy lists"
-                                    Style="{StaticResource ActionButton}" Padding="12,6"
-                                    Click="FullTrophySyncButton_Click"
-                                    AutomationProperties.Name="Sync all trophy lists" />
-                            <TextBlock Style="{StaticResource HelpGlyph}" VerticalAlignment="Center"
-                                       ToolTip="One-time full-library walk: fetches every game's trophy list (about 1,000 requests paced over roughly 90 minutes) so DLC groups are known everywhere and Xbox/Steam versions pick up Sony's DLC names. Runs in the background — watch the PlayStation tab's status line. Safe to cancel any time by closing the app or disconnecting; re-running resumes where it left off." />
-                        </StackPanel>
-                        <TextBlock x:Name="FullTrophySyncStartedText" Foreground="{StaticResource UnlockGreen}"
-                                   FontSize="12" Margin="0,6,0,0" Visibility="Collapsed"
-                                   Text="Started — progress shows in the PlayStation tab's status line." />
-
-                        <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
-                            <Button x:Name="PropagationProbeButton" Content="Measure trophy sync delay"
-                                    Style="{StaticResource ActionButton}" Padding="12,6"
-                                    Click="PropagationProbeButton_Click"
-                                    AutomationProperties.Name="Measure trophy sync delay" />
-                            <TextBlock Style="{StaticResource HelpGlyph}" VerticalAlignment="Center"
-                                       ToolTip="One-off, read-only: measures how quickly Sony's servers show a trophy after the console pop-up, to decide whether faster trophy detection is worth building. Get a trophy in your running PS5 game NEARLY earned, click this, then earn it — note the clock time of the console pop-up. Polls the active game's earned trophies every 5 seconds for up to 2 minutes (at most 34 requests) and reports in the PlayStation tab's status line. Stops immediately if Sony rate-limits." />
-                        </StackPanel>
-                        <TextBlock x:Name="PropagationProbeStartedText" Foreground="{StaticResource UnlockGreen}"
-                                   FontSize="12" Margin="0,6,0,0" Visibility="Collapsed"
-                                   Text="Started — watch the PlayStation tab's status line and note the console pop-up time." />
+                        <!-- "Sync all trophy lists" and "Measure trophy sync delay" were
+                             removed on 2 August 2026: the sync was a one-time backfill that
+                             completed on 31 July, and the probe had already produced its
+                             verdict. Both are archived in docs/ARCHIVED-PSN-TOOLS.md. -->
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>

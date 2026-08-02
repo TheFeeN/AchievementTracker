@@ -69,8 +69,6 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
         if (_disposed) return;
         _disposed = true;
         _foregroundLoad.CancelCurrent();
-        _fullSyncCts?.Cancel(); // the one-time walk must not outlive its client
-        _probeCts?.Cancel(); // nor may the propagation probe
         if (_watcher is not null)
         {
             await _watcher.DisposeAsync();
@@ -307,8 +305,6 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
             _syncActivity.Reset();
             _syncAccountId = null;
             UpdateRefreshText();
-            _fullSyncCts?.Cancel();
-            _probeCts?.Cancel();
             _client?.Dispose();
             _client = null;
             IsConfigured = false;
@@ -333,8 +329,6 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
         }
         IsAutoSyncPaused = _settings.PsnAutoSyncPaused;
         ConnectionAlert = ""; // a fresh (re)configuration clears the renewal reminder
-        _fullSyncCts?.Cancel(); // the one-time walk must not outlive its client
-        _probeCts?.Cancel(); // nor may the propagation probe
         _client?.Dispose(); // the client owns its authenticator's gate
         _client = new PsnClient(App.Http, new PsnAuthenticator(npsso));
         OnlineId = _settings.PsnOnlineId ?? "";
@@ -432,135 +426,6 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
     private void RenameContentGroup(string? groupHeader) =>
         StatusMessage = "PlayStation trophy group names come from Sony and can't be renamed here.";
 
-    /// <summary>Raised when the one-time full trophy sync finishes without being
-    /// cancelled; MainViewModel runs the offline cross-platform import sweep.</summary>
-    public event Action? FullTrophySyncCompleted;
-
-    private CancellationTokenSource? _fullSyncCts;
-
-    /// <summary>
-    /// The one-time full-library trophy sync (owner-triggered from Settings,
-    /// 30 July 2026 — "the safe 90 minute version"). Guards re-entry; runs the
-    /// paced Core walk off the dispatcher; progress lands in the status line;
-    /// resumable by construction, so cancelling (Settings, disconnect, app
-    /// close) is always safe.
-    /// </summary>
-    internal void RequestFullTrophySync()
-    {
-        if (_client is null || _cache is null || _settings.PsnAccountId is null)
-        {
-            StatusMessage = "Connect PlayStation first — the full trophy sync needs a working connection.";
-            return;
-        }
-        if (_fullSyncCts is not null)
-        {
-            StatusMessage = "The full trophy sync is already running.";
-            return;
-        }
-        _fullSyncCts = new CancellationTokenSource();
-        _ = RunFullTrophySyncAsync(_client, _cache, _settings.PsnAccountId, _fullSyncCts.Token);
-    }
-
-    private async Task RunFullTrophySyncAsync(
-        PsnClient client, CacheDb cache, string accountId, CancellationToken ct)
-    {
-        StatusMessage = "Full trophy sync started — pacing one title every 12 seconds; safe to keep using the app.";
-        try
-        {
-            var walk = new PsnFullTrophySync
-            {
-                FetchTrophies = client.GetTrophiesAsync,
-                FetchGroups = client.GetTrophyGroupsAsync,
-            };
-            var result = await Task.Run(() => walk.RunAsync(
-                cache, accountId,
-                tally => RunOnUi(() => StatusMessage = $"Full trophy sync: {tally.Line}…"),
-                ct), ct);
-            StatusMessage = $"Full trophy sync finished: {result.Line}.";
-            FullTrophySyncCompleted?.Invoke();
-        }
-        catch (OperationCanceledException)
-        {
-            StatusMessage = "Full trophy sync stopped — already-synced titles are kept, so re-running resumes where it left off.";
-        }
-        catch (PsnApiException ex)
-        {
-            ShowAuthenticationReminder(ex);
-            StatusMessage = ex.Unauthorized
-                ? ex.Message
-                : $"Full trophy sync stopped: {ex.Message} Re-run it to resume where it left off.";
-        }
-        finally
-        {
-            _fullSyncCts?.Dispose();
-            _fullSyncCts = null;
-        }
-    }
-
-    private CancellationTokenSource? _probeCts;
-
-    /// <summary>
-    /// The bounded read-only propagation probe (docs/RTA-PLAYSTATION.md, owner-scheduled
-    /// 1 August 2026): measures how quickly Sony's REST surface changes after the console
-    /// pop-up — the gate in front of any ~15 s fast-poll design. Requested from Settings;
-    /// runs here so closing the drawer never touches it; progress and the final report
-    /// land in the PlayStation tab's status line, the full-sync pattern exactly.
-    /// </summary>
-    internal void RequestPropagationProbe()
-    {
-        if (_client is null || _settings.PsnAccountId is null)
-        {
-            StatusMessage = "Connect PlayStation first — the propagation probe needs a working connection.";
-            return;
-        }
-        if (_probeCts is not null)
-        {
-            StatusMessage = "The propagation probe is already running.";
-            return;
-        }
-        var game = FindActivePresenceGame();
-        if (game is null)
-        {
-            StatusMessage = "No active PlayStation game matched — start the game on the console, " +
-                "wait for the Now-playing banner, then run the probe.";
-            return;
-        }
-        _probeCts = new CancellationTokenSource();
-        _ = RunPropagationProbeAsync(_client, game.NpCommunicationId, game.NpServiceName,
-            game.Name, _probeCts.Token);
-    }
-
-    private async Task RunPropagationProbeAsync(
-        PsnClient client, string npCommunicationId, string npServiceName,
-        string gameName, CancellationToken ct)
-    {
-        StatusMessage = $"Propagation probe started on {gameName} — earn the trophy now; " +
-            "polling every 5 s for up to 2 minutes.";
-        try
-        {
-            var probe = new PsnPropagationProbe();
-            var report = await Task.Run(() => probe.RunAsync(
-                pollCt => client.GetTrophyEarnedStatesAsync(npCommunicationId, npServiceName, pollCt),
-                async pollCt => (await client.GetTrophyTitlesAsync(25, pollCt))
-                    .FirstOrDefault(t => t.NpCommunicationId.Equals(
-                        npCommunicationId, StringComparison.OrdinalIgnoreCase))?.LastUpdated,
-                line => RunOnUi(() => StatusMessage = $"{gameName}: {line}"),
-                ct), ct);
-            // Value-free by rule: outcome/timings/counts only — never title or account ids.
-            DiagnosticLog.Current.WritePerf("Psn", "Probe.Propagation",
-                report.Elapsed, report.DiagnosticSummary);
-            StatusMessage = $"Propagation probe ({gameName}): {report.Line}";
-        }
-        catch (OperationCanceledException)
-        {
-            StatusMessage = "Propagation probe stopped.";
-        }
-        finally
-        {
-            _probeCts?.Dispose();
-            _probeCts = null;
-        }
-    }
 
     [RelayCommand]
     private void ViewRunningGame()

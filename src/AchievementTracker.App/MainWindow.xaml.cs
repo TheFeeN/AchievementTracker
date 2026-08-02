@@ -166,35 +166,6 @@ public partial class MainWindow : Window
         }
     }
 
-    // RECAP_CARD_SAMPLE — TEMPORARY (2 August 2026). Opens the exported card with a
-    // stand-in session so its design can be reviewed without playing and closing a game
-    // each time. DELETE when the design is signed off; grep RECAP_CARD_SAMPLE.
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification =
-        "Temporary design-review affordance; failures are logged and surfaced in a dialog.")]
-    private async void SampleRecapButton_Click(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            if (DataContext is not ViewModels.MainViewModel vm) return;
-            var platform = SamplePlatformBox.SelectedItem as string ?? "Steam";
-            var platinum = SamplePlatinumBox.IsChecked == true;
-            if (vm.BuildSampleSessionCard(platform, platinum) is not { } sample)
-            {
-                MessageBox.Show(this,
-                    $"No {platform} game with unlocked achievements and artwork is loaded, " +
-                    "so there is nothing to build a sample card from.",
-                    "Achievement Tracker", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
-            }
-
-            await ShowRecapCardAsync(sample, canSave: false);
-        }
-        catch (Exception ex)
-        {
-            ReportCardFailure("SessionRecap.Sample", ex);
-        }
-    }
-
     /// <summary>
     /// Writes the card currently on the Recap tab. It saves the DISPLAYED bitmap — never a
     /// re-render — so the file cannot differ from what was on screen, and no second artwork
@@ -347,10 +318,6 @@ public partial class MainWindow : Window
                 RefreshShownRecap();
             }
         };
-
-        // RECAP_CARD_SAMPLE — TEMPORARY (2 Aug 2026); grep to remove.
-        SamplePlatformBox.ItemsSource = ViewModels.MainViewModel.SamplePlatforms;
-        SamplePlatformBox.SelectedIndex = 0;
 
         // A new card always replaces whatever the tab was showing — including a temporary
         // sample — so the tab can never present a stale card as the latest session.

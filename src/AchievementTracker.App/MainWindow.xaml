@@ -1254,34 +1254,6 @@
                                    Margin="4,10,0,0" TextWrapping="Wrap"
                                    Text="No session recorded yet. Play a game with the app running, then close the game — a recap appears here." />
 
-                        <!-- RECAP_CARD_SAMPLE — TEMPORARY (2 Aug 2026). Builds a stand-in
-                             session from a real library row so the exported card's design
-                             can be reviewed without playing and closing a game, and the
-                             picker covers every art source the card has to cope with.
-                             DELETE THIS BLOCK when the design is signed off; grep
-                             RECAP_CARD_SAMPLE. -->
-                        <Border Background="{DynamicResource BgPanel}" CornerRadius="8"
-                                Padding="14" Margin="0,18,0,0">
-                            <StackPanel>
-                                <TextBlock Text="Card design review (temporary)"
-                                           Foreground="{StaticResource TextMuted}"
-                                           FontSize="12" Margin="0,0,0,8" />
-                                <StackPanel Orientation="Horizontal">
-                                    <ComboBox x:Name="SamplePlatformBox" Width="170"
-                                              AutomationProperties.Name="Sample card platform"
-                                              VerticalAlignment="Center" />
-                                    <CheckBox x:Name="SamplePlatinumBox" Margin="12,0,0,0"
-                                              VerticalAlignment="Center"
-                                              Foreground="{StaticResource TextPrimary}"
-                                              Content="Session milestone"
-                                              AutomationProperties.Name="Sample card session milestone"
-                                              ToolTip="Shows the card as if this session hit a milestone: the platinum on PlayStation, or a finished content group on Xbox — the real DLC name where the app knows it, otherwise the base game. Steam has no milestone to show." />
-                                    <Button x:Name="SampleRecapButton" Content="Preview sample card"
-                                            Style="{StaticResource ActionButton}" Padding="12,5"
-                                            Margin="12,0,0,0" Click="SampleRecapButton_Click" />
-                                </StackPanel>
-                            </StackPanel>
-                        </Border>
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>

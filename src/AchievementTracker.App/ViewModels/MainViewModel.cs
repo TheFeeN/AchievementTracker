@@ -121,7 +121,6 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         };
         Xbox.InAppAchievementUnlocked += info => RunOnUi(() => RecordInAppUnlock(info));
         Psn.InAppAchievementUnlocked += info => RunOnUi(() => RecordInAppUnlock(info));
-        Psn.FullTrophySyncCompleted += () => _ = RunContentImportSweepAsync();
         // The session recorder (0.50.8): both handlers already arrive on the UI
         // thread through the VMs' own RunOnUi presence wrapping.
         Xbox.ActiveGameObserved = (key, name) => ObserveSession("Xbox", key, name);
@@ -591,10 +590,8 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         if (SettingsHost is not { } host) return;
         var panel = new Views.SettingsPanel(
             _settings, ListUnresolvedSteamGames, SetSteamAchievementSkip,
-            requestFullTrophySync: Psn.RequestFullTrophySync,
             healthReport: BuildHealthReport,
-            cacheIntegrityCheck: () => _cache?.RunIntegrityCheck() ?? "no cache open",
-            requestPropagationProbe: Psn.RequestPropagationProbe);
+            cacheIntegrityCheck: () => _cache?.RunIntegrityCheck() ?? "no cache open");
         var saved = await host(panel);
         if (!saved && !panel.HasSaved) return;
 
@@ -879,51 +876,6 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         });
     }
 
-    /// <summary>
-    /// After the one-time full trophy sync, sweep the WHOLE Xbox and Steam
-    /// libraries through the offline PSN group import once, so every
-    /// cross-platform game gets Sony's DLC names without being opened
-    /// (entirely cached-data work — zero API calls; per-game failures are
-    /// individually harmless and the sweep is idempotent).
-    /// </summary>
-    private async Task RunContentImportSweepAsync()
-    {
-        if (_cache is not { } cache || _settings.PsnAccountId is not { } psnAccount) return;
-        var steamAccount = _settings.SteamId64;
-        var xuid = _settings.XboxXuid;
-        var steamTargets = new List<(uint AppId, string Name)>();
-        if (steamAccount is not null)
-            steamTargets.AddRange(Games.Select(g => (g.AppId, g.Name)));
-        var xboxTargets = new List<(string TitleId, string Name)>();
-        if (xuid is not null)
-            xboxTargets.AddRange(Xbox.Games.Select(g => (g.TitleId, g.Name)));
-
-        try
-        {
-            var named = await Task.Run(() =>
-            {
-                var count = 0;
-                foreach (var (appId, name) in steamTargets)
-                {
-                    if (ContentGroupImport.ImportForSteam(cache, steamAccount!, appId, name, psnAccount))
-                        count++;
-                }
-                foreach (var (titleId, name) in xboxTargets)
-                {
-                    if (ContentGroupImport.ImportForXbox(cache, xuid!, titleId, name, psnAccount))
-                        count++;
-                }
-                return count;
-            });
-            if (named > 0)
-                RunOnUi(() => StatusMessage =
-                    $"PlayStation DLC names applied to {named} Xbox/Steam game{(named == 1 ? "" : "s")}.");
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or Microsoft.Data.Sqlite.SqliteException)
-        {
-            DiagnosticLog.Current.WriteException("App", "ContentImport.Sweep", ex, severity: "Warning");
-        }
-    }
 
     /// <summary>Toast click: show this Steam game (mirrors ViewRunningGame's shape).</summary>
     internal void ShowGameByAppId(uint appId)
@@ -1329,138 +1281,6 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     private static string XboxGenerationLabel(XboxGameItemViewModel? row) =>
         row is { PlaytimeMinutes: null } ? "Xbox 360" : "Xbox";
 
-    // ---- RECAP_CARD_SAMPLE — TEMPORARY (2 August 2026) ----------------------------------
-    // A stand-in recap so the exported card's design can be reviewed without playing a game
-    // and closing it each time (owner request). Built from a REAL library row — real name,
-    // real art, real lifetime figures — so what is reviewed matches what a genuine card will
-    // look like; only the session half is synthesised.
-    //
-    // DELETE THE WHOLE ARC WHEN THE DESIGN IS SIGNED OFF: grep RECAP_CARD_SAMPLE. It spans
-    // this method, the Stats-tab button in MainWindow.xaml, and its click handler.
-    /// <summary>
-    /// The six art sources the card has to cope with. Xbox and PlayStation each ship more
-    /// than one shape, and the whole point of the picker is to see them side by side.
-    /// </summary>
-    internal static IReadOnlyList<string> SamplePlatforms { get; } =
-        ["Steam", "Xbox 360", "Xbox One/Series", "PS3", "PS4", "PS5"];
-
-    /// <param name="milestone">
-    /// Shows the card as if this session hit its platform's milestone: the platinum on
-    /// PlayStation, a finished content group on Xbox. Steam has neither.
-    /// </param>
-    internal SessionCardData? BuildSampleSessionCard(string platform, bool milestone = false)
-    {
-        var platinum = milestone;
-        var now = DateTimeOffset.Now;
-
-        if (platform.StartsWith("PS", StringComparison.Ordinal))
-        {
-            // PsnGame.Platform is Sony's own string and can be comma-joined for a
-            // cross-generation trophy set, so match on containment rather than equality.
-            var psn = Psn.Games
-                .Where(g => g.DefinedTotal > 0 && g.EarnedTotal > 0
-                    && !string.IsNullOrEmpty(g.IconUrl)
-                    && g.Platform.Contains(platform, StringComparison.OrdinalIgnoreCase))
-                .OrderByDescending(g => g.LastPlayedUnix)
-                .FirstOrDefault();
-            if (psn is null) return null;
-            // Prefer a row that actually HAS a platinum defined, so the toggle has something
-            // to show; fall back to the first match rather than refusing to build a card.
-            var row = Psn.Games
-                .Where(g => g.DefinedTotal > 0 && g.EarnedTotal > 0
-                    && !string.IsNullOrEmpty(g.IconUrl) && g.DefinesPlatinum
-                    && g.Platform.Contains(platform, StringComparison.OrdinalIgnoreCase))
-                .OrderByDescending(g => g.LastPlayedUnix)
-                .FirstOrDefault() ?? psn;
-            var psnAfter = row.EarnedTotal * 100.0 / row.DefinedTotal;
-            var platinumIcon = _cache?.GetPsnPlatinum(
-                _settings.PsnAccountId, row.NpCommunicationId);
-            return new SessionCardData(
-                SampleRecap("PlayStation", row.Name, 1, null, psnAfter, now)
-                    with { PlatinumEarned = platinum },
-                Psn.OnlineId,
-                new SessionCardLifetime(
-                    row.EarnedTotal, row.DefinedTotal, null, null, row.PlaytimeMinutes,
-                    _cache?.GetFirstUnlockAt("PlayStation", _settings.PsnAccountId, row.NpCommunicationId)),
-                row.IconUrl, CompletionIsLowerBound: false)
-            {
-                PlatformLabel = SessionCardText.PlayStationLabel(row.Platform),
-                PlatinumIconUrl = platinumIcon?.IconUrl,
-                // The toggle drives the HELD state too, so both looks are reachable
-                // regardless of what the real library happens to contain.
-                PlatinumHeld = platinum || (platinumIcon?.Earned ?? false),
-            };
-        }
-
-        if (platform.StartsWith("Xbox", StringComparison.Ordinal))
-        {
-            // There is no stored Xbox generation flag. The one discriminator the cache
-            // already has is documented in XboxGame: the stats service silently omits
-            // Xbox 360-era titles, so a null playtime correlates with 360. That is a
-            // HEURISTIC and good enough for a temporary art-preview tool — do not promote
-            // it into anything that matters.
-            var want360 = platform.Contains("360", StringComparison.Ordinal);
-            var pick = Xbox.Games
-                .Where(g => g.AchievementTotal > 0 && g.AchievementUnlocked > 0
-                    && !string.IsNullOrEmpty(g.IconUrl)
-                    && (g.PlaytimeMinutes is null) == want360)
-                .OrderByDescending(g => g.LastPlayedUnix)
-                .FirstOrDefault();
-            return pick is null ? null : XboxCard(pick, now, milestone);
-        }
-
-        var steamPick = Games
-            .Where(g => g.AchievementTotal is > 0 && g.AchievementUnlocked is > 0
-                && !string.IsNullOrEmpty(g.IconUrl))
-            .OrderByDescending(g => g.LastPlayedUnix)
-            .FirstOrDefault();
-        if (steamPick is null) return null;
-        var pickAfter = (steamPick.AchievementUnlocked ?? 0) * 100.0 / steamPick.AchievementTotal!.Value;
-        return new SessionCardData(
-            SampleRecap("Steam", steamPick.Name, 1, null, pickAfter, now),
-            PersonaName,
-            new SessionCardLifetime(
-                steamPick.AchievementUnlocked ?? 0, steamPick.AchievementTotal ?? 0,
-                null, null, steamPick.PlaytimeMinutes,
-                _cache?.GetFirstUnlockAt("Steam", _settings.SteamId64,
-                    steamPick.AppId.ToString(System.Globalization.CultureInfo.InvariantCulture))),
-            SteamArtwork.LibraryBoxUrl(steamPick.AppId), CompletionIsLowerBound: false)
-        {
-            ArtFallbackUrl = SteamArtwork.HeaderUrl(steamPick.AppId),
-        };
-    }
-
-    private SessionCardData XboxCard(XboxGameItemViewModel xbox, DateTimeOffset now, bool milestone = false)
-    {
-        var after = xbox.AchievementUnlocked * 100.0 / xbox.AchievementTotal;
-        // Prefer the title's REAL group name so the sample shows what this game would
-        // actually say — "Forsaken complete" rather than the generic fallback.
-        var groups = milestone
-            ? new[]
-            {
-                _cache?.GetXboxAchievementGroups(_settings.XboxXuid, xbox.TitleId).Values
-                    .OrderBy(label => label, StringComparer.Ordinal)
-                    .FirstOrDefault() ?? Core.Xbox.XboxLaunchBoundary.BaseLabel,
-            }
-            : [];
-        return new SessionCardData(
-            SampleRecap("Xbox", xbox.Name, 1, 20, after, now) with { GroupsCompleted = groups },
-            Xbox.Gamertag,
-            new SessionCardLifetime(
-                xbox.AchievementUnlocked, xbox.AchievementTotal,
-                xbox.ScoreEarned, xbox.ScoreTotal, xbox.PlaytimeMinutes,
-                _cache?.GetFirstUnlockAt("Xbox", _settings.XboxXuid, xbox.TitleId)),
-            xbox.IconUrl, CompletionIsLowerBound: !xbox.DefinitionsComplete)
-        {
-            PlatformLabel = XboxGenerationLabel(xbox),
-        };
-    }
-
-    private static SessionRecap SampleRecap(
-        string platform, string name, int unlocks, int? score, double after, DateTimeOffset now) =>
-        new(platform, name, now.AddHours(-1), now, unlocks, score, Math.Max(0, after - 2), after);
-
-    // ---- end RECAP_CARD_SAMPLE ---------------------------------------------------------
 
 
     /// <summary>

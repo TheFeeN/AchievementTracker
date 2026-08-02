@@ -127,7 +127,6 @@ internal static partial class Program
             ("Content batch toasts stay silent and renames become manual", CheckContentBatchAnnounceRenameAsync),
             ("Steam store suggestions stay bounded and confirm-only", CheckSteamStoreSuggestionAsync),
             ("Unseen content batches glow until the game is opened", CheckUnseenBatchGlowAsync),
-            ("The full trophy sync paces, skips, retries, and stops on dead auth", CheckFullTrophySyncAsync),
             ("PSN game-list played titles parse and page tolerantly", CheckPsnPlayedTitlesParseAsync),
             ("PSN playtime matches trophy rows conservatively", CheckPsnPlaytimeMatcherAsync),
             ("PSN playtime cache updates are monotonic and account-scoped", CheckPsnPlaytimeCacheAsync),
@@ -306,8 +305,6 @@ internal static partial class Program
             ("A blank presence title name never reaches the banner or toast", CheckBlankPresenceNameAsync),
             ("Settings opens as a top-right drawer inside the main window", CheckSettingsDrawerAsync),
             ("A Pinned filter shows only pinned rows on every platform", CheckPinnedFilterAsync),
-            ("The PlayStation propagation probe times both signals against the baseline", CheckPropagationProbeTimingAsync),
-            ("The PlayStation propagation probe stays bounded and stops when Sony pushes back", CheckPropagationProbeBoundsAsync),
             ("The state-only trophy poll never touches the definitions endpoint", CheckStateOnlyTrophyPollAsync),
             ("The PlayStation fast lane toasts an unlock between activity polls", CheckPsnFastLaneUnlockAsync),
             ("The PlayStation fast lane stays quiet without a match or cached trophies", CheckPsnFastLaneQuietAsync),
@@ -3385,115 +3382,6 @@ internal static partial class Program
         });
     }
 
-    // The bounded read-only propagation probe (docs/RTA-PLAYSTATION.md, owner-scheduled
-    // 1 August 2026): the gate in front of any ~15 s PSN fast-poll design. Deterministic
-    // via the probe's injected clock/delay seams — no wall-clock waits.
-    private static async Task CheckPropagationProbeTimingAsync()
-    {
-        var t0 = new DateTimeOffset(2026, 8, 1, 21, 0, 0, TimeSpan.Zero);
-        var now = t0;
-        var probe = new PsnPropagationProbe(
-            utcNow: () => now,
-            delay: (d, _) => { now += d; return Task.CompletedTask; });
-
-        // Trophy 1 is earned at BASELINE and must never count as the probe's answer.
-        // Trophy 2 becomes visible at 12 s (first seen by the 15 s poll); the title-list
-        // stamp advances at 28 s (first seen by the 30 s list poll).
-        var stamp0 = t0.AddDays(-3);
-        var report = await probe.RunAsync(
-            _ => Task.FromResult<IReadOnlyList<PsnTrophyState>>(
-            [
-                new PsnTrophyState(1, true, null, null, null),
-                new PsnTrophyState(2, now >= t0.AddSeconds(12), null, null, null),
-            ]),
-            _ => Task.FromResult<DateTimeOffset?>(now >= t0.AddSeconds(28) ? stamp0.AddDays(3) : stamp0));
-
-        Equal(PsnProbeOutcome.BothSignalsSeen, report.Outcome);
-        Equal(15.0, report.StateVisibleAfter!.Value.TotalSeconds);
-        Equal(30.0, report.ListAdvancedAfter!.Value.TotalSeconds);
-        Equal(2, report.NewlyEarnedTrophyId);          // trophy 1's baseline unlock never counted
-        Equal(3, report.StatePolls);                   // 5, 10, 15 — state polling stops once seen
-        Equal(2, report.ListPolls);                    // 15, 30
-        Equal(7, report.TotalRequests);                // + the two baseline snapshots
-        True(report.Elapsed == TimeSpan.FromSeconds(30)); // both seen => stops early, well inside 2 min
-        True(report.Line.Contains("after 15 s", StringComparison.Ordinal));
-        True(report.Line.Contains("after 30 s", StringComparison.Ordinal));
-    }
-
-    private static async Task CheckPropagationProbeBoundsAsync()
-    {
-        var t0 = new DateTimeOffset(2026, 8, 1, 21, 0, 0, TimeSpan.Zero);
-
-        static PsnPropagationProbe Make(Func<DateTimeOffset> utcNow, Action<TimeSpan> advance) =>
-            new(utcNow: utcNow, delay: (d, _) => { advance(d); return Task.CompletedTask; });
-
-        // (a) Nothing ever changes: the run is HARD-BOUNDED — 24 state polls, 8 list
-        // polls, 2 baselines, exactly the 34-request worst case the research doc commits to.
-        var now = t0;
-        var fetches = 0;
-        var idle = await Make(() => now, d => now += d).RunAsync(
-            _ => { fetches++; return Task.FromResult<IReadOnlyList<PsnTrophyState>>(
-                [new PsnTrophyState(1, true, null, null, null)]); },
-            _ => Task.FromResult<DateTimeOffset?>(t0.AddDays(-3)));
-        Equal(PsnProbeOutcome.TimedOut, idle.Outcome);
-        Equal(24, idle.StatePolls);
-        Equal(8, idle.ListPolls);
-        Equal(34, idle.TotalRequests);
-
-        // (b) A rate limit stops the run INSTANTLY — no further requests after the throw.
-        now = t0;
-        fetches = 0;
-        var limited = await Make(() => now, d => now += d).RunAsync(
-            _ =>
-            {
-                fetches++;
-                if (fetches >= 3) throw new PsnApiException("limited", retryAfter: TimeSpan.FromSeconds(30));
-                return Task.FromResult<IReadOnlyList<PsnTrophyState>>([]);
-            },
-            _ => Task.FromResult<DateTimeOffset?>(null));
-        Equal(PsnProbeOutcome.RateLimited, limited.Outcome);
-        Equal(3, fetches); // baseline + poll 1 + the throwing poll — nothing after
-
-        // (c) Authentication trouble stops the run instantly too.
-        now = t0;
-        fetches = 0;
-        var expired = await Make(() => now, d => now += d).RunAsync(
-            _ =>
-            {
-                fetches++;
-                if (fetches >= 2) throw new PsnApiException("expired", unauthorized: true);
-                return Task.FromResult<IReadOnlyList<PsnTrophyState>>([]);
-            },
-            _ => Task.FromResult<DateTimeOffset?>(null));
-        Equal(PsnProbeOutcome.Unauthorized, expired.Outcome);
-        Equal(2, fetches);
-
-        // (d) Three consecutive transient wobbles end the run as Faulted; two followed by
-        // a success reset the counter and the probe keeps going to its normal timeout.
-        now = t0;
-        var polls = 0;
-        var faulted = await Make(() => now, d => now += d).RunAsync(
-            _ =>
-            {
-                polls++;
-                if (polls > 1) throw new PsnApiException("wobble", kind: ApiFailureKind.Service);
-                return Task.FromResult<IReadOnlyList<PsnTrophyState>>([]);
-            },
-            _ => Task.FromResult<DateTimeOffset?>(null));
-        Equal(PsnProbeOutcome.Faulted, faulted.Outcome);
-
-        now = t0;
-        polls = 0;
-        var recovered = await Make(() => now, d => now += d).RunAsync(
-            _ =>
-            {
-                polls++;
-                if (polls is 2 or 3) throw new PsnApiException("wobble", kind: ApiFailureKind.Service);
-                return Task.FromResult<IReadOnlyList<PsnTrophyState>>([]);
-            },
-            _ => Task.FromResult<DateTimeOffset?>(null));
-        Equal(PsnProbeOutcome.TimedOut, recovered.Outcome); // two-in-a-row did not kill it
-    }
 
     // The probe (and any future fast poll) must pay for ONE endpoint, not two:
     // docs/RTA-PLAYSTATION.md rules out a 5-second cadence that re-downloads the full
@@ -5679,114 +5567,6 @@ internal static partial class Program
         True(glowXboxVm.Contains("MarkXboxContentBatchesSeen(", StringComparison.Ordinal));
     }
 
-    // The one-time full trophy sync (owner: "the safe 90 minute version").
-    // The load-bearing rules: already-grouped titles cost ZERO requests (that
-    // is both the budget bound and the resume mechanism), pacing waits sit
-    // between fetches only, a rate-limited title retries once after the
-    // clamped wait, a failing title is skipped with an honest tally, and dead
-    // credentials abort the whole walk.
-    private static async Task CheckFullTrophySyncAsync()
-    {
-        static AchievementTracker.Core.Psn.PsnTrophyDef Trophy(int id, string group) =>
-            new(id, "bronze", $"T{id}", "", "", false, null, group);
-        static AchievementTracker.Core.Psn.PsnGame Title(string commId, string name, int defined) => new(
-            commId, "trophy2", name, null, "PS5", null, 0,
-            AchievementTracker.Core.Psn.PsnTrophyCounts.Zero,
-            new AchievementTracker.Core.Psn.PsnTrophyCounts(defined, 0, 0, 0));
-        static AchievementTracker.Core.Psn.PsnSnapshot Snap(string commId, params AchievementTracker.Core.Psn.PsnTrophyDef[] defs) => new(
-            commId, defs, new Dictionary<int, AchievementTracker.Core.Psn.PsnTrophyState>(),
-            DateTimeOffset.UtcNow);
-
-        await WithCacheAsync(async cache =>
-        {
-            cache.UpsertPsnGames("acct", [
-                Title("NPWR-A_00", "Already Grouped", 2),
-                Title("NPWR-B_00", "Fetch With DLC", 2),
-                Title("NPWR-C_00", "Fetch Base Only", 1),
-                Title("NPWR-D_00", "Rate Limited Once", 1)]);
-            // A is already grouped in the cache — the walk must not spend on it.
-            cache.SavePsnSnapshot("acct", Snap("NPWR-A_00",
-                Trophy(0, "default"), Trophy(1, "001")));
-
-            var delays = new List<TimeSpan>();
-            var groupFetches = new List<string>();
-            var rateLimited = false;
-            Task<AchievementTracker.Core.Psn.PsnSnapshot> FetchRateLimitedOnce(string commId)
-            {
-                if (rateLimited) return Task.FromResult(Snap(commId, Trophy(0, "default")));
-                rateLimited = true;
-                throw new AchievementTracker.Core.Psn.PsnApiException(
-                    "slow down", retryAfter: TimeSpan.FromSeconds(9));
-            }
-            var walk = new AchievementTracker.Core.Services.PsnFullTrophySync
-            {
-                FetchTrophies = (commId, _, _) => commId switch
-                {
-                    "NPWR-B_00" => Task.FromResult(Snap(commId, Trophy(0, "default"), Trophy(1, "001"))),
-                    "NPWR-C_00" => Task.FromResult(Snap(commId, Trophy(0, "default"))),
-                    "NPWR-D_00" => FetchRateLimitedOnce(commId),
-                    _ => throw new InvalidOperationException($"unexpected fetch {commId}"),
-                },
-                FetchGroups = (commId, _, _) =>
-                {
-                    groupFetches.Add(commId);
-                    return Task.FromResult<IReadOnlyList<AchievementTracker.Core.Psn.PsnTrophyGroup>>(
-                        [new("001", "Pack", "")]);
-                },
-                Delay = (interval, _) => { delays.Add(interval); return Task.CompletedTask; },
-                TitleInterval = TimeSpan.FromSeconds(12),
-            };
-
-            var tallies = new List<AchievementTracker.Core.Services.PsnFullTrophySync.Tally>();
-            var result = await walk.RunAsync(cache, "acct", tallies.Add, CancellationToken.None);
-
-            Equal(4, result.Done);
-            Equal(3, result.Synced);
-            Equal(1, result.Skipped);
-            Equal(0, result.Failed);
-            Equal(4, tallies.Count);
-            // Pacing: B fetches first with NO wait, C waits one interval, D
-            // waits one interval and then its 9 s Retry-After before the one
-            // retry. A skip never waits.
-            Equal(2, delays.Count(d => d == TimeSpan.FromSeconds(12)));
-            Equal(1, delays.Count(d => d == TimeSpan.FromSeconds(9)));
-            // Only the DLC-bearing title fetched group names.
-            Equal(1, groupFetches.Count);
-            Equal("NPWR-B_00", groupFetches[0]);
-            // The saves landed: B is grouped in the cache now, so a RE-RUN
-            // skips everything — the resume property, proven end to end.
-            var rerun = await walk.RunAsync(cache, "acct", null, CancellationToken.None);
-            Equal(4, rerun.Skipped);
-            Equal(0, rerun.Synced);
-
-            // Dead credentials abort the walk.
-            cache.UpsertPsnGames("acct2", [Title("NPWR-X_00", "Auth Dead", 1)]);
-            var authWalk = new AchievementTracker.Core.Services.PsnFullTrophySync
-            {
-                FetchTrophies = (_, _, _) => throw new AchievementTracker.Core.Psn.PsnApiException(
-                    "expired", unauthorized: true),
-                FetchGroups = (_, _, _) => Task.FromResult<IReadOnlyList<AchievementTracker.Core.Psn.PsnTrophyGroup>>([]),
-                Delay = (_, _) => Task.CompletedTask,
-            };
-            var authStopped = false;
-            try { await authWalk.RunAsync(cache, "acct2", null, CancellationToken.None); }
-            catch (AchievementTracker.Core.Psn.PsnApiException ex) when (ex.Unauthorized) { authStopped = true; }
-            True(authStopped);
-            await Task.CompletedTask;
-        });
-
-        // Wiring: the Settings button requests, the PSN view model runs and
-        // cancels with its client, and completion triggers the offline sweep.
-        var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
-        True(File.ReadAllText(Path.Combine(appRoot, "Views", "SettingsPanel.xaml"))
-            .Contains("FullTrophySyncButton", StringComparison.Ordinal));
-        var psnVm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "PsnViewModel.cs"));
-        True(psnVm.Contains("internal void RequestFullTrophySync()", StringComparison.Ordinal));
-        Equal(3, psnVm.Split("_fullSyncCts?.Cancel()").Length - 1); // dispose + both reconfigure branches
-        var syncMainVm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"));
-        True(syncMainVm.Contains("requestFullTrophySync: Psn.RequestFullTrophySync", StringComparison.Ordinal));
-        True(syncMainVm.Contains("Psn.FullTrophySyncCompleted += () => _ = RunContentImportSweepAsync();", StringComparison.Ordinal));
-    }
 
     private static async Task CheckPsnPresenceAsync()
     {
