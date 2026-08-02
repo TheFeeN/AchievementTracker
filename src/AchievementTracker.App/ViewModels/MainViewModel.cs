@@ -1294,6 +1294,57 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         }
     }
 
+    // ---- RECAP_CARD_SAMPLE — TEMPORARY (2 August 2026) ----------------------------------
+    // A stand-in recap so the exported card's design can be reviewed without playing a game
+    // and closing it each time (owner request). Built from a REAL library row — real name,
+    // real art, real lifetime figures — so what is reviewed matches what a genuine card will
+    // look like; only the session half is synthesised.
+    //
+    // DELETE THE WHOLE ARC WHEN THE DESIGN IS SIGNED OFF: grep RECAP_CARD_SAMPLE. It spans
+    // this method, the Stats-tab button in MainWindow.xaml, and its click handler.
+    internal SessionCardData? BuildSampleSessionCard()
+    {
+        var now = DateTimeOffset.Now;
+        var xbox = Xbox.Games
+            .Where(g => g.AchievementTotal > 0 && !string.IsNullOrEmpty(g.IconUrl))
+            .OrderByDescending(g => g.LastPlayedUnix)
+            .FirstOrDefault();
+        if (xbox is not null)
+        {
+            var after = xbox.AchievementUnlocked * 100.0 / xbox.AchievementTotal;
+            return new SessionCardData(
+                Sample("Xbox", xbox.Name, 1, 20, after, now),
+                Xbox.Gamertag,
+                new SessionCardLifetime(
+                    xbox.AchievementUnlocked, xbox.AchievementTotal,
+                    xbox.ScoreEarned, xbox.ScoreTotal, xbox.PlaytimeMinutes,
+                    _cache?.GetFirstUnlockAt("Xbox", _settings.XboxXuid, xbox.TitleId)),
+                xbox.IconUrl, CompletionIsLowerBound: !xbox.DefinitionsComplete);
+        }
+
+        var steam = Games
+            .Where(g => g.AchievementTotal is > 0 && !string.IsNullOrEmpty(g.IconUrl))
+            .OrderByDescending(g => g.LastPlayedUnix)
+            .FirstOrDefault();
+        if (steam is null) return null;
+        var steamAfter = (steam.AchievementUnlocked ?? 0) * 100.0 / steam.AchievementTotal!.Value;
+        return new SessionCardData(
+            Sample("Steam", steam.Name, 1, null, steamAfter, now),
+            PersonaName,
+            new SessionCardLifetime(
+                steam.AchievementUnlocked ?? 0, steam.AchievementTotal ?? 0,
+                null, null, steam.PlaytimeMinutes,
+                _cache?.GetFirstUnlockAt("Steam", _settings.SteamId64,
+                    steam.AppId.ToString(System.Globalization.CultureInfo.InvariantCulture))),
+            steam.IconUrl, CompletionIsLowerBound: false);
+
+        static SessionRecap Sample(
+            string platform, string name, int unlocks, int? score, double after, DateTimeOffset now) =>
+            new(platform, name, now.AddHours(-1), now, unlocks, score,
+                Math.Max(0, after - 2), after);
+    }
+    // ---- end RECAP_CARD_SAMPLE ---------------------------------------------------------
+
 
     /// <summary>The game row's current counts — the recorder diffs these at start vs end.</summary>
     private SessionSnapshot? SnapshotFor(string platform, string gameKey)

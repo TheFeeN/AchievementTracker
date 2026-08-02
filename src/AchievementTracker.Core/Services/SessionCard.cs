@@ -75,8 +75,13 @@ public sealed record SessionCardData(
 /// <param name="BaseFraction">0..1 of the circle for the completion already held at session start.</param>
 /// <param name="GainFraction">0..1 of the circle earned during the session, drawn after the base.</param>
 /// <param name="Label">The centre text ("51%"), or null when nothing may be claimed.</param>
+/// <param name="GainLabel">
+/// The caption under the centre text ("+2% this session"), or null when the session's gain
+/// rounds to nothing. This is what actually makes a small session visible — see
+/// <see cref="SessionCardRing.For"/>.
+/// </param>
 public readonly record struct SessionCardRingArcs(
-    bool Shown, double BaseFraction, double GainFraction, string? Label);
+    bool Shown, double BaseFraction, double GainFraction, string? Label, string? GainLabel);
 
 /// <summary>
 /// The ring's geometry and — more importantly — the rule for when there must not be one.
@@ -114,13 +119,36 @@ public static class SessionCardRing
     {
         ArgumentNullException.ThrowIfNull(data);
         if (data.Lifetime.Total <= 0 || data.CompletionIsLowerBound)
-            return new SessionCardRingArcs(false, 0, 0, null);
+            return new SessionCardRingArcs(false, 0, 0, null, null);
 
         var after = Clamp01(data.Recap.CompletionAfter / 100.0);
         var before = Math.Min(Clamp01(data.Recap.CompletionBefore / 100.0), after);
+        // Whole numbers only (owner decision, 2 August 2026) — a decimal place on a card
+        // this size read as clutter, and the exact figure is not the point of a ring.
         return new SessionCardRingArcs(
             true, before, after - before,
-            string.Create(CultureInfo.InvariantCulture, $"{data.Recap.CompletionAfter:0.#}%"));
+            string.Create(CultureInfo.InvariantCulture, $"{data.Recap.CompletionAfter:0}%"),
+            GainLabel(data.Recap.CompletionAfter - data.Recap.CompletionBefore));
+    }
+
+    /// <summary>
+    /// The "+2% this session" caption under the ring (owner-reported 2 August 2026: the
+    /// session's slice "needs to be more noticeable").
+    /// </summary>
+    /// <remarks>
+    /// The arc alone cannot carry this. A real session moves completion by a percent or two —
+    /// the Destiny card that prompted the report gained 1.7%, which is six degrees of a
+    /// circle — so however bright the slice is drawn, the number is what makes the session
+    /// legible. Drawing the arc bigger than the gain was considered and rejected: the ring
+    /// would then overstate, and this app does not draw claims it cannot support.
+    /// A gain that rounds to zero returns null rather than a dishonest "+0%".
+    /// </remarks>
+    private static string? GainLabel(double gainPercent)
+    {
+        var rounded = Math.Round(gainPercent, MidpointRounding.AwayFromZero);
+        return rounded >= 1
+            ? string.Create(CultureInfo.InvariantCulture, $"+{rounded:0}% this session")
+            : null;
     }
 
     private static double Clamp01(double value) =>
@@ -168,7 +196,7 @@ public static class SessionCardText
             Math.Abs(data.Recap.CompletionAfter - data.Recap.CompletionBefore) >= 0.05)
         {
             text += string.Create(CultureInfo.InvariantCulture,
-                $" · {data.Recap.CompletionBefore:0.#}% → {data.Recap.CompletionAfter:0.#}%");
+                $" · {data.Recap.CompletionBefore:0}% → {data.Recap.CompletionAfter:0}%");
         }
 
         return text;
@@ -192,7 +220,9 @@ public static class SessionCardText
         ArgumentNullException.ThrowIfNull(lifetime);
         if (lifetime.ScoreEarned is not { } earned || lifetime.ScoreTotal is not { } total || total <= 0)
             return null;
-        return string.Create(CultureInfo.InvariantCulture, $"{earned:N0} G of {total:N0}");
+        // Both figures carry the unit (owner-reported 2 August 2026: "510 G of 1,500" read
+        // as if the second number were something else).
+        return string.Create(CultureInfo.InvariantCulture, $"{earned:N0} G of {total:N0} G");
     }
 
     /// <summary>
@@ -213,7 +243,7 @@ public static class SessionCardText
     {
         ArgumentNullException.ThrowIfNull(lifetime);
         return lifetime.FirstUnlockAt is { } at
-            ? $"first unlock {at.ToString("d MMMM yyyy", CultureInfo.CurrentCulture)}"
+            ? $"First unlock {at.ToString("d MMMM yyyy", CultureInfo.CurrentCulture)}"
             : null;
     }
 

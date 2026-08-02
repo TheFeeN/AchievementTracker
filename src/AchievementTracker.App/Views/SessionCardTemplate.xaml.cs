@@ -45,7 +45,7 @@ public sealed partial class SessionCardTemplate : UserControl
     {
         ArgumentNullException.ThrowIfNull(data);
 
-        ArtImage.Source = art;
+        ArtBrush.ImageSource = art;
         AttributionText.Text = SessionCardText.Attribution(data);
         GameNameText.Text = data.Recap.GameName;
         HeadlineText.Text = SessionCardText.Headline(data.Recap);
@@ -101,11 +101,15 @@ public sealed partial class SessionCardTemplate : UserControl
 
         RingHost.Visibility = Visibility.Visible;
         var centre = new Point(RingHost.Width / 2, RingHost.Height / 2);
-        var radius = (RingHost.Width - RingTrack.StrokeThickness) / 2;
+        // The radius is set from the WIDEST stroke so the thicker gain arc still fits inside
+        // the host rather than being clipped where it overhangs.
+        var radius = (RingHost.Width - RingGain.StrokeThickness) / 2;
         RingTrack.Data = new EllipseGeometry(centre, radius, radius);
         RingBase.Data = Arc(centre, radius, 0, arcs.BaseFraction);
         RingGain.Data = Arc(centre, radius, arcs.BaseFraction, arcs.GainFraction);
         RingLabel.Text = arcs.Label ?? "";
+        RingGainLabel.Text = arcs.GainLabel ?? "";
+        RingGainLabel.Visibility = arcs.GainLabel is null ? Visibility.Collapsed : Visibility.Visible;
     }
 
     /// <summary>

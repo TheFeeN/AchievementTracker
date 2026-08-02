@@ -18,7 +18,17 @@
             <Grid.Clip>
                 <RectangleGeometry Rect="0,0,400,675" />
             </Grid.Clip>
-            <Image x:Name="ArtImage" Stretch="UniformToFill" />
+            <!-- An ImageBrush, not an Image: Image + UniformToFill clips the RIGHT and
+                 BOTTOM, so a wide source shows its left edge rather than its middle
+                 (owner-reported 2 Aug 2026 on the card, and 24 July 2026 on the PlayStation
+                 banners — same bug, same fix). A brush honours AlignmentX/Y, so the crop is
+                 taken from the centre. -->
+            <Rectangle>
+                <Rectangle.Fill>
+                    <ImageBrush x:Name="ArtBrush" Stretch="UniformToFill"
+                                AlignmentX="Center" AlignmentY="Center" />
+                </Rectangle.Fill>
+            </Rectangle>
         </Grid>
 
         <Grid Grid.Column="1" Margin="52,44,52,44">
@@ -49,7 +59,7 @@
                 </Grid.ColumnDefinitions>
 
                 <StackPanel Grid.Column="0" VerticalAlignment="Top">
-                    <TextBlock Text="this session" FontSize="22"
+                    <TextBlock Text="This session" FontSize="22"
                                Foreground="{DynamicResource TextMuted}" />
                     <TextBlock x:Name="HeadlineText" FontSize="44" FontWeight="SemiBold"
                                Margin="0,12,0,0" TextWrapping="Wrap"
@@ -64,12 +74,22 @@
                 <Grid x:Name="RingHost" Grid.Column="1" Width="196" Height="196"
                       Margin="24,0,0,0" VerticalAlignment="Top">
                     <Path x:Name="RingTrack" Stroke="{DynamicResource BgItem}" StrokeThickness="20" />
-                    <Path x:Name="RingBase" Stroke="{DynamicResource Accent}" StrokeThickness="20" />
+                    <!-- The standing completion is deliberately the QUIETER of the two arcs.
+                         The card is about the session, so the session's slice is drawn
+                         thicker, brighter and with round caps so it overhangs the ring and
+                         reads at a glance even when it is only a few degrees. -->
+                    <Path x:Name="RingBase" Stroke="{DynamicResource Accent}" StrokeThickness="20"
+                          Opacity="0.55" />
                     <Path x:Name="RingGain" Stroke="{DynamicResource AccentProgressNew}"
-                          StrokeThickness="20" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
-                    <TextBlock x:Name="RingLabel" FontSize="38" FontWeight="SemiBold"
-                               HorizontalAlignment="Center" VerticalAlignment="Center"
-                               Foreground="{DynamicResource TextPrimary}" />
+                          StrokeThickness="30" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <TextBlock x:Name="RingLabel" FontSize="38" FontWeight="SemiBold"
+                                   HorizontalAlignment="Center"
+                                   Foreground="{DynamicResource TextPrimary}" />
+                        <TextBlock x:Name="RingGainLabel" FontSize="17" FontWeight="SemiBold"
+                                   HorizontalAlignment="Center" Margin="0,2,0,0"
+                                   Foreground="{DynamicResource AccentProgressNew}" />
+                    </StackPanel>
                 </Grid>
             </Grid>
 
@@ -77,7 +97,7 @@
                     Background="{DynamicResource BgItem}" />
 
             <StackPanel Grid.Row="5">
-                <TextBlock Text="all time" FontSize="22" Margin="0,0,0,14"
+                <TextBlock Text="All time" FontSize="22" Margin="0,0,0,14"
                            Foreground="{DynamicResource TextMuted}" />
                 <StackPanel x:Name="LifetimeTiles" Orientation="Horizontal" />
                 <TextBlock x:Name="FirstUnlockText" FontSize="21" Margin="0,16,0,0"

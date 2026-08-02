@@ -134,6 +134,35 @@ public partial class MainWindow : Window
         }
     }
 
+    // RECAP_CARD_SAMPLE — TEMPORARY (2 August 2026). Opens the exported card with a
+    // stand-in session so its design can be reviewed without playing and closing a game
+    // each time. DELETE when the design is signed off; grep RECAP_CARD_SAMPLE.
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification =
+        "Temporary design-review affordance; failures are logged and surfaced in a dialog.")]
+    private async void SampleRecapButton_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (DataContext is not ViewModels.MainViewModel vm) return;
+            if (vm.BuildSampleSessionCard() is not { } sample)
+            {
+                MessageBox.Show(this,
+                    "No game with achievements and artwork has loaded yet, so there is " +
+                    "nothing to build a sample card from.",
+                    "Achievement Tracker", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            var art = await SessionCardRenderer.LoadArtAsync(sample.ArtUrl);
+            var rendered = SessionCardRenderer.Render(sample, art);
+            new Views.SessionCardPreviewWindow(rendered, save: null) { Owner = this }.ShowDialog();
+        }
+        catch (Exception ex)
+        {
+            ReportCardFailure("SessionRecap.Sample", ex);
+        }
+    }
+
     /// <summary>
     /// The single save implementation, shared by the card's Export button and the preview.
     /// </summary>

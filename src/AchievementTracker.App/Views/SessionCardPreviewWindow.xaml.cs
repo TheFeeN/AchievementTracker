@@ -26,6 +26,10 @@ public sealed partial class SessionCardPreviewWindow : Window
     {
         ArgumentNullException.ThrowIfNull(card);
         InitializeComponent();
+        // Owner-reported 2 August 2026: the preview opened with a WHITE caption bar. Every
+        // other window in the app applies the dark caption; a new one does not inherit it,
+        // it has to ask.
+        NativeTitleBar.ApplyWhenReady(this);
         _save = save;
         CardImage.Source = card;
         SizeNote.Text = string.Create(CultureInfo.CurrentCulture,

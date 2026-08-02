@@ -798,6 +798,7 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
                         <!-- Scope filter: every block narrows to the selected platform. -->
@@ -1157,6 +1158,18 @@
                                 </ItemsControl>
                             </StackPanel>
                         </Border>
+
+                        <!-- RECAP_CARD_SAMPLE — TEMPORARY (2 Aug 2026). Opens the exported
+                             card with a stand-in session so its design can be reviewed
+                             without playing and closing a game each time. DELETE THIS BLOCK
+                             when the design is signed off; grep RECAP_CARD_SAMPLE. -->
+                        <Button Grid.Row="8" Grid.Column="0" Grid.ColumnSpan="2"
+                                x:Name="SampleRecapButton"
+                                Content="Preview a sample recap card (temporary)"
+                                Style="{StaticResource ActionButton}"
+                                HorizontalAlignment="Left" Padding="12,5" Margin="0,10,0,0"
+                                Click="SampleRecapButton_Click"
+                                ToolTip="Design review only — builds a stand-in session from your most recently played game" />
 
                         <!-- Last session (owner request, 31 July 2026, recap arc): a quiet
                              card designed to screenshot or export — no toast, by owner

@@ -2694,7 +2694,18 @@ internal static partial class Program
         True(honest.Shown);
         Equal(0.433, Math.Round(honest.BaseFraction, 3));
         Equal(0.079, Math.Round(honest.GainFraction, 3));
-        Equal("51.2%", honest.Label);
+        // Whole numbers only (owner decision, 2 Aug 2026).
+        Equal("51%", honest.Label);
+        // The gain caption is what makes a small session legible: 1.7% of a circle is six
+        // degrees, so the arc alone cannot carry it. Drawing the arc bigger than the gain
+        // was rejected — the ring would overstate.
+        Equal("+8% this session", honest.GainLabel);
+        var tiny = SessionCardRing.For(Card(38.3, 40.0, 24, 60, lowerBound: false));
+        Equal("40%", tiny.Label);
+        Equal("+2% this session", tiny.GainLabel);
+        // A gain that rounds to nothing says nothing rather than "+0%".
+        True(SessionCardRing.For(Card(40.0, 40.2, 24, 60, lowerBound: false)).GainLabel is null);
+        True(SessionCardRing.For(Card(40.0, 40.0, 24, 60, lowerBound: false)).GainLabel is null);
 
         // A LOWER-BOUND total draws NO ring and claims no percentage — the whole point.
         var floor = SessionCardRing.For(Card(43.3, 51.2, 61, 119, lowerBound: true));
@@ -2709,7 +2720,10 @@ internal static partial class Program
         True(!SessionCardText.SessionDetail(Card(43.3, 51.2, 61, 119, true))
             .Contains('→', StringComparison.Ordinal));
         True(SessionCardText.SessionDetail(Card(43.3, 51.2, 61, 119, false))
-            .Contains("43.3% → 51.2%", StringComparison.Ordinal));
+            .Contains("43% → 51%", StringComparison.Ordinal));
+        // No decimal place survives anywhere on the card.
+        True(!SessionCardText.SessionDetail(Card(38.3, 40.0, 24, 60, false))
+            .Contains('.', StringComparison.Ordinal));
 
         // An unknown total is nothing to be a fraction OF.
         True(!SessionCardRing.For(Card(0, 0, 0, 0, lowerBound: false)).Shown);
@@ -2758,10 +2772,13 @@ internal static partial class Program
         // Gamerscore is Xbox-only, and a title with no score available shows no tile.
         True(SessionCardText.LifetimeScoreText(new(1, 2, null, null, null, null)) is null);
         True(SessionCardText.LifetimeScoreText(new(1, 2, 100, 0, null, null)) is null);
-        Equal("1,240 G of 2,000", SessionCardText.LifetimeScoreText(new(1, 2, 1240, 2000, null, null)));
+        // Both figures carry the unit (owner-reported 2 Aug 2026).
+        Equal("1,240 G of 2,000 G", SessionCardText.LifetimeScoreText(new(1, 2, 1240, 2000, null, null)));
 
         // First unlock is optional; undated libraries simply do not get the line.
         True(SessionCardText.FirstUnlockText(new(1, 2, null, null, null, null)) is null);
+        Equal("First unlock 17 September 2014", SessionCardText.FirstUnlockText(
+            new(1, 2, null, null, null, new DateTimeOffset(2014, 9, 17, 12, 0, 0, TimeSpan.Zero))));
 
         // Attribution drops a missing player name instead of leaving a stray separator.
         var noName = new SessionCardData(Recap("Steam", 1, null), null,
@@ -2882,7 +2899,33 @@ internal static partial class Program
         True(xaml.Contains("{DynamicResource Accent}", StringComparison.Ordinal));
         True(xaml.Contains("{DynamicResource AccentProgressNew}", StringComparison.Ordinal));
         True(!xaml.Contains("PlayingGreen", StringComparison.Ordinal));
+
+        // Owner-reported 2 Aug 2026: the session's slice was not noticeable enough. The
+        // standing completion is now the quieter arc and the session's is drawn thicker, so
+        // the card emphasises the thing it is about.
+        True(xaml.Contains("x:Name=\"RingGain\"", StringComparison.Ordinal));
+        True(xaml.Contains("x:Name=\"RingGainLabel\"", StringComparison.Ordinal));
+        var gainStroke = StrokeOf(xaml, "RingGain");
+        var baseStroke = StrokeOf(xaml, "RingBase");
+        True(gainStroke > baseStroke);
+
+        // The preview window asks for the dark caption bar; a new window does not inherit it
+        // (owner-reported 2 Aug 2026: it opened white).
+        var previewCode = File.ReadAllText(
+            Path.Combine(appRoot, "Views", "SessionCardPreviewWindow.xaml.cs"));
+        True(previewCode.Contains("NativeTitleBar.ApplyWhenReady(this)", StringComparison.Ordinal));
         return Task.CompletedTask;
+
+        static double StrokeOf(string markup, string name)
+        {
+            var at = markup.IndexOf($"x:Name=\"{name}\"", StringComparison.Ordinal);
+            True(at >= 0);
+            var token = markup.IndexOf("StrokeThickness=\"", at, StringComparison.Ordinal);
+            True(token >= 0);
+            var start = token + "StrokeThickness=\"".Length;
+            var end = markup.IndexOf('"', start);
+            return double.Parse(markup[start..end], CultureInfo.InvariantCulture);
+        }
     }
 
     // Owner decision (2 Aug 2026): "export only, plus a preview button". A preview that
