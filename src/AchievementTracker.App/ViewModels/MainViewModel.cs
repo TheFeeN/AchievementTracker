@@ -1344,8 +1344,13 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     internal static IReadOnlyList<string> SamplePlatforms { get; } =
         ["Steam", "Xbox 360", "Xbox One/Series", "PS3", "PS4", "PS5"];
 
-    internal SessionCardData? BuildSampleSessionCard(string platform, bool platinum = false)
+    /// <param name="milestone">
+    /// Shows the card as if this session hit its platform's milestone: the platinum on
+    /// PlayStation, a finished content group on Xbox. Steam has neither.
+    /// </param>
+    internal SessionCardData? BuildSampleSessionCard(string platform, bool milestone = false)
     {
+        var platinum = milestone;
         var now = DateTimeOffset.Now;
 
         if (platform.StartsWith("PS", StringComparison.Ordinal))
@@ -1401,7 +1406,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                     && (g.PlaytimeMinutes is null) == want360)
                 .OrderByDescending(g => g.LastPlayedUnix)
                 .FirstOrDefault();
-            return pick is null ? null : XboxCard(pick, now);
+            return pick is null ? null : XboxCard(pick, now, milestone);
         }
 
         var steamPick = Games
@@ -1425,11 +1430,21 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         };
     }
 
-    private SessionCardData XboxCard(XboxGameItemViewModel xbox, DateTimeOffset now)
+    private SessionCardData XboxCard(XboxGameItemViewModel xbox, DateTimeOffset now, bool milestone = false)
     {
         var after = xbox.AchievementUnlocked * 100.0 / xbox.AchievementTotal;
+        // Prefer the title's REAL group name so the sample shows what this game would
+        // actually say — "Forsaken complete" rather than the generic fallback.
+        var groups = milestone
+            ? new[]
+            {
+                _cache?.GetXboxAchievementGroups(_settings.XboxXuid, xbox.TitleId).Values
+                    .OrderBy(label => label, StringComparer.Ordinal)
+                    .FirstOrDefault() ?? Core.Xbox.XboxLaunchBoundary.BaseLabel,
+            }
+            : [];
         return new SessionCardData(
-            SampleRecap("Xbox", xbox.Name, 1, 20, after, now),
+            SampleRecap("Xbox", xbox.Name, 1, 20, after, now) with { GroupsCompleted = groups },
             Xbox.Gamertag,
             new SessionCardLifetime(
                 xbox.AchievementUnlocked, xbox.AchievementTotal,
