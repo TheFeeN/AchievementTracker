@@ -109,7 +109,20 @@ public sealed record SessionRecap(
 /// </remarks>
 public sealed class SessionRecorder
 {
-    public static readonly TimeSpan EmptySessionSilence = TimeSpan.FromMinutes(10);
+    /// <summary>
+    /// How long a session with NOTHING earned must last before it is worth reporting.
+    /// </summary>
+    /// <remarks>
+    /// Ten minutes originally, to swallow menu checks and false starts. **Three from
+    /// 2 August 2026, on the owner's decision**, and the reasoning is that the surrounding
+    /// machinery changed underneath it: the recap now PERSISTS across a restart (0.51.32)
+    /// and sessions RESUME after an interruption (0.51.30), so a short session is no longer
+    /// a thing that quietly vanishes — it is a thing he can still look at. The cost of
+    /// reporting a slightly-too-short session is now much lower than the cost of losing a
+    /// real one. A session with any unlock at all reports regardless of length; this
+    /// threshold only ever governs EMPTY ones.
+    /// </remarks>
+    public static readonly TimeSpan EmptySessionSilence = TimeSpan.FromMinutes(3);
 
     /// <param name="Accumulated">Active time banked from earlier stretches, excluding the current one.</param>
     /// <param name="ActiveSince">When the current active stretch began, or null while dormant.</param>

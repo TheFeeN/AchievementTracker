@@ -2576,9 +2576,10 @@ internal static partial class Program
         True(lines.Contains("3 achievements unlocked · +90 G"));
         True(lines.Contains("Completion 35% → 40%"));
 
-        // A short empty session stays silent…
+        // A short empty session stays silent. Under the threshold, which the owner lowered
+        // to 3 minutes on 2 Aug 2026 once the recap persisted and sessions resumed.
         True(recorder.Observe("Xbox", "dest", "Destiny", Lookup, t0.AddHours(1)) is null);
-        True(recorder.Observe("Xbox", null, null, Lookup, t0.AddHours(1).AddMinutes(5)) is null);
+        True(recorder.Observe("Xbox", null, null, Lookup, t0.AddHours(1).AddMinutes(1)) is null);
 
         // …a LONG empty one reports honestly, with trophy wording on PlayStation.
         snapshots["np"] = new(10, 50, null);
@@ -3451,20 +3452,26 @@ internal static partial class Program
 
         // The silence rule judges the MERGED session: a 4-minute fragment inside a long
         // evening must not be binned, and a genuinely brief empty session still is.
+        // Under the threshold with nothing earned: still discarded.
         var brief = new SessionRecorder();
         True(brief.Observe("Steam", "g", "Game", Lookup, t0, window) is null);
-        True(brief.Observe("Steam", null, null, Lookup, t0.AddMinutes(3), window) is null);
-        True(brief.Observe("Steam", null, null, Lookup, t0.AddMinutes(9), window) is null);
+        True(brief.Observe("Steam", null, null, Lookup, t0.AddMinutes(1), window) is null);
+        True(brief.Observe("Steam", null, null, Lookup, t0.AddMinutes(7), window) is null);
 
         var merged = new SessionRecorder();
         snaps["g"] = new(10, 50, null);
         True(merged.Observe("Steam", "g", "Game", Lookup, t0, window) is null);
-        True(merged.Observe("Steam", null, null, Lookup, t0.AddMinutes(8), window) is null);
-        True(merged.Observe("Steam", "g", "Game", Lookup, t0.AddMinutes(10), window) is null);
-        True(merged.Observe("Steam", null, null, Lookup, t0.AddMinutes(14), window) is null);
-        // 8 + 4 = 12 minutes of play with nothing earned: over the silence threshold, so it
-        // reports — where the last 4-minute fragment alone would have been discarded.
-        True(merged.Observe("Steam", null, null, Lookup, t0.AddMinutes(20), window) is not null);
+        True(merged.Observe("Steam", null, null, Lookup, t0.AddMinutes(2), window) is null);
+        True(merged.Observe("Steam", "g", "Game", Lookup, t0.AddMinutes(4), window) is null);
+        True(merged.Observe("Steam", null, null, Lookup, t0.AddMinutes(6), window) is null);
+        // 2 + 2 = 4 minutes of play with nothing earned: over the threshold, so it reports —
+        // where the last 2-minute fragment alone would have been discarded. That is the
+        // merged-session rule, and it is what the threshold's value must not obscure.
+        True(merged.Observe("Steam", null, null, Lookup, t0.AddMinutes(12), window) is not null);
+
+        // The threshold is the owner's, and lowering it was a deliberate consequence of the
+        // recap now persisting and sessions resuming (2 Aug 2026).
+        Equal(TimeSpan.FromMinutes(3), SessionRecorder.EmptySessionSilence);
 
         // The setting's bounds and its off value.
         Equal(0, AppSettings.ClampSessionResumeMinutes(-3));
