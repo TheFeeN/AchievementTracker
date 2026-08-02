@@ -7,7 +7,17 @@ namespace AchievementTracker.Core.Services;
 /// Whether the account holds this game's platinum at this moment. PlayStation only; null
 /// everywhere else, and null on PlayStation means "not known", never "no".
 /// </param>
-public sealed record SessionSnapshot(int Unlocked, int Total, int? Score, bool? HasPlatinum = null);
+/// <param name="CompleteGroups">
+/// Labels of the title's content groups that are fully unlocked at this moment. Null means
+/// "not applicable or not known" — never "none" — so a platform or title without an honest
+/// split can never look as though a group was just finished.
+/// </param>
+public sealed record SessionSnapshot(
+    int Unlocked,
+    int Total,
+    int? Score,
+    bool? HasPlatinum = null,
+    IReadOnlySet<string>? CompleteGroups = null);
 
 /// <summary>One finished play session, ready for the Stats card.</summary>
 public sealed record SessionRecap(
@@ -42,6 +52,16 @@ public sealed record SessionRecap(
     /// here — it belongs in the card's all-time half instead.
     /// </summary>
     public bool PlatinumEarned { get; init; }
+
+    /// <summary>
+    /// Content groups finished DURING this session — "Base game", "Added after launch".
+    /// Empty unless the session itself completed one.
+    /// </summary>
+    /// <remarks>
+    /// Same rule as <see cref="PlatinumEarned"/>: a group already complete when the session
+    /// began is not news, and a session with no baseline cannot prove anything is new.
+    /// </remarks>
+    public IReadOnlyList<string> GroupsCompleted { get; init; } = [];
 }
 
 /// <summary>
@@ -131,6 +151,11 @@ public sealed class SessionRecorder
             // baseline. A null baseline (the game was already running at app start) cannot
             // prove the platinum is new, so it does not claim one.
             PlatinumEarned = end?.HasPlatinum == true && active.Baseline?.HasPlatinum == false,
+            // Finished DURING the session, so both ends are required. A null baseline — the
+            // game was already running when the app started — proves nothing was new.
+            GroupsCompleted = end?.CompleteGroups is { } done && active.Baseline?.CompleteGroups is { } before
+                ? [.. done.Where(g => !before.Contains(g))]
+                : [],
         };
     }
 }

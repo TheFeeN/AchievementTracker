@@ -324,6 +324,7 @@ internal static partial class Program
             ("Steam card art comes from the store box, never the 32px icon", CheckRecapCardSteamArtAsync),
             ("A long game name shrinks to fit the card instead of being cut off", CheckRecapCardNameFitsAsync),
             ("The card announces a platinum only when this session won it", CheckRecapCardPlatinumAsync),
+            ("The card announces a content group only when this session finished it", CheckRecapCardGroupMilestoneAsync),
         };
 
         foreach (var check in checks)
@@ -3169,6 +3170,94 @@ internal static partial class Program
         var renderer = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src",
             "AchievementTracker.App", "SessionCardRenderer.cs"));
         True(renderer.Contains("SafeRemoteImage.CreateMutedSource(colour)", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
+    // Owner request 2 Aug 2026: an Xbox equivalent of the platinum banner — "Base game
+    // complete" when a session finishes the launch set. The split behind it is the
+    // exact-1,000 G launch heuristic, because Xbox exposes NO per-achievement DLC linkage
+    // (probe-refuted 30 July 2026). He was told it will occasionally name the wrong boundary
+    // and chose the firm wording knowingly; what these assertions defend is everything else.
+    //
+    // Deliberate breaks: return the launch label from CompleteGroups without comparing the
+    // counts; drop the baseline half of GroupsCompleted in SessionRecorder.Build.
+    private static Task CheckRecapCardGroupMilestoneAsync()
+    {
+        // A title that splits: 1,000 G of launch achievements then post-launch content.
+        static XboxAchievementDef Def(string id, int score) =>
+            new(id, "scid", $"Ach {id}", "", "", false, "", score, null);
+        var defs = new List<XboxAchievementDef>
+        {
+            Def("1", 500), Def("2", 500),      // the launch 1,000 G
+            Def("3", 250), Def("4", 250),      // added after launch
+        };
+
+        static HashSet<string> Ids(params string[] ids) => new(ids, StringComparer.OrdinalIgnoreCase);
+
+        // Nothing complete, base complete, both complete.
+        True(XboxSessionGroups.CompleteGroups(defs, Ids("1")).Count == 0);
+        var baseDone = XboxSessionGroups.CompleteGroups(defs, Ids("1", "2"));
+        True(baseDone.Contains(XboxLaunchBoundary.BaseLabel));
+        True(!baseDone.Contains(XboxLaunchBoundary.PostLaunchLabel));
+        var allDone = XboxSessionGroups.CompleteGroups(defs, Ids("1", "2", "3", "4"));
+        True(allDone.Contains(XboxLaunchBoundary.BaseLabel));
+        True(allDone.Contains(XboxLaunchBoundary.PostLaunchLabel));
+        // Post-launch alone is reachable too — DLC finished before the base game.
+        True(XboxSessionGroups.CompleteGroups(defs, Ids("3", "4"))
+            .SetEquals(new[] { XboxLaunchBoundary.PostLaunchLabel }));
+
+        // A title with NO honest split claims nothing, however much is unlocked.
+        var flat = new List<XboxAchievementDef> { Def("1", 300), Def("2", 300) };
+        True(XboxSessionGroups.CompleteGroups(flat, Ids("1", "2")).Count == 0);
+        // …including an Xbox 360 title, where the 1,000 G convention does not hold.
+        var x360 = new List<XboxAchievementDef>
+        {
+            new("1", "x360", "A", "", "", false, "", 500, null),
+            new("2", "x360", "B", "", "", false, "", 500, null),
+            new("3", "x360", "C", "", "", false, "", 250, null),
+        };
+        True(XboxSessionGroups.CompleteGroups(x360, Ids("1", "2", "3")).Count == 0);
+
+        // Finished DURING the session announces; already-finished says nothing.
+        var t0 = new DateTimeOffset(2026, 8, 2, 20, 0, 0, TimeSpan.Zero);
+        var snaps = new Dictionary<string, SessionSnapshot>(StringComparer.Ordinal);
+        SessionSnapshot? Lookup(string key) => snaps.TryGetValue(key, out var s) ? s : null;
+
+        var won = new SessionRecorder();
+        snaps["t"] = new(1, 4, 500, null, new HashSet<string>(StringComparer.Ordinal));
+        True(won.Observe("Xbox", "t", "Game", Lookup, t0) is null);
+        snaps["t"] = new(2, 4, 1000, null, baseDone);
+        var wonRecap = won.Observe("Xbox", null, null, Lookup, t0.AddMinutes(40));
+        True(wonRecap is not null);
+        Equal("Base game complete", SessionCardText.MilestoneBanner(wonRecap!));
+
+        var already = new SessionRecorder();
+        snaps["t2"] = new(2, 4, 1000, null, baseDone);
+        True(already.Observe("Xbox", "t2", "Game", Lookup, t0) is null);
+        snaps["t2"] = new(3, 4, 1250, null, baseDone);
+        var alreadyRecap = already.Observe("Xbox", null, null, Lookup, t0.AddMinutes(40));
+        True(alreadyRecap is not null && alreadyRecap!.GroupsCompleted.Count == 0);
+        True(SessionCardText.MilestoneBanner(alreadyRecap!) is null);
+
+        // No baseline (game already running at app start) proves nothing is new.
+        var blind = new SessionRecorder();
+        True(blind.Observe("Xbox", "t3", "Game", Lookup, t0) is null);
+        snaps["t3"] = new(4, 4, 1500, null, allDone);
+        var blindRecap = blind.Observe("Xbox", null, null, Lookup, t0.AddMinutes(40));
+        True(blindRecap is not null && blindRecap!.GroupsCompleted.Count == 0);
+
+        // The platinum outranks a group when a session somehow does both.
+        var both = wonRecap! with { PlatinumEarned = true };
+        Equal("Platinum obtained", SessionCardText.MilestoneBanner(both));
+
+        // The post-launch bucket is never called "DLC": free title updates land there too.
+        True(!XboxLaunchBoundary.PostLaunchLabel.Contains("DLC", StringComparison.OrdinalIgnoreCase));
+
+        // The card must not ask a title whose definitions were read incompletely — "all of
+        // the group is unlocked" is meaningless when the membership is only partly known.
+        var vm = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src",
+            "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
+        True(vm.Contains("if (!row.DefinitionsComplete", StringComparison.Ordinal));
         return Task.CompletedTask;
     }
 

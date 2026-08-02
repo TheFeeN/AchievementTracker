@@ -191,11 +191,15 @@ public sealed partial class SessionCardTemplate : UserControl
     /// </summary>
     private void ApplyPlatinum(SessionCardData data, ImageSource? platinum)
     {
-        var banner = SessionCardText.PlatinumBanner(data.Recap);
+        // One banner for the session's headline milestone — the platinum, or a content group
+        // finished. The trophy image belongs only to the platinum; a "Base game complete"
+        // has no icon of its own and must not borrow one.
+        var banner = SessionCardText.MilestoneBanner(data.Recap);
+        var isPlatinum = SessionCardText.PlatinumBanner(data.Recap) is not null;
         PlatinumBanner.Visibility = banner is null ? Visibility.Collapsed : Visibility.Visible;
         PlatinumBannerText.Text = banner ?? "";
-        // The banner always shows the platinum in FULL colour — it was just earned.
-        PlatinumBannerIcon.Source = banner is null ? null : platinum;
+        PlatinumBannerIcon.Source = isPlatinum ? platinum : null;
+        PlatinumBannerIcon.Visibility = isPlatinum ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>

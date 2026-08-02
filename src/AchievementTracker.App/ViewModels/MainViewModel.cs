@@ -1449,6 +1449,31 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
 
 
     /// <summary>
+    /// Which of an Xbox title's content groups are fully unlocked, or null when the question
+    /// cannot be answered honestly (0.51.23).
+    /// </summary>
+    /// <remarks>
+    /// Null — not an empty set — for a title whose definitions were last read INCOMPLETELY:
+    /// "every achievement in the group is unlocked" means nothing when the group's
+    /// membership is only partly known, and an empty set would read as "nothing was
+    /// complete", which is a claim. Null also covers a cache with no snapshot yet.
+    /// The read happens only at session start and end, not on every presence tick.
+    /// </remarks>
+    private IReadOnlySet<string>? XboxGroupsComplete(string titleId, XboxGameItemViewModel row)
+    {
+        if (!row.DefinitionsComplete || _cache is null || _settings.XboxXuid is not { } xuid)
+            return null;
+        if (_cache.TryLoadXboxSnapshot(xuid, titleId) is not { } snapshot) return null;
+
+        var achieved = new HashSet<string>(
+            snapshot.PlayerState
+                .Where(s => s.Value.State.Equals("achieved", StringComparison.OrdinalIgnoreCase))
+                .Select(s => s.Value.Id),
+            StringComparer.OrdinalIgnoreCase);
+        return Core.Xbox.XboxSessionGroups.CompleteGroups(snapshot.Defs, achieved);
+    }
+
+    /// <summary>
     /// The opt-in "open the recap by itself" setting (0.51.15). Read live rather than
     /// captured, so switching it in Settings takes effect on the very next card.
     /// </summary>
@@ -1469,7 +1494,8 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                 return Xbox.Games.FirstOrDefault(g =>
                         g.TitleId.Equals(gameKey, StringComparison.OrdinalIgnoreCase)) is { } xboxRow
                     ? new SessionSnapshot(
-                        xboxRow.AchievementUnlocked, xboxRow.AchievementTotal, xboxRow.ScoreEarned)
+                        xboxRow.AchievementUnlocked, xboxRow.AchievementTotal, xboxRow.ScoreEarned,
+                        CompleteGroups: XboxGroupsComplete(gameKey, xboxRow))
                     : null;
             default:
                 return Psn.Games.FirstOrDefault(g =>

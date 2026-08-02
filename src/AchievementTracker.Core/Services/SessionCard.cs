@@ -234,6 +234,33 @@ public static class SessionCardText
     }
 
     /// <summary>
+    /// The session's headline milestone: the platinum if one was won, otherwise a content
+    /// group finished — "Base game complete", "Added after launch complete".
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// One banner, not several. A session that both finished the base game and won a
+    /// platinum shows the platinum, because it is the rarer and the more certain of the two.
+    /// </para>
+    /// <para>
+    /// <b>The Xbox half rests on a heuristic and the owner accepted that</b> — see
+    /// <c>XboxSessionGroups</c>. The label is never "DLC": on Xbox the post-launch bucket
+    /// holds free title updates alongside paid content, which is why
+    /// <c>XboxLaunchBoundary</c> names it "Added after launch".
+    /// </para>
+    /// </remarks>
+    public static string? MilestoneBanner(SessionRecap recap)
+    {
+        ArgumentNullException.ThrowIfNull(recap);
+        if (PlatinumBanner(recap) is { } platinum) return platinum;
+        // Ordered so the base game wins when a session somehow completes both, since that is
+        // the one the owner asked to see.
+        return recap.GroupsCompleted.Count == 0
+            ? null
+            : $"{recap.GroupsCompleted.OrderBy(g => g, StringComparer.Ordinal).First()} complete";
+    }
+
+    /// <summary>
     /// The all-time platinum tile's VALUE — the word beside the trophy image. Owner's
     /// wording, 2 August 2026: the tile reads "Unlocked" over the caption "Platinum", so it
     /// has the same value-over-label shape as the count and playtime tiles beside it.
