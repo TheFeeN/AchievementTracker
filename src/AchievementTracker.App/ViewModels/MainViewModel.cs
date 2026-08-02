@@ -1241,8 +1241,59 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     {
         var recap = Sessions.Observe(platform, gameKey, gameName,
             key => SnapshotFor(platform, key), DateTimeOffset.Now);
-        if (recap is not null) Stats.SetLastSession(recap);
+        if (recap is not null) Stats.SetLastSession(BuildSessionCard(recap));
     }
+
+    /// <summary>
+    /// Gathers everything the exported card shows beyond the session itself (0.51.11). The
+    /// lifetime figures come from the SAME in-memory rows the library displays, so the card
+    /// can never disagree with what is on screen; only the first-unlock date is a cache read.
+    /// </summary>
+    /// <remarks>
+    /// Every field is optional by design and a missing row yields an empty lifetime rather
+    /// than a fabricated zero — see <c>SessionCardText</c>, where absent playtime prints
+    /// nothing at all. <c>CompletionIsLowerBound</c> is the honest half: only Xbox can
+    /// produce it, and only when the title's definitions were last read short.
+    /// </remarks>
+    private SessionCardData BuildSessionCard(SessionRecap recap)
+    {
+        var key = recap.GameKey;
+        switch (recap.Platform)
+        {
+            case "Steam":
+                var steamRow = uint.TryParse(key, out var appId)
+                    ? Games.FirstOrDefault(g => g.AppId == appId)
+                    : null;
+                return new SessionCardData(recap, PersonaName,
+                    new SessionCardLifetime(
+                        steamRow?.AchievementUnlocked ?? 0, steamRow?.AchievementTotal ?? 0,
+                        null, null, steamRow?.PlaytimeMinutes,
+                        _cache?.GetFirstUnlockAt("Steam", _settings.SteamId64, key ?? "")),
+                    steamRow?.IconUrl, CompletionIsLowerBound: false);
+            case "Xbox":
+                var xboxRow = Xbox.Games.FirstOrDefault(g =>
+                    g.TitleId.Equals(key, StringComparison.OrdinalIgnoreCase));
+                return new SessionCardData(recap, Xbox.Gamertag,
+                    new SessionCardLifetime(
+                        xboxRow?.AchievementUnlocked ?? 0, xboxRow?.AchievementTotal ?? 0,
+                        xboxRow?.ScoreEarned, xboxRow?.ScoreTotal, xboxRow?.PlaytimeMinutes,
+                        _cache?.GetFirstUnlockAt("Xbox", _settings.XboxXuid, key ?? "")),
+                    xboxRow?.IconUrl,
+                    // The one platform that can under-report a total, and the whole reason
+                    // the ring can be withheld. A row we cannot find claims nothing either way.
+                    CompletionIsLowerBound: xboxRow is { DefinitionsComplete: false });
+            default:
+                var psnRow = Psn.Games.FirstOrDefault(g =>
+                    g.NpCommunicationId.Equals(key, StringComparison.OrdinalIgnoreCase));
+                return new SessionCardData(recap, Psn.OnlineId,
+                    new SessionCardLifetime(
+                        psnRow?.EarnedTotal ?? 0, psnRow?.DefinedTotal ?? 0,
+                        null, null, psnRow?.PlaytimeMinutes,
+                        _cache?.GetFirstUnlockAt("PlayStation", _settings.PsnAccountId, key ?? "")),
+                    psnRow?.IconUrl, CompletionIsLowerBound: false);
+        }
+    }
+
 
     /// <summary>The game row's current counts — the recorder diffs these at start vs end.</summary>
     private SessionSnapshot? SnapshotFor(string platform, string gameKey)

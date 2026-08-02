@@ -1,0 +1,141 @@
+using System.Diagnostics.CodeAnalysis;
+using System.IO;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using AchievementTracker.App.Views;
+using AchievementTracker.Core.Services;
+
+namespace AchievementTracker.App;
+
+/// <summary>
+/// Renders the exported recap card. The template is built, filled and measured entirely
+/// OFF-SCREEN — it is never added to a window — so the export looks the same whatever the
+/// Stats tab is doing, and at a fixed size regardless of the app's UI scale.
+/// </summary>
+public static class SessionCardRenderer
+{
+    /// <summary>
+    /// Draws the card at its native 1200x675.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>The <see cref="VisualBrush"/> is load-bearing — do not "simplify" this to
+    /// <c>bitmap.Render(control)</c>.</b> <see cref="RenderTargetBitmap.Render"/> draws a
+    /// visual at its LAYOUT OFFSET within its parent, so an element positioned anywhere but
+    /// the origin paints outside a bitmap sized to the element. That is exactly how the
+    /// 1 August 2026 blank-PNG bug happened (fixed in 0.51.4), and an off-tree control is no
+    /// guarantee of a zero offset. Re-drawing through a brush at the origin is what makes it
+    /// deterministic.
+    /// </para>
+    /// <para>
+    /// The opaque backdrop is also deliberate: the template's own background does not extend
+    /// under rounded corners, and a transparent hole in a shared PNG reads as a rendering
+    /// fault on whatever it is posted to.
+    /// </para>
+    /// </remarks>
+    public static BitmapSource Render(SessionCardData data, ImageSource? art)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+
+        var template = new SessionCardTemplate();
+        template.Populate(data, art);
+
+        var size = new Size(SessionCardTemplate.CardWidth, SessionCardTemplate.CardHeight);
+        template.Measure(size);
+        template.Arrange(new Rect(size));
+        template.UpdateLayout();
+
+        var bounds = new Rect(size);
+        var visual = new DrawingVisual();
+        using (var context = visual.RenderOpen())
+        {
+            if (Application.Current?.TryFindResource("BgDark") is Brush backdrop)
+                context.DrawRectangle(backdrop, null, bounds);
+            context.DrawRectangle(new VisualBrush(template), null, bounds);
+        }
+
+        var bitmap = new RenderTargetBitmap(
+            SessionCardTemplate.CardWidth, SessionCardTemplate.CardHeight, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(visual);
+        bitmap.Freeze();
+        return bitmap;
+    }
+
+    /// <summary>Encodes a rendered card to PNG bytes.</summary>
+    public static byte[] ToPng(BitmapSource bitmap)
+    {
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        using var stream = new MemoryStream();
+        encoder.Save(stream);
+        return stream.ToArray();
+    }
+
+    /// <summary>
+    /// Fetches and decodes the card's artwork, or returns null. Null is the DESIGNED
+    /// outcome, not a failure: the template renders a flat panel, and every failure mode
+    /// here — no URL, a blocked host, a dead link, unreadable bytes — must land there rather
+    /// than stopping an export the owner asked for.
+    /// </summary>
+    /// <remarks>
+    /// The bytes come through <see cref="App.Images"/>, the same redirect-validating,
+    /// size-bounded downloader every other remote image uses; this method never touches the
+    /// network itself. The decode deliberately does NOT reuse
+    /// <see cref="SafeRemoteImage.CreateTileSource"/>, which centre-crops to a square for the
+    /// list tiles — the card's panel is 400x675 and wants the tall crop, and it decodes at
+    /// panel size rather than the tiles' 256px ceiling so the art is not upscaled.
+    /// </remarks>
+    [SuppressMessage("Design", "CA1031", Justification =
+        "Card artwork is cosmetic: any failure must fall back to the flat panel, never fail the export.")]
+    public static async Task<ImageSource?> LoadArtAsync(string? url, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return null;
+        try
+        {
+            var bytes = await App.Images.DownloadAsync(url, ct).ConfigureAwait(false);
+            if (bytes is null) return null;
+            return await Task.Run(() => DecodeForPanel(bytes), ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return null;
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLog.Current.WriteException(
+                "Application", "SessionCard.Art", ex, severity: "Warning");
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Decodes to cover the 400x675 panel: the constraining dimension is decoded to size so
+    /// a square Xbox tile and a portrait Steam image are both sharp, and neither is upscaled
+    /// from a smaller decode.
+    /// </summary>
+    private static BitmapSource DecodeForPanel(byte[] bytes)
+    {
+        const double PanelAspect = 400.0 / 675.0;
+        double sourceAspect;
+        using (var headerStream = new MemoryStream(bytes, writable: false))
+        {
+            var header = BitmapDecoder.Create(
+                headerStream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None).Frames[0];
+            sourceAspect = header.PixelHeight > 0
+                ? (double)header.PixelWidth / header.PixelHeight
+                : PanelAspect;
+        }
+
+        using var stream = new MemoryStream(bytes, writable: false);
+        var image = new BitmapImage();
+        image.BeginInit();
+        image.CacheOption = BitmapCacheOption.OnLoad;
+        if (sourceAspect >= PanelAspect) image.DecodePixelHeight = 675;
+        else image.DecodePixelWidth = 400;
+        image.StreamSource = stream;
+        image.EndInit();
+        image.Freeze();
+        return image;
+    }
+}

@@ -11,6 +11,7 @@ public partial class GameItemViewModel : ObservableObject
         Name = game.Name;
         IconUrl = game.IconUrl;
         lastPlayedUnix = game.LastPlayedUnix;
+        PlaytimeMinutes = game.PlaytimeMinutes;
         PlaytimeText = game.PlaytimeMinutes switch
         {
             0 => "Never played",
@@ -22,6 +23,10 @@ public partial class GameItemViewModel : ObservableObject
     public uint AppId { get; }
     public string Name { get; }
     public string? IconUrl { get; }
+
+    /// <summary>Raw minutes behind <see cref="PlaytimeText"/>. The recap card needs the
+    /// number rather than the sentence, and formats it its own way (0.51.11).</summary>
+    public int PlaytimeMinutes { get; }
     public string PlaytimeText { get; }
 
     /// <summary>Unix time the game was last played (0 = unknown). Drives list order;

@@ -1,0 +1,137 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using AchievementTracker.Core.Services;
+
+namespace AchievementTracker.App.Views;
+
+/// <summary>
+/// The 1200x675 template the recap PNG is rendered from — layout B, "split panel"
+/// (owner-chosen 2 August 2026): a fixed art panel on the left, the content column on the
+/// right.
+/// </summary>
+/// <remarks>
+/// <para>
+/// This is a DEDICATED template, deliberately not the on-screen Stats card. The Stats card
+/// lives in a narrow column beside the calendar and the goals, so an export that merely
+/// re-drew it could only ever look like the small card it is — which is exactly what TheFeeN_
+/// asked to move away from. Nothing here is ever added to a window: the renderer measures
+/// and arranges it off-screen (see <see cref="SessionCardRenderer"/>).
+/// </para>
+/// <para>
+/// The font family is set explicitly rather than inherited. An off-tree control inherits no
+/// window font, and the export must not change appearance with the app's UI scale — the
+/// 0.51.1 lesson (the Stats header had to be composed with explicit values for the same
+/// reason).
+/// </para>
+/// </remarks>
+[SuppressMessage("Maintainability", "CA1515", Justification =
+    "WPF must construct this control by its public XAML type name.")]
+public sealed partial class SessionCardTemplate : UserControl
+{
+    /// <summary>The card's fixed export size; also the aspect the layout is tuned for.</summary>
+    public const int CardWidth = 1200;
+    public const int CardHeight = 675;
+
+    public SessionCardTemplate() => InitializeComponent();
+
+    /// <summary>Fills the template in. Every optional line is removed, never blanked.</summary>
+    /// <param name="art">
+    /// Already-decoded artwork, or null — a null renders the flat panel, which is the
+    /// designed fallback and not an error state.
+    /// </param>
+    public void Populate(SessionCardData data, ImageSource? art)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+
+        ArtImage.Source = art;
+        AttributionText.Text = SessionCardText.Attribution(data);
+        GameNameText.Text = data.Recap.GameName;
+        HeadlineText.Text = SessionCardText.Headline(data.Recap);
+        SessionDetailText.Text = SessionCardText.SessionDetail(data);
+
+        ApplyRing(SessionCardRing.For(data));
+
+        LifetimeTiles.Children.Clear();
+        AddTile(SessionCardText.LifetimeUnlockedText(data),
+            data.Recap.Platform == "PlayStation" ? "trophies earned" : "unlocked");
+        if (SessionCardText.LifetimeScoreText(data.Lifetime) is { } score)
+            AddTile(score, "Gamerscore");
+        if (SessionCardText.PlaytimeText(data.Lifetime) is { } played)
+            AddTile(played.Replace(" played", "", StringComparison.Ordinal), "played");
+
+        var firstUnlock = SessionCardText.FirstUnlockText(data.Lifetime);
+        FirstUnlockText.Text = firstUnlock ?? "";
+        FirstUnlockText.Visibility = firstUnlock is null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void AddTile(string value, string label)
+    {
+        var stack = new StackPanel { Margin = new Thickness(0, 0, 56, 0) };
+        stack.Children.Add(new TextBlock
+        {
+            Text = value,
+            FontSize = 34,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = (Brush)FindResource("TextPrimary"),
+        });
+        stack.Children.Add(new TextBlock
+        {
+            Text = label,
+            FontSize = 21,
+            Margin = new Thickness(0, 4, 0, 0),
+            Foreground = (Brush)FindResource("TextMuted"),
+        });
+        LifetimeTiles.Children.Add(stack);
+    }
+
+    /// <summary>
+    /// Draws the two arcs, or removes the ring entirely. The removal is the honest case,
+    /// not a failure: <see cref="SessionCardRing.For"/> withholds the ring when the total is
+    /// a lower bound, because the arc would be drawn further round than the app can support.
+    /// </summary>
+    private void ApplyRing(SessionCardRingArcs arcs)
+    {
+        if (!arcs.Shown)
+        {
+            RingHost.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        RingHost.Visibility = Visibility.Visible;
+        var centre = new Point(RingHost.Width / 2, RingHost.Height / 2);
+        var radius = (RingHost.Width - RingTrack.StrokeThickness) / 2;
+        RingTrack.Data = new EllipseGeometry(centre, radius, radius);
+        RingBase.Data = Arc(centre, radius, 0, arcs.BaseFraction);
+        RingGain.Data = Arc(centre, radius, arcs.BaseFraction, arcs.GainFraction);
+        RingLabel.Text = arcs.Label ?? "";
+    }
+
+    /// <summary>
+    /// An arc of the circle starting at 12 o'clock and sweeping clockwise. A zero sweep
+    /// returns null rather than a degenerate segment, so a session that earned nothing
+    /// leaves the bright slice genuinely absent instead of painting a round-capped dot.
+    /// </summary>
+    private static Geometry? Arc(Point centre, double radius, double startFraction, double sweepFraction)
+    {
+        if (sweepFraction <= 0) return null;
+        if (startFraction + sweepFraction >= 1) return new EllipseGeometry(centre, radius, radius);
+
+        var start = PointOn(centre, radius, startFraction);
+        var end = PointOn(centre, radius, startFraction + sweepFraction);
+        var figure = new PathFigure { StartPoint = start, IsClosed = false, IsFilled = false };
+        figure.Segments.Add(new ArcSegment(
+            end, new Size(radius, radius), 0,
+            isLargeArc: sweepFraction > 0.5, SweepDirection.Clockwise, isStroked: true));
+        var geometry = new PathGeometry();
+        geometry.Figures.Add(figure);
+        return geometry;
+    }
+
+    private static Point PointOn(Point centre, double radius, double fraction)
+    {
+        var angle = (fraction * 2 * Math.PI) - (Math.PI / 2);
+        return new Point(centre.X + (radius * Math.Cos(angle)), centre.Y + (radius * Math.Sin(angle)));
+    }
+}

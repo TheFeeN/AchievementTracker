@@ -318,6 +318,8 @@ internal static partial class Program
             ("The recap card never draws a completion ring it cannot support", CheckRecapCardRingHonestyAsync),
             ("The recap card's wording matches the platform and hides what is unknown", CheckRecapCardTextAsync),
             ("The recap card's exported file name is safe for any real game title", CheckRecapCardFileNameAsync),
+            ("A finished session carries the key its library row is found by", CheckSessionRecapCarriesGameKeyAsync),
+            ("The export renders the dedicated card template, not the on-screen card", CheckRecapExportUsesTemplateAsync),
         };
 
         foreach (var check in checks)
@@ -2794,6 +2796,91 @@ internal static partial class Program
         var invalid = Path.GetInvalidFileNameChars();
         foreach (var name in new[] { "Idle Slayer", "Borderlands® 3", "NieR:Automata™", "★☆★", "a/b\\c*?" })
             True(SessionCardText.FileName(Named(name)).IndexOfAny(invalid) < 0);
+        return Task.CompletedTask;
+    }
+
+    // The exported card shows the game's LIFETIME figures, so it has to find the library row
+    // again after the session ends. Matching on the game NAME would be wrong twice over: two
+    // titles can share a name in one library, and the recorded name may have come from the
+    // cache rather than the row (the 0.51.5 fallback chain). The recorder holds the exact
+    // key, so the finished recap carries it.
+    //
+    // Deliberate break: drop `GameKey = active.GameKey` from SessionRecorder.Build.
+    private static Task CheckSessionRecapCarriesGameKeyAsync()
+    {
+        var t0 = new DateTimeOffset(2026, 8, 2, 20, 0, 0, TimeSpan.Zero);
+        var snapshots = new Dictionary<string, SessionSnapshot>(StringComparer.Ordinal)
+        {
+            ["1353300"] = new(10, 30, null),
+            ["9999"] = new(1, 5, null),
+        };
+        SessionSnapshot? Lookup(string key) => snapshots.TryGetValue(key, out var s) ? s : null;
+
+        var recorder = new SessionRecorder();
+        True(recorder.Observe("Steam", "1353300", "Idle Slayer", Lookup, t0) is null);
+        snapshots["1353300"] = new(13, 30, null);
+        var ended = recorder.Observe("Steam", null, null, Lookup, t0.AddMinutes(20));
+        True(ended is not null);
+        Equal("1353300", ended!.GameKey);
+
+        // Switching games ends the first session — the recap must carry the key of the game
+        // that ENDED, not the one that just started.
+        var swap = new SessionRecorder();
+        True(swap.Observe("Steam", "1353300", "Idle Slayer", Lookup, t0) is null);
+        snapshots["1353300"] = new(16, 30, null);
+        var switched = swap.Observe("Steam", "9999", "Other Game", Lookup, t0.AddMinutes(30));
+        True(switched is not null);
+        Equal("1353300", switched!.GameKey);
+        Equal("Idle Slayer", switched.GameName);
+
+        // Two titles sharing a name stay distinguishable — the failure the key exists to stop.
+        var twins = new SessionRecorder();
+        True(twins.Observe("Steam", "9999", "Idle Slayer", Lookup, t0) is null);
+        var twin = twins.Observe("Steam", null, null, Lookup, t0.AddMinutes(20));
+        True(twin is not null && twin!.GameName == "Idle Slayer");
+        Equal("9999", twin!.GameKey);
+        return Task.CompletedTask;
+    }
+
+    // The redesign's whole point: the PNG is rendered from a DEDICATED 1200x675 template
+    // measured off-screen, not by re-drawing the small Stats card (which is why the old
+    // export could only ever look like that small card). Two regressions are pinned here.
+    //
+    // The second one matters more than it looks. RenderTargetBitmap.Render draws a visual at
+    // its LAYOUT OFFSET within its parent, so rendering an element directly paints outside a
+    // bitmap sized to it — exactly the blank PNG TheFeeN_ reported on 1 August 2026 (0.51.4).
+    // Re-drawing through a VisualBrush at the origin is what makes it deterministic, and an
+    // off-tree control is no guarantee of a zero offset.
+    //
+    // Deliberate breaks: (1) point the export back at LastSessionCard; (2) replace the
+    // VisualBrush draw in SessionCardRenderer with bitmap.Render(template).
+    private static Task CheckRecapExportUsesTemplateAsync()
+    {
+        var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var window = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml.cs"));
+        var renderer = File.ReadAllText(Path.Combine(appRoot, "SessionCardRenderer.cs"));
+        var template = File.ReadAllText(Path.Combine(appRoot, "Views", "SessionCardTemplate.xaml.cs"));
+
+        // The export goes through the renderer, and no longer re-draws the on-screen card.
+        True(window.Contains("SessionCardRenderer.Render(card, art)", StringComparison.Ordinal));
+        True(!window.Contains("VisualBrush(LastSessionCard)", StringComparison.Ordinal));
+
+        // The 0.51.4 layout-offset fix survives in the renderer.
+        True(renderer.Contains("new VisualBrush(template)", StringComparison.Ordinal));
+        True(!renderer.Contains("bitmap.Render(template)", StringComparison.Ordinal));
+
+        // The template is the agreed export size, and the ring can still be withheld.
+        True(template.Contains("CardWidth = 1200", StringComparison.Ordinal));
+        True(template.Contains("CardHeight = 675", StringComparison.Ordinal));
+        True(template.Contains("SessionCardRing.For(data)", StringComparison.Ordinal));
+        True(template.Contains("RingHost.Visibility = Visibility.Collapsed", StringComparison.Ordinal));
+
+        // Colours follow the app accent (owner decision, 2 Aug 2026) and the presence brush
+        // stays pinned to its six fills — the card must never borrow PlayingGreen.
+        var xaml = File.ReadAllText(Path.Combine(appRoot, "Views", "SessionCardTemplate.xaml"));
+        True(xaml.Contains("{DynamicResource Accent}", StringComparison.Ordinal));
+        True(xaml.Contains("{DynamicResource AccentProgressNew}", StringComparison.Ordinal));
+        True(!xaml.Contains("PlayingGreen", StringComparison.Ordinal));
         return Task.CompletedTask;
     }
 
@@ -6256,19 +6343,24 @@ internal static partial class Program
     // presence fills (that brush is pinned to exactly six) — it uses Accent.
     private static Task CheckRecapDotAsync()
     {
+        // The dot is driven by a card arriving, not by its contents; the lifetime half is
+        // the exported card's concern and has its own checks.
+        static SessionCardData Card(SessionRecap recap) => new(
+            recap, null, new SessionCardLifetime(0, 0, null, null, null, null), null, false);
+
         var stats = new StatsViewModel();
         True(!stats.HasUnseenRecap);
-        stats.SetLastSession(new SessionRecap(
+        stats.SetLastSession(Card(new SessionRecap(
             "Xbox", "Forza Horizon 6",
             DateTimeOffset.FromUnixTimeSeconds(1_000), DateTimeOffset.FromUnixTimeSeconds(4_000),
-            UnlocksEarned: 2, ScoreEarned: 30, CompletionBefore: 40, CompletionAfter: 42));
+            UnlocksEarned: 2, ScoreEarned: 30, CompletionBefore: 40, CompletionAfter: 42)));
         True(stats.HasUnseenRecap);
         stats.MarkRecapSeen();
         True(!stats.HasUnseenRecap);
-        stats.SetLastSession(new SessionRecap(
+        stats.SetLastSession(Card(new SessionRecap(
             "PlayStation", "Astro Bot",
             DateTimeOffset.FromUnixTimeSeconds(5_000), DateTimeOffset.FromUnixTimeSeconds(6_000),
-            UnlocksEarned: 1, ScoreEarned: null, CompletionBefore: 10, CompletionAfter: 11));
+            UnlocksEarned: 1, ScoreEarned: null, CompletionBefore: 10, CompletionAfter: 11)));
         True(stats.HasUnseenRecap); // every new card re-arms the dot
 
         var root = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
@@ -6344,13 +6436,23 @@ internal static partial class Program
     // landed outside the card-sized bitmap. The export must re-draw through a
     // VisualBrush at the origin and never render the card directly; headless WPF
     // cannot rasterise, so the contract is pinned at source.
+    //
+    // 0.51.11 MOVED the rendering out of MainWindow and into SessionCardRenderer, against a
+    // dedicated off-screen template. This check FOLLOWED it rather than being deleted: the
+    // rule is about the rendering, not about where it lives, and an off-tree control is no
+    // guarantee of a zero layout offset. (It reddened on the move, which is the check
+    // working — the contract simply had a new home.)
     private static Task CheckRecapExportOriginAsync()
     {
         var root = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
-        var code = File.ReadAllText(Path.Combine(root, "MainWindow.xaml.cs"));
-        True(code.Contains("new VisualBrush(LastSessionCard)", StringComparison.Ordinal));
+        var code = File.ReadAllText(Path.Combine(root, "SessionCardRenderer.cs"));
+        True(code.Contains("new VisualBrush(template)", StringComparison.Ordinal));
         True(code.Contains("new DrawingVisual()", StringComparison.Ordinal));
-        True(!code.Contains("bitmap.Render(LastSessionCard)", StringComparison.Ordinal));
+        True(!code.Contains("bitmap.Render(template)", StringComparison.Ordinal));
+        // Whatever else changes, the render must never go back through the on-screen card.
+        var window = File.ReadAllText(Path.Combine(root, "MainWindow.xaml.cs"));
+        True(!window.Contains("VisualBrush(LastSessionCard)", StringComparison.Ordinal));
+        True(!window.Contains("bitmap.Render(LastSessionCard)", StringComparison.Ordinal));
         return Task.CompletedTask;
     }
 

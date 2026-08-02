@@ -17,6 +17,20 @@ public sealed record SessionRecap(
     double CompletionAfter)
 {
     public TimeSpan Duration => EndedAt - StartedAt;
+
+    /// <summary>
+    /// The platform key this session was recorded against (Steam app id, Xbox title id, PSN
+    /// npCommunicationId), or null for a recap built without one.
+    /// </summary>
+    /// <remarks>
+    /// Added for the exported card (0.51.11), which needs the game's LIFETIME figures and so
+    /// has to find the library row again. Recovering that row by matching
+    /// <see cref="GameName"/> would be wrong twice over — two titles can share a name in one
+    /// library, and this name may have come from the cache rather than the row. The recorder
+    /// already holds the exact key, so it carries it through instead. Init-only and optional
+    /// deliberately: the positional shape stays source-compatible with every existing caller.
+    /// </remarks>
+    public string? GameKey { get; init; }
 }
 
 /// <summary>
@@ -99,7 +113,10 @@ public sealed class SessionRecorder
             snap is { Total: > 0 } ? snap.Unlocked * 100.0 / snap.Total : 0;
         return new SessionRecap(
             platform, active.GameName, active.StartedAt, now, unlocks, score,
-            Completion(active.Baseline), Completion(end ?? active.Baseline));
+            Completion(active.Baseline), Completion(end ?? active.Baseline))
+        {
+            GameKey = active.GameKey,
+        };
     }
 }
 

@@ -153,11 +153,21 @@ public sealed partial class StatsViewModel : ObservableObject
     [ObservableProperty]
     private string lastSessionTitle = "";
 
-    public void SetLastSession(SessionRecap recap)
+    /// <summary>
+    /// The full model behind the last session, kept for the EXPORTED card (0.51.11). The
+    /// on-screen card deliberately still renders from the compact lines above — owner
+    /// decision, 2 August 2026: the Stats column is too narrow for the 1200x675 template,
+    /// so the big card exists only in the PNG and its preview.
+    /// </summary>
+    public SessionCardData? LastSessionCard { get; private set; }
+
+    public void SetLastSession(SessionCardData card)
     {
-        LastSessionTitle = SessionRecapText.Title(recap);
+        ArgumentNullException.ThrowIfNull(card);
+        LastSessionCard = card;
+        LastSessionTitle = SessionRecapText.Title(card.Recap);
         LastSessionLines.Clear();
-        foreach (var line in SessionRecapText.Lines(recap))
+        foreach (var line in SessionRecapText.Lines(card.Recap))
             LastSessionLines.Add(line);
         HasUnseenRecap = true;
     }
