@@ -336,6 +336,15 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             () => TimedInitAsync("Xbox", () => Xbox.InitializeAsync(_settings, _cache)),
             () => TimedInitAsync("Steam", InitializeSteamAsync));
         DiagnosticLog.Current.WritePerf("Application", "Startup.Initialize", startupTimer.Elapsed);
+
+        // Owner-reported 3 August 2026: the restored card read "All time 0 / 0" with a blank
+        // art panel. The cards are built from the in-memory LIBRARY rows, and RestoreLastRecap
+        // above runs BEFORE those rows exist — so every row-sourced field came back empty
+        // while the cache-sourced "First unlock" line printed fine, which is what identified
+        // it. The 0.51.5 shape ("every watcher starts before its library loads") in a new
+        // consumer. Rebuilding here is the same call a finished session already makes, and
+        // it healed his stale card in exactly this way when a new recap arrived.
+        RefreshRecapHistory();
     }
 
     private static async Task TimedInitAsync(string platform, Func<Task> initializer)

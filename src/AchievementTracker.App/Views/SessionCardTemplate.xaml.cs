@@ -172,8 +172,12 @@ public sealed partial class SessionCardTemplate : UserControl
         // the point: count, then the platform's own middle figure — Gamerscore on Xbox, the
         // platinum on PlayStation — then playtime, so all three platforms read alike.
         LifetimeTiles.Children.Clear();
-        AddTile(SessionCardText.LifetimeUnlockedText(data),
-            data.Recap.Platform == "PlayStation" ? "Trophies earned" : "Unlocked");
+        if (SessionCardText.LifetimeUnlockedText(data) is { } unlocked)
+        {
+            AddTile(unlocked,
+                data.Recap.Platform == "PlayStation" ? "Trophies earned" : "Unlocked");
+        }
+
         if (SessionCardText.LifetimeScoreText(data.Lifetime) is { } score)
             AddTile(score, "Gamerscore");
         AddPlatinumTile(data, platinum);

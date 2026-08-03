@@ -301,9 +301,18 @@ public static class SessionCardText
     /// "61 / 119", or "61 / 119+" when the total is a lower bound — the same "+" idiom
     /// <c>XboxAchievementTotal</c> established, and the visible reason the ring is missing.
     /// </summary>
-    public static string LifetimeUnlockedText(SessionCardData data)
+    /// <remarks>
+    /// Null — never "0 / 0" — when the game's total is unknown, which hides the tile the way
+    /// <see cref="LifetimeScoreText"/> and <see cref="PlaytimeText"/> already hide theirs.
+    /// Owner-reported 3 August 2026: a card built before the library had loaded printed
+    /// "0 / 0 Unlocked" for a game he could see was 6 / 58 on the very next tab. The build
+    /// order is fixed separately; this is the guard that stops the card ever ASSERTING a
+    /// count it does not have — the same doctrine as the withheld ring.
+    /// </remarks>
+    public static string? LifetimeUnlockedText(SessionCardData data)
     {
         ArgumentNullException.ThrowIfNull(data);
+        if (data.Lifetime.Total <= 0) return null;
         var suffix = data.CompletionIsLowerBound ? "+" : "";
         return string.Create(CultureInfo.InvariantCulture,
             $"{data.Lifetime.Unlocked:N0} / {data.Lifetime.Total:N0}{suffix}");

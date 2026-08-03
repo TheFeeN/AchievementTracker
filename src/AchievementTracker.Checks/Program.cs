@@ -2732,6 +2732,49 @@ internal static partial class Program
         // …and the counts say why, using the established "+" idiom.
         Equal("61 / 119+", SessionCardText.LifetimeUnlockedText(Card(43.3, 51.2, 61, 119, true)));
         Equal("61 / 119", SessionCardText.LifetimeUnlockedText(Card(43.3, 51.2, 61, 119, false)));
+        // Owner-reported 3 Aug 2026: a card built before the library loaded printed
+        // "0 / 0 Unlocked" for a game that was really 6 / 58. An unknown total now hides the
+        // tile — the same refusal-to-claim as the withheld ring, and as the Gamerscore and
+        // play-time tiles, which have always hidden themselves rather than print a zero.
+        // The real failure mode: the library row was not found, so NOTHING is known.
+        var rowMissing = new SessionCardData(
+            Card(0, 0, 0, 0, false).Recap, "Th3 FeeN",
+            new SessionCardLifetime(0, 0, null, null, null, null), null, false);
+        True(SessionCardText.LifetimeUnlockedText(rowMissing) is null);
+        True(SessionCardText.LifetimeScoreText(rowMissing.Lifetime) is null);
+        True(SessionCardText.PlaytimeText(rowMissing.Lifetime) is null);
+        True(!SessionCardRing.For(rowMissing).Shown);
+        // A known total still prints, so the guard cannot be a blanket silencer.
+        Equal("6 / 58", SessionCardText.LifetimeUnlockedText(new SessionCardData(
+            rowMissing.Recap, "Th3 FeeN",
+            new SessionCardLifetime(6, 58, null, null, null, null), null, false)));
+        // The template must ask before it draws, or the guard above is decoration.
+        var cardTemplate = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src",
+            "AchievementTracker.App", "Views", "SessionCardTemplate.xaml.cs"));
+        True(cardTemplate.Contains(
+            "if (SessionCardText.LifetimeUnlockedText(data) is { } unlocked)",
+            StringComparison.Ordinal));
+        // And the restored card must be rebuilt AFTER the libraries load, or every card
+        // waiting at startup is built against empty rows (the 0.51.5 shape).
+        var mainVm = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src",
+            "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
+        // Scoped to InitializeAsync's OWN body: "RefreshRecapHistory();" also appears as
+        // RestoreLastRecap's expression body further down the file, so an unscoped search
+        // passes whether or not the startup call exists — a check that cannot tell the fix
+        // from the bug (caught by breaking it, which is the only way that ever surfaces).
+        var initStart = mainVm.IndexOf(
+            "public async Task InitializeAsync()", StringComparison.Ordinal);
+        True(initStart > 0);
+        var initBody = mainVm[initStart..mainVm.IndexOf(
+            "private static async Task TimedInitAsync", StringComparison.Ordinal)];
+        var startupDone = initBody.IndexOf(
+            "DiagnosticLog.Current.WritePerf(\"Application\", \"Startup.Initialize\"",
+            StringComparison.Ordinal);
+        True(startupDone > 0);
+        True(initBody.IndexOf("RefreshRecapHistory();", startupDone, StringComparison.Ordinal) > 0);
+        // …and it must come AFTER the libraries load, not merely exist somewhere in the method.
+        True(initBody.IndexOf("RefreshRecapHistory();", StringComparison.Ordinal)
+             > initBody.IndexOf("ConcurrentStartup.RunAsync", StringComparison.Ordinal));
         // The text twin withholds the arrow too, rather than contradicting the missing ring.
         True(!SessionCardText.SessionDetail(Card(43.3, 51.2, 61, 119, true))
             .Contains('→', StringComparison.Ordinal));
