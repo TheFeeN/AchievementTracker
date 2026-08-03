@@ -325,6 +325,20 @@ public partial class MainWindow : Window
         viewModel.Psn.NowPlayingViewRequested += () =>
             OpenRunningGame(2, viewModel.Psn.ViewRunningGameCommand);
 
+        // Clicking a session-recap toast opens the app at the Recap tab (owner request,
+        // 2 August 2026) — user-initiated, so activating and taking focus is correct here.
+        viewModel.RecapViewRequested += () =>
+        {
+            if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+            Show();
+            Activate();
+            PlatformTabs.SelectedItem = RecapTab;
+            // Selecting a tab that is already selected raises no SelectionChanged, so the
+            // card has to be asked for here as well (the 0.51.x lesson on this same tab).
+            viewModel.Stats.MarkRecapSeen();
+            RefreshShownRecap();
+        };
+
         // Clicking a "New achievements" batch toast opens the app at that game
         // (DLC separation Phase 3c) — same user-initiated activation rules as
         // the now-playing click above.

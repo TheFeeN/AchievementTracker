@@ -442,6 +442,27 @@ public sealed class SessionRecorder
     }
 }
 
+/// <summary>
+/// Whether a finished session announces itself (owner design, 2 August 2026).
+/// </summary>
+/// <remarks>
+/// Two conditions, and the second is the one that is easy to lose. The setting is the
+/// owner's (default on, reversing the 31 July "no toast for the recap" rule). The revision
+/// test is what keeps that reversal liveable: a session reports again after every revival,
+/// so a Destiny error-code restart would otherwise toast every ninety seconds all evening —
+/// and the three-minute silence rule cannot suppress those, because it only ever bins
+/// sessions with nothing earned. The card still updates silently; only the announcement is
+/// once per session.
+/// </remarks>
+public static class SessionRecapAnnouncement
+{
+    public static bool ShouldToast(SessionRecap recap, bool enabled)
+    {
+        ArgumentNullException.ThrowIfNull(recap);
+        return enabled && !recap.IsRevision;
+    }
+}
+
 /// <summary>The card's wording, platform-terminology-correct and checkable.</summary>
 public static class SessionRecapText
 {

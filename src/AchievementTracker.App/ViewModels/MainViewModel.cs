@@ -1133,6 +1133,14 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     internal Action<string, string, string?, Action> NowPlayingToastPresenter { get; set; }
         = Views.NotificationWindow.ShowNowPlaying;
 
+    /// <summary>Raised when the owner clicks a session-recap toast; MainWindow activates
+    /// itself and selects the Recap tab.</summary>
+    public event Action? RecapViewRequested;
+
+    /// <summary>Test seam: same contract as <see cref="NowPlayingToastPresenter"/>.</summary>
+    internal Action<string, string, string?, Action> RecapToastPresenter { get; set; }
+        = Views.NotificationWindow.ShowRecapReady;
+
     private void OnRunningGameChanged(uint? appId)
     {
         _runningAppId = appId;
@@ -1201,13 +1209,41 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         var recap = Sessions.Observe(platform, gameKey, gameName,
             key => SnapshotFor(platform, key), DateTimeOffset.Now,
             TimeSpan.FromMinutes(AppSettings.ClampSessionResumeMinutes(_settings.SessionResumeMinutes)));
-        if (recap is not null)
-        {
-            Stats.SetLastSession(BuildSessionCard(recap));
-            SaveLastRecap(recap);
-        }
+        if (recap is not null) ReportRecap(recap);
 
         PersistSessions();
+    }
+
+    /// <summary>
+    /// Publishes a finished session: the card, the stored copy, and — for the session's
+    /// FIRST card only — the toast (owner request, 2 August 2026).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The single place a NEW card is published, which is what keeps the toast honest.
+    /// <see cref="RestoreLastRecap"/> deliberately does not come through here: that card has
+    /// already been seen, and announcing it at every launch would train the owner to ignore
+    /// the toast.
+    /// </para>
+    /// <para>
+    /// The setting is read at publication rather than captured, so toggling it applies to the
+    /// next card. Both conditions live here rather than in the toast window so a check can
+    /// drive them without constructing WPF.
+    /// </para>
+    /// </remarks>
+    private void ReportRecap(SessionRecap recap)
+    {
+        Stats.SetLastSession(BuildSessionCard(recap));
+        SaveLastRecap(recap);
+        if (!SessionRecapAnnouncement.ShouldToast(recap, _settings.ShowRecapToast)) return;
+
+        var word = recap.Platform == "PlayStation" ? "trophies" : "achievements";
+        var detail = recap.UnlocksEarned > 0
+            ? $"{recap.UnlocksEarned} {word} in {SessionRecapText.DurationText(recap.Duration)}"
+            : $"Played for {SessionRecapText.DurationText(recap.Duration)}";
+        RecapToastPresenter(
+            recap.GameName, detail, IconUrlForSession(recap),
+            () => RecapViewRequested?.Invoke());
     }
 
     /// <summary>
@@ -1220,18 +1256,14 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     /// immediately unless one is dormant. Nothing is written to the cache unless a card
     /// actually results, so the ordinary idle second touches no storage.
     /// </remarks>
-    private void TickSessions()
+    internal void TickSessions()
     {
         var due = Sessions.Tick(
             (platform, key) => SnapshotFor(platform, key), DateTimeOffset.Now,
             TimeSpan.FromMinutes(AppSettings.ClampSessionResumeMinutes(_settings.SessionResumeMinutes)));
         if (due.Count == 0) return;
 
-        foreach (var recap in due)
-        {
-            Stats.SetLastSession(BuildSessionCard(recap));
-            SaveLastRecap(recap);
-        }
+        foreach (var recap in due) ReportRecap(recap);
 
         PersistSessions();
     }
@@ -1438,6 +1470,30 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     /// </remarks>
     private static string XboxGenerationLabel(XboxGameItemViewModel? row) =>
         row is { PlaytimeMinutes: null } ? "Xbox 360" : "Xbox";
+
+    /// <summary>
+    /// The small library icon for a session's game, for the recap toast.
+    /// </summary>
+    /// <remarks>
+    /// Deliberately the ROW's icon rather than the card's artwork: the card uses Steam's
+    /// 600x900 store box, which is the wrong shape and weight for a toast. This is the same
+    /// source the now-playing toast uses, so the two look like siblings. A game whose row
+    /// cannot be found simply has no icon, exactly as the now-playing toast handles it.
+    /// </remarks>
+    private string? IconUrlForSession(SessionRecap recap)
+    {
+        var key = recap.GameKey;
+        return recap.Platform switch
+        {
+            "Steam" => uint.TryParse(key, out var appId)
+                ? Games.FirstOrDefault(g => g.AppId == appId)?.IconUrl
+                : null,
+            "Xbox" => Xbox.Games
+                .FirstOrDefault(g => g.TitleId.Equals(key, StringComparison.OrdinalIgnoreCase))?.IconUrl,
+            _ => Psn.Games
+                .FirstOrDefault(g => g.NpCommunicationId.Equals(key, StringComparison.OrdinalIgnoreCase))?.IconUrl,
+        };
+    }
 
 
 

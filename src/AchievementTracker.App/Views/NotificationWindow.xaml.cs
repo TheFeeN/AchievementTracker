@@ -58,6 +58,22 @@ public partial class NotificationWindow : Window
             header: "NEW ACHIEVEMENTS", headerBrushKey: "Accent").Show();
     }
 
+    /// <summary>
+    /// A finished play session has a card waiting (owner request, 2 August 2026). Silent and
+    /// non-raising like the other informational toasts; clicking it opens the Recap tab.
+    /// </summary>
+    /// <remarks>
+    /// Deliberately ungated here, unlike the now-playing toast: whether this fires depends on
+    /// the owner's setting AND on the card being the session's first, and that pair of
+    /// conditions lives in the view model where a check can drive it without a real window.
+    /// </remarks>
+    public static void ShowRecapReady(string gameName, string detailText, string? iconUrl,
+        Action openRecap)
+    {
+        new NotificationWindow(gameName, detailText, iconUrl, _position, openRecap,
+            header: "SESSION RECAP", headerBrushKey: "Accent").Show();
+    }
+
     public static void ShowUnlock(UnlockedAchievement unlock, bool provisional = false,
         string celebration = "")
     {

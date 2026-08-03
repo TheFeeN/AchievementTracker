@@ -65,6 +65,7 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
         RaiseOnUnlockBox.IsChecked = settings.RaiseWindowOnUnlock;
         NowPlayingToastBox.IsChecked = settings.ShowNowPlayingToast;
         RecapAutoOpenBox.IsChecked = settings.RecapAutoOpen;
+        RecapToastBox.IsChecked = settings.ShowRecapToast;
         _toastPositionOptions =
         [
             (ToastPosTopLeft, "TopLeft"), (ToastPosTopMiddle, "TopMiddle"),
@@ -786,6 +787,7 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
         _settings.RaiseWindowOnUnlock = RaiseOnUnlockBox.IsChecked == true;
         _settings.ShowNowPlayingToast = NowPlayingToastBox.IsChecked == true;
         _settings.RecapAutoOpen = RecapAutoOpenBox.IsChecked == true;
+        _settings.ShowRecapToast = RecapToastBox.IsChecked == true;
         _settings.ScreenshotFolder = string.IsNullOrWhiteSpace(ScreenshotFolderBox.Text)
             ? null
             : ScreenshotFolderBox.Text.Trim();

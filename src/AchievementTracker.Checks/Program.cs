@@ -326,6 +326,7 @@ internal static partial class Program
             ("A resumed session excludes the time nothing was running", CheckSessionResumeDurationAsync),
             ("A quiet session reports after ninety seconds, and only once", CheckProvisionalRecapAsync),
             ("A dormant session is driven by the tick, not only by presence", CheckDormantSessionTickAsync),
+            ("Only a session's first recap announces itself", CheckRecapToastAsync),
             ("A live unlock raises the row's Gamerscore, not just its count", CheckXboxUnlockRaisesScoreAsync),
             ("The finished recap survives a restart", CheckLastRecapPersistsAsync),
             ("A short PlayStation snapshot cannot manufacture a completion", CheckPsnStateRefreshNoFalseFireAsync),
@@ -3752,6 +3753,93 @@ internal static partial class Program
         True(!early[0].IsRevision);
         True(!quick.Sessions.ContainsKey("Xbox"));
         return Task.CompletedTask;
+    }
+
+    // The recap toast (owner request, 2 Aug 2026, default ON) reverses the 31 July "the recap
+    // gets no toast" rule — but only the session's FIRST card announces itself, because a
+    // session now reports again after every revival and a Destiny error-code restart would
+    // otherwise toast every ~90 seconds all evening.
+    //
+    // The first half drives the REAL path: a live MainViewModel, its own tick, its own toast
+    // seam — because a check that exercises a rule the app does not actually call cannot tell
+    // the fix from the bug (the 0.51.34 lesson). The truth table below it covers the setting
+    // being off, which the view model reaches through the same rule.
+    //
+    // Deliberate breaks, one at a time: drop `recap.IsRevision` from
+    // SessionRecapAnnouncement.ShouldToast; drop the `enabled` term; call the presenter from
+    // RestoreLastRecap as well; default AppSettings.ShowRecapToast to false.
+    private static async Task CheckRecapToastAsync()
+    {
+        var t0 = DateTimeOffset.Now.AddHours(-2);
+        await using var vm = new MainViewModel();
+        var toasts = new List<string>();
+        Action? openRecap = null;
+        vm.RecapToastPresenter = (game, detail, _, open) =>
+        {
+            toasts.Add($"{game}|{detail}");
+            openRecap = open;
+        };
+
+        // A session that has been quiet long enough to report, restored as dormant.
+        vm.Sessions.Restore("Xbox", new SessionRecorder.Active(
+            "t1", "Destiny", t0, new SessionSnapshot(3, 40, 30),
+            TimeSpan.FromMinutes(45), null, t0.AddMinutes(45)));
+        vm.TickSessions();
+        Equal(1, toasts.Count);
+        True(toasts[0].StartsWith("Destiny|", StringComparison.Ordinal));
+        True(openRecap is not null);   // clicking it must be able to open the tab
+
+        // The same session revived and stopped again: the card updates, SILENTLY.
+        vm.Sessions.Restore("Xbox", new SessionRecorder.Active(
+            "t1", "Destiny", t0, new SessionSnapshot(3, 40, 30),
+            TimeSpan.FromMinutes(70), null, t0.AddMinutes(70))
+        {
+            RecapEverEmitted = true,
+        });
+        vm.TickSessions();
+        Equal(1, toasts.Count);        // still ONE — the revision said nothing
+
+        // A different game's first card announces itself normally. The row is seeded so the
+        // session has real earned trophies to report — without it the detail line falls back
+        // to the duration and the terminology assertion below would pass vacuously.
+        var returnal = new PsnGameItemViewModel(new PsnGame(
+            "NPWR1", "trophy2", "Returnal", null, "PS5", null, 0,
+            PsnTrophyCounts.Zero, new PsnTrophyCounts(20, 5, 4, 1)));
+        returnal.RaiseCounts(6, 30);
+        vm.Psn.Games.Add(returnal);
+        vm.Sessions.Restore("PlayStation", new SessionRecorder.Active(
+            "NPWR1", "Returnal", t0, new SessionSnapshot(1, 30, null),
+            TimeSpan.FromMinutes(50), null, t0.AddMinutes(50)));
+        vm.TickSessions();
+        Equal(2, toasts.Count);
+        True(toasts[1].StartsWith("Returnal|", StringComparison.Ordinal));
+        // PlayStation says trophies, never achievements.
+        True(toasts[1].Contains("trophies", StringComparison.Ordinal));
+
+        // The rule itself, including the half the live path above cannot reach.
+        var first = new SessionRecap("Xbox", "Destiny", t0, t0.AddHours(1), 4, 40, 10, 20);
+        var revision = first with { IsRevision = true };
+        True(SessionRecapAnnouncement.ShouldToast(first, enabled: true));
+        True(!SessionRecapAnnouncement.ShouldToast(first, enabled: false));
+        True(!SessionRecapAnnouncement.ShouldToast(revision, enabled: true));
+        True(!SessionRecapAnnouncement.ShouldToast(revision, enabled: false));
+
+        // On by default — the owner asked for it on, and a setting nobody finds is off.
+        True(new AppSettings().ShowRecapToast);
+
+        // The view model must consult the rule with the OWNER'S setting, or the truth table
+        // above would be testing something the app never asks.
+        var mainVm = File.ReadAllText(Path.Combine(
+            FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
+        True(mainVm.Contains(
+            "SessionRecapAnnouncement.ShouldToast(recap, _settings.ShowRecapToast)",
+            StringComparison.Ordinal));
+        // A RESTORED card has already been seen: announcing it at every launch would train
+        // the owner to ignore the toast, so the restore path must not publish through it.
+        var restore = mainVm[mainVm.IndexOf("private void RestoreLastRecap()", StringComparison.Ordinal)..];
+        restore = restore[..restore.IndexOf("private void RestoreSessions()", StringComparison.Ordinal)];
+        True(!restore.Contains("ReportRecap", StringComparison.Ordinal));
+        True(!restore.Contains("RecapToastPresenter", StringComparison.Ordinal));
     }
 
     // Dormant sessions need a pump. Xbox and PlayStation re-report presence every 30–60 s, but

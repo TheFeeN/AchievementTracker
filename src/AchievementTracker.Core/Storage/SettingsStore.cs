@@ -86,6 +86,25 @@ public sealed class AppSettings
     public bool RecapAutoOpen { get; set; }
 
     /// <summary>
+    /// Announces a finished session with a quiet toast (owner request, 2 August 2026).
+    /// Default ON.
+    /// </summary>
+    /// <remarks>
+    /// <b>This reverses the 31 July 2026 "the recap card gets no toast" decision</b>, which
+    /// was made when a session reported once, at its very end. It reports repeatedly now — a
+    /// provisional card after ninety seconds of quiet, and a fresh one after every
+    /// revival — so the card can be produced without the owner ever knowing it is there.
+    /// <para>
+    /// The toast fires only for the FIRST card of a session; revisions are silent
+    /// (<see cref="Services.SessionRecap.IsRevision"/>). Without that rule a Destiny
+    /// error-code restart would toast every ninety seconds all evening, and the
+    /// three-minute silence rule cannot suppress those because it only ever bins sessions
+    /// with nothing earned.
+    /// </para>
+    /// </remarks>
+    public bool ShowRecapToast { get; set; } = true;
+
+    /// <summary>
     /// Where exported recap cards are written (owner request, 1 August 2026, built
     /// 2 August). Empty means ask each time with a save dialog — which is the behaviour
     /// before this existed, so leaving it unset changes nothing.
