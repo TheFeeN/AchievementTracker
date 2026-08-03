@@ -74,6 +74,20 @@ public sealed record SessionRecap(
     /// began is not news, and a session with no baseline cannot prove anything is new.
     /// </remarks>
     public IReadOnlyList<string> GroupsCompleted { get; init; } = [];
+
+    /// <summary>
+    /// True when this session has already produced a card and this one supersedes it
+    /// (owner design, 2 August 2026).
+    /// </summary>
+    /// <remarks>
+    /// A session can now report more than once: a provisional card appears after 90 seconds
+    /// of quiet, and every later revival-then-quiet produces an updated one. The card itself
+    /// does not care — it simply shows the latest truth — but the ANNOUNCEMENT does, which is
+    /// why this exists: the toast fires only for the first card of a session, or a Destiny
+    /// error-code restart would toast every ~90 seconds all evening. The three-minute silence
+    /// rule cannot suppress those, because it only ever bins sessions with nothing earned.
+    /// </remarks>
+    public bool IsRevision { get; init; }
 }
 
 /// <summary>
@@ -124,6 +138,26 @@ public sealed class SessionRecorder
     /// </remarks>
     public static readonly TimeSpan EmptySessionSilence = TimeSpan.FromMinutes(3);
 
+    /// <summary>
+    /// How long a session must stay quiet before it reports PROVISIONALLY, while still being
+    /// resumable (owner request, 2 August 2026: ninety seconds, fixed).
+    /// </summary>
+    /// <remarks>
+    /// <b>This knowingly reverses the earlier decision that no card appears until the session
+    /// is final.</b> The owner's reasoning: *"Even if I plan to resume within the 10 min
+    /// timer, I think one should still be generated in case I am ending. As we have no
+    /// distinction on if I am ending or not."* — the app cannot tell "stopped for the night"
+    /// from "back in two minutes", so it now answers the common case early and corrects
+    /// itself if play resumes. No setting: fixed at ninety seconds, with a slider deferred
+    /// until he asks for one.
+    /// <para>
+    /// A shorter resume window simply wins: with the window at one minute the session is
+    /// already final before this delay elapses, and the card appears then. This only ever
+    /// matters while the window outlasts it.
+    /// </para>
+    /// </remarks>
+    public static readonly TimeSpan ProvisionalRecapDelay = TimeSpan.FromSeconds(90);
+
     /// <param name="Accumulated">Active time banked from earlier stretches, excluding the current one.</param>
     /// <param name="ActiveSince">When the current active stretch began, or null while dormant.</param>
     /// <param name="DormantSince">
@@ -142,6 +176,24 @@ public sealed class SessionRecorder
         /// <summary>Total in-game time as at <paramref name="now"/>, dormant gaps excluded.</summary>
         public TimeSpan ActiveFor(DateTimeOffset now) =>
             Accumulated + (ActiveSince is { } since && now > since ? now - since : TimeSpan.Zero);
+
+        /// <summary>
+        /// Whether THIS dormant stretch has already reported. Reset on every revival, so a
+        /// session that resumes and stops again reports afresh with the newer figures.
+        /// </summary>
+        /// <remarks>
+        /// It is also what stops the same card being emitted twice: once the provisional has
+        /// gone out, the window expiring produces a card built from the same dormant stamp and
+        /// the same counts, so finalisation stays silent instead of replacing the card with an
+        /// identical one and re-arming the unseen dot.
+        /// </remarks>
+        public bool RecapEmitted { get; init; }
+
+        /// <summary>
+        /// Whether this SESSION has ever reported. Never reset, including across a revival —
+        /// it is what makes a later card a revision, and revisions do not announce themselves.
+        /// </summary>
+        public bool RecapEverEmitted { get; init; }
     }
 
     private readonly object _gate = new();
@@ -211,6 +263,10 @@ public sealed class SessionRecorder
                     // added to Accumulated, which is what excludes it from the duration.
                     ActiveSince = now,
                     DormantSince = null,
+                    // A new stretch may report again — with more time and any unlocks earned
+                    // since — so this dormant stretch's card is no longer the last word.
+                    // RecapEverEmitted deliberately survives: the NEXT card is a revision.
+                    RecapEmitted = false,
                 };
                 return null;
             }
@@ -233,15 +289,15 @@ public sealed class SessionRecorder
                 if (!startingDifferentGame && resumeWindow > TimeSpan.Zero
                     && now - dormant.DormantSince!.Value < resumeWindow)
                 {
-                    _active[platform] = dormant;
-                    return null;
+                    // Still resumable — but quiet long enough to be worth reporting anyway.
+                    return HoldDormant(platform, dormant, snapshotOf, now);
                 }
 
                 _active.Remove(platform);
                 // Finalised at the dormant stamp, NEVER at now: the session ended when the
-                // game did, not when the timer gave up waiting for it.
-                recap = Build(platform, dormant, snapshotOf(dormant.GameKey),
-                    dormant.DormantSince!.Value);
+                // game did, not when the timer gave up waiting for it. Silent if the
+                // provisional already said exactly this.
+                recap = Finalise(platform, dormant, snapshotOf);
             }
 
             if (gameKey is not null)
@@ -255,8 +311,102 @@ public sealed class SessionRecorder
         }
     }
 
+    /// <summary>
+    /// Advances the clock for sessions nothing else will report on (owner request,
+    /// 2 August 2026). Returns any cards that just became due.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>Dormant sessions need a pump, and before this they did not have one.</b> Xbox and
+    /// PlayStation report presence on a fixed cadence, so a dormant session there is looked at
+    /// again every 30–60 seconds. <b>Steam does not:</b> its watcher raises
+    /// <c>RunningGameChanged</c> only when the running app id CHANGES, so a Steam game closing
+    /// produces exactly ONE idle report. Since 0.51.30 gave sessions a resume window, that one
+    /// report only makes the session dormant — and nothing ever looked at it again, so the card
+    /// did not appear until another Steam game was launched. This is called on a timer, so
+    /// every platform's dormant session reaches its provisional card and its expiry on time.
+    /// </para>
+    /// <para>
+    /// ACTIVE sessions are deliberately untouched: only a real presence report may end one,
+    /// and treating a silent tick as "nothing is running" would bank a dormant gap for a game
+    /// that never stopped.
+    /// </para>
+    /// </remarks>
+    /// <param name="snapshotOf">
+    /// Takes the platform as well as the key, because a tick can advance sessions on more
+    /// than one platform and each reads a different library.
+    /// </param>
+    public IReadOnlyList<SessionRecap> Tick(
+        Func<string, string, SessionSnapshot?> snapshotOf, DateTimeOffset now, TimeSpan resumeWindow)
+    {
+        ArgumentNullException.ThrowIfNull(snapshotOf);
+        List<SessionRecap>? due = null;
+        lock (_gate)
+        {
+            foreach (var platform in _active.Keys.ToList())
+            {
+                var held = _active[platform];
+                if (held.DormantSince is not { } since) continue;
+
+                var forPlatform = platform;
+                SessionSnapshot? Snapshot(string key) => snapshotOf(forPlatform, key);
+
+                SessionRecap? recap;
+                if (resumeWindow <= TimeSpan.Zero || now - since >= resumeWindow)
+                {
+                    _active.Remove(platform);
+                    recap = Finalise(platform, held, Snapshot);
+                }
+                else
+                {
+                    recap = HoldDormant(platform, held, Snapshot, now);
+                }
+
+                if (recap is not null) (due ??= []).Add(recap);
+            }
+        }
+
+        return due ?? (IReadOnlyList<SessionRecap>)[];
+    }
+
+    /// <summary>
+    /// Keeps a dormant session held, reporting it provisionally once it has been quiet for
+    /// <see cref="ProvisionalRecapDelay"/>. Caller must hold the gate.
+    /// </summary>
+    private SessionRecap? HoldDormant(
+        string platform, Active dormant, Func<string, SessionSnapshot?> snapshotOf, DateTimeOffset now)
+    {
+        if (dormant.RecapEmitted || now - dormant.DormantSince!.Value < ProvisionalRecapDelay)
+        {
+            _active[platform] = dormant;
+            return null;
+        }
+
+        // Marked whether or not a card actually results: the silence rule can refuse an empty
+        // session, and re-asking every tick would build the same refusal over and over. The
+        // moment has passed for this stretch either way, and a revival resets it.
+        _active[platform] = dormant with { RecapEmitted = true, RecapEverEmitted = true };
+        // Built at the dormant stamp, exactly as a final card is — the session is being
+        // reported as though it ended when it went quiet, which is what makes the provisional
+        // card and the final one identical when play does not resume.
+        return Build(platform, dormant, snapshotOf(dormant.GameKey), dormant.DormantSince!.Value,
+            dormant.RecapEverEmitted);
+    }
+
+    /// <summary>
+    /// The last word on a session, or null when the provisional already said it. Caller must
+    /// hold the gate and must already have removed the session.
+    /// </summary>
+    private static SessionRecap? Finalise(
+        string platform, Active dormant, Func<string, SessionSnapshot?> snapshotOf) =>
+        dormant.RecapEmitted
+            ? null
+            : Build(platform, dormant, snapshotOf(dormant.GameKey),
+                dormant.DormantSince!.Value, dormant.RecapEverEmitted);
+
     private static SessionRecap? Build(
-        string platform, Active active, SessionSnapshot? end, DateTimeOffset now)
+        string platform, Active active, SessionSnapshot? end, DateTimeOffset now,
+        bool isRevision = false)
     {
         var unlocks = end is not null && active.Baseline is not null
             ? Math.Max(0, end.Unlocked - active.Baseline.Unlocked)
@@ -287,6 +437,7 @@ public sealed class SessionRecorder
             GroupsCompleted = end?.CompleteGroups is { } done && active.Baseline?.CompleteGroups is { } before
                 ? [.. done.Where(g => !before.Contains(g))]
                 : [],
+            IsRevision = isRevision,
         };
     }
 }

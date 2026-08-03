@@ -106,6 +106,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             UpdateSteamRefreshText();
             Xbox.UpdateRefreshText();
             Psn.UpdateRefreshText();
+            TickSessions();
         };
         _refreshClock.Start();
 
@@ -1210,6 +1211,32 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     }
 
     /// <summary>
+    /// Drives dormant sessions forward once a second, so a card appears ~90 seconds after
+    /// play stops without waiting out the resume window (owner request, 2 August 2026).
+    /// </summary>
+    /// <remarks>
+    /// The one-second clock already exists for the status-bar ages, and this costs nothing
+    /// on the common path: the recorder holds at most one session per platform and returns
+    /// immediately unless one is dormant. Nothing is written to the cache unless a card
+    /// actually results, so the ordinary idle second touches no storage.
+    /// </remarks>
+    private void TickSessions()
+    {
+        var due = Sessions.Tick(
+            (platform, key) => SnapshotFor(platform, key), DateTimeOffset.Now,
+            TimeSpan.FromMinutes(AppSettings.ClampSessionResumeMinutes(_settings.SessionResumeMinutes)));
+        if (due.Count == 0) return;
+
+        foreach (var recap in due)
+        {
+            Stats.SetLastSession(BuildSessionCard(recap));
+            SaveLastRecap(recap);
+        }
+
+        PersistSessions();
+    }
+
+    /// <summary>
     /// Writes the recorder's sessions to the cache after every observation.
     /// </summary>
     /// <remarks>
@@ -1296,13 +1323,27 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         if (_cache is not { } cache) return;
         try
         {
+            // The stored card is what tells us a restored session has already reported —
+            // deliberately, so the two emission flags never have to be persisted and this
+            // needs no schema change. A card whose game and end stamp match the session's
+            // dormant moment IS that session's provisional card.
+            var reported = cache.LoadLastRecap();
             foreach (var (platform, session) in cache.LoadPlaySessions())
             {
+                var dormantSince = session.DormantSince ?? session.ActiveSince ?? session.StartedAt;
+                var alreadyReported =
+                    reported is not null
+                    && string.Equals(reported.GameKey, session.GameKey, StringComparison.Ordinal)
+                    // Both stamps round-trip through SQLite, so compare with a second's
+                    // tolerance rather than trusting exact equality of two stored instants.
+                    && (reported.EndedAt - dormantSince).Duration() < TimeSpan.FromSeconds(1);
                 Sessions.Restore(platform, session with
                 {
                     Accumulated = session.ActiveFor(session.ActiveSince ?? session.StartedAt),
                     ActiveSince = null,
-                    DormantSince = session.DormantSince ?? session.ActiveSince ?? session.StartedAt,
+                    DormantSince = dormantSince,
+                    RecapEmitted = alreadyReported,
+                    RecapEverEmitted = alreadyReported,
                 });
             }
         }

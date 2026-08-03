@@ -324,6 +324,8 @@ internal static partial class Program
             ("The card announces a content group only when this session finished it", CheckRecapCardGroupMilestoneAsync),
             ("An interrupted session resumes instead of ending", CheckSessionResumeAsync),
             ("A resumed session excludes the time nothing was running", CheckSessionResumeDurationAsync),
+            ("A quiet session reports after ninety seconds, and only once", CheckProvisionalRecapAsync),
+            ("A dormant session is driven by the tick, not only by presence", CheckDormantSessionTickAsync),
             ("A live unlock raises the row's Gamerscore, not just its count", CheckXboxUnlockRaisesScoreAsync),
             ("The finished recap survives a restart", CheckLastRecapPersistsAsync),
             ("A short PlayStation snapshot cannot manufacture a completion", CheckPsnStateRefreshNoFalseFireAsync),
@@ -3671,6 +3673,144 @@ internal static partial class Program
         True(done is not null);
         Equal(t0, done!.StartedAt);      // the pre-restart start survived the app close
         Equal(3, done.UnlocksEarned);    // and so did its baseline
+        return Task.CompletedTask;
+    }
+
+    // The card appears after ~90 seconds of quiet instead of waiting out the resume window
+    // (owner request, 2 Aug 2026), while the session stays resumable. Knowingly reverses the
+    // earlier "no card until the session is final" decision.
+    //
+    // Deliberate breaks, one at a time: drop the `dormant.RecapEmitted` suppression from
+    // Finalise (the same card is then emitted twice); drop `RecapEmitted = false` from the
+    // revival branch of Observe (a resumed-then-stopped session never reports again); change
+    // ProvisionalRecapDelay; return `isRevision: false` from HoldDormant.
+    private static Task CheckProvisionalRecapAsync()
+    {
+        var t0 = new DateTimeOffset(2026, 8, 2, 20, 0, 0, TimeSpan.Zero);
+        var window = TimeSpan.FromMinutes(5);
+        var snaps = new Dictionary<string, SessionSnapshot>(StringComparer.Ordinal)
+        {
+            ["g"] = new(10, 50, 100),
+        };
+        SessionSnapshot? Lookup(string platform, string key) =>
+            snaps.TryGetValue(key, out var s) ? s : null;
+
+        // Ninety seconds, fixed — the owner's number, with a slider deliberately deferred.
+        Equal(TimeSpan.FromSeconds(90), SessionRecorder.ProvisionalRecapDelay);
+
+        var r = new SessionRecorder();
+        True(r.Observe("Xbox", "g", "Destiny", k => Lookup("Xbox", k), t0, window) is null);
+        snaps["g"] = new(14, 50, 140);
+        // Stops at t0+30. The session is dormant, not ended.
+        True(r.Observe("Xbox", null, null, k => Lookup("Xbox", k), t0.AddMinutes(30), window) is null);
+
+        // A second before the delay: still nothing.
+        True(r.Tick(Lookup, t0.AddMinutes(30).AddSeconds(89), window).Count == 0);
+
+        // At ninety seconds the card appears, even though the session can still resume.
+        var provisional = r.Tick(Lookup, t0.AddMinutes(30).AddSeconds(90), window);
+        Equal(1, provisional.Count);
+        Equal(4, provisional[0].UnlocksEarned);
+        Equal(40, provisional[0].ScoreEarned);
+        // Built at the dormant stamp, not at the moment it was noticed.
+        Equal(t0.AddMinutes(30), provisional[0].EndedAt);
+        Equal(TimeSpan.FromMinutes(30), provisional[0].Duration);
+        True(!provisional[0].IsRevision);     // the first card of the session announces itself
+        True(r.Sessions.ContainsKey("Xbox")); // and the session is STILL held, still resumable
+
+        // The window expiring must NOT emit the same card again: it would replace the card
+        // with an identical one and re-arm the unseen dot for nothing.
+        Equal(0, r.Tick(Lookup, t0.AddMinutes(36), window).Count);
+        True(!r.Sessions.ContainsKey("Xbox")); // but the session IS now finished
+
+        // A revival re-arms the report, and the newer card supersedes the provisional.
+        var again = new SessionRecorder();
+        snaps["g"] = new(10, 50, 100);
+        True(again.Observe("Xbox", "g", "Destiny", k => Lookup("Xbox", k), t0, window) is null);
+        True(again.Observe("Xbox", null, null, k => Lookup("Xbox", k), t0.AddMinutes(10), window) is null);
+        Equal(1, again.Tick(Lookup, t0.AddMinutes(10).AddSeconds(90), window).Count);
+        // Back to the game, earns more, stops again.
+        True(again.Observe("Xbox", "g", "Destiny", k => Lookup("Xbox", k), t0.AddMinutes(12), window) is null);
+        snaps["g"] = new(17, 50, 170);
+        True(again.Observe("Xbox", null, null, k => Lookup("Xbox", k), t0.AddMinutes(40), window) is null);
+        var revised = again.Tick(Lookup, t0.AddMinutes(40).AddSeconds(90), window);
+        Equal(1, revised.Count);
+        Equal(7, revised[0].UnlocksEarned);   // the whole session, both stretches
+        Equal(t0, revised[0].StartedAt);
+        True(revised[0].IsRevision);          // a revision: it must not toast a second time
+
+        // A window shorter than the delay simply wins — the session is final before the
+        // provisional would ever be due, and the card appears then.
+        var quick = new SessionRecorder();
+        var minute = TimeSpan.FromMinutes(1);
+        snaps["g"] = new(10, 50, 100);
+        True(quick.Observe("Xbox", "g", "Destiny", k => Lookup("Xbox", k), t0, minute) is null);
+        snaps["g"] = new(12, 50, 120);
+        True(quick.Observe("Xbox", null, null, k => Lookup("Xbox", k), t0.AddMinutes(30), minute) is null);
+        var early = quick.Tick(Lookup, t0.AddMinutes(31).AddSeconds(1), minute);
+        Equal(1, early.Count);
+        True(!early[0].IsRevision);
+        True(!quick.Sessions.ContainsKey("Xbox"));
+        return Task.CompletedTask;
+    }
+
+    // Dormant sessions need a pump. Xbox and PlayStation re-report presence every 30–60 s, but
+    // the Steam watcher raises RunningGameChanged ONLY when the running app id changes — so a
+    // Steam game closing produces exactly ONE idle report, and since 0.51.30 gave sessions a
+    // resume window that report only made the session dormant. Nothing looked at it again, so
+    // the card did not appear until another Steam game was launched.
+    //
+    // Deliberate breaks, one at a time: make Tick ignore dormant sessions; make Tick also act
+    // on ACTIVE ones (the second half then fails, because a silent tick must never be read as
+    // "nothing is running").
+    private static Task CheckDormantSessionTickAsync()
+    {
+        var t0 = new DateTimeOffset(2026, 8, 2, 20, 0, 0, TimeSpan.Zero);
+        var window = TimeSpan.FromMinutes(5);
+        var snaps = new Dictionary<string, SessionSnapshot>(StringComparer.Ordinal)
+        {
+            ["440"] = new(3, 20, null),
+        };
+        SessionSnapshot? Lookup(string platform, string key) =>
+            snaps.TryGetValue(key, out var s) ? s : null;
+
+        // The Steam shape: one idle report and never another.
+        var steam = new SessionRecorder();
+        True(steam.Observe("Steam", "440", "Team Fortress 2", k => Lookup("Steam", k), t0, window) is null);
+        snaps["440"] = new(5, 20, null);
+        True(steam.Observe("Steam", null, null, k => Lookup("Steam", k), t0.AddMinutes(45), window) is null);
+        // Without the tick this session would sit dormant until another Steam game started.
+        var reported = steam.Tick(Lookup, t0.AddMinutes(45).AddSeconds(90), window);
+        Equal(1, reported.Count);
+        Equal("Team Fortress 2", reported[0].GameName);
+        Equal(2, reported[0].UnlocksEarned);
+
+        // An ACTIVE session is never advanced by a tick: only a real presence report may end
+        // one. Ticking through an hour of play must not bank a dormant gap or finish it.
+        var live = new SessionRecorder();
+        snaps["440"] = new(3, 20, null);
+        True(live.Observe("Steam", "440", "Team Fortress 2", k => Lookup("Steam", k), t0, window) is null);
+        for (var minute = 1; minute <= 60; minute++)
+            Equal(0, live.Tick(Lookup, t0.AddMinutes(minute), window).Count);
+        True(live.Sessions.ContainsKey("Steam"));
+        snaps["440"] = new(4, 20, null);
+        True(live.Observe("Steam", null, null, k => Lookup("Steam", k), t0.AddMinutes(60), window) is null);
+        var afterPlay = live.Tick(Lookup, t0.AddMinutes(60).AddSeconds(90), window);
+        Equal(1, afterPlay.Count);
+        // The full hour survived the ticks — none of it was mistaken for dormancy.
+        Equal(TimeSpan.FromMinutes(60), afterPlay[0].Duration);
+
+        // A window turned off finalises a restored dormant session on the next tick rather
+        // than stranding it, and the session ends at its own last heartbeat.
+        var off = new SessionRecorder();
+        off.Restore("Steam", new SessionRecorder.Active(
+            "440", "Team Fortress 2", t0, new SessionSnapshot(3, 20, null),
+            TimeSpan.FromMinutes(20), null, t0.AddMinutes(20)));
+        snaps["440"] = new(6, 20, null);
+        var stranded = off.Tick(Lookup, t0.AddMinutes(90), TimeSpan.Zero);
+        Equal(1, stranded.Count);
+        Equal(t0.AddMinutes(20), stranded[0].EndedAt);
+        Equal(3, stranded[0].UnlocksEarned);
         return Task.CompletedTask;
     }
 
