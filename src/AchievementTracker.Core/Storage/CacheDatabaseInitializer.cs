@@ -29,7 +29,7 @@ internal sealed record CacheDatabaseInitialization(
 /// </summary>
 internal static class CacheDatabaseInitializer
 {
-    internal const int CurrentSchemaVersion = 14;
+    internal const int CurrentSchemaVersion = 15;
     internal const int BusyTimeoutMilliseconds = 5_000;
 
     private static readonly string[] RequiredTables =
@@ -250,6 +250,9 @@ internal static class CacheDatabaseInitializer
                     case 14:
                         AddLastRecap(connection, transaction);
                         break;
+                    case 15:
+                        AddRecapHistory(connection, transaction);
+                        break;
                     default:
                         throw new CacheDatabaseException(
                             $"No cache migration is registered for schema version {targetVersion}.");
@@ -273,6 +276,7 @@ internal static class CacheDatabaseInitializer
                     12 => "PRAGMA user_version = 12;",
                     13 => "PRAGMA user_version = 13;",
                     14 => "PRAGMA user_version = 14;",
+                    15 => "PRAGMA user_version = 15;",
                     _ => throw new CacheDatabaseException(
                         $"No cache version pragma is registered for schema version {targetVersion}."),
                 };
@@ -751,6 +755,65 @@ internal static class CacheDatabaseInitializer
                 groups_completed TEXT
             );
             """);
+    }
+
+    private static void AddRecapHistory(
+        SqliteConnection connection,
+        SqliteTransaction transaction)
+    {
+        // A short history of recaps (owner request, 2 August 2026: "say i play Destiny for a
+        // bit, then jump to Halo, the Destiny recap will be gone, so can we keep like 3 as a
+        // backup?"). v14's single row was deliberate — the tab showed the last session and
+        // only the last — so this replaces it rather than extending it.
+        //
+        // IDENTITY IS THE GAME, not the session: "platform|game_key" (falling back to the
+        // name for a card recorded without a key). A newer session for the same game REPLACES
+        // its own entry, which is the interaction that must not be missed — with the
+        // 90-second provisional card (0.51.37), one evening of Destiny error-code restarts
+        // would otherwise fill every slot with revisions of a single session and evict the
+        // other games the owner actually wanted kept.
+        //
+        // `seen` is per entry, because the owner asked for this precisely so a card he never
+        // opened is not lost; the tab dot stays until none are unseen.
+        Execute(connection, transaction, """
+            CREATE TABLE IF NOT EXISTS session_recaps(
+                identity TEXT NOT NULL PRIMARY KEY,
+                platform TEXT NOT NULL,
+                game_key TEXT,
+                game_name TEXT NOT NULL,
+                started_at INTEGER NOT NULL,
+                ended_at INTEGER NOT NULL,
+                duration_seconds INTEGER NOT NULL,
+                unlocks INTEGER NOT NULL,
+                score INTEGER,
+                completion_before REAL NOT NULL,
+                completion_after REAL NOT NULL,
+                platinum_earned INTEGER NOT NULL,
+                groups_completed TEXT,
+                seen INTEGER NOT NULL DEFAULT 0
+            );
+            """);
+
+        // Carry the stored card across rather than starting empty: the owner may have a
+        // session waiting he has not looked at. It arrives SEEN, because v14's restore path
+        // deliberately did not re-arm the dot for a card that had already been presented.
+        if (HasTable(connection, "last_recap"))
+        {
+            Execute(connection, transaction, """
+                INSERT OR IGNORE INTO session_recaps(
+                    identity, platform, game_key, game_name, started_at, ended_at,
+                    duration_seconds, unlocks, score, completion_before, completion_after,
+                    platinum_earned, groups_completed, seen)
+                SELECT platform || '|' || COALESCE(game_key, game_name),
+                       platform, game_key, game_name, started_at, ended_at,
+                       duration_seconds, unlocks, score, completion_before, completion_after,
+                       platinum_earned, groups_completed, 1
+                FROM last_recap;
+                """);
+            // Dropped, not left behind: a table nothing reads is the orphaned-consumer shape
+            // this project's own audit hunts for, and two stores for one card could disagree.
+            Execute(connection, transaction, "DROP TABLE last_recap;");
+        }
     }
 
     private static void AddPlaySessions(

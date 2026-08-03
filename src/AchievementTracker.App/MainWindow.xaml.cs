@@ -97,6 +97,25 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>
+    /// Picking one of the kept recaps (owner request, 2 August 2026). Selecting it also marks
+    /// it seen — it is on screen — and the tab dot clears once none are left unseen.
+    /// </summary>
+    private void RecapHistoryEntry_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not ViewModels.MainViewModel vm ||
+            sender is not FrameworkElement { Tag: string identity })
+        {
+            return;
+        }
+
+        // The shown bitmap is cached against the card it was rendered from, so a different
+        // card must clear it or the tab would keep showing the previous one.
+        if (!vm.Stats.SelectRecap(identity)) return;
+        _shownRecap = null;
+        RefreshShownRecap();
+    }
+
     /// <summary>The card currently drawn on the Recap tab, and the data behind it.</summary>
     /// <remarks>
     /// The Export button writes THIS bitmap. Keeping the displayed image and the saved file

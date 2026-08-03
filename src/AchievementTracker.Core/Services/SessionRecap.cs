@@ -442,6 +442,78 @@ public sealed class SessionRecorder
     }
 }
 
+/// <summary>A stored recap and whether the owner has looked at it.</summary>
+public sealed record StoredRecap(SessionRecap Recap, bool Seen)
+{
+    /// <summary>The row this card occupies — see <see cref="RecapIdentity"/>.</summary>
+    public string Identity => RecapIdentity.For(Recap);
+}
+
+/// <summary>
+/// What makes two cards the SAME entry: the game, not the session (owner design,
+/// 3 August 2026).
+/// </summary>
+/// <remarks>
+/// A newer session for a game replaces that game's entry instead of taking a second slot.
+/// Without this, one evening of Destiny error-code restarts — each producing a revised card
+/// under the 90-second rule — would fill every slot with revisions of a single session and
+/// evict the other games the history exists to protect.
+/// <para>
+/// The key falls back to the game NAME when a card was recorded without a platform key, so
+/// such a card still de-duplicates against itself rather than accumulating.
+/// </para>
+/// </remarks>
+public static class RecapIdentity
+{
+    public static string For(SessionRecap recap)
+    {
+        ArgumentNullException.ThrowIfNull(recap);
+        return $"{recap.Platform}|{recap.GameKey ?? recap.GameName}";
+    }
+}
+
+/// <summary>
+/// Which stored recaps survive (owner design, 3 August 2026).
+/// </summary>
+/// <remarks>
+/// Two rules, and the second is the point of the feature. <b>The three most recent</b> are
+/// kept whatever platform they are on. <b>Plus the newest entry for each platform</b>, so
+/// the owner's own case works: *"if i play Idle Slayer on Steam, then my next 3 sessions are
+/// on Xbox, the Steam Idle Slayer is still available for viewing"*. A platform's holdover is
+/// replaced the moment he plays that platform again, so the set is self-limiting — at most
+/// five entries with three platforms.
+/// <para>
+/// <b>Deliberately no age expiry</b> (owner decision, 3 August 2026: "drop the week"). Age
+/// would empty the tab after a few days away — exactly when a backup is most wanted — and
+/// every card already carries its own date, so an old one is never misleading.
+/// </para>
+/// </remarks>
+public static class RecapRetention
+{
+    /// <summary>How many most-recent entries are kept regardless of platform.</summary>
+    public const int RecentLimit = 3;
+
+    /// <summary>The entries worth keeping, newest first.</summary>
+    public static IReadOnlyList<StoredRecap> Keep(IEnumerable<StoredRecap> entries)
+    {
+        ArgumentNullException.ThrowIfNull(entries);
+        var kept = new List<StoredRecap>();
+        var platformsSeen = new HashSet<string>(StringComparer.Ordinal);
+        var index = 0;
+        foreach (var entry in entries.OrderByDescending(e => e.Recap.EndedAt))
+        {
+            // Ordered newest first, so the FIRST entry of a platform is that platform's
+            // newest. Add() must run for every entry, not only the ones being kept, or the
+            // second-newest of a platform would inherit the holdover.
+            var isPlatformNewest = platformsSeen.Add(entry.Recap.Platform);
+            if (index < RecentLimit || isPlatformNewest) kept.Add(entry);
+            index++;
+        }
+
+        return kept;
+    }
+}
+
 /// <summary>
 /// Whether a finished session announces itself (owner design, 2 August 2026).
 /// </summary>
@@ -460,6 +532,30 @@ public static class SessionRecapAnnouncement
     {
         ArgumentNullException.ThrowIfNull(recap);
         return enabled && !recap.IsRevision;
+    }
+}
+
+/// <summary>
+/// How a stored recap's date reads in the history strip — "Today 21:14", "Yesterday 19:02",
+/// then the date.
+/// </summary>
+/// <remarks>
+/// Relative to a supplied "now" rather than reading the clock, so the wording is checkable.
+/// Calendar days, not elapsed hours: a session that ended at 23:50 last night is "Yesterday"
+/// at 00:20, which is how the owner would describe it.
+/// </remarks>
+public static class SessionRecapWhen
+{
+    public static string Describe(DateTimeOffset endedAt, DateTimeOffset now)
+    {
+        var days = (now.LocalDateTime.Date - endedAt.LocalDateTime.Date).Days;
+        var time = endedAt.LocalDateTime.ToString("HH:mm", CultureInfo.CurrentCulture);
+        return days switch
+        {
+            <= 0 => $"Today {time}",
+            1 => $"Yesterday {time}",
+            _ => $"{endedAt.LocalDateTime.ToString("ddd d MMM", CultureInfo.CurrentCulture)} {time}",
+        };
     }
 }
 

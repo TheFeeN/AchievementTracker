@@ -36,6 +36,38 @@ public sealed record CalendarCellViewModel(CalendarCell Cell)
     public bool InRange => Cell.InRange;
 }
 
+/// <summary>
+/// One entry in the Recap tab's history strip (owner request, 2 August 2026: "can we keep
+/// like 3 as a backup?").
+/// </summary>
+public sealed partial class RecapHistoryItemViewModel : ObservableObject
+{
+    public RecapHistoryItemViewModel(SessionCardData card, bool seen)
+    {
+        ArgumentNullException.ThrowIfNull(card);
+        Card = card;
+        Identity = RecapIdentity.For(card.Recap);
+        Unseen = !seen;
+    }
+
+    public SessionCardData Card { get; }
+
+    public string Identity { get; }
+
+    public string Title => Card.Recap.GameName;
+
+    /// <summary>Platform and when — enough to tell two entries apart at a glance.</summary>
+    public string Subtitle =>
+        $"{Card.Recap.Platform} · {SessionRecapWhen.Describe(Card.Recap.EndedAt, DateTimeOffset.Now)}";
+
+    /// <summary>Drives this entry's own unseen mark; the tab dot is the OR of them all.</summary>
+    [ObservableProperty]
+    private bool unseen;
+
+    [ObservableProperty]
+    private bool isSelected;
+}
+
 /// <summary>One hunting-goal card (the v12 pair); wraps the evaluated Core card.</summary>
 public sealed record GoalCardViewModel(GoalCard Card)
 {
@@ -181,6 +213,66 @@ public sealed partial class StatsViewModel : ObservableObject
     }
 
     /// <summary>
+    /// The kept recaps, newest first (owner request, 2 August 2026). The strip along the top
+    /// of the Recap tab.
+    /// </summary>
+    public ObservableCollection<RecapHistoryItemViewModel> RecapHistory { get; } = [];
+
+    /// <summary>The entry the tab is showing; its card is what Export and Copy write.</summary>
+    public RecapHistoryItemViewModel? SelectedRecap { get; private set; }
+
+    /// <summary>
+    /// Rebuilds the history strip, keeping the shown entry selected where it still exists.
+    /// </summary>
+    /// <remarks>
+    /// Selection is preserved by IDENTITY rather than by position, so a card arriving for a
+    /// different game — which re-orders the strip — cannot silently swap what the owner is
+    /// looking at, and Export cannot write a card he did not choose.
+    /// </remarks>
+    public void SetRecapHistory(IReadOnlyList<(SessionCardData Card, bool Seen)> entries)
+    {
+        ArgumentNullException.ThrowIfNull(entries);
+        var previous = SelectedRecap?.Identity;
+        RecapHistory.Clear();
+        foreach (var (card, seen) in entries)
+            RecapHistory.Add(new RecapHistoryItemViewModel(card, seen));
+
+        SelectedRecap =
+            RecapHistory.FirstOrDefault(e => string.Equals(e.Identity, previous, StringComparison.Ordinal))
+            ?? RecapHistory.FirstOrDefault();
+        foreach (var entry in RecapHistory)
+            entry.IsSelected = ReferenceEquals(entry, SelectedRecap);
+        if (SelectedRecap is { } shown) LastSessionCard = shown.Card;
+        RefreshUnseenRecap();
+    }
+
+    /// <summary>Shows a stored recap. Returns true when the shown card actually changed.</summary>
+    public bool SelectRecap(string identity)
+    {
+        var entry = RecapHistory.FirstOrDefault(
+            e => string.Equals(e.Identity, identity, StringComparison.Ordinal));
+        if (entry is null || ReferenceEquals(entry, SelectedRecap)) return false;
+        SelectedRecap = entry;
+        foreach (var other in RecapHistory)
+            other.IsSelected = ReferenceEquals(other, entry);
+        LastSessionCard = entry.Card;
+        MarkRecapSeen();
+        return true;
+    }
+
+    /// <summary>The tab dot is on while ANY kept card has not been looked at.</summary>
+    private void RefreshUnseenRecap()
+    {
+        HasUnseenRecap = RecapHistory.Any(e => e.Unseen);
+        // One entry needs no picker — the card below it IS that entry.
+        HasRecapHistory = RecapHistory.Count > 1;
+    }
+
+    /// <summary>Whether there is more than one kept card, so the picker is worth showing.</summary>
+    [ObservableProperty]
+    private bool hasRecapHistory;
+
+    /// <summary>
     /// A recap card landed and the Stats tab has not been visited since (owner
     /// request, 1 Aug 2026): drives the quiet accent dot on the Stats tab header
     /// — the platform-tab dot pattern, deliberately NOT the presence brush
@@ -189,8 +281,24 @@ public sealed partial class StatsViewModel : ObservableObject
     [ObservableProperty]
     private bool hasUnseenRecap;
 
-    /// <summary>Stats was opened: the dot clears (MainWindow's tab handler).</summary>
-    public void MarkRecapSeen() => HasUnseenRecap = false;
+    /// <summary>
+    /// The Recap tab was opened, or a different card selected: the SHOWN card is now seen.
+    /// </summary>
+    /// <remarks>
+    /// Only the shown one, and this is the point of the feature. Clearing the whole dot on a
+    /// tab visit would mark cards seen that were never displayed — which is exactly the
+    /// "I forgot to open it and lost it" case the history exists for.
+    /// </remarks>
+    public void MarkRecapSeen()
+    {
+        if (SelectedRecap is { } shown && shown.Unseen)
+        {
+            shown.Unseen = false;
+            _cache?.MarkRecapSeen(shown.Identity);
+        }
+
+        RefreshUnseenRecap();
+    }
 
     partial void OnShowStreaksChanged(bool value)
     {

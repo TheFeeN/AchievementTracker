@@ -327,6 +327,8 @@ internal static partial class Program
             ("A quiet session reports after ninety seconds, and only once", CheckProvisionalRecapAsync),
             ("A dormant session is driven by the tick, not only by presence", CheckDormantSessionTickAsync),
             ("Only a session's first recap announces itself", CheckRecapToastAsync),
+            ("Kept recaps are the last three plus one per platform", CheckRecapRetentionAsync),
+            ("A v14 cache carries its stored recap into the v15 history", CheckV15MigrationAsync),
             ("A live unlock raises the row's Gamerscore, not just its count", CheckXboxUnlockRaisesScoreAsync),
             ("The finished recap survives a restart", CheckLastRecapPersistsAsync),
             ("A short PlayStation snapshot cannot manufacture a completion", CheckPsnStateRefreshNoFalseFireAsync),
@@ -3410,7 +3412,7 @@ internal static partial class Program
         Directory.CreateDirectory(dir);
         var cache = new CacheDb(Path.Combine(dir, "cache.db"));
 
-        True(cache.LoadLastRecap() is null);   // nothing recorded yet
+        Equal(0, cache.LoadRecaps().Count);   // nothing recorded yet
 
         var recap = new SessionRecap("Xbox", "Halo: Campaign Evolved",
             DateTimeOffset.FromUnixTimeSeconds(1_770_000_000),
@@ -3422,9 +3424,9 @@ internal static partial class Program
             PlatinumEarned = false,
             GroupsCompleted = ["Base game"],
         };
-        cache.SaveLastRecap(recap);
+        cache.SaveRecap(recap);
 
-        var back = cache.LoadLastRecap();
+        var back = cache.LoadRecaps().SingleOrDefault()?.Recap;
         True(back is not null);
         Equal(recap.Platform, back!.Platform);
         Equal(recap.GameName, back.GameName);
@@ -3441,22 +3443,22 @@ internal static partial class Program
         Equal(TimeSpan.FromMinutes(96), back.Duration);
         True(back.Duration != back.EndedAt - back.StartedAt);
 
-        // One row only — a second save replaces rather than accumulates.
-        cache.SaveLastRecap(recap with { GameName = "Destiny", UnlocksEarned = 1 });
-        var replaced = cache.LoadLastRecap();
-        Equal("Destiny", replaced!.GameName);
-        Equal(1, replaced.UnlocksEarned);
-        // A PlayStation platinum survives too.
-        cache.SaveLastRecap(recap with { Platform = "PlayStation", PlatinumEarned = true });
-        True(cache.LoadLastRecap()!.PlatinumEarned);
+        // A later session for the SAME game replaces its own entry rather than accumulating —
+        // the identity is the game, not the session (v15).
+        cache.SaveRecap(recap with { UnlocksEarned = 1, GameName = "Halo: Campaign Evolved" });
+        var replaced = cache.LoadRecaps();
+        Equal(1, replaced.Count);
+        Equal(1, replaced[0].Recap.UnlocksEarned);
+        // A PlayStation platinum survives too — and a different platform is its own entry.
+        cache.SaveRecap(recap with { Platform = "PlayStation", PlatinumEarned = true });
+        var both = cache.LoadRecaps();
+        Equal(2, both.Count);
+        True(both.Single(e => e.Recap.Platform == "PlayStation").Recap.PlatinumEarned);
 
         var vm = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src",
             "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
         True(vm.Contains("SaveLastRecap(recap);", StringComparison.Ordinal));
         True(vm.Contains("RestoreLastRecap();", StringComparison.Ordinal));
-        // The restored card is NOT unseen: dotting the tab on every launch would train the
-        // owner to ignore the marker.
-        True(vm.Contains("Stats.MarkRecapSeen();", StringComparison.Ordinal));
         return Task.CompletedTask;
     }
 
@@ -3753,6 +3755,197 @@ internal static partial class Program
         True(!early[0].IsRevision);
         True(!quick.Sessions.ContainsKey("Xbox"));
         return Task.CompletedTask;
+    }
+
+    // A short history of recaps (owner request, 2 Aug 2026; rules settled 3 Aug). Two layered
+    // rules: the THREE most recent whatever the platform, PLUS the newest entry per platform —
+    // his own case being "if i play Idle Slayer on Steam, then my next 3 sessions are on Xbox,
+    // the Steam Idle Slayer is still available for viewing". NO age expiry (owner: "drop the
+    // week"), because age would empty the tab after a few days away, which is exactly when a
+    // backup is wanted.
+    //
+    // Deliberate breaks, one at a time: drop the `isPlatformNewest` term from
+    // RecapRetention.Keep (the Steam holdover is evicted); move the platformsSeen.Add call
+    // inside the `if` (the second-newest of a platform inherits the holdover); change
+    // RecentLimit; make RecapIdentity.For use StartedAt so a revision takes a new slot;
+    // make SaveRecap reset `seen` on a replacement.
+    private static Task CheckRecapRetentionAsync()
+    {
+        var t0 = new DateTimeOffset(2026, 8, 3, 12, 0, 0, TimeSpan.Zero);
+        static StoredRecap Entry(string platform, string key, string name, DateTimeOffset ended,
+            bool seen = false) =>
+            new(new SessionRecap(platform, name, ended.AddHours(-1), ended, 2, null, 10, 20)
+            {
+                Duration = TimeSpan.FromHours(1),
+                GameKey = key,
+            }, seen);
+
+        // The owner's own scenario: Steam, then three Xbox sessions.
+        var kept = RecapRetention.Keep(
+        [
+            Entry("Steam", "1353300", "Idle Slayer", t0),
+            Entry("Xbox", "t1", "Destiny", t0.AddHours(1)),
+            Entry("Xbox", "t2", "Halo", t0.AddHours(2)),
+            Entry("Xbox", "t3", "Forza", t0.AddHours(3)),
+        ]);
+        Equal(4, kept.Count);
+        // The three most recent are all Xbox — Idle Slayer survives ONLY because it is
+        // Steam's newest, which is the whole point of the second rule.
+        True(kept.Any(e => e.Recap.GameName == "Idle Slayer"));
+
+        // A FOURTH Xbox session evicts the oldest Xbox one, never the Steam holdover.
+        var afterFourth = RecapRetention.Keep(
+        [
+            Entry("Steam", "1353300", "Idle Slayer", t0),
+            Entry("Xbox", "t1", "Destiny", t0.AddHours(1)),
+            Entry("Xbox", "t2", "Halo", t0.AddHours(2)),
+            Entry("Xbox", "t3", "Forza", t0.AddHours(3)),
+            Entry("Xbox", "t4", "Sea of Thieves", t0.AddHours(4)),
+        ]);
+        Equal(4, afterFourth.Count);
+        True(afterFourth.Any(e => e.Recap.GameName == "Idle Slayer"));
+        True(!afterFourth.Any(e => e.Recap.GameName == "Destiny"));   // oldest Xbox, and not its newest
+
+        // Playing Steam again REPLACES the Steam holdover rather than keeping both.
+        var newerSteam = RecapRetention.Keep(
+        [
+            Entry("Steam", "1353300", "Idle Slayer", t0),
+            Entry("Steam", "440", "Team Fortress 2", t0.AddHours(5)),
+            Entry("Xbox", "t2", "Halo", t0.AddHours(2)),
+            Entry("Xbox", "t3", "Forza", t0.AddHours(3)),
+            Entry("Xbox", "t4", "Sea of Thieves", t0.AddHours(4)),
+        ]);
+        True(!newerSteam.Any(e => e.Recap.GameName == "Idle Slayer"));
+        True(newerSteam.Any(e => e.Recap.GameName == "Team Fortress 2"));
+
+        // Three platforms: at most five, and every platform keeps a way back in.
+        var three = RecapRetention.Keep(
+        [
+            Entry("Steam", "1", "Steam Game", t0),
+            Entry("PlayStation", "NPWR1", "Returnal", t0.AddHours(1)),
+            Entry("Xbox", "t2", "Halo", t0.AddHours(2)),
+            Entry("Xbox", "t3", "Forza", t0.AddHours(3)),
+            Entry("Xbox", "t4", "Sea of Thieves", t0.AddHours(4)),
+        ]);
+        Equal(5, three.Count);
+        Equal(3, RecapRetention.RecentLimit);
+
+        // Newest first, so the tab's strip needs no further sorting.
+        True(three[0].Recap.GameName == "Sea of Thieves");
+
+        // Identity is the GAME, not the session.
+        var destiny = Entry("Xbox", "t1", "Destiny", t0).Recap;
+        Equal(RecapIdentity.For(destiny), RecapIdentity.For(destiny with { StartedAt = t0.AddDays(-3) }));
+        True(RecapIdentity.For(destiny) != RecapIdentity.For(destiny with { Platform = "Steam" }));
+
+        // Storage honours all of it, and a REVISION keeps its seen flag: re-arming the dot
+        // every ninety seconds during an evening of restarts is the thing being avoided.
+        var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks",
+            Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var cache = new CacheDb(Path.Combine(dir, "cache.db"));
+        cache.SaveRecap(destiny);
+        Equal(1, cache.LoadRecaps().Count);
+        True(!cache.LoadRecaps()[0].Seen);            // a new card is unseen
+        cache.MarkRecapSeen(RecapIdentity.For(destiny));
+        True(cache.LoadRecaps()[0].Seen);
+        cache.SaveRecap(destiny with { UnlocksEarned = 9, EndedAt = t0.AddHours(1) });
+        Equal(1, cache.LoadRecaps().Count);           // replaced its own entry
+        Equal(9, cache.LoadRecaps()[0].Recap.UnlocksEarned);
+        True(cache.LoadRecaps()[0].Seen);             // and stayed seen
+
+        // The pruning actually happens in storage, not only in the rule.
+        cache.SaveRecap(Entry("Xbox", "t2", "Halo", t0.AddHours(2)).Recap);
+        cache.SaveRecap(Entry("Xbox", "t3", "Forza", t0.AddHours(3)).Recap);
+        cache.SaveRecap(Entry("Xbox", "t4", "Sea of Thieves", t0.AddHours(4)).Recap);
+        var stored = cache.LoadRecaps();
+        Equal(3, stored.Count);
+        True(!stored.Any(e => e.Recap.GameName == "Destiny"));
+        return Task.CompletedTask;
+    }
+
+    // v14 stored ONE recap. v15 replaces that table with a history, and the owner may have a
+    // card waiting he has not looked at — so the migration carries it across rather than
+    // starting empty. It arrives SEEN, because v14's restore path deliberately did not re-arm
+    // the dot for a card that had already been presented.
+    //
+    // Deliberate breaks: drop the INSERT ... SELECT from AddRecapHistory; keep last_recap
+    // instead of dropping it; carry the row across with seen = 0.
+    private static Task CheckV15MigrationAsync()
+    {
+        var dir = Path.Combine(
+            Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(dir, "cache.db");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            _ = new CacheDb(path);
+            SqliteConnection.ClearAllPools();
+            using (var connection = OpenUnpooledCache(path))
+            {
+                // Rewind to a v14 cache holding one stored card, exactly as v14 shaped it.
+                using var rewind = connection.CreateCommand();
+                rewind.CommandText = """
+                    DROP TABLE session_recaps;
+                    CREATE TABLE last_recap(
+                        id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
+                        platform TEXT NOT NULL,
+                        game_key TEXT,
+                        game_name TEXT NOT NULL,
+                        started_at INTEGER NOT NULL,
+                        ended_at INTEGER NOT NULL,
+                        duration_seconds INTEGER NOT NULL,
+                        unlocks INTEGER NOT NULL,
+                        score INTEGER,
+                        completion_before REAL NOT NULL,
+                        completion_after REAL NOT NULL,
+                        platinum_earned INTEGER NOT NULL,
+                        groups_completed TEXT
+                    );
+                    INSERT INTO last_recap VALUES(
+                        1, 'Xbox', 't1', 'Destiny', 1770000000, 1770007200, 5760,
+                        4, 40, 12.5, 18.25, 0, 'Base game');
+                    PRAGMA user_version = 14;
+                    """;
+                rewind.ExecuteNonQuery();
+            }
+
+            var migrated = new CacheDb(path);
+            var carried = migrated.LoadRecaps();
+            Equal(1, carried.Count);
+            Equal("Destiny", carried[0].Recap.GameName);
+            Equal("t1", carried[0].Recap.GameKey);
+            Equal(4, carried[0].Recap.UnlocksEarned);
+            Equal(40, carried[0].Recap.ScoreEarned);
+            Equal(TimeSpan.FromSeconds(5760), carried[0].Recap.Duration);
+            Equal(1, carried[0].Recap.GroupsCompleted.Count);
+            // Already presented under v14, so it must NOT dot the tab after the upgrade.
+            True(carried[0].Seen);
+            // The identity the new table keys on is derived, not carried.
+            Equal("Xbox|t1", carried[0].Identity);
+
+            SqliteConnection.ClearAllPools();
+            using (var connection = OpenUnpooledCache(path))
+            {
+                using var version = connection.CreateCommand();
+                version.CommandText = "PRAGMA user_version;";
+                Equal(CacheDb.CurrentSchemaVersion,
+                    Convert.ToInt32(version.ExecuteScalar(), CultureInfo.InvariantCulture));
+                // The old table is GONE: a table nothing reads is the orphaned-consumer shape
+                // this project's own audit hunts, and two stores could disagree.
+                using var old = connection.CreateCommand();
+                old.CommandText =
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='last_recap'";
+                Equal(0, Convert.ToInt32(old.ExecuteScalar(), CultureInfo.InvariantCulture));
+            }
+
+            return Task.CompletedTask;
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            try { Directory.Delete(dir, recursive: true); } catch (IOException) { }
+        }
     }
 
     // The recap toast (owner request, 2 Aug 2026, default ON) reverses the 31 July "the recap

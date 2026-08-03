@@ -1230,6 +1230,58 @@
                 </TabItem.Header>
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="14">
                     <StackPanel Width="900" HorizontalAlignment="Center">
+                        <!-- The kept recaps (owner request, 2 Aug 2026: "can we keep like 3 as
+                             a backup?"). ABOVE the card on the owner's ask — it reads as
+                             "which session am I looking at" before the card itself, and it
+                             costs the card nothing: the image below is a rendered bitmap
+                             scaled Uniform, not a live layout, so nothing inside it reflows.
+                             Hidden while only one card is kept. -->
+                        <ItemsControl ItemsSource="{Binding Stats.RecapHistory}" Margin="0,0,0,10"
+                                      Visibility="{Binding Stats.HasRecapHistory, Converter={StaticResource BoolToVis}}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <WrapPanel Orientation="Horizontal" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Button Margin="0,0,8,0" Padding="10,4"
+                                            Tag="{Binding Identity}"
+                                            Click="RecapHistoryEntry_Click"
+                                            AutomationProperties.Name="{Binding Title}"
+                                            ToolTip="Show this session's card">
+                                        <Button.Style>
+                                            <!-- Only the BORDER changes for the selected entry:
+                                                 the ActionButton template already owns its
+                                                 chrome, and stock WPF selection chrome is
+                                                 unreadable on this palette (the L-04 lesson). -->
+                                            <Style TargetType="Button" BasedOn="{StaticResource ActionButton}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                                        <Setter Property="BorderBrush"
+                                                                Value="{DynamicResource Accent}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                        <StackPanel Orientation="Horizontal">
+                                            <Ellipse Width="7" Height="7" Margin="0,0,7,0"
+                                                     VerticalAlignment="Center"
+                                                     Fill="{DynamicResource Accent}"
+                                                     ToolTip="You have not opened this recap yet"
+                                                     Visibility="{Binding Unseen, Converter={StaticResource BoolToVis}}" />
+                                            <StackPanel>
+                                                <TextBlock Text="{Binding Title}" FontSize="12"
+                                                           Foreground="{StaticResource TextPrimary}" />
+                                                <TextBlock Text="{Binding Subtitle}" FontSize="10"
+                                                           Foreground="{StaticResource TextMuted}" />
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
                         <!-- The card is shown INLINE (owner decision, 2 Aug 2026: "not be a
                              popup seems as we now have it's own tab"). This is the rendered
                              1200x675 bitmap scaled down, so what is on screen is exactly the

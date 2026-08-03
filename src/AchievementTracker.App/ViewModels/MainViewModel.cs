@@ -1235,6 +1235,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     {
         Stats.SetLastSession(BuildSessionCard(recap));
         SaveLastRecap(recap);
+        RefreshRecapHistory();
         if (!SessionRecapAnnouncement.ShouldToast(recap, _settings.ShowRecapToast)) return;
 
         var word = recap.Platform == "PlayStation" ? "trophies" : "achievements";
@@ -1309,7 +1310,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     {
         try
         {
-            _cache?.SaveLastRecap(recap);
+            _cache?.SaveRecap(recap);
         }
         catch (Exception ex)
         {
@@ -1330,16 +1331,26 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     /// </remarks>
     [SuppressMessage("Design", "CA1031", Justification =
         "A failed restore must not block startup; the tab simply shows its empty state.")]
-    private void RestoreLastRecap()
+    private void RestoreLastRecap() => RefreshRecapHistory();
+
+    /// <summary>
+    /// Rebuilds the Recap tab's history strip from the cache (owner request, 2 August 2026).
+    /// </summary>
+    /// <remarks>
+    /// The CARDS are rebuilt from the stored session facts rather than stored whole, so a
+    /// restored card reflects the library as it is now and nothing here needs migrating when
+    /// the card gains a field. The unseen marks come from storage, so a card the owner never
+    /// opened still carries its dot after a restart — which is the point of keeping them.
+    /// </remarks>
+    [SuppressMessage("Design", "CA1031", Justification =
+        "A failed restore must not block startup; the tab simply shows its empty state.")]
+    private void RefreshRecapHistory()
     {
         if (_cache is not { } cache) return;
         try
         {
-            if (cache.LoadLastRecap() is { } recap)
-            {
-                Stats.SetLastSession(BuildSessionCard(recap));
-                Stats.MarkRecapSeen();
-            }
+            Stats.SetRecapHistory(
+                [.. cache.LoadRecaps().Select(e => (BuildSessionCard(e.Recap), e.Seen))]);
         }
         catch (Exception ex)
         {
@@ -1359,16 +1370,15 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             // deliberately, so the two emission flags never have to be persisted and this
             // needs no schema change. A card whose game and end stamp match the session's
             // dormant moment IS that session's provisional card.
-            var reported = cache.LoadLastRecap();
+            var reported = cache.LoadRecaps();
             foreach (var (platform, session) in cache.LoadPlaySessions())
             {
                 var dormantSince = session.DormantSince ?? session.ActiveSince ?? session.StartedAt;
-                var alreadyReported =
-                    reported is not null
-                    && string.Equals(reported.GameKey, session.GameKey, StringComparison.Ordinal)
+                var alreadyReported = reported.Any(stored =>
+                    string.Equals(stored.Recap.GameKey, session.GameKey, StringComparison.Ordinal)
                     // Both stamps round-trip through SQLite, so compare with a second's
                     // tolerance rather than trusting exact equality of two stored instants.
-                    && (reported.EndedAt - dormantSince).Duration() < TimeSpan.FromSeconds(1);
+                    && (stored.Recap.EndedAt - dormantSince).Duration() < TimeSpan.FromSeconds(1));
                 Sessions.Restore(platform, session with
                 {
                     Accumulated = session.ActiveFor(session.ActiveSince ?? session.StartedAt),

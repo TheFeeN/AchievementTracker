@@ -1343,78 +1343,130 @@ public sealed class CacheDb
     }
 
     /// <summary>
-    /// Stores the finished recap so the Recap tab is not empty after a restart (0.51.32).
-    /// One row, replaced each time: the tab shows the last session and only the last.
+    /// Stores a finished recap and prunes the history to what
+    /// <see cref="Services.RecapRetention"/> keeps (0.51.39; one row until v15).
     /// </summary>
-    public void SaveLastRecap(Services.SessionRecap recap)
+    /// <remarks>
+    /// The entry is keyed by GAME, so a newer session for the same game REPLACES its own row
+    /// rather than taking a second slot. A replaced row keeps its <c>seen</c> flag: a
+    /// revision is not news — the same rule that keeps revisions from toasting — so a card
+    /// already looked at does not re-arm the tab dot every ninety seconds during an evening
+    /// of restarts.
+    /// </remarks>
+    public void SaveRecap(Services.SessionRecap recap)
     {
         ArgumentNullException.ThrowIfNull(recap);
         using var conn = Open();
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = """
-            INSERT INTO last_recap(
-                id, platform, game_key, game_name, started_at, ended_at, duration_seconds,
-                unlocks, score, completion_before, completion_after, platinum_earned,
-                groups_completed)
-            VALUES (1, $platform, $key, $name, $started, $ended, $duration,
-                    $unlocks, $score, $before, $after, $platinum, $groups)
-            ON CONFLICT(id) DO UPDATE SET
-                platform = excluded.platform, game_key = excluded.game_key,
-                game_name = excluded.game_name, started_at = excluded.started_at,
-                ended_at = excluded.ended_at, duration_seconds = excluded.duration_seconds,
-                unlocks = excluded.unlocks, score = excluded.score,
-                completion_before = excluded.completion_before,
-                completion_after = excluded.completion_after,
-                platinum_earned = excluded.platinum_earned,
-                groups_completed = excluded.groups_completed;
-            """;
-        cmd.Parameters.AddWithValue("$platform", recap.Platform);
-        cmd.Parameters.AddWithValue("$key", (object?)recap.GameKey ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("$name", recap.GameName);
-        cmd.Parameters.AddWithValue("$started", recap.StartedAt.ToUnixTimeSeconds());
-        cmd.Parameters.AddWithValue("$ended", recap.EndedAt.ToUnixTimeSeconds());
-        cmd.Parameters.AddWithValue("$duration", (long)recap.Duration.TotalSeconds);
-        cmd.Parameters.AddWithValue("$unlocks", recap.UnlocksEarned);
-        cmd.Parameters.AddWithValue("$score", (object?)recap.ScoreEarned ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("$before", recap.CompletionBefore);
-        cmd.Parameters.AddWithValue("$after", recap.CompletionAfter);
-        cmd.Parameters.AddWithValue("$platinum", recap.PlatinumEarned ? 1 : 0);
-        cmd.Parameters.AddWithValue("$groups", recap.GroupsCompleted.Count == 0
-            ? DBNull.Value
-            : string.Join(GroupSeparator, recap.GroupsCompleted));
-        cmd.ExecuteNonQuery();
+        using var tx = conn.BeginTransaction();
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                INSERT INTO session_recaps(
+                    identity, platform, game_key, game_name, started_at, ended_at,
+                    duration_seconds, unlocks, score, completion_before, completion_after,
+                    platinum_earned, groups_completed, seen)
+                VALUES ($identity, $platform, $key, $name, $started, $ended, $duration,
+                        $unlocks, $score, $before, $after, $platinum, $groups, 0)
+                ON CONFLICT(identity) DO UPDATE SET
+                    platform = excluded.platform, game_key = excluded.game_key,
+                    game_name = excluded.game_name, started_at = excluded.started_at,
+                    ended_at = excluded.ended_at, duration_seconds = excluded.duration_seconds,
+                    unlocks = excluded.unlocks, score = excluded.score,
+                    completion_before = excluded.completion_before,
+                    completion_after = excluded.completion_after,
+                    platinum_earned = excluded.platinum_earned,
+                    groups_completed = excluded.groups_completed;
+                """;
+            cmd.Parameters.AddWithValue("$identity", Services.RecapIdentity.For(recap));
+            cmd.Parameters.AddWithValue("$platform", recap.Platform);
+            cmd.Parameters.AddWithValue("$key", (object?)recap.GameKey ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$name", recap.GameName);
+            cmd.Parameters.AddWithValue("$started", recap.StartedAt.ToUnixTimeSeconds());
+            cmd.Parameters.AddWithValue("$ended", recap.EndedAt.ToUnixTimeSeconds());
+            cmd.Parameters.AddWithValue("$duration", (long)recap.Duration.TotalSeconds);
+            cmd.Parameters.AddWithValue("$unlocks", recap.UnlocksEarned);
+            cmd.Parameters.AddWithValue("$score", (object?)recap.ScoreEarned ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$before", recap.CompletionBefore);
+            cmd.Parameters.AddWithValue("$after", recap.CompletionAfter);
+            cmd.Parameters.AddWithValue("$platinum", recap.PlatinumEarned ? 1 : 0);
+            cmd.Parameters.AddWithValue("$groups", recap.GroupsCompleted.Count == 0
+                ? DBNull.Value
+                : string.Join(GroupSeparator, recap.GroupsCompleted));
+            cmd.ExecuteNonQuery();
+        }
+
+        // Pruned by the Core rule rather than by SQL, so the retention policy has ONE
+        // statement and the checks can drive it directly.
+        var keep = Services.RecapRetention.Keep(ReadRecaps(conn, tx))
+            .Select(e => e.Identity)
+            .ToHashSet(StringComparer.Ordinal);
+        foreach (var identity in ReadRecaps(conn, tx).Select(e => e.Identity))
+        {
+            if (keep.Contains(identity)) continue;
+            using var delete = conn.CreateCommand();
+            delete.Transaction = tx;
+            delete.CommandText = "DELETE FROM session_recaps WHERE identity = $identity";
+            delete.Parameters.AddWithValue("$identity", identity);
+            delete.ExecuteNonQuery();
+        }
+
+        tx.Commit();
     }
 
-    /// <summary>The last finished recap, or null if none has been recorded.</summary>
-    public Services.SessionRecap? LoadLastRecap()
+    /// <summary>Every stored recap, newest first.</summary>
+    public IReadOnlyList<Services.StoredRecap> LoadRecaps()
+    {
+        using var conn = Open();
+        return [.. ReadRecaps(conn, null).OrderByDescending(e => e.Recap.EndedAt)];
+    }
+
+    /// <summary>Marks one stored recap as looked at, so the tab dot can clear.</summary>
+    public void MarkRecapSeen(string identity)
     {
         using var conn = Open();
         using var cmd = conn.CreateCommand();
+        cmd.CommandText = "UPDATE session_recaps SET seen = 1 WHERE identity = $identity";
+        cmd.Parameters.AddWithValue("$identity", identity);
+        cmd.ExecuteNonQuery();
+    }
+
+    private static List<Services.StoredRecap> ReadRecaps(
+        SqliteConnection conn, SqliteTransaction? tx)
+    {
+        var stored = new List<Services.StoredRecap>();
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
         cmd.CommandText = """
             SELECT platform, game_key, game_name, started_at, ended_at, duration_seconds,
                    unlocks, score, completion_before, completion_after, platinum_earned,
-                   groups_completed
-            FROM last_recap WHERE id = 1
+                   groups_completed, seen
+            FROM session_recaps
             """;
         using var reader = cmd.ExecuteReader();
-        if (!reader.Read()) return null;
-        return new Services.SessionRecap(
-            reader.GetString(0),
-            reader.GetString(2),
-            DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(3)),
-            DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(4)),
-            reader.GetInt32(6),
-            reader.IsDBNull(7) ? null : reader.GetInt32(7),
-            reader.GetDouble(8),
-            reader.GetDouble(9))
+        while (reader.Read())
         {
-            Duration = TimeSpan.FromSeconds(reader.GetInt64(5)),
-            GameKey = reader.IsDBNull(1) ? null : reader.GetString(1),
-            PlatinumEarned = reader.GetInt32(10) != 0,
-            GroupsCompleted = reader.IsDBNull(11)
-                ? []
-                : [.. reader.GetString(11).Split(GroupSeparator, StringSplitOptions.RemoveEmptyEntries)],
-        };
+            var recap = new Services.SessionRecap(
+                reader.GetString(0),
+                reader.GetString(2),
+                DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(3)),
+                DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(4)),
+                reader.GetInt32(6),
+                reader.IsDBNull(7) ? null : reader.GetInt32(7),
+                reader.GetDouble(8),
+                reader.GetDouble(9))
+            {
+                Duration = TimeSpan.FromSeconds(reader.GetInt64(5)),
+                GameKey = reader.IsDBNull(1) ? null : reader.GetString(1),
+                PlatinumEarned = reader.GetInt32(10) != 0,
+                GroupsCompleted = reader.IsDBNull(11)
+                    ? []
+                    : [.. reader.GetString(11).Split(GroupSeparator, StringSplitOptions.RemoveEmptyEntries)],
+            };
+            stored.Add(new Services.StoredRecap(recap, reader.GetInt32(12) != 0));
+        }
+
+        return stored;
     }
 
     /// <summary>The sessions a previous run left behind, keyed by platform.</summary>
