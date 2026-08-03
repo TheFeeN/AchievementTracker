@@ -385,24 +385,62 @@ public sealed class SessionRecorder
         // Marked whether or not a card actually results: the silence rule can refuse an empty
         // session, and re-asking every tick would build the same refusal over and over. The
         // moment has passed for this stretch either way, and a revival resets it.
+        var wasReported = dormant.RecapEverEmitted;
         _active[platform] = dormant with { RecapEmitted = true, RecapEverEmitted = true };
         // Built at the dormant stamp, exactly as a final card is — the session is being
         // reported as though it ended when it went quiet, which is what makes the provisional
         // card and the final one identical when play does not resume.
-        return Build(platform, dormant, snapshotOf(dormant.GameKey), dormant.DormantSince!.Value,
-            dormant.RecapEverEmitted);
+        return Reported(platform, dormant, snapshotOf, wasReported);
     }
 
     /// <summary>
     /// The last word on a session, or null when the provisional already said it. Caller must
     /// hold the gate and must already have removed the session.
     /// </summary>
-    private static SessionRecap? Finalise(
+    private SessionRecap? Finalise(
         string platform, Active dormant, Func<string, SessionSnapshot?> snapshotOf) =>
         dormant.RecapEmitted
             ? null
-            : Build(platform, dormant, snapshotOf(dormant.GameKey),
-                dormant.DormantSince!.Value, dormant.RecapEverEmitted);
+            : Reported(platform, dormant, snapshotOf, dormant.RecapEverEmitted);
+
+    /// <summary>
+    /// Builds the card and, when there is none to build, banks a QUIET ENDING instead.
+    /// Caller must hold the gate.
+    /// </summary>
+    /// <remarks>
+    /// The silence rule discards a session that earned nothing and ran under
+    /// <see cref="EmptySessionSilence"/> — which means the app tracked a session and then said
+    /// absolutely nothing about it (owner request, 3 August 2026). Recording the ending here
+    /// lets the caller announce it instead, so every tracked session produces exactly one
+    /// signal: a card, or a note that there was nothing to show. Only the session's FIRST
+    /// report can be a quiet ending, for the same reason revisions do not toast.
+    /// </remarks>
+    private SessionRecap? Reported(
+        string platform, Active dormant, Func<string, SessionSnapshot?> snapshotOf,
+        bool wasReported)
+    {
+        var recap = Build(platform, dormant, snapshotOf(dormant.GameKey),
+            dormant.DormantSince!.Value, wasReported);
+        if (recap is null && !wasReported) _quiet.Add(new SessionEndedQuietly(platform, dormant.GameName));
+        return recap;
+    }
+
+    private readonly List<SessionEndedQuietly> _quiet = [];
+
+    /// <summary>
+    /// Takes the sessions that ended with nothing worth showing since the last call, and
+    /// clears them. Empty on every ordinary call.
+    /// </summary>
+    public IReadOnlyList<SessionEndedQuietly> DrainQuietEndings()
+    {
+        lock (_gate)
+        {
+            if (_quiet.Count == 0) return [];
+            var drained = _quiet.ToArray();
+            _quiet.Clear();
+            return drained;
+        }
+    }
 
     private static SessionRecap? Build(
         string platform, Active active, SessionSnapshot? end, DateTimeOffset now,
@@ -441,6 +479,18 @@ public sealed class SessionRecorder
         };
     }
 }
+
+/// <summary>
+/// A tracked session that ended with nothing worth putting on a card (owner request,
+/// 3 August 2026).
+/// </summary>
+/// <remarks>
+/// The app used to go completely silent on these: a short session that earned nothing is
+/// discarded by <see cref="SessionRecorder.EmptySessionSilence"/>, so no card appeared and
+/// therefore no toast. Announcing it here means every tracked session produces exactly one
+/// signal — the card, or this.
+/// </remarks>
+public sealed record SessionEndedQuietly(string Platform, string GameName);
 
 /// <summary>A stored recap and whether the owner has looked at it.</summary>
 public sealed record StoredRecap(SessionRecap Recap, bool Seen)

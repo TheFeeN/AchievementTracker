@@ -327,6 +327,7 @@ internal static partial class Program
             ("A quiet session reports after ninety seconds, and only once", CheckProvisionalRecapAsync),
             ("A dormant session is driven by the tick, not only by presence", CheckDormantSessionTickAsync),
             ("Only a session's first recap announces itself", CheckRecapToastAsync),
+            ("A session with nothing to show still says it ended", CheckQuietEndingToastAsync),
             ("A stopped game clears the tracking line without stomping real news", CheckTrackingLineClearsAsync),
             ("Kept recaps are the last three plus one per platform", CheckRecapRetentionAsync),
             ("A v14 cache carries its stored recap into the v15 history", CheckV15MigrationAsync),
@@ -3815,6 +3816,76 @@ internal static partial class Program
         True(!early[0].IsRevision);
         True(!quick.Sessions.ContainsKey("Xbox"));
         return Task.CompletedTask;
+    }
+
+    // Owner request 3 Aug 2026: a toast when a game is no longer tracked — but ONLY when no
+    // recap will follow, because the recap toast already announces the ending 90 seconds later
+    // with strictly more information. The gap it closes is real: a session that earned nothing
+    // and ran under EmptySessionSilence is DISCARDED, so the app tracked a session and then
+    // said absolutely nothing about it. Every tracked session now produces exactly one signal.
+    //
+    // Deliberate breaks, one at a time: bank the quiet ending even when Build returned a card
+    // (both fire); drop the `!wasReported` guard (a revision toasts); never drain in
+    // TickSessions; ignore the setting.
+    private static async Task CheckQuietEndingToastAsync()
+    {
+        var t0 = new DateTimeOffset(2026, 8, 3, 20, 0, 0, TimeSpan.Zero);
+        var window = TimeSpan.FromMinutes(5);
+        var snaps = new Dictionary<string, SessionSnapshot>(StringComparer.Ordinal)
+        {
+            ["g"] = new(10, 50, 100),
+        };
+        SessionSnapshot? Lookup(string platform, string key) =>
+            snaps.TryGetValue(key, out var s) ? s : null;
+
+        // A two-minute session with nothing earned: under the three-minute rule, so no card.
+        var quiet = new SessionRecorder();
+        True(quiet.Observe("Xbox", "g", "Destiny", k => Lookup("Xbox", k), t0, window) is null);
+        True(quiet.Observe("Xbox", null, null, k => Lookup("Xbox", k), t0.AddMinutes(2), window) is null);
+        Equal(0, quiet.DrainQuietEndings().Count);          // nothing yet — the delay has not passed
+        Equal(0, quiet.Tick(Lookup, t0.AddMinutes(2).AddSeconds(90), window).Count);
+        var ended = quiet.DrainQuietEndings();
+        Equal(1, ended.Count);
+        Equal("Destiny", ended[0].GameName);
+        Equal("Xbox", ended[0].Platform);
+        Equal(0, quiet.DrainQuietEndings().Count);          // draining is destructive
+
+        // A session that DID earn something reports a card and stays quiet on this channel —
+        // the two are mutually exclusive, which is what stops a double notification.
+        var earned = new SessionRecorder();
+        True(earned.Observe("Xbox", "g", "Destiny", k => Lookup("Xbox", k), t0, window) is null);
+        snaps["g"] = new(12, 50, 120);
+        True(earned.Observe("Xbox", null, null, k => Lookup("Xbox", k), t0.AddMinutes(2), window) is null);
+        Equal(1, earned.Tick(Lookup, t0.AddMinutes(2).AddSeconds(90), window).Count);
+        Equal(0, earned.DrainQuietEndings().Count);
+
+        // A long session with nothing earned still produces a card (the silence rule only
+        // bins SHORT empty ones), so it must not announce a quiet ending either.
+        var longEmpty = new SessionRecorder();
+        snaps["g"] = new(10, 50, 100);
+        True(longEmpty.Observe("Xbox", "g", "Destiny", k => Lookup("Xbox", k), t0, window) is null);
+        True(longEmpty.Observe("Xbox", null, null, k => Lookup("Xbox", k), t0.AddMinutes(40), window) is null);
+        Equal(1, longEmpty.Tick(Lookup, t0.AddMinutes(40).AddSeconds(90), window).Count);
+        Equal(0, longEmpty.DrainQuietEndings().Count);
+
+        // Behavioural, through the real view model and its toast seam. TickSessions reads the
+        // REAL clock, so the session must sit in the past — a future stamp simply never comes
+        // due (which is how this check failed first time round).
+        var live = DateTimeOffset.Now.AddHours(-2);
+        await using var vm = new MainViewModel();
+        var quietToasts = new List<string>();
+        vm.RecapToastPresenter = (_, _, _, _) => quietToasts.Add("CARD");
+        vm.SessionEndedToastPresenter = (game, detail, _, _) => quietToasts.Add($"{game}|{detail}");
+        vm.Sessions.Restore("Xbox", new SessionRecorder.Active(
+            "t1", "Destiny", live, new SessionSnapshot(3, 40, 30),
+            TimeSpan.FromMinutes(2), null, live.AddMinutes(2)));
+        vm.TickSessions();
+        Equal(1, quietToasts.Count);
+        True(quietToasts[0].StartsWith("Destiny|", StringComparison.Ordinal));
+        True(!quietToasts[0].Contains("CARD", StringComparison.Ordinal));
+        // Nothing is announced twice.
+        vm.TickSessions();
+        Equal(1, quietToasts.Count);
     }
 
     // Owner-reported 3 Aug 2026: after he stopped Destiny the bar still read "Xbox: Destiny

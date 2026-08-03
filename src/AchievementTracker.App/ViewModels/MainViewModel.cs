@@ -1150,6 +1150,30 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     internal Action<string, string, string?, Action> RecapToastPresenter { get; set; }
         = Views.NotificationWindow.ShowRecapReady;
 
+    /// <summary>Test seam: same contract again, for the quiet-ending toast.</summary>
+    internal Action<string, string, string?, Action> SessionEndedToastPresenter { get; set; }
+        = Views.NotificationWindow.ShowSessionEnded;
+
+    /// <summary>
+    /// Announces sessions that ended with nothing worth a card (owner request, 3 August
+    /// 2026), so every tracked session produces exactly one signal.
+    /// </summary>
+    /// <remarks>
+    /// Gated by the same setting as the recap toast: it is the same question — "tell me when
+    /// a session ends" — and the two are mutually exclusive by construction, since the
+    /// recorder banks a quiet ending only when it produced no card.
+    /// </remarks>
+    private void AnnounceQuietEndings()
+    {
+        if (!_settings.ShowRecapToast) return;
+        foreach (var ended in Sessions.DrainQuietEndings())
+        {
+            SessionEndedToastPresenter(
+                ended.GameName, "Stopped tracking — nothing new earned", null,
+                () => RecapViewRequested?.Invoke());
+        }
+    }
+
     private void OnRunningGameChanged(uint? appId)
     {
         _runningAppId = appId;
@@ -1220,6 +1244,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             TimeSpan.FromMinutes(AppSettings.ClampSessionResumeMinutes(_settings.SessionResumeMinutes)));
         if (recap is not null) ReportRecap(recap);
 
+        AnnounceQuietEndings();
         PersistSessions();
     }
 
@@ -1271,6 +1296,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         var due = Sessions.Tick(
             (platform, key) => SnapshotFor(platform, key), DateTimeOffset.Now,
             TimeSpan.FromMinutes(AppSettings.ClampSessionResumeMinutes(_settings.SessionResumeMinutes)));
+        // The quiet endings are drained every tick, not only when a card resulted — a session
+        // binned by the silence rule produces no card at all, which is the whole case.
+        AnnounceQuietEndings();
         if (due.Count == 0) return;
 
         foreach (var recap in due) ReportRecap(recap);

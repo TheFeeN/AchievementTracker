@@ -74,6 +74,18 @@ public partial class NotificationWindow : Window
             header: "SESSION RECAP", headerBrushKey: "Accent").Show();
     }
 
+    /// <summary>
+    /// A tracked session ended with nothing worth a card (owner request, 3 August 2026).
+    /// Same silent, non-raising treatment as its sibling above; clicking it opens the Recap
+    /// tab, where the previous card still is.
+    /// </summary>
+    public static void ShowSessionEnded(string gameName, string detailText, string? iconUrl,
+        Action openRecap)
+    {
+        new NotificationWindow(gameName, detailText, iconUrl, _position, openRecap,
+            header: "SESSION ENDED", headerBrushKey: "TextMuted").Show();
+    }
+
     public static void ShowUnlock(UnlockedAchievement unlock, bool provisional = false,
         string celebration = "")
     {
