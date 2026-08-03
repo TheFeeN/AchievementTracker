@@ -329,6 +329,7 @@ internal static partial class Program
             ("Only a session's first recap announces itself", CheckRecapToastAsync),
             ("A session with nothing to show still says it ended", CheckQuietEndingToastAsync),
             ("A newly tracked game opens once, without stealing the window", CheckAutoOpenTrackedGameAsync),
+            ("A blocked settings save retries and is never silent", CheckSettingsSaveRetryAsync),
             ("A stopped game clears the tracking line without stomping real news", CheckTrackingLineClearsAsync),
             ("Kept recaps are the last three plus one per platform", CheckRecapRetentionAsync),
             ("A v14 cache carries its stored recap into the v15 history", CheckV15MigrationAsync),
@@ -3816,6 +3817,66 @@ internal static partial class Program
         Equal(1, early.Count);
         True(!early[0].IsRevision);
         True(!quick.Sessions.ContainsKey("Xbox"));
+        return Task.CompletedTask;
+    }
+
+    // A lost settings save used to be COMPLETELY SILENT, and it cost hours on 3 Aug 2026: a
+    // resume-window change that never persisted, and a launch-mechanism theory built on top of
+    // it. File.Replace throws IOException if any other process merely has settings.json OPEN
+    // FOR READING — an antivirus scan, a backup, or (as it turned out) a diagnostic read — and
+    // the shutdown caller discarded that exception, so the settings reverted with no trace.
+    //
+    // Deliberate breaks, one at a time: drop the retry loop (one attempt, no warnings); drop
+    // the logging and rethrow bare (the failure is silent again); catch and swallow instead of
+    // rethrowing (the caller believes it saved).
+    private static Task CheckSettingsSaveRetryAsync()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks",
+            Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var path = Path.Combine(dir, "settings.json");
+
+        // A normal save works and round-trips.
+        SettingsStore.Save(new AppSettings { PersonaName = "First" }, path);
+        Equal("First", SettingsStore.Load(path, out _).PersonaName);
+
+        var events = Path.Combine(DiagnosticLog.Current.DirectoryPath, "events.ndjson");
+        var before = File.Exists(events) ? File.ReadAllLines(events).Length : 0;
+
+        // Hold the DESTINATION open exactly as another reader would. File.Replace cannot
+        // proceed, so every attempt fails — which is what makes the count deterministic.
+        var threw = false;
+        using (var blocker = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            try { SettingsStore.Save(new AppSettings { PersonaName = "Blocked" }, path); }
+            catch (IOException) { threw = true; }
+        }
+
+        // It must NOT pretend to have saved.
+        True(threw);
+        // …and the previous file is intact, never half-written.
+        Equal("First", SettingsStore.Load(path, out _).PersonaName);
+
+        var written = File.ReadAllLines(events).Skip(before)
+            .Select(line => JsonDocument.Parse(line).RootElement)
+            .Where(e => e.GetProperty("operation").GetString()?.StartsWith(
+                "Settings.Save", StringComparison.Ordinal) == true)
+            .ToList();
+        // Three attempts: two retry warnings, then one error. This is what proves the loop
+        // ran — a single attempt would leave exactly one entry.
+        Equal(2, written.Count(e => e.GetProperty("operation").GetString() == "Settings.Save.Retry"));
+        Equal(1, written.Count(e => e.GetProperty("operation").GetString() == "Settings.Save"));
+        True(written.Any(e => e.GetProperty("severity").GetString() == "Error"));
+        // The owner's file is never named in a diagnostic, and no setting value leaks.
+        True(!written.Any(e => e.GetProperty("message").GetString()?
+            .Contains("Blocked", StringComparison.Ordinal) == true));
+
+        // Once the reader lets go, the very next save succeeds — the failure was transient,
+        // which is the whole reason retrying is worth doing.
+        SettingsStore.Save(new AppSettings { PersonaName = "After" }, path);
+        Equal("After", SettingsStore.Load(path, out _).PersonaName);
+
+        try { Directory.Delete(dir, recursive: true); } catch (IOException) { }
         return Task.CompletedTask;
     }
 

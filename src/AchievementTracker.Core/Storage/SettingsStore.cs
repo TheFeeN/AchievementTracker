@@ -376,26 +376,69 @@ public static class SettingsStore
     /// flush to disk, then swap it in. The previous good file survives as
     /// path.bak, so a crash mid-save can never lose both copies.
     /// </summary>
+    /// <summary>How many times a save is attempted before it is treated as a real failure.</summary>
+    /// <remarks>
+    /// <b>A lost save used to be completely silent</b> (owner-visible consequence, 3 August
+    /// 2026: a resume-window change that never persisted, and hours spent theorising about
+    /// launch mechanisms). <see cref="File.Replace(string, string, string)"/> throws
+    /// <see cref="IOException"/> if ANY other process merely has <c>settings.json</c> open for
+    /// reading — an antivirus scan, a backup, a diagnostic read — and the shutdown caller
+    /// discarded that exception, so the settings silently reverted with no trace anywhere.
+    /// Retrying costs a few hundred milliseconds in the worst case and turns almost every one
+    /// of those into a non-event.
+    /// </remarks>
+    private const int SaveAttempts = 3;
+
+    private static readonly TimeSpan SaveRetryDelay = TimeSpan.FromMilliseconds(100);
+
     public static void Save(AppSettings settings, string path)
     {
         var json = JsonSerializer.Serialize(settings, JsonOptions);
         lock (SaveGate)
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            var tmp = path + ".tmp";
-            using (var stream = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
-            using (var writer = new StreamWriter(stream))
+            for (var attempt = 1; ; attempt++)
             {
-                writer.Write(json);
-                writer.Flush();
-                stream.Flush(flushToDisk: true);
+                try
+                {
+                    WriteAtomically(json, path);
+                    return;
+                }
+                catch (IOException ex) when (attempt < SaveAttempts)
+                {
+                    // Transient by assumption, which is why it is worth another go — but it
+                    // is RECORDED either way, because a save that quietly does nothing is the
+                    // thing that made this so expensive to find.
+                    Services.DiagnosticLog.Current.WriteException(
+                        "Application", "Settings.Save.Retry", ex, severity: "Warning");
+                    Thread.Sleep(SaveRetryDelay);
+                }
+                catch (Exception ex)
+                {
+                    Services.DiagnosticLog.Current.WriteException(
+                        "Application", "Settings.Save", ex,
+                        message: "Settings could not be saved; the previous file is unchanged.");
+                    throw;
+                }
             }
-
-            if (File.Exists(path))
-                File.Replace(tmp, path, path + ".bak", ignoreMetadataErrors: true);
-            else
-                File.Move(tmp, path);
         }
+    }
+
+    private static void WriteAtomically(string json, string path)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var tmp = path + ".tmp";
+        using (var stream = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+        using (var writer = new StreamWriter(stream))
+        {
+            writer.Write(json);
+            writer.Flush();
+            stream.Flush(flushToDisk: true);
+        }
+
+        if (File.Exists(path))
+            File.Replace(tmp, path, path + ".bak", ignoreMetadataErrors: true);
+        else
+            File.Move(tmp, path);
     }
 
     private static AppSettings? TryRead(string path)
