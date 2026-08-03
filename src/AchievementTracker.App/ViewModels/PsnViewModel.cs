@@ -908,6 +908,10 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
             _activePresenceGameName = null;
             _activePresencePlatform = null;
             CurrentlyPlayingText = "";
+            // The identical omission Xbox had (owner-reported 3 August 2026): everything was
+            // cleared except the tracking line, which went on naming a game that had stopped.
+            // Same guard — only a line this app composed may be replaced.
+            if (PsnPollStatus.IsTrackingLine(StatusMessage)) StatusMessage = LoadedSummaryLine();
         }
 
         // The session recorder (0.50.8): the key is the MATCHED trophy row's id

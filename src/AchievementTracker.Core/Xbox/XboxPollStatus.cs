@@ -39,6 +39,23 @@ public static class XboxPollStatus
     }
 
     /// <summary>
+    /// Whether a status line is one of ours, so the caller may safely replace it when the
+    /// game stops (owner-reported 3 August 2026).
+    /// </summary>
+    /// <remarks>
+    /// <b>This exists to stop the idle path STOMPING a real message.</b> The presence
+    /// handler's nothing-playing branch never cleared the line, so the bar went on claiming
+    /// "Destiny active — real-time unlocks connected" long after he had stopped. The obvious
+    /// fix — always write the idle line on idle — would be worse in a quieter way: an OpenXBL
+    /// outage warning, an auth prompt or a sync summary would be wiped by cadence chatter the
+    /// moment presence went quiet. Only a line this class produced may be overwritten.
+    /// </remarks>
+    public static bool IsTrackingLine(string? line) =>
+        line is not null
+        && line.StartsWith("Xbox: ", StringComparison.Ordinal)
+        && line.Contains(" active — ", StringComparison.Ordinal);
+
+    /// <summary>
     /// The real per-title poll cadence: the configured value floored at the watcher's minimum,
     /// then multiplied by the number of active titles the watcher is dividing its budget between.
     /// </summary>

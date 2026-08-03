@@ -1304,6 +1304,11 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
             _activeTitleCount = 1;
             IsGameRunning = false;
             CurrentlyPlayingText = "";
+            // Owner-reported 3 August 2026: this branch cleared everything EXCEPT the status
+            // line, so the bar went on saying "Destiny active — real-time unlocks connected"
+            // long after he had stopped. Only OUR line may be replaced — an outage warning,
+            // an auth prompt or a sync summary must survive a game ending.
+            if (XboxPollStatus.IsTrackingLine(StatusMessage)) StatusMessage = NeutralStatusLine();
         }
 
         // The session recorder (0.50.8) observes every presence report; the

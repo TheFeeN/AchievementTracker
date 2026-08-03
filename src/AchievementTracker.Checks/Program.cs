@@ -327,6 +327,7 @@ internal static partial class Program
             ("A quiet session reports after ninety seconds, and only once", CheckProvisionalRecapAsync),
             ("A dormant session is driven by the tick, not only by presence", CheckDormantSessionTickAsync),
             ("Only a session's first recap announces itself", CheckRecapToastAsync),
+            ("A stopped game clears the tracking line without stomping real news", CheckTrackingLineClearsAsync),
             ("Kept recaps are the last three plus one per platform", CheckRecapRetentionAsync),
             ("A v14 cache carries its stored recap into the v15 history", CheckV15MigrationAsync),
             ("A live unlock raises the row's Gamerscore, not just its count", CheckXboxUnlockRaisesScoreAsync),
@@ -3798,6 +3799,101 @@ internal static partial class Program
         True(!early[0].IsRevision);
         True(!quick.Sessions.ContainsKey("Xbox"));
         return Task.CompletedTask;
+    }
+
+    // Owner-reported 3 Aug 2026: after he stopped Destiny the bar still read "Xbox: Destiny
+    // active — real-time unlocks connected; safety poll every 5 min." The nothing-playing
+    // branch cleared the id, the name, IsGameRunning and the banner — but never StatusMessage,
+    // which is only ever written in the ACTIVE branch. PlayStation had the identical omission.
+    // The mirror of 0.48.28, which made the line honest WHILE a game runs and left it lying
+    // once the game stopped.
+    //
+    // ONE check covers BOTH platforms deliberately: two separate checks are exactly what let
+    // the icon-wipe guard drift for ten days (0.51.36).
+    //
+    // Deliberate breaks, one at a time: drop either platform's idle assignment; drop the
+    // IsTrackingLine guard so idle stomps a real message; make IsTrackingLine always false
+    // (nothing ever clears) or always true (it eats everything).
+    private static async Task CheckTrackingLineClearsAsync()
+    {
+        // Every line the composers can produce must be recognised by their own predicate,
+        // so re-wording a line can never silently orphan the guard.
+        foreach (var line in new[]
+        {
+            XboxPollStatus.Line("Destiny", 60, rtaCovered: false, TimeSpan.FromMinutes(5)),
+            XboxPollStatus.Line("Destiny", 60, rtaCovered: true, TimeSpan.FromMinutes(5)),
+            XboxPollStatus.Line("Halo", 60, rtaCovered: true, TimeSpan.FromMinutes(5), 2, 60),
+        })
+        {
+            True(XboxPollStatus.IsTrackingLine(line));
+        }
+
+        foreach (var line in new[]
+        {
+            PsnPollStatus.Line("Returnal", 60, fastCovered: false, TimeSpan.FromSeconds(15)),
+            PsnPollStatus.Line("Returnal", 60, fastCovered: true, TimeSpan.FromSeconds(15)),
+        })
+        {
+            True(PsnPollStatus.IsTrackingLine(line));
+        }
+
+        // Real news is NOT ours, on either platform — this is the half that stops the fix
+        // becoming a message-eater.
+        foreach (var real in new[]
+        {
+            "Loaded 796 Xbox titles (games you've played on this account).",
+            "OpenXBL is having trouble right now; your key is fine.",
+            "Xbox key saved but not validated — open Settings and use Test & Save to finish connecting.",
+            "Loaded 453 PlayStation titles (games with trophy data on this account).",
+            "PlayStation not connected.",
+        })
+        {
+            True(!XboxPollStatus.IsTrackingLine(real));
+            True(!PsnPollStatus.IsTrackingLine(real));
+        }
+
+        True(!XboxPollStatus.IsTrackingLine(null));
+        True(!PsnPollStatus.IsTrackingLine(null));
+        // Neither platform may claim the other's line.
+        True(!PsnPollStatus.IsTrackingLine(
+            XboxPollStatus.Line("Destiny", 60, false, TimeSpan.FromMinutes(5))));
+        True(!XboxPollStatus.IsTrackingLine(
+            PsnPollStatus.Line("Returnal", 60, false, TimeSpan.FromSeconds(15))));
+
+        // Behavioural: drive the real view models through play → stop.
+        await using (var xbox = new XboxViewModel())
+        {
+            xbox.NowPlayingToastPresenter = static (_, _, _, _) => { };
+            xbox.Games.Add(new XboxGameItemViewModel(
+                new XboxGame("t1", "Destiny", null, null, 24, 60, 510, 1500)));
+            xbox.OnPresenceChanged(new XboxPresence(true, [new XboxActiveTitle("t1", "Destiny", "Scarlett")]));
+            True(XboxPollStatus.IsTrackingLine(xbox.StatusMessage));
+            xbox.OnPresenceChanged(new XboxPresence(false, []));
+            True(!XboxPollStatus.IsTrackingLine(xbox.StatusMessage));   // the stale line is gone
+            True(xbox.StatusMessage.Contains("Loaded", StringComparison.Ordinal));
+            True(xbox.CurrentlyPlayingText.Length == 0);
+
+            // A real message survives a game stopping.
+            xbox.OnPresenceChanged(new XboxPresence(true, [new XboxActiveTitle("t1", "Destiny", "Scarlett")]));
+            xbox.StatusMessage = "OpenXBL is having trouble right now; your key is fine.";
+            xbox.OnPresenceChanged(new XboxPresence(false, []));
+            Equal("OpenXBL is having trouble right now; your key is fine.", xbox.StatusMessage);
+        }
+
+        await using (var psn = new PsnViewModel())
+        {
+            psn.NowPlayingToastPresenter = static (_, _, _, _) => { };
+            psn.OnPresenceChanged(new PsnPresence(true, "PS5", "CUSA1", "Returnal", null));
+            True(PsnPollStatus.IsTrackingLine(psn.StatusMessage));
+            psn.OnPresenceChanged(new PsnPresence(false, null, null, null, null));
+            True(!PsnPollStatus.IsTrackingLine(psn.StatusMessage));
+            True(psn.CurrentlyPlayingText.Length == 0);
+
+            psn.OnPresenceChanged(new PsnPresence(true, "PS5", "CUSA1", "Returnal", null));
+            psn.StatusMessage = "PlayStation token expired — paste a fresh NPSSO in Settings.";
+            psn.OnPresenceChanged(new PsnPresence(false, null, null, null, null));
+            Equal("PlayStation token expired — paste a fresh NPSSO in Settings.", psn.StatusMessage);
+        }
     }
 
     // A short history of recaps (owner request, 2 Aug 2026; rules settled 3 Aug). Two layered

@@ -63,6 +63,16 @@ public static class PsnPollStatus
         return $"PlayStation: {gameName} active — checking trophies every " +
                $"{(int)fastInterval.TotalSeconds} s while you play.";
     }
+
+    /// <summary>
+    /// Whether a status line is one of ours, so the caller may safely replace it when the
+    /// game stops. Same rule and same reason as <c>XboxPollStatus.IsTrackingLine</c> — the
+    /// idle path must never stomp an outage warning, an auth prompt or a sync summary.
+    /// </summary>
+    public static bool IsTrackingLine(string? line) =>
+        line is not null
+        && line.StartsWith("PlayStation: ", StringComparison.Ordinal)
+        && line.Contains(" active — ", StringComparison.Ordinal);
 }
 
 /// <summary>
