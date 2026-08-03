@@ -85,7 +85,7 @@ decrypt them, and each credential is sent only to its corresponding service.
 - `src/AchievementTracker.App` — WPF desktop UI (.NET 10).
 - `src/AchievementTracker.Checks` — offline fixture checks for all platforms.
 
-Current source is v0.51.36; the latest owner-confirmed milestone is **v0.51.0
+Current source is v0.51.45; the latest owner-confirmed milestone is **v0.51.0
 (1 August 2026)**: **achievement flags** — right-click any achievement or trophy to mark it
 Unobtainable (servers down), Co-op/partner needed, or Glitched, with a row-level
 "N unobtainable — effectively complete" courtesy that leaves the completion tick, sorting
@@ -96,8 +96,8 @@ grid), and **instant tab switches under image load** (decoding moved off the dis
 behind a bounded decoded-image memo). Design record:
 [`docs/V12-FLAGS-GOALS-PLAN.md`](docs/V12-FLAGS-GOALS-PLAN.md). **The `v0.51.0`
 `publish-test` artifact can NO LONGER open the local cache**, which moved to schema v13 and
-then v14 on 2 August 2026, so **owner testing is Debug-only until the next milestone roll**
-(the v9/v10/v11/v12 precedent).
+then v14 on 2 August 2026 and **v15 on 3 August 2026**, so **owner testing is Debug-only
+until the next milestone roll** (the v9/v10/v11/v12 precedent).
 
 The previous milestone was **v0.50.0 (31 July 2026) — twenty-one features in one roll**,
 the project's largest: the whole
@@ -117,9 +117,11 @@ freeze, 30-second presence while RTA pays the bill, and the session recap +
 "While you were away" cards with PNG export — have all since been owner-confirmed except
 the staged backup restore, which is still In Testing.
 
-The local cache is at **schema v14** (the persisted last-session recap, 2 August 2026; v13
-resumable play sessions, 2 August 2026; v12 achievement-flag and hunting-goal storage,
-1 August 2026; v11 batch seen flag and v10 grouping storage, both 30 July 2026).
+The local cache is at **schema v15** (a short history of session recaps, 3 August 2026 —
+the last three plus the newest for each platform, replacing v14's single stored card; v14
+the persisted last-session recap and v13 resumable play sessions, both 2 August 2026; v12
+achievement-flag and hunting-goal storage, 1 August 2026; v11 batch seen flag and v10
+grouping storage, both 30 July 2026).
 
 Before that, milestone v0.48.0
 (26 July 2026): Xbox real-time unlocks with ~1-second toasts on PC and console, live
