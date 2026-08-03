@@ -2862,6 +2862,22 @@ internal static partial class Program
         True(SessionCardText.PlaytimeText(new(1, 2, null, null, 0, null)) is null);
         Equal("40 min played", SessionCardText.PlaytimeText(new(1, 2, null, null, 40, null)));
         Equal("84 h played", SessionCardText.PlaytimeText(new(1, 2, null, null, 5040, null)));
+        // Owner-reported 3 Aug 2026: this printed "2 h" for 2 h 33 m, because `minutes / 60`
+        // is integer division and threw the remainder away. It was blamed on the known Xbox
+        // playtime lag; it was arithmetic. His exact case:
+        Equal("2 h 33 min played", SessionCardText.PlaytimeText(new(1, 2, null, null, 153, null)));
+        Equal("1 h 1 min played", SessionCardText.PlaytimeText(new(1, 2, null, null, 61, null)));
+        // An exact hour reads "3 h", never "3 h 0 min".
+        Equal("3 h played", SessionCardText.PlaytimeText(new(1, 2, null, null, 180, null)));
+        // Past 100 h the minutes are dropped (owner: "if anything is over 100h then it
+        // doesn't need mins at all"), and the boundary belongs to the hours-only side.
+        Equal("99 h 59 min played", SessionCardText.PlaytimeText(new(1, 2, null, null, 5999, null)));
+        Equal("100 h played", SessionCardText.PlaytimeText(new(1, 2, null, null, 6000, null)));
+        Equal("143 h played", SessionCardText.PlaytimeText(new(1, 2, null, null, 8611, null)));
+        Equal("1,000 h played", SessionCardText.PlaytimeText(new(1, 2, null, null, 60_030, null)));
+        // The tile and the session line above it now speak the same way — the card was
+        // disagreeing with itself, since the session duration never dropped its minutes.
+        Equal("2 h 33 min", SessionRecapText.DurationText(TimeSpan.FromMinutes(153)));
 
         // Gamerscore is Xbox-only, and a title with no score available shows no tile.
         True(SessionCardText.LifetimeScoreText(new(1, 2, null, null, null, null)) is null);

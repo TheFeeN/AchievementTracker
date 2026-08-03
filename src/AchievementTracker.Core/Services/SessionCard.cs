@@ -330,16 +330,34 @@ public static class SessionCardText
     }
 
     /// <summary>
-    /// "84 h played", or "40 min played" under the hour. Null — never "0 h" — when the
-    /// platform has not reported playtime, because zero would be a claim the app cannot make.
+    /// "2 h 33 min played", "40 min played" under the hour, and hours only past 100 h.
+    /// Null — never "0 h" — when the platform has not reported playtime, because zero would
+    /// be a claim the app cannot make.
     /// </summary>
+    /// <remarks>
+    /// <b>Owner-reported 3 August 2026: this printed "2 h" for 2 h 33 m.</b> The old
+    /// expression was <c>minutes / 60</c> — integer division, so the remainder was silently
+    /// discarded. It was mistaken for the known Xbox playtime lag; it was arithmetic, and the
+    /// figure had been right all along. The card was also disagreeing with itself, since the
+    /// session line one row above keeps its minutes
+    /// (<see cref="SessionRecapText.DurationText"/>).
+    /// <para>
+    /// Past 100 hours the minutes are dropped on the owner's instruction — *"if anything is
+    /// over 100h then it doesn't need mins at all"* — where two significant figures of
+    /// precision have stopped meaning anything. An exact hour reads "3 h", never "3 h 0 min".
+    /// </para>
+    /// </remarks>
     public static string? PlaytimeText(SessionCardLifetime lifetime)
     {
         ArgumentNullException.ThrowIfNull(lifetime);
         if (lifetime.PlaytimeMinutes is not { } minutes || minutes <= 0) return null;
-        return minutes >= 60
-            ? string.Create(CultureInfo.InvariantCulture, $"{minutes / 60:N0} h played")
-            : string.Create(CultureInfo.InvariantCulture, $"{minutes} min played");
+        if (minutes < 60) return string.Create(CultureInfo.InvariantCulture, $"{minutes} min played");
+
+        var hours = minutes / 60;
+        var remainder = minutes % 60;
+        return hours >= 100 || remainder == 0
+            ? string.Create(CultureInfo.InvariantCulture, $"{hours:N0} h played")
+            : string.Create(CultureInfo.InvariantCulture, $"{hours:N0} h {remainder} min played");
     }
 
     /// <summary>"first unlock 12 March 2024", or null when no dated unlock is stored.</summary>
