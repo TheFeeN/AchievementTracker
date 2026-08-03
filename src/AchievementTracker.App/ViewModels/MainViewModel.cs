@@ -1245,7 +1245,48 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         if (recap is not null) ReportRecap(recap);
 
         AnnounceQuietEndings();
+        MaybeAutoOpen(platform, gameKey);
         PersistSessions();
+    }
+
+    /// <summary>Raised when a newly tracked game should be shown: (platform, game key).</summary>
+    public event Action<string, string>? AutoOpenRequested;
+
+    private readonly Dictionary<string, string> _autoOpened = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Selects a game the moment it starts being tracked (owner request, 3 August 2026).
+    /// </summary>
+    /// <remarks>
+    /// Fires once per game per platform, on the transition INTO tracking — every platform
+    /// funnels through here and reports on a cadence, so without the per-platform latch this
+    /// would re-select the game every 30–60 seconds and make the app unusable while playing.
+    /// <para>
+    /// The most recently started game therefore wins naturally when two platforms are live,
+    /// which is the owner's choice and matches the now-playing toast. The window decides
+    /// whether to act — it is the only thing that knows if he is looking at it — and this
+    /// raises no request to come to the foreground: the clickable toast remains the
+    /// deliberate route there.
+    /// </para>
+    /// </remarks>
+    private void MaybeAutoOpen(string platform, string? gameKey)
+    {
+        if (gameKey is null)
+        {
+            _autoOpened.Remove(platform); // nothing running: re-arm for the next session
+            return;
+        }
+
+        if (_autoOpened.TryGetValue(platform, out var already)
+            && string.Equals(already, gameKey, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        // Latched even when the setting is off, so switching it on mid-session does not
+        // suddenly yank the view to a game that started an hour ago.
+        _autoOpened[platform] = gameKey;
+        if (_settings.AutoOpenTrackedGame) AutoOpenRequested?.Invoke(platform, gameKey);
     }
 
     /// <summary>

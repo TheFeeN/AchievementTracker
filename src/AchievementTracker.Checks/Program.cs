@@ -328,6 +328,7 @@ internal static partial class Program
             ("A dormant session is driven by the tick, not only by presence", CheckDormantSessionTickAsync),
             ("Only a session's first recap announces itself", CheckRecapToastAsync),
             ("A session with nothing to show still says it ended", CheckQuietEndingToastAsync),
+            ("A newly tracked game opens once, without stealing the window", CheckAutoOpenTrackedGameAsync),
             ("A stopped game clears the tracking line without stomping real news", CheckTrackingLineClearsAsync),
             ("Kept recaps are the last three plus one per platform", CheckRecapRetentionAsync),
             ("A v14 cache carries its stored recap into the v15 history", CheckV15MigrationAsync),
@@ -3817,6 +3818,72 @@ internal static partial class Program
         True(!quick.Sessions.ContainsKey("Xbox"));
         return Task.CompletedTask;
     }
+
+    // Owner request 3 Aug 2026: when a game starts being tracked, select it so the app is
+    // already showing it — *"doesn't need to become to top window, as we have the toast pop up
+    // which i can still click to open the app"*. His three answers: switch to the platform's
+    // tab as well as selecting the row; SKIP it while the app window is focused; and with two
+    // games running, the most recently started wins.
+    //
+    // Deliberate breaks, one at a time: drop the per-platform latch (it re-fires every
+    // presence tick); ignore the setting; latch only when the setting is on (switching it on
+    // mid-session then yanks the view to an hour-old game); reuse OpenRunningGame so the
+    // window raises.
+    private static Task CheckAutoOpenTrackedGameAsync() => RunOnStaAsync(() =>
+    {
+        // STA because starting a session drives the real presence path, which reaches WPF
+        // components the tick-only checks never touch.
+        var vm = new MainViewModel();
+        var opened = new List<string>();
+        vm.NowPlayingToastPresenter = static (_, _, _, _) => { };
+        vm.AutoOpenRequested += (platform, key) => opened.Add($"{platform}:{key}");
+
+        // Default on — he asked for the behaviour, so it must work out of the box.
+        True(new AppSettings().AutoOpenTrackedGame);
+
+        // A game starting fires ONCE, however many presence reports follow. Without the
+        // latch this would re-select the game every 30–60 s and make the app unusable.
+        vm.Xbox.ActiveGameObserved!("t1", "Destiny");
+        vm.Xbox.ActiveGameObserved!("t1", "Destiny");
+        vm.Xbox.ActiveGameObserved!("t1", "Destiny");
+        Equal(1, opened.Count);
+        Equal("Xbox:t1", opened[0]);
+
+        // A second platform starting is its own event — and being the most recent, it is what
+        // the window will show.
+        vm.Psn.ActiveGameObserved!("NPWR1", "Returnal");
+        Equal(2, opened.Count);
+        Equal("PlayStation:NPWR1", opened[1]);
+
+        // A different game on the same platform is a new session and fires again.
+        vm.Xbox.ActiveGameObserved!("t2", "Halo");
+        Equal(3, opened.Count);
+        Equal("Xbox:t2", opened[2]);
+
+        // Stopping re-arms, so returning to the same game later opens it again.
+        vm.Xbox.ActiveGameObserved!(null, null);
+        vm.Xbox.ActiveGameObserved!("t2", "Halo");
+        Equal(4, opened.Count);
+
+        // The window is the only thing that may raise or skip, and it must never reuse the
+        // toast-click path, which activates and takes focus.
+        var window = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src",
+            "AchievementTracker.App", "MainWindow.xaml.cs"));
+        // Bounded by the NEXT registration's comment, not by the first "};" — the handler
+        // contains switch expressions that end that way, so the naive cut stopped before the
+        // lines being asserted and the check passed on a fragment.
+        var handler = window[window.IndexOf(
+            "viewModel.AutoOpenRequested +=", StringComparison.Ordinal)..];
+        handler = handler[..handler.IndexOf(
+            "// Clicking a session-recap toast", StringComparison.Ordinal)];
+        True(handler.Contains("if (IsActive) return;", StringComparison.Ordinal));
+        True(!handler.Contains("Activate()", StringComparison.Ordinal));
+        True(!handler.Contains("OpenRunningGame", StringComparison.Ordinal));
+        True(!handler.Contains("WindowState", StringComparison.Ordinal));
+        // …and it does switch tabs, which was the owner's explicit choice over selecting
+        // the row alone.
+        True(handler.Contains("PlatformTabs.SelectedIndex", StringComparison.Ordinal));
+    });
 
     // Owner request 3 Aug 2026: a toast when a game is no longer tracked — but ONLY when no
     // recap will follow, because the recap toast already announces the ending 90 seconds later

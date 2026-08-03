@@ -173,6 +173,19 @@
                             </StackPanel>
                         </CheckBox>
 
+                        <!-- On by default (owner request, 3 Aug 2026). Never raises the window;
+                             skipped entirely while the app is focused, so it cannot move the
+                             view while he is using it. -->
+                        <CheckBox x:Name="AutoOpenTrackedGameBox" Margin="0,0,0,12"
+                                  Foreground="{StaticResource TextPrimary}"
+                                  AutomationProperties.Name="Open the game I'm playing automatically">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Open the game I'm playing automatically" />
+                                <TextBlock Style="{StaticResource HelpGlyph}"
+                                           ToolTip="When a game starts being tracked, the app selects it and switches to that platform's tab, so it is already showing when you open it. The window is never brought to the front, and this is skipped while you are using the app." />
+                            </StackPanel>
+                        </CheckBox>
+
                         <CheckBox x:Name="NowPlayingToastBox" Margin="0,0,0,12"
                                   Foreground="{StaticResource TextPrimary}"
                                   AutomationProperties.Name="Show a popup when a game starts">

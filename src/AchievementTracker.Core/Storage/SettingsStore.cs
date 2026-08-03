@@ -105,6 +105,22 @@ public sealed class AppSettings
     public bool ShowRecapToast { get; set; } = true;
 
     /// <summary>
+    /// Selects a game the moment it starts being tracked, so opening the app lands on it
+    /// (owner request, 3 August 2026). Default ON.
+    /// </summary>
+    /// <remarks>
+    /// <b>Deliberately not a window raise.</b> The owner was explicit: *"doesn't need to
+    /// become to top window, as we have the toast pop up which i can still click to open the
+    /// app"* — the clickable now-playing toast stays the only route to the foreground.
+    /// <para>
+    /// It is also SKIPPED while the app window is focused (his choice), so a game starting can
+    /// never move the view out from under him while he is reading; it only acts when the
+    /// window is minimised or in the background, which is the case it exists for.
+    /// </para>
+    /// </remarks>
+    public bool AutoOpenTrackedGame { get; set; } = true;
+
+    /// <summary>
     /// Where exported recap cards are written (owner request, 1 August 2026, built
     /// 2 August). Empty means ask each time with a save dialog — which is the behaviour
     /// before this existed, so leaving it unset changes nothing.

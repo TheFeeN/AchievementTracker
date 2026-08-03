@@ -344,6 +344,25 @@ public partial class MainWindow : Window
         viewModel.Psn.NowPlayingViewRequested += () =>
             OpenRunningGame(2, viewModel.Psn.ViewRunningGameCommand);
 
+        // A newly tracked game is selected so the app is already showing it when he arrives
+        // (owner request, 3 August 2026). Deliberately NOT a raise — his words: "doesn't need
+        // to become to top window, as we have the toast pop up which i can still click".
+        viewModel.AutoOpenRequested += (platform, _) =>
+        {
+            // Skipped while he is actually using the app (his choice): the view must never
+            // move out from under him. The toast still lets him jump there on purpose.
+            if (IsActive) return;
+            var index = platform switch { "Xbox" => 1, "PlayStation" => 2, _ => 0 };
+            var command = platform switch
+            {
+                "Xbox" => viewModel.Xbox.ViewRunningGameCommand,
+                "PlayStation" => viewModel.Psn.ViewRunningGameCommand,
+                _ => viewModel.ViewRunningGameCommand,
+            };
+            PlatformTabs.SelectedIndex = index;
+            if (command.CanExecute(null)) command.Execute(null);
+        };
+
         // Clicking a session-recap toast opens the app at the Recap tab (owner request,
         // 2 August 2026) — user-initiated, so activating and taking focus is correct here.
         viewModel.RecapViewRequested += () =>
