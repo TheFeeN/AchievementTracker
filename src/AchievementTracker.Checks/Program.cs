@@ -328,6 +328,7 @@ internal static partial class Program
             ("A resumed session excludes the time nothing was running", CheckSessionResumeDurationAsync),
             ("A quiet session reports after ninety seconds, and only once", CheckProvisionalRecapAsync),
             ("A dormant session is driven by the tick, not only by presence", CheckDormantSessionTickAsync),
+            ("A session waits for its library rather than reporting zero", CheckSessionWaitsForItsLibraryAsync),
             ("Only a session's first recap announces itself", CheckRecapToastAsync),
             ("A session with nothing to show still says it ended", CheckQuietEndingToastAsync),
             ("A newly tracked game opens once, without stealing the window", CheckAutoOpenTrackedGameAsync),
@@ -2564,6 +2565,86 @@ internal static partial class Program
     // short nothing-happened sessions but a LONG empty session reports honestly; a game
     // switch ends the old session and starts the new one atomically; wording is
     // platform-terminology-correct; the card is screenshot/PNG-export material, no toast.
+    // Audit round 2, session-recap-1 — hunted, then independently confirmed by Codex on
+    // 4 August 2026. MainViewModel starts its one-second clock in its CONSTRUCTOR, and Steam's
+    // startup path awaits its live provider before populating the library rows (Xbox and PSN
+    // paint cached rows synchronously first). So a restored Steam session already past its
+    // resume window can come due on a tick that lands while SnapshotFor can still find
+    // nothing. Build treated that null end as ZERO unlocks; the silence rule then binned a
+    // genuinely EARNED session as a quiet ending on that fabricated zero; ReportRecap
+    // persisted the zeroes and PersistSessions removed the session, after which nothing
+    // downstream recomputes a delta — RefreshRecapHistory re-decorates a stored recap, it does
+    // not rebuild one.
+    //
+    // COMPOSED DELIBERATELY. The pair the finding names is the recorder against a library that
+    // has not loaded yet, which is why the lookup below answers null first and real second. A
+    // unit check that always supplies a snapshot cannot see this defect at all — the audit's
+    // own lesson about nine of ten defects being green while the co-actor was absent.
+    private static Task CheckSessionWaitsForItsLibraryAsync()
+    {
+        var t0 = new DateTimeOffset(2026, 8, 4, 20, 0, 0, TimeSpan.Zero);
+        var resume = TimeSpan.FromMinutes(5);
+        var rows = new Dictionary<string, SessionSnapshot>(StringComparer.Ordinal)
+        {
+            ["42"] = new(3, 20, null),
+        };
+        SessionSnapshot? Lookup(string key) => rows.TryGetValue(key, out var s) ? s : null;
+        SessionSnapshot? ByPlatform(string platform, string key) => Lookup(key);
+
+        var recorder = new SessionRecorder();
+        // Baseline 3, and four unlocks earned while it ran. Two minutes of play, which is
+        // UNDER the three-minute silence threshold — so a fabricated zero here does not merely
+        // under-report, it converts a real session into a quiet ending.
+        True(recorder.Observe("Steam", "42", "Idle Slayer", Lookup, t0) is null);
+        rows["42"] = new(7, 20, null);
+        True(recorder.Observe("Steam", null, null, Lookup, t0.AddMinutes(2), resume) is null);
+
+        // The app restarts: the library is EMPTY while it awaits its first live load, and the
+        // session is already past its resume window, so the very first tick finds it due.
+        rows.Clear();
+        var early = recorder.Tick(ByPlatform, t0.AddMinutes(30), resume);
+        Equal(0, early.Count);                        // no card built out of nothing…
+        Equal(0, recorder.DrainQuietEndings().Count); // …and no FALSE quiet ending either
+
+        // The library finishes loading. The session must now report the real delta.
+        rows["42"] = new(7, 20, null);
+        var due = recorder.Tick(ByPlatform, t0.AddMinutes(31), resume);
+        Equal(1, due.Count);
+        Equal(4, due[0].UnlocksEarned);
+        // Deferring cost NO accuracy, which is what makes holding the right answer rather than
+        // a compromise: the card is still stamped at the dormant moment, not at the tick that
+        // finally managed to build it.
+        Equal(t0.AddMinutes(2), due[0].EndedAt);
+
+        // The PROVISIONAL path holds too, and holds UNMARKED — spending the session's one
+        // provisional report on a card that could not be built would silence it for good.
+        var rows2 = new Dictionary<string, SessionSnapshot>(StringComparer.Ordinal)
+        {
+            ["7"] = new(1, 10, null),
+        };
+        SessionSnapshot? Lookup2(string key) => rows2.TryGetValue(key, out var s) ? s : null;
+        SessionSnapshot? ByPlatform2(string platform, string key) => Lookup2(key);
+
+        var provisional = new SessionRecorder();
+        True(provisional.Observe("Steam", "7", "Vampire Survivors", Lookup2, t0, resume) is null);
+        rows2["7"] = new(5, 10, null);
+        True(provisional.Observe("Steam", null, null, Lookup2, t0.AddMinutes(4), resume) is null);
+
+        // Ninety seconds quiet and still INSIDE the resume window, so the provisional card is
+        // due — but the library cannot answer, so nothing is reported and nothing is spent.
+        rows2.Clear();
+        Equal(0, provisional.Tick(ByPlatform2, t0.AddMinutes(4).AddSeconds(90), resume).Count);
+        Equal(0, provisional.DrainQuietEndings().Count);
+
+        // One second later the library answers and the provisional card arrives in full.
+        rows2["7"] = new(5, 10, null);
+        var late = provisional.Tick(ByPlatform2, t0.AddMinutes(4).AddSeconds(91), resume);
+        Equal(1, late.Count);
+        Equal(4, late[0].UnlocksEarned);
+
+        return Task.CompletedTask;
+    }
+
     private static Task CheckSessionRecorderAsync()
     {
         var recorder = new SessionRecorder();
@@ -4006,8 +4087,15 @@ internal static partial class Program
         var quietToasts = new List<string>();
         vm.RecapToastPresenter = (_, _, _, _) => quietToasts.Add("CARD");
         vm.SessionEndedToastPresenter = (game, detail, _, _) => quietToasts.Add($"{game}|{detail}");
+        // The baseline is deliberately NULL. This view model has no library rows, so
+        // SnapshotFor answers null for "t1" — and since 0.51.48 a session that HAS a baseline
+        // and cannot read its end is HELD rather than reported, because the delta would be
+        // fabricated (audit round 2, session-recap-1). A null baseline is a real production
+        // state — the game was already running when the app started — and keeps this check on
+        // its actual subject, the toast seam. The held case has its own check:
+        // "A session waits for its library rather than reporting zero".
         vm.Sessions.Restore("Xbox", new SessionRecorder.Active(
-            "t1", "Destiny", live, new SessionSnapshot(3, 40, 30),
+            "t1", "Destiny", live, null,
             TimeSpan.FromMinutes(2), null, live.AddMinutes(2)));
         vm.TickSessions();
         Equal(1, quietToasts.Count);
@@ -4329,9 +4417,13 @@ internal static partial class Program
             openRecap = open;
         };
 
-        // A session that has been quiet long enough to report, restored as dormant.
+        // A session that has been quiet long enough to report, restored as dormant. The
+        // baseline is deliberately NULL: this view model has no Xbox library rows, and since
+        // 0.51.48 a session with a baseline and an unreadable end is HELD rather than reported
+        // from a fabricated zero (session-recap-1). A null baseline is a real state — the game
+        // was already running at app start — and keeps this check on the toast seam it names.
         vm.Sessions.Restore("Xbox", new SessionRecorder.Active(
-            "t1", "Destiny", t0, new SessionSnapshot(3, 40, 30),
+            "t1", "Destiny", t0, null,
             TimeSpan.FromMinutes(45), null, t0.AddMinutes(45)));
         vm.TickSessions();
         Equal(1, toasts.Count);
@@ -4340,7 +4432,7 @@ internal static partial class Program
 
         // The same session revived and stopped again: the card updates, SILENTLY.
         vm.Sessions.Restore("Xbox", new SessionRecorder.Active(
-            "t1", "Destiny", t0, new SessionSnapshot(3, 40, 30),
+            "t1", "Destiny", t0, null,
             TimeSpan.FromMinutes(70), null, t0.AddMinutes(70))
         {
             RecapEverEmitted = true,

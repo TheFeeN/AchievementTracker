@@ -293,11 +293,23 @@ public sealed class SessionRecorder
                     return HoldDormant(platform, dormant, snapshotOf, now);
                 }
 
+                var end = snapshotOf(dormant.GameKey);
+                if (!startingDifferentGame && !CanReport(dormant, end))
+                {
+                    // The same guard the tick path uses — ONE rule, so the two report paths
+                    // cannot drift apart (the 0.51.36 lesson). A DIFFERENT game starting is
+                    // the one case that cannot hold: the platform's single slot is about to
+                    // be taken and there is nowhere to keep the old session, so that case
+                    // deliberately keeps the previous behaviour.
+                    _active[platform] = dormant;
+                    return null;
+                }
+
                 _active.Remove(platform);
                 // Finalised at the dormant stamp, NEVER at now: the session ended when the
                 // game did, not when the timer gave up waiting for it. Silent if the
                 // provisional already said exactly this.
-                recap = Finalise(platform, dormant, snapshotOf);
+                recap = Finalise(platform, dormant, end);
             }
 
             if (gameKey is not null)
@@ -354,8 +366,13 @@ public sealed class SessionRecorder
                 SessionRecap? recap;
                 if (resumeWindow <= TimeSpan.Zero || now - since >= resumeWindow)
                 {
+                    var end = Snapshot(held.GameKey);
+                    // The confirmed session-recap-1 path. Hold rather than finalise while the
+                    // library cannot answer: finalising here removes the session, so the
+                    // fabricated zero would be persisted with nothing left to correct it.
+                    if (!CanReport(held, end)) continue;
                     _active.Remove(platform);
-                    recap = Finalise(platform, held, Snapshot);
+                    recap = Finalise(platform, held, end);
                 }
                 else
                 {
@@ -385,23 +402,66 @@ public sealed class SessionRecorder
         // Marked whether or not a card actually results: the silence rule can refuse an empty
         // session, and re-asking every tick would build the same refusal over and over. The
         // moment has passed for this stretch either way, and a revival resets it.
+        var end = snapshotOf(dormant.GameKey);
+        if (!CanReport(dormant, end))
+        {
+            // Held UNMARKED so the next tick tries again — marking it here would spend the
+            // session's one provisional report on a card that could not be built.
+            _active[platform] = dormant;
+            return null;
+        }
+
         var wasReported = dormant.RecapEverEmitted;
         _active[platform] = dormant with { RecapEmitted = true, RecapEverEmitted = true };
         // Built at the dormant stamp, exactly as a final card is — the session is being
         // reported as though it ended when it went quiet, which is what makes the provisional
         // card and the final one identical when play does not resume.
-        return Reported(platform, dormant, snapshotOf, wasReported);
+        return Reported(platform, dormant, end, wasReported);
     }
+
+    /// <summary>
+    /// Whether a session can be reported HONESTLY right now: either the library answered for
+    /// its game, or there is no baseline to measure against anyway.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>This is the mirror of the 0.51.5 baseline gap, at the other end of the session</b> —
+    /// and the third appearance of one shape, "a consumer runs before the library rows exist"
+    /// (0.51.5, then 0.51.40's blank restored card, now this). There it was a null BASELINE
+    /// fabricating a 0% "before"; here it is a null END fabricating ZERO UNLOCKS, which is
+    /// worse: <see cref="Build"/>'s silence rule then bins a genuinely EARNED session as a
+    /// quiet ending on that fabricated zero, <c>ReportRecap</c> persists the zeroed facts, and
+    /// nothing downstream ever recomputes a delta — <c>RefreshRecapHistory</c> re-decorates a
+    /// stored recap, it does not rebuild one.
+    /// </para>
+    /// <para>
+    /// Confirmed reachable (audit round 2, <c>session-recap-1</c>, independently verified):
+    /// the one-second UI clock is started in <c>MainViewModel</c>'s CONSTRUCTOR, and Steam's
+    /// startup path awaits its live provider before populating the library rows, where Xbox
+    /// and PlayStation paint cached rows synchronously first. A restored Steam session already
+    /// past its resume window is therefore due on a tick that lands while the rows are empty.
+    /// </para>
+    /// <para>
+    /// <b>Holding costs no accuracy, which is what makes this right rather than a compromise:</b>
+    /// every card is built at the DORMANT STAMP, so a session reported three seconds or three
+    /// minutes later produces the identical card. The deliberate trade is that a game which has
+    /// permanently left the library never reports at all — silence rather than a wrong card,
+    /// the same "withhold rather than fabricate" doctrine as the lower-bound Xbox total that
+    /// draws no ring and 0.51.40's lifetime tile that hides instead of printing a zero.
+    /// </para>
+    /// </remarks>
+    private static bool CanReport(Active session, SessionSnapshot? end) =>
+        end is not null || session.Baseline is null;
 
     /// <summary>
     /// The last word on a session, or null when the provisional already said it. Caller must
     /// hold the gate and must already have removed the session.
     /// </summary>
     private SessionRecap? Finalise(
-        string platform, Active dormant, Func<string, SessionSnapshot?> snapshotOf) =>
+        string platform, Active dormant, SessionSnapshot? end) =>
         dormant.RecapEmitted
             ? null
-            : Reported(platform, dormant, snapshotOf, dormant.RecapEverEmitted);
+            : Reported(platform, dormant, end, dormant.RecapEverEmitted);
 
     /// <summary>
     /// Builds the card and, when there is none to build, banks a QUIET ENDING instead.
@@ -416,11 +476,13 @@ public sealed class SessionRecorder
     /// report can be a quiet ending, for the same reason revisions do not toast.
     /// </remarks>
     private SessionRecap? Reported(
-        string platform, Active dormant, Func<string, SessionSnapshot?> snapshotOf,
+        string platform, Active dormant, SessionSnapshot? end,
         bool wasReported)
     {
-        var recap = Build(platform, dormant, snapshotOf(dormant.GameKey),
-            dormant.DormantSince!.Value, wasReported);
+        // The end snapshot is resolved ONCE by the caller and passed in, so the value that
+        // cleared CanReport is the same value the card is built from — reading the library
+        // twice could answer differently across a load completing between the two calls.
+        var recap = Build(platform, dormant, end, dormant.DormantSince!.Value, wasReported);
         if (recap is null && !wasReported) _quiet.Add(new SessionEndedQuietly(platform, dormant.GameName));
         return recap;
     }
