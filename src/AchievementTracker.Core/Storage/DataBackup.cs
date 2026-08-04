@@ -118,52 +118,110 @@ public static class DataBackup
     {
         var staged = StagedRestorePath;
         if (!File.Exists(staged)) return null;
+
+        var entries = new[]
+        {
+            ("settings.json", AppPaths.SettingsPath),
+            ("settings.json.bak", AppPaths.SettingsPath + ".bak"),
+            ("cache.db", AppPaths.CacheDbPath),
+            ("cache.db.bak", AppPaths.CacheDbPath + ".bak"),
+        };
+
+        var pending = new List<(string EntryName, string LivePath, string TempPath)>();
+        var restored = new List<string>();
         try
         {
-            var restored = new List<string>();
+            // PHASE 1 — decompress every entry to a temporary file beside its destination,
+            // touching NO live file. Everything the archive can get wrong surfaces here: a bad
+            // CRC (verified when the entry stream closes), a truncated member, a full disk.
+            //
+            // 0.51.50 (audit round 2, storage-1, independently confirmed): this used to extract
+            // straight into the live files, and because ExtractToFile(overwrite: true) opens
+            // FileMode.Create it TRUNCATES the destination before writing a byte. A failure on
+            // the third of four entries therefore left both settings files already swapped and
+            // cache.db half-written — while the caller was handed the sentence "Your current
+            // data was kept", which was false. Measured during verification: 491,520 partial
+            // bytes reached the destination before the CRC threw.
             using (var archive = ZipFile.OpenRead(staged))
             {
-                foreach (var (entryName, livePath) in new[]
-                {
-                    ("settings.json", AppPaths.SettingsPath),
-                    ("settings.json.bak", AppPaths.SettingsPath + ".bak"),
-                    ("cache.db", AppPaths.CacheDbPath),
-                    ("cache.db.bak", AppPaths.CacheDbPath + ".bak"),
-                })
+                foreach (var (entryName, livePath) in entries)
                 {
                     var entry = archive.Entries.FirstOrDefault(e =>
                         e.Name.Equals(entryName, StringComparison.OrdinalIgnoreCase));
                     if (entry is null) continue;
-                    if (File.Exists(livePath))
-                        File.Copy(livePath, livePath + ".pre-restore", overwrite: true);
-                    entry.ExtractToFile(livePath, overwrite: true);
-                    restored.Add(entryName);
+                    var temp = livePath + StagedEntrySuffix;
+                    entry.ExtractToFile(temp, overwrite: true);
+                    pending.Add((entryName, livePath, temp));
                 }
             }
 
-            // The replaced database must never see the old database's WAL.
-            foreach (var sidecar in new[] { "-wal", "-shm" })
+            if (pending.Count == 0)
             {
-                var path = AppPaths.CacheDbPath + sidecar;
-                if (File.Exists(path)) File.Delete(path);
+                File.Delete(staged);
+                return null;
+            }
+
+            // PHASE 2 — swap. Every byte is already on disk and verified, so this is renames
+            // within one directory. That is as small as the "mixed set" window can be made
+            // without a filesystem transaction, and it is no longer where decompression
+            // failures land.
+            foreach (var (entryName, livePath, temp) in pending)
+            {
+                if (File.Exists(livePath))
+                    File.Copy(livePath, livePath + ".pre-restore", overwrite: true);
+                File.Move(temp, livePath, overwrite: true);
+                restored.Add(entryName);
+
+                // Deleted the INSTANT the database is replaced, not after the loop. A stale WAL
+                // beside a new cache.db is the corruption this cleanup exists to prevent, and
+                // sitting after the loop meant it was skipped on exactly the failure paths that
+                // needed it most.
+                if (string.Equals(livePath, AppPaths.CacheDbPath, StringComparison.OrdinalIgnoreCase))
+                    DeleteCacheSidecars();
             }
 
             File.Delete(staged);
-            return restored.Count > 0
-                ? $"Backup restored ({string.Join(", ", restored)}). The replaced files were kept as *.pre-restore copies."
-                : null;
+            return $"Backup restored ({string.Join(", ", restored)}). The replaced files were kept as *.pre-restore copies.";
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
         {
+            CleanUpTemporaries(pending);
+
+            // The staged archive is deliberately KEPT. Deleting it here destroyed the only
+            // record of what the owner asked for, so nothing could retry and nothing said so.
+            return restored.Count == 0
+                ? $"The backup could not be read ({ex.Message}). Your current data was kept — nothing was replaced — and the backup is still staged, so it will try again next time you start."
+                : $"The backup restore failed part-way ({ex.Message}). {string.Join(", ", restored)} was replaced and the previous files were kept as *.pre-restore copies. The backup is still staged and will try again next time you start.";
+        }
+    }
+
+    /// <summary>Suffix for a decompressed entry awaiting its swap into place.</summary>
+    private const string StagedEntrySuffix = ".restore-staged";
+
+    private static void DeleteCacheSidecars()
+    {
+        foreach (var sidecar in new[] { "-wal", "-shm" })
+        {
+            var path = AppPaths.CacheDbPath + sidecar;
+            if (File.Exists(path)) File.Delete(path);
+        }
+    }
+
+    private static void CleanUpTemporaries(
+        List<(string EntryName, string LivePath, string TempPath)> pending)
+    {
+        foreach (var (_, _, temp) in pending)
+        {
             try
             {
-                File.Delete(staged);
+                if (File.Exists(temp)) File.Delete(temp);
             }
-            catch (IOException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
+                // Best effort. A leftover temporary is inert — the next apply overwrites it —
+                // and failing the cleanup must never mask the restore failure being reported.
+                _ = ex;
             }
-
-            return $"The staged backup restore could not be applied ({ex.Message}). Your current data was kept.";
         }
     }
 

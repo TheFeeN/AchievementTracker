@@ -330,6 +330,7 @@ internal static partial class Program
             ("A dormant session is driven by the tick, not only by presence", CheckDormantSessionTickAsync),
             ("A session waits for its library rather than reporting zero", CheckSessionWaitsForItsLibraryAsync),
             ("A parked RTA reconcile does not block the next frame", CheckRtaGateFreeDuringReconcileAsync),
+            ("A failed backup restore changes nothing and can retry", CheckStagedRestoreIsAllOrNothingAsync),
             ("Only a session's first recap announces itself", CheckRecapToastAsync),
             ("A session with nothing to show still says it ended", CheckQuietEndingToastAsync),
             ("A newly tracked game opens once, without stealing the window", CheckAutoOpenTrackedGameAsync),
@@ -2197,6 +2198,120 @@ internal static partial class Program
     // files survive as *.pre-restore copies, the cache's WAL/SHM sidecars are deleted with
     // the swap (a stale WAL against a replaced database is a corruption hazard), and a zip
     // that is not a recognisable backup refuses to stage.
+    // Audit round 2, storage-1 — hunted, hand-verified, then independently confirmed by Codex
+    // on 4 August 2026 (which measured 491,520 partial bytes reaching a destination before the
+    // CRC threw). The staged restore extracted the four entries STRAIGHT INTO the live files,
+    // and ExtractToFile(overwrite: true) opens FileMode.Create, so each destination was
+    // truncated before a byte was written. A failure on the third entry left both settings
+    // files already swapped and cache.db half-written — and the caller was handed "Your current
+    // data was kept", which was false. The WAL cleanup sat after the loop inside the same try,
+    // so the failure path skipped it and left a stale WAL beside a half-written database, and
+    // the catch deleted the staged zip, destroying any chance of a retry.
+    //
+    // The failure is modelled by LOCKING the destination rather than corrupting archive bytes:
+    // it exercises the same catch, and a byte-corruption probe is what tripped the owner's
+    // antivirus during the audit (see AGENTS.md).
+    private static async Task CheckStagedRestoreIsAllOrNothingAsync()
+    {
+        Directory.CreateDirectory(AppPaths.DataDir);
+        var touched = new[]
+        {
+            AppPaths.SettingsPath, AppPaths.SettingsPath + ".bak",
+            AppPaths.CacheDbPath, AppPaths.CacheDbPath + ".bak",
+            AppPaths.CacheDbPath + "-wal", AppPaths.CacheDbPath + "-shm",
+            AppPaths.SettingsPath + ".pre-restore", AppPaths.CacheDbPath + ".pre-restore",
+            AppPaths.SettingsPath + ".restore-staged", AppPaths.CacheDbPath + ".restore-staged",
+            DataBackup.StagedRestorePath,
+        };
+        var preserved = new Dictionary<string, byte[]?>();
+        foreach (var path in touched)
+        {
+            preserved[path] = File.Exists(path) ? await File.ReadAllBytesAsync(path) : null;
+        }
+
+        var dest = Path.Combine(Path.GetTempPath(),
+            "AchievementTrackerChecks", "atomic-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dest);
+        try
+        {
+            // The era being backed up. A real database, because CreateBackup opens it.
+            await File.WriteAllTextAsync(AppPaths.SettingsPath, "{\"era\":\"old\"}");
+            if (File.Exists(AppPaths.CacheDbPath)) File.Delete(AppPaths.CacheDbPath);
+            using (var db = new Microsoft.Data.Sqlite.SqliteConnection(
+                $"Data Source={AppPaths.CacheDbPath};Pooling=False"))
+            {
+                db.Open();
+                using var create = db.CreateCommand();
+                create.CommandText = "CREATE TABLE era(name TEXT); INSERT INTO era VALUES ('old');";
+                create.ExecuteNonQuery();
+            }
+            var zip = DataBackup.CreateBackup(dest, DateTimeOffset.Now);
+
+            // Time passes: the live files move on, and a stale WAL appears beside the database.
+            await File.WriteAllTextAsync(AppPaths.SettingsPath, "{\"era\":\"new\"}");
+            using (var db = new Microsoft.Data.Sqlite.SqliteConnection(
+                $"Data Source={AppPaths.CacheDbPath};Pooling=False"))
+            {
+                db.Open();
+                using var update = db.CreateCommand();
+                update.CommandText = "UPDATE era SET name = 'new';";
+                update.ExecuteNonQuery();
+            }
+            await File.WriteAllTextAsync(AppPaths.CacheDbPath + "-wal", "stale");
+            var liveDatabase = await File.ReadAllBytesAsync(AppPaths.CacheDbPath);
+            DataBackup.StageRestore(zip);
+
+            // Block the apply at the CACHE entry — the third of four, and precisely the case
+            // that used to leave both settings files already swapped behind it.
+            string? notice;
+            using (new FileStream(AppPaths.CacheDbPath + ".restore-staged",
+                       FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                notice = DataBackup.ApplyStagedRestoreIfPresent();
+            }
+
+            // NOTHING was replaced. This is the finding: settings must not have gone across.
+            Equal("{\"era\":\"new\"}", await File.ReadAllTextAsync(AppPaths.SettingsPath));
+            var afterFailure = await File.ReadAllBytesAsync(AppPaths.CacheDbPath);
+            True(Enumerable.SequenceEqual(liveDatabase, afterFailure));
+            True(!File.Exists(AppPaths.SettingsPath + ".pre-restore"));
+            // …the message says so, instead of the opposite…
+            True(notice is not null
+                && notice.Contains("nothing was replaced", StringComparison.OrdinalIgnoreCase));
+            // …and the backup survives, so the owner's request is not silently destroyed.
+            True(File.Exists(DataBackup.StagedRestorePath));
+
+            // The retry that keeping it makes possible actually works, and this time the
+            // sidecar goes with the database it no longer belongs to.
+            File.Delete(AppPaths.CacheDbPath + ".restore-staged");
+            var second = DataBackup.ApplyStagedRestoreIfPresent();
+            True(second is not null && second.Contains("Backup restored", StringComparison.Ordinal));
+            Equal("{\"era\":\"old\"}", await File.ReadAllTextAsync(AppPaths.SettingsPath));
+            var afterRetry = await File.ReadAllBytesAsync(AppPaths.CacheDbPath);
+            True(!Enumerable.SequenceEqual(liveDatabase, afterRetry));
+            True(!File.Exists(AppPaths.CacheDbPath + "-wal"));
+            True(!File.Exists(DataBackup.StagedRestorePath));
+            // No decompressed leftovers survive either pass.
+            True(!File.Exists(AppPaths.SettingsPath + ".restore-staged"));
+            True(!File.Exists(AppPaths.CacheDbPath + ".restore-staged"));
+        }
+        finally
+        {
+            foreach (var (path, bytes) in preserved)
+            {
+                if (bytes is null)
+                {
+                    if (File.Exists(path)) File.Delete(path);
+                }
+                else
+                {
+                    await File.WriteAllBytesAsync(path, bytes);
+                }
+            }
+            try { Directory.Delete(dest, recursive: true); } catch (IOException) { }
+        }
+    }
+
     private static async Task CheckBackupRestoreAsync()
     {
         Directory.CreateDirectory(AppPaths.DataDir);
