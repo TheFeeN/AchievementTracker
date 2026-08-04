@@ -1763,6 +1763,15 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         else if (info.Platform.Equals("PlayStation", StringComparison.OrdinalIgnoreCase))
             Psn.AddUnreadUnlock(info.GameKey);
 
+        // Everything above is RECORD-KEEPING and always runs — the feed, the unread count and
+        // the per-game badge are all still true of an unlock earned while the app was closed.
+        // Only the INTERRUPTION below is withheld once it is old news (owner-reported and
+        // owner-decided, 4 August 2026; see UnlockRecency). The launch sync discovers such
+        // unlocks as new and used to push them through this banner exactly like a live one,
+        // while the "While you were away" digest was already reporting them — two signals for
+        // one unlock.
+        if (!UnlockRecency.ShouldInterrupt(info.UnlockedAt, DateTimeOffset.Now)) return;
+
         _bannerUnlockCount = IsUnlockBannerVisible ? _bannerUnlockCount + 1 : 1;
         var detail = new List<string>();
         if (info.RarityPercent is { } rarity) detail.Add($"{rarity:0.#}% rarity");

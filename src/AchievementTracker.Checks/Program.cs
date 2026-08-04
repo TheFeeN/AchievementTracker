@@ -331,6 +331,7 @@ internal static partial class Program
             ("A session waits for its library rather than reporting zero", CheckSessionWaitsForItsLibraryAsync),
             ("A parked RTA reconcile does not block the next frame", CheckRtaGateFreeDuringReconcileAsync),
             ("A failed backup restore changes nothing and can retry", CheckStagedRestoreIsAllOrNothingAsync),
+            ("An unlock earned while the app was closed does not interrupt", CheckStaleUnlocksDoNotInterruptAsync),
             ("Only a session's first recap announces itself", CheckRecapToastAsync),
             ("A session with nothing to show still says it ended", CheckQuietEndingToastAsync),
             ("A newly tracked game opens once, without stealing the window", CheckAutoOpenTrackedGameAsync),
@@ -2211,6 +2212,45 @@ internal static partial class Program
     // The failure is modelled by LOCKING the destination rather than corrupting archive bytes:
     // it exercises the same catch, and a byte-corruption probe is what tripped the owner's
     // antivirus during the audit (see AGENTS.md).
+    // Owner-reported 4 August 2026: an achievement earned ~15 minutes earlier, while the app
+    // was CLOSED, produced the unlock banner the instant he opened the app. The launch sync
+    // discovers it as new and pushed it through the same funnel as a live unlock — there was no
+    // age or provenance check anywhere on that path. The "While you were away" digest (0.50.7)
+    // was already reporting the same unlock, so one unlock produced TWO signals, which is the
+    // class of double-notification 0.51.43 exists to prevent.
+    //
+    // Owner decision: a fifteen-minute window, so something earned seconds before launch still
+    // announces itself. BEHAVIOURAL through the real view model, and the record-keeping
+    // assertions matter as much as the banner ones — the fix must withhold the interruption
+    // WITHOUT losing the unlock.
+    private static async Task CheckStaleUnlocksDoNotInterruptAsync()
+    {
+        // The policy's own boundary, including the owner's exact case.
+        var now = new DateTimeOffset(2026, 8, 4, 20, 0, 0, TimeSpan.Zero);
+        True(UnlockRecency.ShouldInterrupt(now.AddSeconds(-30), now));
+        True(UnlockRecency.ShouldInterrupt(now.AddMinutes(-14), now));
+        True(!UnlockRecency.ShouldInterrupt(now.AddMinutes(-15), now));   // his reported case
+        True(!UnlockRecency.ShouldInterrupt(now.AddHours(-3), now));
+        // A skewed or future stamp announces rather than being silently swallowed.
+        True(UnlockRecency.ShouldInterrupt(now.AddMinutes(5), now));
+
+        await using var vm = new MainViewModel();
+
+        // Earned moments ago: interrupting is the whole point.
+        var live = new XboxAchievementDef("1", "scid", "The Life Exotic", "", "", false, "", 25, null);
+        vm.Xbox.OnAchievementUnlocked("t1", live, DateTimeOffset.Now.AddSeconds(-30));
+        True(vm.IsUnlockBannerVisible);
+        Equal(1, vm.RecentUnlockCount);
+
+        vm.IsUnlockBannerVisible = false;
+
+        // Earned while the app was closed, and found by the launch sync.
+        var stale = new XboxAchievementDef("2", "scid", "Sepiks Prime", "", "", false, "", 25, null);
+        vm.Xbox.OnAchievementUnlocked("t1", stale, DateTimeOffset.Now.AddMinutes(-20));
+        True(!vm.IsUnlockBannerVisible);   // no interruption…
+        Equal(2, vm.RecentUnlockCount);    // …but it is still recorded, not lost
+    }
+
     private static async Task CheckStagedRestoreIsAllOrNothingAsync()
     {
         Directory.CreateDirectory(AppPaths.DataDir);
