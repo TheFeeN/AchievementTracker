@@ -130,6 +130,7 @@ public sealed class XboxRtaWatcher
     public async Task NotifyPresenceAsync(XboxPresence presence, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(presence);
+        List<string>? pending = null;
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
@@ -195,13 +196,18 @@ public sealed class XboxRtaWatcher
             {
                 // Reconcile newly-subscribed ACTIVE titles: this closes the launch window
                 // between game start and subscription (plan decision 1).
-                await TrySubscribeAsync(tracked, reconcile: tracked.Active, ct).ConfigureAwait(false);
+                var due = await TrySubscribeAsync(tracked, reconcile: tracked.Active, ct)
+                    .ConfigureAwait(false);
+                if (due is not null) (pending ??= []).Add(due);
             }
         }
         finally
         {
             _gate.Release();
         }
+
+        // Outside the gate deliberately — see TrySubscribeAsync (RTA-1).
+        await ReconcilePendingAsync(pending, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -211,19 +217,27 @@ public sealed class XboxRtaWatcher
     /// </summary>
     public async Task HandleConnectedAsync(CancellationToken ct = default)
     {
+        List<string>? pending = null;
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             ClearSubscriptions();
             foreach (var tracked in SnapshotTitles())
             {
-                await TrySubscribeAsync(tracked, reconcile: tracked.Active, ct).ConfigureAwait(false);
+                var due = await TrySubscribeAsync(tracked, reconcile: tracked.Active, ct)
+                    .ConfigureAwait(false);
+                if (due is not null) (pending ??= []).Add(due);
             }
         }
         finally
         {
             _gate.Release();
         }
+
+        // Outside the gate deliberately — a reconnect resubscribes EVERY tracked title, so
+        // holding it across each one's reconcile was the worst case of RTA-1: every frame
+        // arriving during the catch-up queued behind the whole batch.
+        await ReconcilePendingAsync(pending, ct).ConfigureAwait(false);
     }
 
     /// <summary>The socket dropped: every subscription id is now meaningless.</summary>
@@ -238,6 +252,7 @@ public sealed class XboxRtaWatcher
     public async Task HandleEventAsync(int subscriptionId, JsonElement payload,
         CancellationToken ct = default)
     {
+        string? pending = null;
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
@@ -293,14 +308,19 @@ public sealed class XboxRtaWatcher
             if (recordedNew)
             {
                 // One snapshot fetch heals player state, counts, and Gamerscore through
-                // the existing monotonic save path (no new cache write paths).
-                await ReconcileTitleAsync(tracked.TitleId, ct).ConfigureAwait(false);
+                // the existing monotonic save path (no new cache write paths). Deferred to
+                // outside the gate (RTA-1): the toast has already been raised by this point,
+                // so holding the gate through a budget-paced round trip only delayed the NEXT
+                // frame — which is precisely the second unlock of a burst.
+                pending = tracked.TitleId;
             }
         }
         finally
         {
             _gate.Release();
         }
+
+        if (pending is not null) await ReconcileTitleAsync(pending, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -386,7 +406,19 @@ public sealed class XboxRtaWatcher
         return fromDefs ?? DeriveModernScid(titleId);
     }
 
-    private async Task TrySubscribeAsync(TrackedTitle tracked, bool reconcile, CancellationToken ct)
+    /// <summary>
+    /// Subscribes the title and returns the title id that still needs reconciling, or null.
+    /// </summary>
+    /// <remarks>
+    /// <b>It RETURNS the reconcile instead of performing it, and that is the whole point</b>
+    /// (audit round 2, <c>RTA-1</c>). The reconcile is a budget-paced OpenXBL round trip, and
+    /// every caller of this method holds <see cref="_gate"/> — so awaiting it here parked the
+    /// shared watcher gate on the request scheduler, where at the hard floor it can wait the
+    /// remainder of a FIVE-MINUTE probe interval. Later achievement frames, presence updates
+    /// and reconnects all queue on that gate, so a second unlock in a burst could not be
+    /// deduped, recorded or toasted until it released.
+    /// </remarks>
+    private async Task<string?> TrySubscribeAsync(TrackedTitle tracked, bool reconcile, CancellationToken ct)
     {
         int subscriptionId;
         try
@@ -399,7 +431,7 @@ public sealed class XboxRtaWatcher
         {
             // Not connected or rejected — the next presence tick or reconnect retries.
             _diagnostics.WriteException("Xbox", "Rta.Subscribe", ex, severity: "Warning");
-            return;
+            return null;
         }
 
         lock (_titles)
@@ -413,8 +445,31 @@ public sealed class XboxRtaWatcher
         // stale cache the instant coverage is real.
         CoverageChanged?.Invoke(tracked.TitleId);
 
-        if (reconcile)
-            await ReconcileTitleAsync(tracked.TitleId, ct).ConfigureAwait(false);
+        return reconcile ? tracked.TitleId : null;
+    }
+
+    /// <summary>
+    /// Runs the reconciles a handler collected, AFTER it has released <see cref="_gate"/>.
+    /// </summary>
+    /// <remarks>
+    /// Safe outside the gate because <see cref="ReconcileTitleAsync"/> takes only a title id
+    /// and touches the cache and the data source — never <c>_titles</c> or
+    /// <c>_bySubscription</c>, which have their own <c>lock</c> anyway. Two reconciles landing
+    /// on one title cannot corrupt anything either: the save path is monotonic and unlocks go
+    /// through the shared dedupe, which is exactly why the polling watcher and this one have
+    /// always been able to write concurrently. Distinct ids only avoid duplicate traffic.
+    /// <para>
+    /// The handler still awaits this before its own task completes, so callers see no change
+    /// in contract — only the gate is released earlier.
+    /// </para>
+    /// </remarks>
+    private async Task ReconcilePendingAsync(List<string>? titleIds, CancellationToken ct)
+    {
+        if (titleIds is null) return;
+        foreach (var titleId in titleIds.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            await ReconcileTitleAsync(titleId, ct).ConfigureAwait(false);
+        }
     }
 
     private async Task ReconcileTitleAsync(string titleId, CancellationToken ct)

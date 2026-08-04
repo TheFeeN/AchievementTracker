@@ -329,6 +329,7 @@ internal static partial class Program
             ("A quiet session reports after ninety seconds, and only once", CheckProvisionalRecapAsync),
             ("A dormant session is driven by the tick, not only by presence", CheckDormantSessionTickAsync),
             ("A session waits for its library rather than reporting zero", CheckSessionWaitsForItsLibraryAsync),
+            ("A parked RTA reconcile does not block the next frame", CheckRtaGateFreeDuringReconcileAsync),
             ("Only a session's first recap announces itself", CheckRecapToastAsync),
             ("A session with nothing to show still says it ended", CheckQuietEndingToastAsync),
             ("A newly tracked game opens once, without stealing the window", CheckAutoOpenTrackedGameAsync),
@@ -5625,6 +5626,99 @@ internal static partial class Program
         True(xboxVm.Contains("CoverageChanged += ", StringComparison.Ordinal));
     }
 
+    // Audit round 2, RTA-1 — hunted, then independently confirmed by Codex on 4 August 2026.
+    // All three public RTA handlers take the watcher's single gate and release it only in
+    // their outer finally, and BOTH a successful active-title subscribe and a newly-recorded
+    // unlock awaited ReconcileTitleAsync inside that scope. A reconcile is a budget-paced
+    // OpenXBL round trip: at the hard floor it can wait the remainder of a FIVE-MINUTE probe
+    // interval, so every later achievement frame, presence update and reconnect queued behind
+    // the gate — the second unlock of a burst could not even be deduped, recorded or toasted.
+    //
+    // The polling fallback did not rescue it, which is what made this a high rather than a
+    // nuisance: TrySubscribeAsync raises CoverageChanged BEFORE the reconcile, so the polling
+    // watcher has already stretched to the five-minute RTA safety cadence by then, and that
+    // poll shares the very same paced client.
+    //
+    // BEHAVIOURAL, and it has to be: the defect is not what any one method computes, it is
+    // what the gate is doing while a request is parked. The stall stands in for the budget
+    // wait. Under the old code the second handler blocks on the gate and this check times out.
+    private static async Task CheckRtaGateFreeDuringReconcileAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            var subscriber = new FakeRtaSubscriber();
+            var source = new FakeXboxSource();
+            var parked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            source.AchievementStall = async () =>
+            {
+                reached.TrySetResult();
+                await parked.Task.ConfigureAwait(false);
+            };
+
+            var watcher = new XboxRtaWatcher(subscriber, source, cache, "u");
+
+            // An active title subscribes and enters its reconcile, which parks on the budget.
+            var presence = watcher.NotifyPresenceAsync(new XboxPresence(true, [
+                new XboxActiveTitle("111", "Destiny", "PC")]));
+            await reached.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            True(!presence.IsCompleted);            // still inside the parked reconcile
+            Equal(1, Volatile.Read(ref source.AchievementCalls));
+
+            // THE POINT. With that reconcile still parked, another handler must run straight
+            // through. Before this fix it waited on the gate for the whole budget interval.
+            await watcher.NotifyPresenceAsync(new XboxPresence(false, []))
+                .WaitAsync(TimeSpan.FromSeconds(5));
+
+            // …and the parked reconcile still completes normally once the budget frees up, so
+            // the work was deferred out of the lock, not dropped.
+            parked.SetResult();
+            await presence.WaitAsync(TimeSpan.FromSeconds(5));
+
+            // LEG 2 — the EVENT path's own reconcile. This is the one the finding names as
+            // delaying the SECOND unlock of a burst, and it is a separate call site, so the
+            // subscribe leg above cannot pin it.
+            const string scid = "37770100-aaaa-bbbb-cccc-ddddeeee0002";
+            XboxAchievementDef[] defs =
+            [
+                new("1", scid, "First", "", "", false, "", 10, null),
+                new("2", scid, "Second", "", "", false, "", 10, null),
+            ];
+            // Cached defs are what ResolveScid reads, so the frame below addresses the title
+            // the watcher actually subscribed.
+            cache.SaveXboxSnapshot("u", new XboxSnapshot("222", defs,
+                new Dictionary<string, XboxAchievementState>(), DateTimeOffset.UtcNow));
+
+            source.AchievementStall = null;            // the subscribe reconcile runs normally
+            source.CurrentSnapshot = new XboxSnapshot("222", defs,
+                new Dictionary<string, XboxAchievementState>(), DateTimeOffset.UtcNow);
+            await watcher.NotifyPresenceAsync(new XboxPresence(true, [
+                new XboxActiveTitle("222", "Halo", "PC")])).WaitAsync(TimeSpan.FromSeconds(5));
+            var subId = subscriber.Subscriptions[^1].Id;
+
+            var parkedEvent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var reachedEvent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            source.AchievementStall = async () =>
+            {
+                reachedEvent.TrySetResult();
+                await parkedEvent.Task.ConfigureAwait(false);
+            };
+
+            using var frame = JsonDocument.Parse(
+                $$"""{"serviceConfigId":"{{scid}}","progression":[{"id":"2","progressState":"Achieved","timeUnlocked":"2026-08-04T12:00:00Z","requirements":[]}],"contractVersion":1}""");
+            var evt = watcher.HandleEventAsync(subId, frame.RootElement.Clone());
+            await reachedEvent.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            True(!evt.IsCompleted);                    // parked inside the unlock's reconcile
+
+            // The next frame must not be stuck behind the previous one's catch-up fetch.
+            await watcher.NotifyPresenceAsync(new XboxPresence(false, []))
+                .WaitAsync(TimeSpan.FromSeconds(5));
+
+            parkedEvent.SetResult();
+            await evt.WaitAsync(TimeSpan.FromSeconds(5));
+        });
+    }
+
     private static async Task CheckRtaWatcherSubscriptionLifecycleAsync()
     {
         await WithCacheAsync(async cache =>
@@ -8704,14 +8798,22 @@ internal sealed class FakeXboxSource : IXboxDataSource
     /// </summary>
     public Exception? AchievementFailure { get; set; }
 
-    public Task<XboxSnapshot> GetAchievementsAsync(string xuid, string titleId, int expectedTotal = 0, CancellationToken ct = default)
+    /// <summary>
+    /// Optional stall, awaited INSIDE the achievement fetch. Models a request parked on the
+    /// OpenXBL budget scheduler, which is what RTA-1 turned on: at the hard floor a reconcile
+    /// can wait the remainder of a five-minute probe interval. Null for every other check.
+    /// </summary>
+    public Func<Task>? AchievementStall;
+
+    public async Task<XboxSnapshot> GetAchievementsAsync(string xuid, string titleId, int expectedTotal = 0, CancellationToken ct = default)
     {
         LastAchievementLane = XboxRequestLanes.Current;
         Interlocked.Increment(ref AchievementCalls);
         AchievementTitles.Enqueue(titleId);
+        if (AchievementStall is { } stall) await stall().ConfigureAwait(false);
         return AchievementFailure is { } failure
-            ? Task.FromException<XboxSnapshot>(failure)
-            : Task.FromResult(CurrentSnapshot);
+            ? throw failure
+            : CurrentSnapshot;
     }
 
     private static XboxSnapshot ProgramSnapshot() =>
