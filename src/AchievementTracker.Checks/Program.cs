@@ -332,6 +332,7 @@ internal static partial class Program
             ("A parked RTA reconcile does not block the next frame", CheckRtaGateFreeDuringReconcileAsync),
             ("A failed backup restore changes nothing and can retry", CheckStagedRestoreIsAllOrNothingAsync),
             ("An unlock earned while the app was closed does not interrupt", CheckStaleUnlocksDoNotInterruptAsync),
+            ("The update button offers only a newer staged build, and Cancel aborts", CheckStagedBuildUpdateAsync),
             ("Only a session's first recap announces itself", CheckRecapToastAsync),
             ("A session with nothing to show still says it ended", CheckQuietEndingToastAsync),
             ("A newly tracked game opens once, without stealing the window", CheckAutoOpenTrackedGameAsync),
@@ -2223,6 +2224,83 @@ internal static partial class Program
     // announces itself. BEHAVIOURAL through the real view model, and the record-keeping
     // assertions matter as much as the banner ones — the fix must withhold the interruption
     // WITHOUT losing the unlock.
+    // Owner request, 4 August 2026: a header button that pulls in a promoted build and restarts,
+    // so the manual close/build/reopen dance stops being a faff. His constraints, verbatim:
+    // it lives next to the title on the main screen, not in Settings; it appears ONLY when there
+    // is something newer; and it must NOT exist in release builds or anything he shares.
+    //
+    // The safety rule behind the staged folder is worth restating here, because it is the whole
+    // reason this is safe: verification deliberately builds BROKEN code, several times per
+    // candidate, to prove each check can fail. A button watching the raw build output would
+    // offer those. Only a verified, checked, committed candidate is promoted into staged-build/.
+    private static async Task CheckStagedBuildUpdateAsync()
+    {
+        // Only a genuinely newer build counts. Equal must not nag, and anything unreadable is
+        // silently no-update rather than a prompt the owner cannot trust.
+        Equal("0.51.52.0", StagedBuildUpdate.AvailableVersion("0.51.52.0", "0.51.51.0"));
+        True(StagedBuildUpdate.AvailableVersion("0.51.51.0", "0.51.51.0") is null);
+        True(StagedBuildUpdate.AvailableVersion("0.51.50.0", "0.51.51.0") is null);
+        True(StagedBuildUpdate.AvailableVersion(null, "0.51.51.0") is null);
+        True(StagedBuildUpdate.AvailableVersion("not-a-version", "0.51.51.0") is null);
+
+        // The dialog names the version, and warns about lost live coverage ONLY while a game is
+        // tracked (owner's choice over blocking or staying silent).
+        var quiet = StagedBuildUpdate.ConfirmMessage("0.51.52", gameTracked: false);
+        True(quiet.Contains("0.51.52", StringComparison.Ordinal));
+        True(!quiet.Contains("tracked", StringComparison.OrdinalIgnoreCase));
+        var playing = StagedBuildUpdate.ConfirmMessage("0.51.52", gameTracked: true);
+        True(playing.Contains("tracked right now", StringComparison.Ordinal));
+        True(playing.Contains("fifteen seconds", StringComparison.Ordinal));
+
+        // The helper script must wait for THIS process, keep a rollback, swap, relaunch, and
+        // remove itself. A running exe cannot overwrite itself, which is why any of this exists.
+        var script = StagedBuildUpdate.RestartScript(4242, @"C:\repo\staged-build", @"C:\app\bin", @"C:\app\bin\x.exe");
+        True(script.Contains("PID eq 4242", StringComparison.Ordinal));
+        True(script.Contains(@"C:\app\bin.pre-update", StringComparison.Ordinal));   // rollback first
+        True(script.Contains(@"robocopy ""C:\repo\staged-build"" ""C:\app\bin""", StringComparison.Ordinal));
+        True(script.Contains(@"start """" ""C:\app\bin\x.exe""", StringComparison.Ordinal));
+        True(script.Contains("del \"%~f0\"", StringComparison.Ordinal));
+
+#if DEBUG
+        // Behavioural: CANCEL must abort. A misclick restarting the app is the one failure that
+        // costs the owner his current view mid-game.
+        var repoRoot = FindRepositoryRoot();
+        var stagedDir = Path.Combine(repoRoot, StagedBuildUpdate.FolderName);
+        var createdHere = !Directory.Exists(stagedDir);
+        Directory.CreateDirectory(stagedDir);
+        try
+        {
+            await using var vm = new MainViewModel();
+            var ran = new List<string>();
+            vm.UpdateRunner = path => ran.Add(path);
+
+            vm.StagedUpdateVersion = "0.51.52";
+            vm.UpdateConfirmPresenter = _ => false;
+            vm.ApplyStagedUpdateCommand.Execute(null);
+            Equal(0, ran.Count);                       // declined: nothing happens at all
+
+            vm.UpdateConfirmPresenter = _ => true;
+            vm.ApplyStagedUpdateCommand.Execute(null);
+            Equal(1, ran.Count);
+            True(File.Exists(ran[0]));                 // the helper was actually written…
+            var written = await File.ReadAllTextAsync(ran[0]);
+            True(written.Contains("PID eq " + Environment.ProcessId, StringComparison.Ordinal));
+            File.Delete(ran[0]);
+
+            // …and with nothing staged there is nothing to offer, so the command is inert.
+            vm.StagedUpdateVersion = null;
+            vm.ApplyStagedUpdateCommand.Execute(null);
+            Equal(1, ran.Count);
+        }
+        finally
+        {
+            if (createdHere && Directory.Exists(stagedDir)) Directory.Delete(stagedDir, recursive: true);
+        }
+#else
+        await Task.CompletedTask;
+#endif
+    }
+
     private static async Task CheckStaleUnlocksDoNotInterruptAsync()
     {
         // The policy's own boundary, including the owner's exact case.

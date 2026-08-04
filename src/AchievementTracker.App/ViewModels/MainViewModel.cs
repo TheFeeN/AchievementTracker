@@ -107,6 +107,17 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             Xbox.UpdateRefreshText();
             Psn.UpdateRefreshText();
             TickSessions();
+#if DEBUG
+            // The button is useless if it only looks once at startup: a build promoted while
+            // he is using the app would not appear until he restarted, which is the very thing
+            // it exists to avoid. Throttled to every fifteenth tick — two version reads and a
+            // directory probe, and only ever in DEBUG.
+            if (++_stagedUpdateTicks >= 15)
+            {
+                _stagedUpdateTicks = 0;
+                RefreshStagedUpdate();
+            }
+#endif
         };
         _refreshClock.Start();
 
@@ -325,6 +336,8 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         // of the restored session rather than the start of a new one.
         RestoreSessions();
         RestoreLastRecap();
+        // DEBUG-only, and cheap: one directory probe and two version reads. No-op in Release.
+        RefreshStagedUpdate();
 
         // PlayStation starts first so its configured identity and cached
         // library are visible before any live platform initialization finishes.
@@ -1153,6 +1166,120 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     /// <summary>Test seam: same contract again, for the quiet-ending toast.</summary>
     internal Action<string, string, string?, Action> SessionEndedToastPresenter { get; set; }
         = Views.NotificationWindow.ShowSessionEnded;
+
+    /// <summary>
+    /// The version of a promoted build waiting to be applied, or null when there is none.
+    /// Drives the header's update button (owner request, 4 August 2026).
+    /// </summary>
+    /// <remarks>
+    /// <b>DEBUG ONLY, by owner instruction</b> — *"i would not want this to be a thing in
+    /// release builds or if i do ever share it with others"*. The property is declared
+    /// unconditionally so the header binding always resolves, but **everything that could ever
+    /// set it is inside <c>#if DEBUG</c>**, so in a Release build it stays null forever, the
+    /// button never appears, and no update machinery exists to run.
+    /// </remarks>
+    [ObservableProperty]
+    private string? _stagedUpdateVersion;
+
+#if DEBUG
+    private int _stagedUpdateTicks;
+#endif
+
+    /// <summary>Test seam: shows the confirm dialog and returns true to go ahead.</summary>
+    internal Func<string, bool> UpdateConfirmPresenter { get; set; } = message =>
+        System.Windows.MessageBox.Show(
+            message, "Achievement Tracker", System.Windows.MessageBoxButton.OKCancel,
+            System.Windows.MessageBoxImage.Question) == System.Windows.MessageBoxResult.OK;
+
+    /// <summary>Test seam: runs the helper script and shuts the app down.</summary>
+    internal Action<string>? UpdateRunner { get; set; }
+
+    /// <summary>Whether any platform is tracking a game, for the confirm dialog's warning.</summary>
+    private bool IsTrackingAGame() =>
+        IsGameRunning || Xbox.IsGameRunning || Psn.IsGameRunning;
+
+    /// <summary>
+    /// Looks for a promoted build newer than this one. No-op in Release.
+    /// </summary>
+    internal void RefreshStagedUpdate()
+    {
+#if DEBUG
+        try
+        {
+            var staged = StagedBuildDirectory();
+            if (staged is null) { StagedUpdateVersion = null; return; }
+            var dll = System.IO.Path.Combine(staged, "AchievementTracker.App.dll");
+            if (!System.IO.File.Exists(dll)) { StagedUpdateVersion = null; return; }
+            StagedUpdateVersion = StagedBuildUpdate.AvailableVersion(
+                System.Diagnostics.FileVersionInfo.GetVersionInfo(dll).FileVersion,
+                System.Diagnostics.FileVersionInfo.GetVersionInfo(System.IO.Path.Combine(
+                    AppContext.BaseDirectory, "AchievementTracker.App.dll")).FileVersion);
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+        {
+            // A developer convenience must never be able to break startup.
+            StagedUpdateVersion = null;
+        }
+#endif
+    }
+
+#if DEBUG
+    /// <summary>The promoted-build folder beside the solution file, or null when not found.</summary>
+    private static string? StagedBuildDirectory()
+    {
+        var dir = new System.IO.DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !System.IO.File.Exists(
+                   System.IO.Path.Combine(dir.FullName, "AchievementTracker.slnx")))
+        {
+            dir = dir.Parent;
+        }
+        if (dir is null) return null;
+        var staged = System.IO.Path.Combine(dir.FullName, StagedBuildUpdate.FolderName);
+        return System.IO.Directory.Exists(staged) ? staged : null;
+    }
+#endif
+
+    /// <summary>
+    /// Confirms, then hands off to a helper script that waits for this process to exit, swaps
+    /// the promoted build in, and relaunches. No-op in Release.
+    /// </summary>
+    [RelayCommand]
+    private void ApplyStagedUpdate()
+    {
+#if DEBUG
+        if (StagedUpdateVersion is not { Length: > 0 } version) return;
+        if (StagedBuildDirectory() is not { } staged) return;
+        if (!UpdateConfirmPresenter(StagedBuildUpdate.ConfirmMessage(version, IsTrackingAGame())))
+            return;
+
+        var script = System.IO.Path.Combine(System.IO.Path.GetTempPath(),
+            $"achievementtracker-update-{Environment.ProcessId}.cmd");
+        System.IO.File.WriteAllText(script, StagedBuildUpdate.RestartScript(
+            Environment.ProcessId,
+            staged,
+            AppContext.BaseDirectory.TrimEnd(System.IO.Path.DirectorySeparatorChar),
+            System.IO.Path.Combine(AppContext.BaseDirectory, "AchievementTracker.App.exe")));
+
+        // Default runner is separated out so a check can drive the whole command without
+        // starting a process or shutting the app down.
+        (UpdateRunner ?? DefaultUpdateRunner)(script);
+#endif
+    }
+
+#if DEBUG
+    private static void DefaultUpdateRunner(string script)
+    {
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = "cmd.exe",
+            Arguments = $"/c \"{script}\"",
+            UseShellExecute = true,
+            CreateNoWindow = true,
+            WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden,
+        });
+        System.Windows.Application.Current?.Shutdown();
+    }
+#endif
 
     /// <summary>
     /// Announces sessions that ended with nothing worth a card (owner request, 3 August
