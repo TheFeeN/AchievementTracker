@@ -2311,6 +2311,10 @@ internal static partial class Program
             FindRepositoryRoot(), "src", "AchievementTracker.App", "MainWindow.xaml.cs"));
         True(window.Contains("UpdateConfirmPresenter = ShowConfirmAsync", StringComparison.Ordinal));
         True(window.Contains("ConfirmOverlay.Visibility = Visibility.Visible", StringComparison.Ordinal));
+        // An overlay that does not exempt itself from the background block turns its own
+        // buttons off. That shipped in 0.51.56 and the owner hit it within minutes: the dialog
+        // drew correctly, Esc cancelled it, and neither button could be clicked.
+        True(window.Contains("child == SettingsOverlay || child == ConfirmOverlay", StringComparison.Ordinal));
 #else
         await Task.CompletedTask;
 #endif

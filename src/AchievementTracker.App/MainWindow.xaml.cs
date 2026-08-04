@@ -319,7 +319,12 @@ public partial class MainWindow : Window
     {
         foreach (UIElement child in RootGrid.Children)
         {
-            if (child == SettingsOverlay) continue;
+            // EVERY overlay must exempt ITSELF, or it blocks its own buttons. Owner-reported
+            // 4 August 2026, minutes after the themed confirm shipped: the dialog appeared but
+            // neither button could be clicked, while Esc still worked — mouse hit-testing was
+            // off, the keyboard was not, which is the exact signature of this line. Only one
+            // overlay is ever visible at a time, so exempting both is safe.
+            if (child == SettingsOverlay || child == ConfirmOverlay) continue;
             child.IsHitTestVisible = !blocked;
             if (blocked)
             {
