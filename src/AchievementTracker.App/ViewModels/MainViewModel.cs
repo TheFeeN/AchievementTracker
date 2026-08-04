@@ -1210,10 +1210,11 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             if (staged is null) { StagedUpdateVersion = null; return; }
             var dll = System.IO.Path.Combine(staged, "AchievementTracker.App.dll");
             if (!System.IO.File.Exists(dll)) { StagedUpdateVersion = null; return; }
-            StagedUpdateVersion = StagedBuildUpdate.AvailableVersion(
+            var newer = StagedBuildUpdate.AvailableVersion(
                 System.Diagnostics.FileVersionInfo.GetVersionInfo(dll).FileVersion,
                 System.Diagnostics.FileVersionInfo.GetVersionInfo(System.IO.Path.Combine(
                     AppContext.BaseDirectory, "AchievementTracker.App.dll")).FileVersion);
+            StagedUpdateVersion = newer is null ? null : StagedBuildUpdate.DisplayVersion(newer);
         }
         catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
         {

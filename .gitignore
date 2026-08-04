@@ -28,3 +28,7 @@ artifacts/
 # from bin/ while he plays (0.51.50 experiment). Must stay INSIDE the repo: the check
 # runner locates source files by walking up from its own assembly.
 .build-scratch/
+
+# Promoted candidate the DEBUG-only update button reads (0.51.52). Never the raw
+# .build-scratch output: verification deliberately builds broken code.
+staged-build/

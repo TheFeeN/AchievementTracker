@@ -55,6 +55,16 @@ public static class StagedBuildUpdate
     }
 
     /// <summary>
+    /// The version as the owner reads it everywhere else — three parts. Assembly metadata
+    /// always carries four (<c>0.51.53.0</c>), and the trailing zero is noise he never uses.
+    /// </summary>
+    public static string DisplayVersion(string version)
+    {
+        var parts = version?.Split('.') ?? [];
+        return parts.Length >= 3 ? string.Join('.', parts[..3]) : version ?? "";
+    }
+
+    /// <summary>
     /// The confirm-dialog body. Names the version, states plainly that the app closes and
     /// reopens, and — the owner's decision — WARNS when a game is being tracked rather than
     /// blocking or staying silent.

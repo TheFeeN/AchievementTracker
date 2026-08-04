@@ -32,8 +32,13 @@
                         Command="{Binding ApplyStagedUpdateCommand}"
                         AutomationProperties.Name="Update to the newer build and restart"
                         ToolTip="A newer verified build is ready. Restarts the app."
-                        Content="{Binding StagedUpdateVersion, StringFormat='⬆ Update to {0}'}"
-                        Visibility="{Binding StagedUpdateVersion, Converter={StaticResource NotNullToVis}}" />
+                        Visibility="{Binding StagedUpdateVersion, Converter={StaticResource NotNullToVis}}">
+                    <!-- A TextBlock, not Content+StringFormat: ContentControl.Content is typed
+                         object, so WPF ignores a binding StringFormat there and shows the bare
+                         value (owner-reported, 4 August 2026). TextBlock.Text is a string, so
+                         the format applies. -->
+                    <TextBlock Text="{Binding StagedUpdateVersion, StringFormat='⬆ Update to {0}'}" />
+                </Button>
 
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                     <!-- Linked accounts: Steam persona and Xbox gamertag -->

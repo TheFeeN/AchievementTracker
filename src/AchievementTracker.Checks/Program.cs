@@ -2243,6 +2243,12 @@ internal static partial class Program
         True(StagedBuildUpdate.AvailableVersion(null, "0.51.51.0") is null);
         True(StagedBuildUpdate.AvailableVersion("not-a-version", "0.51.51.0") is null);
 
+        // Shown as three parts, the way every other version in the app reads. Assembly metadata
+        // always carries a fourth component and the owner reported the raw form on the button.
+        Equal("0.51.53", StagedBuildUpdate.DisplayVersion("0.51.53.0"));
+        Equal("0.51.53", StagedBuildUpdate.DisplayVersion("0.51.53"));
+        Equal("0.51", StagedBuildUpdate.DisplayVersion("0.51"));
+
         // The dialog names the version, and warns about lost live coverage ONLY while a game is
         // tracked (owner's choice over blocking or staying silent).
         var quiet = StagedBuildUpdate.ConfirmMessage("0.51.52", gameTracked: false);
