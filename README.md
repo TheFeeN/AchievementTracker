@@ -85,7 +85,7 @@ decrypt them, and each credential is sent only to its corresponding service.
 - `src/AchievementTracker.App` — WPF desktop UI (.NET 10).
 - `src/AchievementTracker.Checks` — offline fixture checks for all platforms.
 
-Current source is v0.51.45; the latest owner-confirmed milestone is **v0.51.0
+Current source is v0.51.47; the latest owner-confirmed milestone is **v0.51.0
 (1 August 2026)**: **achievement flags** — right-click any achievement or trophy to mark it
 Unobtainable (servers down), Co-op/partner needed, or Glitched, with a row-level
 "N unobtainable — effectively complete" courtesy that leaves the completion tick, sorting
@@ -146,6 +146,11 @@ to the next milestone, all made 1 August 2026: `0.50.1` per-group completion cou
 the unseen-recap dot, and `0.51.4` the recap PNG export fix.
 A ninth confirmation joined them on 2 August 2026: `0.51.35`, a live Xbox unlock raising
 the row's Gamerscore at the same instant as its count.
+In Testing (4 August 2026, two candidates `0.51.46`–`0.51.47`) — both close the last two open
+findings of audit round 1 and **both are invisible in normal use**, being guards against
+failure modes you may never hit: a single unreadable Steam app can no longer stop the whole
+background library sync, and an Xbox row that recorded full Gamerscore with a zero achievement
+count can no longer be stuck reading "no achievements" forever.
 In Testing (2 August 2026, twenty-seven candidates `0.51.10`–`0.51.36`): the **hybrid
 recap card** built end to end and living on its own **Recap tab** — the off-screen
 1200×675 export template, Steam store artwork, the platinum and Xbox content-group
@@ -188,8 +193,13 @@ owner-accepted as of the v0.47.0 milestone (L-05 closed by owner decision).
 **Phase 3 completed
 25 July 2026** with the M-13 tail (injectable watcher clocks, `0.46.10`/`0.46.11`) and
 the owner's keep-the-runner decision
-([`docs/CHECKS-CONVENTION.md`](docs/CHECKS-CONVENTION.md)) — the audit has no unbuilt
-work remaining; every Phase 3 package is now fully owner-accepted. There is no
+([`docs/CHECKS-CONVENTION.md`](docs/CHECKS-CONVENTION.md)) — that audit has no unbuilt
+work remaining; every Phase 3 package is now fully owner-accepted. (Two later, separate
+application audits exist and are not covered by that sentence: round 1,
+[`docs/AUDIT-2026-07.md`](docs/AUDIT-2026-07.md), whose findings are all fixed as of
+4 August 2026 bar seven low verify-phase leads; and round 2,
+[`docs/AUDIT-2026-08.md`](docs/AUDIT-2026-08.md), **currently open** over the subsystems
+round 1 never reached, with its hunt complete and verification about a fifth done.) There is no
 published build: root `publish/` is empty, and `publish-test/` contains only the owner-test
 milestone artifact at 0.51.0 — which **can no longer open the local cache** now that it has
-moved to schema v14, so **owner testing runs the Debug build until the next milestone roll**.
+moved to schema v15, so **owner testing runs the Debug build until the next milestone roll**.
