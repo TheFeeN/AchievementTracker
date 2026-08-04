@@ -4337,7 +4337,7 @@ internal static partial class Program
             var handler = new StatusJsonHandler(HttpStatusCode.InternalServerError, "{}");
             var client = new SteamWebApiClient(new HttpClient(handler), "key");
             // MaxResumeAttempts 0 isolates the circuit: it must open after exactly
-            // ConsecutiveTransientLimit requests and stop, not walk all 8 games.
+            // ConsecutiveFailureLimit requests and stop, not walk all 8 games.
             await using var sync = new LibrarySyncService(
                 client, cache, "76561198000000001",
                 new LibrarySyncOptions(TimeSpan.Zero, TimeSpan.Zero, 3) { MaxResumeAttempts = 0 });
@@ -4349,6 +4349,96 @@ internal static partial class Program
             await WaitUntilAsync(() => !sync.IsRunning);
             Equal(3, Volatile.Read(ref handler.RequestCount));
             True(reason.Contains("stopped", StringComparison.OrdinalIgnoreCase));
+        });
+    }
+
+    // Audit 2026-07 — the finding chunk 1 deliberately left open and 2 August confirmed real.
+    // RunPassAsync classified by IsTransient, which sweeps MalformedResponse and the client's
+    // Unknown default arm (a plain 400 or 404 — one delisted app) in with auth and privacy, so
+    // ONE unreadable app ended the ENTIRE library walk: no retry, no Finished, and a message
+    // that reads as account-wide. Only auth and privacy actually are. This is the 0.48.18 shape
+    // one layer up — 0.48.18 fixed the identical misclassification in UnlockWatcher and this
+    // caller never got it.
+    //
+    // Deliberately BEHAVIOURAL. The old build answers every "is this kind classified right"
+    // unit question correctly and still fails here, because the defect is what the WALK does
+    // with the classification — the audit's own lesson that a check driving one unit in
+    // isolation cannot see a two-collaborator bug.
+    private static async Task CheckSteamSyncOneBadAppDoesNotStopWalkAsync()
+    {
+        const string account = "76561198000000001";
+        var ids = new uint[] { 1, 2, 3, 4 };
+
+        // Leg 1: app 2 is delisted (404). The other three must still sync, and the pass must
+        // report an honest 3-of-4 instead of disappearing.
+        await WithCacheAsync(async cache =>
+        {
+            cache.UpsertOwnedGames(account, ids.Select(id => new OwnedGame(id, $"Game {id}", 0, null)));
+            var handler = new UnreadableAppHandler(HttpStatusCode.NotFound, new uint[] { 2 });
+            await using var sync = new LibrarySyncService(
+                new SteamWebApiClient(new HttpClient(handler), "key"), cache, account,
+                new LibrarySyncOptions(TimeSpan.Zero, TimeSpan.Zero, 3) { MaxResumeAttempts = 0 });
+            var synced = new HashSet<uint>();
+            var finished = new TaskCompletionSource<(int Succeeded, int Failed, int Total)>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            sync.GameSynced += (id, _, _) => { lock (synced) synced.Add(id); };
+            sync.Finished += (s, f, t) => finished.TrySetResult((s, f, t));
+            sync.Start(ids);
+
+            var tally = await finished.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            await WaitUntilAsync(() => !sync.IsRunning);
+            // Every app was reached, not just the ones ahead of the bad one.
+            Equal(4, Volatile.Read(ref handler.PlayerRequestCount));
+            lock (synced)
+            {
+                Equal(3, synced.Count);
+                True(!synced.Contains(2u));
+            }
+            Equal(3, tally.Succeeded);
+            Equal(1, tally.Failed);
+            Equal(4, tally.Total);
+        });
+
+        // Leg 2: 401 IS account-wide and must still stop the walk on the first game. This is
+        // the leg that fails if the fix merely deleted the hard stop instead of narrowing it.
+        await WithCacheAsync(async cache =>
+        {
+            cache.UpsertOwnedGames(account, ids.Select(id => new OwnedGame(id, $"Game {id}", 0, null)));
+            var handler = new UnreadableAppHandler(HttpStatusCode.Unauthorized, ids);
+            await using var sync = new LibrarySyncService(
+                new SteamWebApiClient(new HttpClient(handler), "key"), cache, account,
+                new LibrarySyncOptions(TimeSpan.Zero, TimeSpan.Zero, 3) { MaxResumeAttempts = 0 });
+            var finishedFired = false;
+            var paused = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            sync.Finished += (_, _, _) => finishedFired = true;
+            sync.Paused += reason => paused.TrySetResult(reason);
+            sync.Start(ids);
+
+            var reason = await paused.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            await WaitUntilAsync(() => !sync.IsRunning);
+            Equal(1, Volatile.Read(ref handler.PlayerRequestCount));
+            True(reason.Contains("stopped", StringComparison.OrdinalIgnoreCase));
+            True(!finishedFired);
+        });
+
+        // Leg 3: the owner's decision (4 August 2026), pinned. A CLUSTER of unreadable apps is
+        // the signature of Steam itself misbehaving, so per-game failures count toward the
+        // consecutive-failure circuit and the walk backs off at the limit instead of
+        // failure-marking the whole library. Excluding them again would walk all four.
+        await WithCacheAsync(async cache =>
+        {
+            cache.UpsertOwnedGames(account, ids.Select(id => new OwnedGame(id, $"Game {id}", 0, null)));
+            var handler = new UnreadableAppHandler(HttpStatusCode.NotFound, ids);
+            await using var sync = new LibrarySyncService(
+                new SteamWebApiClient(new HttpClient(handler), "key"), cache, account,
+                new LibrarySyncOptions(TimeSpan.Zero, TimeSpan.Zero, 2) { MaxResumeAttempts = 0 });
+            var paused = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            sync.Paused += reason => paused.TrySetResult(reason);
+            sync.Start(ids);
+
+            await paused.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            await WaitUntilAsync(() => !sync.IsRunning);
+            Equal(2, Volatile.Read(ref handler.PlayerRequestCount));
         });
     }
 
@@ -4384,7 +4474,7 @@ internal static partial class Program
 
     // D-H01: when the transient-error circuit opens on a 429, the auto-resume must
     // not fire before Steam's Retry-After deadline, even when Retry-After is longer
-    // than the configured ResumeCooldown. ConsecutiveTransientLimit is 1 so the circuit
+    // than the configured ResumeCooldown. ConsecutiveFailureLimit is 1 so the circuit
     // opens on the first failure of each pass — that isolates the resume cooldown from
     // the ordinary between-game spacing (which already honored Retry-After). With a zero
     // cooldown and a 400 ms Retry-After, the two circuit openings must each stall the
@@ -4402,7 +4492,7 @@ internal static partial class Program
             var client = new SteamWebApiClient(new HttpClient(handler), "key");
             await using var sync = new LibrarySyncService(
                 client, cache, "76561198000000001",
-                new LibrarySyncOptions(TimeSpan.Zero, TimeSpan.Zero, ConsecutiveTransientLimit: 1)
+                new LibrarySyncOptions(TimeSpan.Zero, TimeSpan.Zero, ConsecutiveFailureLimit: 1)
                 {
                     MaxResumeAttempts = 3,
                     ResumeCooldown = TimeSpan.Zero, // deliberately shorter than Retry-After
@@ -8020,7 +8110,7 @@ internal sealed class MappedPlayerHandler(IReadOnlyDictionary<uint, int> failTim
         });
     }
 
-    private static uint ParseAppId(string query)
+    internal static uint ParseAppId(string query)
     {
         foreach (var part in query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
         {
@@ -8029,6 +8119,46 @@ internal sealed class MappedPlayerHandler(IReadOnlyDictionary<uint, int> failTim
                 return id;
         }
         return 0;
+    }
+}
+
+/// <summary>
+/// Answers the nominated app ids with one status code — a delisted app's 404, or an
+/// account-wide 401 — and every other app with a single unlocked achievement. The point is
+/// the CONTRAST: 404 and 401 are both non-transient, and the walk must treat them
+/// completely differently.
+/// </summary>
+internal sealed class UnreadableAppHandler(
+    HttpStatusCode status, IReadOnlyCollection<uint> failingAppIds) : HttpMessageHandler
+{
+    public int PlayerRequestCount;
+
+    protected override Task<HttpResponseMessage> SendAsync(
+        HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        var path = request.RequestUri?.AbsolutePath ?? "";
+        if (path.Contains("GetPlayerAchievements", StringComparison.OrdinalIgnoreCase))
+        {
+            Interlocked.Increment(ref PlayerRequestCount);
+            var appId = MappedPlayerHandler.ParseAppId(request.RequestUri?.Query ?? "");
+            if (failingAppIds.Contains(appId))
+            {
+                return Task.FromResult(new HttpResponseMessage(status)
+                {
+                    Content = new StringContent("{}", Encoding.UTF8, "application/json"),
+                });
+            }
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    """{"playerstats":{"success":true,"achievements":[{"apiname":"one","achieved":1,"unlocktime":1700000000}]}}""",
+                    Encoding.UTF8, "application/json"),
+            });
+        }
+        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("{}", Encoding.UTF8, "application/json"),
+        });
     }
 }
 

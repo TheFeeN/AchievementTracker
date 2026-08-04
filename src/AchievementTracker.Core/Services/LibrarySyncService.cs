@@ -7,12 +7,12 @@ namespace AchievementTracker.Core.Services;
 public sealed record LibrarySyncOptions(
     TimeSpan CallSpacing,
     TimeSpan ErrorSpacing,
-    int ConsecutiveTransientLimit)
+    int ConsecutiveFailureLimit)
 {
     /// <summary>
     /// How many times the walk automatically resumes while games remain unsynced —
-    /// whether the transient-error circuit opened or scattered transient failures
-    /// simply didn't reach <see cref="ConsecutiveTransientLimit"/>. Each resume waits
+    /// whether the failure circuit opened or scattered failures simply didn't reach
+    /// <see cref="ConsecutiveFailureLimit"/>. Each resume waits
     /// <see cref="ResumeCooldown"/> (never less than any Retry-After) and retries only
     /// the games that were not synced yet. 0 disables auto-resume.
     /// </summary>
@@ -27,14 +27,14 @@ public sealed record LibrarySyncOptions(
 }
 
 /// <summary>
-/// Slowly walks the Steam library while classifying failures. Authentication,
-/// privacy, and malformed data stop the walk immediately. Transient errors (Steam
-/// Web API 5xx, timeouts, rate limits) are retried: a run of them opens a circuit
-/// that pauses instead of hammering a struggling API, and scattered transient
-/// failures that never reach the consecutive limit are retried too. Either way the
-/// walk resumes after a cooldown (never before a Retry-After deadline), retrying
-/// only the games it could not sync, and reports an honest final tally — it never
-/// claims completion while games remain unchecked.
+/// Slowly walks the Steam library while classifying failures by BLAST RADIUS rather
+/// than by whether waiting would help. Only authentication and privacy stop the walk,
+/// because only they are account-wide — no other game can succeed until the owner fixes
+/// the key or the profile. Every other failure costs that ONE game: it is marked failed,
+/// queued for retry, and counted toward a consecutive-failure circuit that pauses instead
+/// of hammering a struggling API. Either way the walk resumes after a cooldown (never
+/// before a Retry-After deadline), retrying only the games it could not sync, and reports
+/// an honest final tally — it never claims completion while games remain unchecked.
 /// </summary>
 public sealed class LibrarySyncService : IAsyncDisposable
 {
@@ -108,10 +108,12 @@ public sealed class LibrarySyncService : IAsyncDisposable
         /// non-empty if some games failed transiently without opening the circuit.</summary>
         Completed,
 
-        /// <summary>A non-recoverable error (auth/privacy/cancellation) stopped the walk.</summary>
+        /// <summary>An account-wide error (auth/privacy) or a cancellation stopped the walk.
+        /// A per-game failure must never produce this — see the catch in
+        /// <c>RunPassAsync</c>.</summary>
         HardStop,
 
-        /// <summary>Too many consecutive transient errors — the batch was cut short.</summary>
+        /// <summary>Too many consecutive per-game failures — the batch was cut short.</summary>
         CircuitOpen,
     }
 
@@ -124,8 +126,8 @@ public sealed class LibrarySyncService : IAsyncDisposable
         {
             var pass = await RunPassAsync(batch, ct).ConfigureAwait(false);
 
-            // Auth/privacy/malformed already surfaced their guidance via Paused; a
-            // cancellation is a silent shutdown. Either way there is nothing to retry.
+            // Auth/privacy already surfaced their guidance via Paused; a cancellation is
+            // a silent shutdown. Either way there is nothing to retry.
             if (pass.Outcome == PassOutcome.HardStop) return;
 
             // Nothing left to retry means every queued game synced. Because each pass
@@ -166,13 +168,13 @@ public sealed class LibrarySyncService : IAsyncDisposable
             // indistinguishable from no retry (owner-observed 20 July 2026).
             if (pass.Outcome == PassOutcome.CircuitOpen)
                 Paused?.Invoke(
-                    $"Steam is having temporary problems ({pass.LastTransientError}). Pausing the " +
+                    $"Steam is having temporary problems ({pass.LastError}). Pausing the " +
                     $"background achievement check for {Describe(cooldown)}, then " +
                     $"automatically retrying {failed} game(s) " +
                     $"(retry {resumeAttempts} of {_options.MaxResumeAttempts}).");
             else
                 Paused?.Invoke(
-                    $"{failed} game(s) couldn't be reached ({pass.LastTransientError}); " +
+                    $"{failed} game(s) couldn't be reached ({pass.LastError}); " +
                     $"retry {resumeAttempts} of {_options.MaxResumeAttempts} in " +
                     $"{Describe(cooldown)} ({succeeded} of {total} checked so far).");
             try { await Task.Delay(cooldown, ct).ConfigureAwait(false); }
@@ -182,22 +184,22 @@ public sealed class LibrarySyncService : IAsyncDisposable
     }
 
     private readonly record struct PassResult(
-        PassOutcome Outcome, IReadOnlyList<uint> Retry, string LastTransientError,
+        PassOutcome Outcome, IReadOnlyList<uint> Retry, string LastError,
         TimeSpan? RetryAfter);
 
     private async Task<PassResult> RunPassAsync(IReadOnlyList<uint> appIds, CancellationToken ct)
     {
         var retry = new List<uint>();
-        var lastTransientError = "Steam Web API error";
+        var lastError = "Steam Web API error";
         // Longest Retry-After any transient failure in this pass asked us to wait.
         // Carried out so the resume cooldown can never fire before Steam's deadline.
         TimeSpan? maxRetryAfter = null;
         var done = 0;
-        var consecutiveTransientFailures = 0;
+        var consecutiveFailures = 0;
         for (var index = 0; index < appIds.Count; index++)
         {
             if (ct.IsCancellationRequested)
-                return new PassResult(PassOutcome.HardStop, retry, lastTransientError, maxRetryAfter);
+                return new PassResult(PassOutcome.HardStop, retry, lastError, maxRetryAfter);
 
             var appId = appIds[index];
             var spacing = _options.CallSpacing;
@@ -205,7 +207,7 @@ public sealed class LibrarySyncService : IAsyncDisposable
             {
                 var state = await _client.GetPlayerAchievementsAsync(_steamId64, appId, ct)
                     .ConfigureAwait(false);
-                consecutiveTransientFailures = 0;
+                consecutiveFailures = 0;
                 var unlocked = state.Count(a => a.Unlocked);
                 if (state.Count > 0)
                 {
@@ -232,41 +234,58 @@ public sealed class LibrarySyncService : IAsyncDisposable
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
-                return new PassResult(PassOutcome.HardStop, retry, lastTransientError, maxRetryAfter);
+                return new PassResult(PassOutcome.HardStop, retry, lastError, maxRetryAfter);
             }
             catch (SteamApiException ex)
             {
                 _diagnostics.WriteException(
                     "Steam", "LibrarySync.Game", ex,
                     severity: ex.IsTransient ? "Warning" : "Error");
-                if (!ex.IsTransient)
+                if (ex.StopsAutomaticSync)
                 {
-                    // Hard failures (auth/privacy/malformed) are account-wide, not evidence
-                    // against this specific game — stamp the attempt without counting it
-                    // toward the per-game auto-skip threshold.
+                    // Auth and privacy genuinely ARE account-wide: no other game can succeed
+                    // until the owner fixes the key or the profile, so ending the walk is
+                    // right. Stamp the attempt without counting it toward the per-game
+                    // auto-skip threshold — this game did nothing wrong.
                     _cache.MarkSyncAttempt(_steamId64, appId);
                     Paused?.Invoke($"Steam background sync stopped: {ex.Message}");
-                    return new PassResult(PassOutcome.HardStop, retry, lastTransientError, maxRetryAfter);
+                    return new PassResult(PassOutcome.HardStop, retry, lastError, maxRetryAfter);
                 }
 
-                // Transient failure: grows the consecutive per-game failure count and
-                // auto-skips the game from future automatic checks at the threshold
-                // (Steam 500s permanently for some broken/delisted apps). A successful
-                // check resets both, so outages cannot permanently skip a healthy game.
+                // Everything else is a per-RESPONSE fault, and that distinction is the whole
+                // reason SteamApiException.StopsAutomaticSync exists (CR-14/0.48.18). This arm
+                // used to test !IsTransient, which swept MalformedResponse and the Unknown
+                // default arm of the client's status switch in with auth and privacy — so ONE
+                // delisted app answering 400 or 404, or one unparseable body, ended the ENTIRE
+                // library walk with no retry and no Finished, under a message that reads as
+                // account-wide. The comment that used to sit here even called malformed
+                // "account-wide", which it is not. This is the 0.48.18 shape one layer up:
+                // 0.48.18 fixed the identical misclassification in UnlockWatcher and this
+                // caller was never brought across (audit 2026-07, confirmed real, left open
+                // deliberately pending an owner decision).
+                //
+                // Transient and per-game failures now share this arm: the game is marked
+                // failed (the auto-skip retires a permanently broken app over time), queued
+                // for retry, and counted toward the consecutive-failure circuit. COUNTING
+                // THEM IS DELIBERATE (owner decision, 4 August 2026): a CLUSTER of malformed
+                // responses is the signature of Steam itself misbehaving, and letting it open
+                // the circuit bounds how many healthy games get failure-marked before the walk
+                // backs off. Scattered delisted apps never trip a CONSECUTIVE counter, because
+                // any success resets it, so they cost nothing.
                 _cache.MarkSyncFailure(_steamId64, appId);
 
-                lastTransientError = ex.Message;
-                consecutiveTransientFailures++;
+                lastError = ex.Message;
+                consecutiveFailures++;
                 retry.Add(appId);
                 if (ex.RetryAfter is { } retryAfter &&
                     (maxRetryAfter is null || retryAfter > maxRetryAfter))
                     maxRetryAfter = retryAfter;
-                if (consecutiveTransientFailures >= _options.ConsecutiveTransientLimit)
+                if (consecutiveFailures >= _options.ConsecutiveFailureLimit)
                 {
                     // Everything after the current game was never attempted, so it
                     // belongs in the retry batch alongside the games that just failed.
                     for (var j = index + 1; j < appIds.Count; j++) retry.Add(appIds[j]);
-                    return new PassResult(PassOutcome.CircuitOpen, retry, lastTransientError, maxRetryAfter);
+                    return new PassResult(PassOutcome.CircuitOpen, retry, lastError, maxRetryAfter);
                 }
                 spacing = ex.RetryAfter ?? _options.ErrorSpacing;
             }
@@ -276,10 +295,10 @@ public sealed class LibrarySyncService : IAsyncDisposable
             try { await Task.Delay(spacing, ct).ConfigureAwait(false); }
             catch (OperationCanceledException)
             {
-                return new PassResult(PassOutcome.HardStop, retry, lastTransientError, maxRetryAfter);
+                return new PassResult(PassOutcome.HardStop, retry, lastError, maxRetryAfter);
             }
         }
-        return new PassResult(PassOutcome.Completed, retry, lastTransientError, maxRetryAfter);
+        return new PassResult(PassOutcome.Completed, retry, lastError, maxRetryAfter);
     }
 
     private static string Describe(TimeSpan span)
