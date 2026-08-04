@@ -1639,5 +1639,35 @@
                 <ContentControl x:Name="SettingsDrawerHost" Focusable="False" />
             </Border>
         </Grid>
+
+        <!-- Themed confirm, replacing a native MessageBox (owner request, 4 August 2026:
+             "we can do it so it's the same theme as the app"). Same shape as the settings
+             drawer above: a scrim that blocks the mouse, the background disabled so focus
+             cannot tab behind it, and a TaskCompletionSource for the answer. Deliberately
+             REUSABLE — the app still has a dozen native MessageBox call sites, and this is
+             what they should migrate to. -->
+        <Grid x:Name="ConfirmOverlay" Grid.Row="0" Grid.RowSpan="3" Visibility="Collapsed">
+            <Border Background="#A0000000" />
+            <Border MaxWidth="520" VerticalAlignment="Center" HorizontalAlignment="Center"
+                    Background="{DynamicResource BgPanel}" CornerRadius="8"
+                    BorderBrush="{DynamicResource BorderMuted}" BorderThickness="1"
+                    Padding="22,18">
+                <StackPanel>
+                    <TextBlock x:Name="ConfirmTitle" Text="Achievement Tracker"
+                               FontSize="15" FontWeight="Bold" Margin="0,0,0,10"
+                               Foreground="{StaticResource TextPrimary}" />
+                    <TextBlock x:Name="ConfirmMessage" TextWrapping="Wrap" LineHeight="19"
+                               Foreground="{StaticResource TextPrimary}" />
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,18,0,0">
+                        <Button x:Name="ConfirmCancelButton" Content="Cancel"
+                                Style="{StaticResource ActionButton}" MinWidth="90"
+                                IsCancel="True" Click="ConfirmCancel_Click" />
+                        <Button x:Name="ConfirmOkButton" Content="Update and restart"
+                                Style="{StaticResource ActionButton}" MinWidth="90"
+                                Margin="10,0,0,0" IsDefault="True" Click="ConfirmOk_Click" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
     </Grid>
 </Window>

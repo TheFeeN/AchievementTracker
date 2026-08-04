@@ -75,6 +75,44 @@ public partial class MainWindow : Window
     private void SettingsScrim_MouseLeftButtonDown(object sender, MouseButtonEventArgs e) =>
         _settingsPanel?.RequestCancel();
 
+    private TaskCompletionSource<bool>? _confirmResult;
+
+    /// <summary>
+    /// A themed in-window confirm, replacing a native MessageBox (owner request, 4 August
+    /// 2026). Built on the settings-drawer pattern so it inherits the same scrim, the same
+    /// focus blocking, and the same task-returning contract.
+    /// </summary>
+    /// <remarks>
+    /// Written to be REUSED. The app still calls native <c>MessageBox</c> in a dozen places —
+    /// backup restore, delete goal, settings recovered, PNG save failures — and every one of
+    /// them is grey against a dark app. This is what they should migrate to; the update
+    /// confirm is simply the first caller.
+    /// </remarks>
+    internal Task<bool> ShowConfirmAsync(string message)
+    {
+        if (_confirmResult is not null) return _confirmResult.Task; // already asking
+        _confirmResult = new TaskCompletionSource<bool>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        ConfirmMessage.Text = message;
+        SetBackgroundBlocked(true);
+        ConfirmOverlay.Visibility = Visibility.Visible;
+        ConfirmCancelButton.Focus();   // the safe option is the one that has focus
+        return _confirmResult.Task;
+    }
+
+    private void CloseConfirm(bool answer)
+    {
+        if (_confirmResult is not { } result) return;
+        _confirmResult = null;
+        ConfirmOverlay.Visibility = Visibility.Collapsed;
+        SetBackgroundBlocked(false);
+        result.TrySetResult(answer);
+    }
+
+    private void ConfirmOk_Click(object sender, RoutedEventArgs e) => CloseConfirm(true);
+
+    private void ConfirmCancel_Click(object sender, RoutedEventArgs e) => CloseConfirm(false);
+
     /// <summary>
     /// Saves the last-session card as a PNG (owner decision, 31 July 2026:
     /// "something i can screenshot or export to a .png to potentially share" —
@@ -325,6 +363,8 @@ public partial class MainWindow : Window
         // The settings drawer (owner request, 31 July 2026): the view model owns
         // when settings open and what happens after; this window owns the how.
         viewModel.SettingsHost = ShowSettingsDrawerAsync;
+        // Themed confirm instead of a grey native MessageBox (owner request, 4 August 2026).
+        viewModel.UpdateConfirmPresenter = ShowConfirmAsync;
         PreviewKeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape && _settingsPanel is { } open)

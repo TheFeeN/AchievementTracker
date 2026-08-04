@@ -1185,11 +1185,17 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     private int _stagedUpdateTicks;
 #endif
 
-    /// <summary>Test seam: shows the confirm dialog and returns true to go ahead.</summary>
-    internal Func<string, bool> UpdateConfirmPresenter { get; set; } = message =>
-        System.Windows.MessageBox.Show(
+    /// <summary>
+    /// Test seam: shows the confirm and completes with true to go ahead. ASYNC because the
+    /// themed in-window confirm (0.51.56) cannot block the dispatcher the way a native
+    /// MessageBox does — it has to wait for a click on the same thread that draws it.
+    /// MainWindow replaces this with the themed overlay; the fallback keeps the command
+    /// usable if no host is wired.
+    /// </summary>
+    internal Func<string, Task<bool>> UpdateConfirmPresenter { get; set; } = message =>
+        Task.FromResult(System.Windows.MessageBox.Show(
             message, "Achievement Tracker", System.Windows.MessageBoxButton.OKCancel,
-            System.Windows.MessageBoxImage.Question) == System.Windows.MessageBoxResult.OK;
+            System.Windows.MessageBoxImage.Question) == System.Windows.MessageBoxResult.OK);
 
     /// <summary>Test seam: runs the helper script and shuts the app down.</summary>
     internal Action<string>? UpdateRunner { get; set; }
@@ -1245,12 +1251,13 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     /// the promoted build in, and relaunches. No-op in Release.
     /// </summary>
     [RelayCommand]
-    private void ApplyStagedUpdate()
+    private async Task ApplyStagedUpdate()
     {
 #if DEBUG
         if (StagedUpdateVersion is not { Length: > 0 } version) return;
         if (StagedBuildDirectory() is not { } staged) return;
-        if (!UpdateConfirmPresenter(StagedBuildUpdate.ConfirmMessage(version, IsTrackingAGame())))
+        if (!await UpdateConfirmPresenter(
+                StagedBuildUpdate.ConfirmMessage(version, IsTrackingAGame())).ConfigureAwait(true))
             return;
 
         var script = System.IO.Path.Combine(System.IO.Path.GetTempPath(),
@@ -1264,6 +1271,10 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         // Default runner is separated out so a check can drive the whole command without
         // starting a process or shutting the app down.
         (UpdateRunner ?? DefaultUpdateRunner)(script);
+#else
+        // Release has no update machinery at all; the await keeps this a well-formed async
+        // method so the warnings-as-errors gate stays clean.
+        await Task.CompletedTask.ConfigureAwait(false);
 #endif
     }
 

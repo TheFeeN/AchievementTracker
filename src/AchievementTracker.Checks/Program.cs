@@ -2281,12 +2281,12 @@ internal static partial class Program
             vm.UpdateRunner = path => ran.Add(path);
 
             vm.StagedUpdateVersion = "0.51.52";
-            vm.UpdateConfirmPresenter = _ => false;
-            vm.ApplyStagedUpdateCommand.Execute(null);
+            vm.UpdateConfirmPresenter = _ => Task.FromResult(false);
+            await vm.ApplyStagedUpdateCommand.ExecuteAsync(null);
             Equal(0, ran.Count);                       // declined: nothing happens at all
 
-            vm.UpdateConfirmPresenter = _ => true;
-            vm.ApplyStagedUpdateCommand.Execute(null);
+            vm.UpdateConfirmPresenter = _ => Task.FromResult(true);
+            await vm.ApplyStagedUpdateCommand.ExecuteAsync(null);
             Equal(1, ran.Count);
             True(File.Exists(ran[0]));                 // the helper was actually written…
             var written = await File.ReadAllTextAsync(ran[0]);
@@ -2295,13 +2295,22 @@ internal static partial class Program
 
             // …and with nothing staged there is nothing to offer, so the command is inert.
             vm.StagedUpdateVersion = null;
-            vm.ApplyStagedUpdateCommand.Execute(null);
+            await vm.ApplyStagedUpdateCommand.ExecuteAsync(null);
             Equal(1, ran.Count);
         }
         finally
         {
             if (createdHere && Directory.Exists(stagedDir)) Directory.Delete(stagedDir, recursive: true);
         }
+
+        // The window must actually hand its themed confirm to the view model. Without this the
+        // presenter silently falls back to the native MessageBox default and the owner gets the
+        // grey dialog back — a regression nothing else here can see, because the overlay's own
+        // appearance is not checkable headlessly.
+        var window = await File.ReadAllTextAsync(Path.Combine(
+            FindRepositoryRoot(), "src", "AchievementTracker.App", "MainWindow.xaml.cs"));
+        True(window.Contains("UpdateConfirmPresenter = ShowConfirmAsync", StringComparison.Ordinal));
+        True(window.Contains("ConfirmOverlay.Visibility = Visibility.Visible", StringComparison.Ordinal));
 #else
         await Task.CompletedTask;
 #endif
