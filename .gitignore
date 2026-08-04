@@ -23,3 +23,8 @@ Thumbs.db
 Desktop.ini
 
 artifacts/
+
+# Scratch build output, so agent builds never file-lock the copy TheFeeN_ is running
+# from bin/ while he plays (0.51.50 experiment). Must stay INSIDE the repo: the check
+# runner locates source files by walking up from its own assembly.
+.build-scratch/
