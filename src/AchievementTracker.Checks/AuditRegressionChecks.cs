@@ -3803,6 +3803,42 @@ internal static partial class Program
         True(xboxVm.Contains("XboxCompletionCorrection.ShouldCorrect(", StringComparison.Ordinal));
     }
 
+    // Audit 2026-07, the last carried "already-known" item, never observed live but
+    // code-reachable. UpsertXboxGames' clamp exempts a "provably complete" row from the
+    // no-shrink raise, but at ach_total = 0 both completeness tests are vacuous — 0 = 0
+    // unlocked — so a title history reporting full Gamerscore with no achievement counts
+    // satisfied every condition and the row refused EVERY later total unless the Gamerscore
+    // total rose. A game TheFeeN_ has played would read "no achievements" permanently, and look
+    // exactly like a game that genuinely has none.
+    //
+    // The fix is a TIGHTENING (a zero total is unknown, not complete), so the second and
+    // third legs matter as much as the first: they prove the inflated-history protection
+    // this clamp exists for is still intact.
+    private static async Task CheckXboxZeroTotalIsUnknownNotCompleteAsync()
+    {
+        await WithCacheAsync(cache =>
+        {
+            const string account = "xuid";
+
+            // The trap, then a later and better response. It must be adopted.
+            cache.UpsertXboxGames(account, [new XboxGame("trap", "Trapped", null, null, 0, 0, 100, 100)]);
+            cache.UpsertXboxGames(account, [new XboxGame("trap", "Trapped", null, null, 0, 12, 100, 100)]);
+            Equal(12, cache.GetXboxGames(account).First(g => g.TitleId == "trap").AchTotal);
+
+            // A row with a KNOWN complete total still refuses an inflated claim…
+            cache.UpsertXboxGames(account, [new XboxGame("real", "Real", null, null, 2, 2, 100, 100)]);
+            cache.UpsertXboxGames(account, [new XboxGame("real", "Real", null, null, 2, 3, 100, 100)]);
+            Equal(2, cache.GetXboxGames(account).First(g => g.TitleId == "real").AchTotal);
+
+            // …and genuine new content, which raises the Gamerscore total too, still lands.
+            cache.UpsertXboxGames(account, [new XboxGame("real", "Real", null, null, 2, 3, 100, 150)]);
+            var row = cache.GetXboxGames(account).First(g => g.TitleId == "real");
+            Equal(3, row.AchTotal);
+            Equal(150, row.ScoreTotal);
+            return Task.CompletedTask;
+        });
+    }
+
     private static async Task CheckDataBackupAsync()
     {
         // Weekly cadence: due when never run or 7+ days old.

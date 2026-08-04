@@ -1848,8 +1848,19 @@ public sealed class CacheDb
                 -- Gamerscore earned, every counted achievement unlocked) ignores a larger
                 -- claimed total unless the service also raises the Gamerscore total —
                 -- genuine new content raises both, the known-inflated history total does not.
+                --
+                -- 0.51.47 (audit 2026-07, the last carried item): the exemption also requires
+                -- a total we actually KNOW. At ach_total = 0 the two "provably complete" tests
+                -- are vacuous — 0 = 0 unlocked, and a title history reporting full Gamerscore
+                -- with no achievement counts satisfies the rest — so the row refused every
+                -- later total unless the Gamerscore total rose, and a played game read as
+                -- having no achievements permanently. A zero total is UNKNOWN, not complete.
+                -- This is a tightening, so the inflated-history protection is untouched, and
+                -- any row already stuck heals on its next sync via the ELSE below. Its partner
+                -- CorrectXboxAchTotal already required `$total > 0`; the two now agree.
                 ach_total = CASE
                     WHEN excluded.ach_total > xbox_games_v2.ach_total
+                         AND xbox_games_v2.ach_total > 0
                          AND xbox_games_v2.score_total > 0
                          AND xbox_games_v2.score_earned = xbox_games_v2.score_total
                          AND xbox_games_v2.ach_unlocked = xbox_games_v2.ach_total

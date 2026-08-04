@@ -230,6 +230,7 @@ internal static partial class Program
             ("Steam empty-but-successful response keeps the cached library visible", CheckSteamEmptyResponseKeepsLibraryAsync),
             ("Steam background sync opens its transient-failure circuit", CheckSteamSyncCircuitBreakerAsync),
             ("One unreadable Steam app cannot stop the whole library walk", CheckSteamSyncOneBadAppDoesNotStopWalkAsync),
+            ("A zero Xbox total is unknown, not provably complete", CheckXboxZeroTotalIsUnknownNotCompleteAsync),
             ("Steam background sync auto-resumes after Steam recovers", CheckSteamSyncAutoResumeAsync),
             ("Steam circuit resume waits out a long Retry-After", CheckSteamRetryAfterResumeAsync),
             ("Steam rate-limit Retry-After parses delta and date forms", CheckSteamRetryAfterParsingAsync),
