@@ -85,7 +85,7 @@ decrypt them, and each credential is sent only to its corresponding service.
 - `src/AchievementTracker.App` — WPF desktop UI (.NET 10).
 - `src/AchievementTracker.Checks` — offline fixture checks for all platforms.
 
-Current source is v0.51.47; the latest owner-confirmed milestone is **v0.51.0
+Current source is v0.51.58; the latest owner-confirmed milestone is **v0.51.0
 (1 August 2026)**: **achievement flags** — right-click any achievement or trophy to mark it
 Unobtainable (servers down), Co-op/partner needed, or Glitched, with a row-level
 "N unobtainable — effectively complete" courtesy that leaves the completion tick, sorting
@@ -146,6 +146,15 @@ to the next milestone, all made 1 August 2026: `0.50.1` per-group completion cou
 the unseen-recap dot, and `0.51.4` the recap PNG export fix.
 A ninth confirmation joined them on 2 August 2026: `0.51.35`, a live Xbox unlock raising
 the row's Gamerscore at the same instant as its count.
+In Testing (4 August 2026 evening, eleven candidates `0.51.48`–`0.51.58`): three of audit round
+two's confirmed highs — a play session interrupted by a restart no longer reports zero unlocks,
+live Xbox unlocks no longer queue behind a budget-parked fetch for minutes, and a failed backup
+restore now changes nothing at all rather than half-restoring and reporting the opposite. Plus
+an owner-reported fix — an achievement earned while the app was closed no longer pops up on
+launch if it is more than fifteen minutes old, though it still reaches the unlock feed, the
+badge and the "While you were away" digest. And a **DEBUG-only** update button beside the title
+that applies a promoted build and restarts, with a themed in-window confirm; it is compiled out
+of Release builds entirely.
 In Testing (4 August 2026, two candidates `0.51.46`–`0.51.47`) — both close the last two open
 findings of audit round 1 and **both are invisible in normal use**, being guards against
 failure modes you may never hit: a single unreadable Steam app can no longer stop the whole
