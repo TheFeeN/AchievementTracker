@@ -1348,10 +1348,24 @@ public sealed class CacheDb
     /// </summary>
     /// <remarks>
     /// The entry is keyed by GAME, so a newer session for the same game REPLACES its own row
-    /// rather than taking a second slot. A replaced row keeps its <c>seen</c> flag: a
-    /// revision is not news — the same rule that keeps revisions from toasting — so a card
-    /// already looked at does not re-arm the tab dot every ninety seconds during an evening
-    /// of restarts.
+    /// rather than taking a second slot.
+    /// <para>
+    /// <b>Whether the replacement re-arms the dot depends on <see cref="Services.SessionRecap.IsRevision"/>
+    /// (owner decision, 5 August 2026).</b> A REVISION keeps the flag — re-arming every ninety
+    /// seconds through an evening of restarts is the thing being avoided, and it is the same rule
+    /// that keeps revisions from toasting. A NEW SESSION clears it, because a fresh card for a
+    /// game you played again tonight is news you have not seen.
+    /// </para>
+    /// <para>
+    /// Until 0.51.63 the flag simply survived every replacement, so the second case was silent:
+    /// play a game one evening, open its card, play it again the next — new card, new numbers, no
+    /// dot. The doctrine was right and was applied by IDENTITY COLLISION, which cannot tell a
+    /// revision from a new session; <c>IsRevision</c> was already the vocabulary for exactly that
+    /// distinction and was already driving <c>SessionRecapAnnouncement.ShouldToast</c>, but was
+    /// passed here and never used. The dot now agrees with the toast instead of contradicting it.
+    /// An independent review read the old behaviour as a deliberate contract rather than a defect,
+    /// which it was — so this is an owner-decided CHANGE, not a bug fix.
+    /// </para>
     /// </remarks>
     public void SaveRecap(Services.SessionRecap recap)
     {
@@ -1376,8 +1390,13 @@ public sealed class CacheDb
                     completion_before = excluded.completion_before,
                     completion_after = excluded.completion_after,
                     platinum_earned = excluded.platinum_earned,
-                    groups_completed = excluded.groups_completed;
+                    groups_completed = excluded.groups_completed,
+                    -- 0.51.63 (owner decision): a NEW SESSION re-arms the dot, a REVISION does
+                    -- not. The row is keyed by GAME, so both arrive here as the same identity
+                    -- collision and the flag is the only thing that can tell them apart.
+                    seen = CASE WHEN $revision = 1 THEN session_recaps.seen ELSE 0 END;
                 """;
+            cmd.Parameters.AddWithValue("$revision", recap.IsRevision ? 1 : 0);
             cmd.Parameters.AddWithValue("$identity", Services.RecapIdentity.For(recap));
             cmd.Parameters.AddWithValue("$platform", recap.Platform);
             cmd.Parameters.AddWithValue("$key", (object?)recap.GameKey ?? DBNull.Value);

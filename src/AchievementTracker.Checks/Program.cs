@@ -4537,8 +4537,16 @@ internal static partial class Program
         Equal(RecapIdentity.For(destiny), RecapIdentity.For(destiny with { StartedAt = t0.AddDays(-3) }));
         True(RecapIdentity.For(destiny) != RecapIdentity.For(destiny with { Platform = "Steam" }));
 
-        // Storage honours all of it, and a REVISION keeps its seen flag: re-arming the dot
-        // every ninety seconds during an evening of restarts is the thing being avoided.
+        // Storage honours all of it, and the seen flag now follows IsRevision (0.51.63, owner
+        // decision). BOTH directions are asserted, because the row is keyed by GAME so a revision
+        // and a next-evening session arrive as the SAME identity collision — the flag is the only
+        // thing that can separate them.
+        //
+        // Note on this fixture's history: it previously called its input "a REVISION" while
+        // leaving IsRevision at its default FALSE, so it pinned revision behaviour using a
+        // non-revision. Two independent reviews flagged the label on the same day. It is now
+        // explicit on both sides, and the mislabel mattered — under the new rule that input is a
+        // NEW SESSION and asserts the opposite outcome.
         var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks",
             Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
@@ -4548,10 +4556,42 @@ internal static partial class Program
         True(!cache.LoadRecaps()[0].Seen);            // a new card is unseen
         cache.MarkRecapSeen(RecapIdentity.For(destiny));
         True(cache.LoadRecaps()[0].Seen);
-        cache.SaveRecap(destiny with { UnlocksEarned = 9, EndedAt = t0.AddHours(1) });
+
+        // A REVISION of the session already looked at keeps the flag: no dot every ninety
+        // seconds through an evening of restarts.
+        cache.SaveRecap(destiny with
+        {
+            UnlocksEarned = 9, EndedAt = t0.AddHours(1), IsRevision = true,
+        });
         Equal(1, cache.LoadRecaps().Count);           // replaced its own entry
         Equal(9, cache.LoadRecaps()[0].Recap.UnlocksEarned);
-        True(cache.LoadRecaps()[0].Seen);             // and stayed seen
+        Equal(true, cache.LoadRecaps()[0].Seen);      // and stayed seen
+
+        // A NEW SESSION of the same game RE-ARMS it — a fresh card with fresh numbers is news,
+        // and with the recap toast off the dot is the only signal there is. (Kept inside the
+        // original hour range on purpose: dating it a day later would make Destiny the NEWEST
+        // entry and silently invert the pruning assertions at the end of this check. The flag is
+        // what separates a revision from a new session here, never the timestamp.)
+        cache.SaveRecap(destiny with
+        {
+            UnlocksEarned = 3,
+            StartedAt = t0.AddMinutes(30),
+            EndedAt = t0.AddHours(1).AddMinutes(30),
+        });
+        Equal(1, cache.LoadRecaps().Count);           // still one row per game
+        Equal(3, cache.LoadRecaps()[0].Recap.UnlocksEarned);
+        Equal(false, cache.LoadRecaps()[0].Seen);     // …and unseen again
+
+        // Marking it seen again then revising still holds, so the two rules compose.
+        cache.MarkRecapSeen(RecapIdentity.For(destiny));
+        cache.SaveRecap(destiny with
+        {
+            UnlocksEarned = 4,
+            StartedAt = t0.AddMinutes(30),
+            EndedAt = t0.AddHours(1).AddMinutes(45),
+            IsRevision = true,
+        });
+        True(cache.LoadRecaps()[0].Seen);
 
         // The pruning actually happens in storage, not only in the rule.
         cache.SaveRecap(Entry("Xbox", "t2", "Halo", t0.AddHours(2)).Recap);
