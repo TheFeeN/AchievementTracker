@@ -1496,6 +1496,164 @@ internal static partial class Program
         True(!snapshot.IsComplete);
     }
 
+    // openxbl-1 (audit round 2, CONFIRMED by both lenses — 0.51.60). The composition NO check
+    // expressed: the definitions leg SUCCEEDS in full while the x360 earned leg FAILS. Every
+    // existing fixture pairs a failing x360 leg with an EMPTY definitions leg (the check above,
+    // legs 1 and 2) or gives the x360 leg a parse drop rather than a failure
+    // (CheckXboxPartialSnapshotsAsync leg (e)), so the gap was real.
+    //
+    // Why it matters: on the 360 route the x360 leg is the ONLY source of unlock state — the
+    // definitions leg reports every row locked by design. The old code assigned `earnedFailure`
+    // and then read it ONLY inside `if (fullDefs.Defs.Count == 0)`, so a non-empty definitions
+    // list fell straight through to MergeLegacy with `earned == null`: all-locked, IsComplete
+    // carried from the definitions walk, memoized, saved as 'notStarted' for every row, and
+    // stamped fresh. With no cached achieved rows to regress, defs_complete = 1 then makes
+    // NeedsRefetch false forever — a permanent 0/N pane beside a real N/M library row.
+    private static async Task CheckXbox360EarnedLegFailureCannotPublishAllLockedAsync()
+    {
+        // The live-shaped 360 pair: the /title/ leg carries the full list with everything locked,
+        // the /x360/ leg carries only what was earned. Shared by the legs below so the ONLY thing
+        // that varies is how the earned leg behaves.
+        const string fullDefsLocked = """
+            {"content":{"achievements":[
+              {"id":10,"name":"Kept 360","unlocked":false,"gamerscore":100,
+               "description":"d","lockedDescription":"l","imageId":1},
+              {"id":11,"name":"Second 360","unlocked":false,"gamerscore":100,
+               "description":"d","lockedDescription":"l","imageId":2}
+            ]},"code":200}
+            """;
+
+        // (a) THE DEFECT. Definitions in full, earned leg dies on the 28 July envelope-503 wobble.
+        // Unlock state is UNKNOWN, so the fetch must fail rather than answer "you have earned
+        // none of these" — the view model's catch then serves the cache, which holds the truth.
+        using (var h = new PathRoutedJsonHandler(path =>
+                   path.Contains("/x360/", StringComparison.OrdinalIgnoreCase)
+                       ? """{"content":{},"code":503}"""
+                       : path.Contains("/title/", StringComparison.OrdinalIgnoreCase)
+                           ? fullDefsLocked
+                           : """{"content":{"achievements":[]},"code":200}"""))
+        {
+            var client = new OpenXblClient(new HttpClient(h), "not-a-real-key");
+            try
+            {
+                await client.GetAchievementsAsync("acct", "42");
+                True(false); // must not be reached — an outage published as "0 unlocked"
+            }
+            catch (XboxApiException ex)
+            {
+                True(!ex.Unauthorized);
+                True(ex.IsTransient); // the 503's classification survives the rethrow
+            }
+
+            // All three legs were really walked, so this leg cannot pass by never reaching the
+            // earned request at all.
+            Equal(3, h.RequestCount);
+            True(h.Paths.Any(p => p.Contains("/x360/", StringComparison.OrdinalIgnoreCase)));
+
+            // And nothing was memoized on the way out: a second attempt must fail identically,
+            // not serve a cached all-locked snapshot for the rest of the process.
+            try
+            {
+                await client.GetAchievementsAsync("acct", "42");
+                True(false);
+            }
+            catch (XboxApiException)
+            {
+            }
+        }
+
+        // (b) THE DISCRIMINATOR — an earned leg that ANSWERS with an empty list is data, not an
+        // outage: a 360 title with nothing earned yet is genuinely all-locked, and that snapshot
+        // must still be returned COMPLETE. A fix that keys off `earned` being empty rather than
+        // the leg having FAILED breaks exactly here.
+        //
+        // The /x360/ test MUST come first: the earned path is
+        // `achievements/x360/{xuid}/title/{titleId}`, so it contains "/title/" as well. Testing
+        // "/title/" first fed the earned leg the full definitions body — the overlay was then
+        // non-empty and this leg passed under the very break it exists to catch (found by
+        // injecting that break, 5 August 2026).
+        using (var h = new PathRoutedJsonHandler(path =>
+                   path.Contains("/x360/", StringComparison.OrdinalIgnoreCase)
+                       ? """{"content":{"achievements":[]},"code":200}"""
+                       : path.Contains("/title/", StringComparison.OrdinalIgnoreCase)
+                           ? fullDefsLocked
+                           : """{"content":{"achievements":[]},"code":200}"""))
+        {
+            var snap = await new OpenXblClient(new HttpClient(h), "not-a-real-key")
+                .GetAchievementsAsync("acct", "42");
+            Equal(2, snap.Defs.Count);
+            Equal(0, snap.PlayerState.Values.Count(s => s.Unlocked));
+            True(snap.IsComplete);
+        }
+
+        // (c) The healthy merge is untouched: both legs answer, the earned overlay wins, and the
+        // snapshot is complete. Guards against a fix that fails whenever the overlay is absent
+        // from the merge for any reason.
+        using (var h = new Xbox360SequenceHandler())
+        {
+            var snap = await new OpenXblClient(new HttpClient(h), "not-a-real-key")
+                .GetAchievementsAsync("acct", "42");
+            Equal(2, snap.Defs.Count);
+            Equal(1, snap.PlayerState.Values.Count(s => s.Unlocked));
+            True(snap.IsComplete);
+        }
+
+        // (d) Something better still wins. The 360 walk is also entered when a MODERN list came
+        // back shorter than the stored total; that list carries real per-achievement state, so it
+        // beats both failing and an all-locked merge — symmetric with the definitions-leg catch
+        // (`when (modern.Defs.Count > 0)`). A fix that throws unconditionally breaks here.
+        using (var h = new PathRoutedJsonHandler(path =>
+                   path.Contains("/x360/", StringComparison.OrdinalIgnoreCase)
+                       ? """{"content":{},"code":503}"""
+                       : path.Contains("/title/", StringComparison.OrdinalIgnoreCase)
+                           ? fullDefsLocked
+                           : """
+                             {"content":{"achievements":[
+                               {"id":"1","serviceConfigId":"scid","name":"Modern","progressState":"Achieved"}
+                             ]},"code":200}
+                             """))
+        {
+            var snap = await new OpenXblClient(new HttpClient(h), "not-a-real-key")
+                .GetAchievementsAsync("acct", "42", expectedTotal: 3);
+            Equal(1, snap.Defs.Count);
+            Equal(1, snap.PlayerState.Values.Count(s => s.Unlocked));
+        }
+
+        // (e) The warm memo is the behaviour this fix copies, and it must keep working: once a
+        // title has merged successfully, a later earned-leg failure returns the PREVIOUS snapshot
+        // with its unlocks — it has never published fabricated locks, which is precisely why the
+        // cold path now refuses to either.
+        var earnedCalls = 0;
+        using (var h = new PathRoutedJsonHandler(path =>
+               {
+                   if (path.Contains("/x360/", StringComparison.OrdinalIgnoreCase))
+                   {
+                       return ++earnedCalls == 1
+                           ? """
+                             {"content":{"achievements":[
+                               {"id":10,"name":"Kept 360","unlocked":true,
+                                "timeUnlocked":"2023-11-14T22:13:20Z","gamerscore":100,
+                                "description":"d","lockedDescription":"l","imageId":1}
+                             ]},"code":200}
+                             """
+                           : """{"content":{},"code":503}""";
+                   }
+                   return path.Contains("/title/", StringComparison.OrdinalIgnoreCase)
+                       ? fullDefsLocked
+                       : """{"content":{"achievements":[]},"code":200}""";
+               }))
+        {
+            var client = new OpenXblClient(new HttpClient(h), "not-a-real-key");
+            var first = await client.GetAchievementsAsync("acct", "42");
+            Equal(1, first.PlayerState.Values.Count(s => s.Unlocked));
+
+            var second = await client.GetAchievementsAsync("acct", "42");
+            Equal(2, second.Defs.Count);
+            Equal(1, second.PlayerState.Values.Count(s => s.Unlocked));
+            Equal(2, earnedCalls); // the warm branch really did re-request and really did fail
+        }
+    }
+
     // verify-xbox-cache finding 2, view-model leg: an all-legs-empty fetch that FAILS nothing
     // reaches the view model as a success (at the client layer it is indistinguishable from a
     // title with no achievements) — only the layer holding the cache can tell an outage from

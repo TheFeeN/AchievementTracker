@@ -193,6 +193,7 @@ internal static partial class Program
             ("A settings round trip repaints the Stats tab it re-points", CheckStatsReconfigureRepaintsAsync),
             ("A degraded Xbox cache re-fetches instead of serving itself forever", CheckXboxDegradedCacheRefetchesAsync),
             ("An OpenXBL outage cannot masquerade as an empty Xbox 360 list", CheckXbox360OutageDoesNotMasqueradeAsEmptyAsync),
+            ("A failed Xbox 360 earned leg never publishes an all-locked list", CheckXbox360EarnedLegFailureCannotPublishAllLockedAsync),
             ("Cached Xbox definitions veto an empty live answer", CheckXboxEmptyLiveAnswerVetoedByCacheAsync),
             ("A degraded Xbox title re-fetches once per session, not every open", CheckXboxDegradedRefetchThrottledAsync),
             ("The Xbox load path never moves a row's unlocked count backwards", CheckXboxLoadPathRowMonotonicAsync),

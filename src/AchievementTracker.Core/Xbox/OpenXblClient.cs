@@ -405,6 +405,38 @@ public sealed class OpenXblClient : IXboxDataSource
             return modern;
         }
 
+        // openxbl-1 (audit round 2, CONFIRMED by both lenses, fixed 5 August 2026): on this route
+        // the x360 EARNED leg is the ONLY source of unlock state. ParseLegacyTitleList reads
+        // `unlocked`/`unlockedOnline`, and the definitions leg reports every entry LOCKED by
+        // design (that is the whole reason the two legs are merged). So a walk whose earned leg
+        // FAILED knows the definitions and nothing whatsoever about progress — merging it
+        // publishes "0 of N unlocked" as data, with IsComplete carried from the definitions walk,
+        // which then memoizes below, saves 'notStarted' for every row, and stamps state_synced.
+        // For a title with no cached achieved rows nothing regresses to reveal it: defs_complete
+        // = 1 makes NeedsRefetch false, so every later open serves the poisoned snapshot and
+        // makes no request at all — a permanent 0/70 pane beside a 52/70 library row that
+        // re-opening the game cannot clear.
+        //
+        // The rule is the one this method already applies twice: a leg failure is swallowed only
+        // while something better remains to show, and "better" never means fabricated state.
+        // Symmetric with the definitions-leg catch above (`when (modern.Defs.Count > 0)`) — a
+        // partial MODERN list carries real per-achievement state, so it still wins over failing —
+        // and identical to what the memo-warm branch at the top has always done, where the same
+        // non-401 failure returns the previous snapshot WITH its unlocks rather than an all-locked
+        // one. This is the cold path finally matching the warm path; it can only reach here on the
+        // FIRST 360-route fetch of a title in the process.
+        //
+        // Failing is safe at every caller and is strictly better than the fabrication: the view
+        // model's catch falls back to the cache (the real unlocks) and only messages when nothing
+        // is cached; the polling watcher backs off; the RTA reconcile is explicitly fail-soft. An
+        // earned leg that ANSWERS with an empty list is untouched — that is a title with nothing
+        // earned yet, and all-locked is the correct answer for it.
+        if (earnedFailure is not null)
+        {
+            if (modern.Defs.Count > 0) return modern;
+            throw earnedFailure;
+        }
+
         var merged = MergeLegacy(titleId, fullDefs, earned);
         if (merged.IsComplete) _legacySnapshots[legacyKey] = merged;
         return merged;
