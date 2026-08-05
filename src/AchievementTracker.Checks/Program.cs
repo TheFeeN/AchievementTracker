@@ -194,6 +194,7 @@ internal static partial class Program
             ("A degraded Xbox cache re-fetches instead of serving itself forever", CheckXboxDegradedCacheRefetchesAsync),
             ("An OpenXBL outage cannot masquerade as an empty Xbox 360 list", CheckXbox360OutageDoesNotMasqueradeAsEmptyAsync),
             ("A failed Xbox 360 earned leg never publishes an all-locked list", CheckXbox360EarnedLegFailureCannotPublishAllLockedAsync),
+            ("A rotated Xbox sign-in survives a blocked save and is retried", CheckXboxRtaRotatedTokenSurvivesABlockedSaveAsync),
             ("Cached Xbox definitions veto an empty live answer", CheckXboxEmptyLiveAnswerVetoedByCacheAsync),
             ("A degraded Xbox title re-fetches once per session, not every open", CheckXboxDegradedRefetchThrottledAsync),
             ("The Xbox load path never moves a row's unlocked count backwards", CheckXboxLoadPathRowMonotonicAsync),
@@ -8466,7 +8467,17 @@ internal static partial class Program
         var root = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
         var xboxVm = File.ReadAllText(Path.Combine(root, "ViewModels", "XboxViewModel.cs"));
         True(xboxVm.Contains("XboxRtaStatus.DisconnectedAlert(", StringComparison.Ordinal));
-        True(xboxVm.Contains("_settings.XboxRtaWasConnected = true;", StringComparison.Ordinal));
+        // The silent-resume proof path MOVED in 0.51.61 (RTA-2): the rotation subscriber no
+        // longer writes the marker inline — it routes through XboxRtaTokenPersistence, which
+        // sets it alongside the token so a save failure cannot leave the two disagreeing. This
+        // check caught that move, correctly; the assertion follows the behaviour to its new home
+        // rather than being dropped, and the flag actually landing on disk is now proven
+        // behaviourally by "A rotated Xbox sign-in survives a blocked save and is retried".
+        True(xboxVm.Contains("XboxRtaTokenPersistence.TryPersistRotatedToken(", StringComparison.Ordinal));
+        var tokenPersistence = File.ReadAllText(Path.Combine(
+            FindRepositoryRoot(), "src", "AchievementTracker.Core", "XboxLive",
+            "XboxRtaTokenPersistence.cs"));
+        True(tokenPersistence.Contains("settings.XboxRtaWasConnected = true;", StringComparison.Ordinal));
         var panel = File.ReadAllText(Path.Combine(root, "Views", "SettingsPanel.xaml.cs"));
         True(panel.Contains("_settings.XboxRtaWasConnected = true;", StringComparison.Ordinal));
         True(panel.Contains("_settings.XboxRtaWasConnected = false;", StringComparison.Ordinal));

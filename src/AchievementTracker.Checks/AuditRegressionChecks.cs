@@ -26,6 +26,7 @@ using AchievementTracker.Core.Services;
 using AchievementTracker.Core.Steam;
 using AchievementTracker.Core.Storage;
 using AchievementTracker.Core.Xbox;
+using AchievementTracker.Core.XboxLive;
 using Microsoft.Data.Sqlite;
 
 namespace AchievementTracker.Checks;
@@ -1494,6 +1495,86 @@ internal static partial class Program
         var snapshot = await survivor.GetAchievementsAsync("acct", "42");
         Equal(1, snapshot.Defs.Count);
         True(!snapshot.IsComplete);
+    }
+
+    // RTA-2 (audit round 2, CONFIRMED high, independently verified — 0.51.61). A rotated refresh
+    // token that cannot be written used to throw out of the token store, back through the refresh
+    // grant, and into RtaConnection.RunAsync ABOVE the socket, which invalidated the auth header
+    // and re-minted next cycle — so Microsoft rotated again and invalidated the token before it.
+    // Each lap burned a token, the disk copy was already dead, and none of it was an unauthorized
+    // failure, so no banner ever appeared.
+    //
+    // Owner decision, 5 August 2026 (option 3 of three): KEEP the newest token in memory so the
+    // session keeps working, SURFACE the failure on the amber banner, and RETRY the save later.
+    // This drives the real production path — real DPAPI, real atomic save, a real destination
+    // lock, exactly as another reader (an antivirus scan, a backup) holds it.
+    //
+    // Deliberate breaks, one at a time: rethrow instead of returning false (leg b throws);
+    // assign the token only after a successful save, i.e. the rejected option 1 (leg b's
+    // in-memory assertion); drop the retry from DisposeRtaAsync (leg d); clear the banner
+    // unconditionally (leg d).
+    private static Task CheckXboxRtaRotatedTokenSurvivesABlockedSaveAsync()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks",
+            Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var path = Path.Combine(dir, "settings.json");
+        var settings = new AppSettings();
+
+        // (a) A normal rotation persists, and marks the sign-in as having connected — 0.51.2's
+        // banner truth table reads that flag, so losing it here would silence a real reconnect.
+        True(XboxRtaTokenPersistence.TryPersistRotatedToken(settings, "token-one", path));
+        var storedFirst = SettingsStore.Load(path, out _);
+        Equal("token-one", SettingsStore.TryGetXboxLiveRefreshToken(storedFirst));
+        True(storedFirst.XboxRtaWasConnected);
+
+        // (b) THE DEFECT. The destination is held open, so File.Replace cannot proceed and every
+        // attempt fails. There is deliberately NO try/catch here: an escaping exception IS the
+        // regression — that is precisely what used to re-enter the auth chain and start the
+        // rotate-and-lose loop.
+        using (var blocker = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            True(!XboxRtaTokenPersistence.TryPersistRotatedToken(settings, "token-two", path));
+        }
+
+        // The owner's choice, pinned: the newest token is KEPT in memory, so real-time unlocks
+        // keep working for the rest of the session. Rolling it back (option 1) would have made a
+        // momentary file lock cost a reconnect, and this assertion is what forbids that.
+        Equal("token-two", SettingsStore.TryGetXboxLiveRefreshToken(settings));
+        // …while the file still holds the previous token, whole — never half-written.
+        Equal("token-one", SettingsStore.TryGetXboxLiveRefreshToken(SettingsStore.Load(path, out _)));
+
+        // (c) The retry lands it the moment the lock clears, which is the whole point of option 3:
+        // the trigger is transient, so the common case ends with nothing lost at all.
+        True(XboxRtaTokenPersistence.TryRetryPendingSave(settings, path));
+        Equal("token-two", SettingsStore.TryGetXboxLiveRefreshToken(SettingsStore.Load(path, out _)));
+        // And a retry with nothing pending is a harmless successful rewrite, so the hooks never
+        // need to reason about whether some other code path saved first.
+        True(XboxRtaTokenPersistence.TryRetryPendingSave(settings, path));
+
+        // (d) The view-model wiring. UI-layer wiring has no behavioural coverage in this suite, so
+        // these pins are the guard: the subscriber must route through the helper (a raw
+        // SettingsStore.Save there re-opens the loop), the failure must reach the banner, the
+        // banner must be cleared ONLY when it is our own line (0.51.41's rule — an unconditional
+        // clear will one day wipe an outage warning), and shutdown must make a last attempt.
+        var xboxVm = File.ReadAllText(Path.Combine(
+            FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels", "XboxViewModel.cs"));
+        True(xboxVm.Contains("XboxRtaTokenPersistence.TryPersistRotatedToken(_settings, token)",
+            StringComparison.Ordinal));
+        True(xboxVm.Contains("ConnectionAlert = XboxRtaTokenPersistence.SaveFailedAlert;",
+            StringComparison.Ordinal));
+        True(xboxVm.Contains("else if (ConnectionAlert == XboxRtaTokenPersistence.SaveFailedAlert)",
+            StringComparison.Ordinal));
+
+        var disposeRta = xboxVm.IndexOf("private async Task DisposeRtaAsync()", StringComparison.Ordinal);
+        True(disposeRta > 0);
+        // Pinned to the dispose method's own body, not merely to the file: a retry that exists
+        // somewhere else entirely would leave the last-chance save unmade.
+        True(xboxVm.AsSpan(disposeRta, Math.Min(700, xboxVm.Length - disposeRta))
+            .Contains("RetryPendingRtaTokenSave();", StringComparison.Ordinal));
+
+        try { Directory.Delete(dir, recursive: true); } catch (IOException) { }
+        return Task.CompletedTask;
     }
 
     // openxbl-1 (audit round 2, CONFIRMED by both lenses — 0.51.60). The composition NO check
