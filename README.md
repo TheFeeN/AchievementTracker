@@ -85,7 +85,7 @@ decrypt them, and each credential is sent only to its corresponding service.
 - `src/AchievementTracker.App` — WPF desktop UI (.NET 10).
 - `src/AchievementTracker.Checks` — offline fixture checks for all platforms.
 
-Current source is v0.51.58; the latest owner-confirmed milestone is **v0.51.0
+Current source is v0.51.63; the latest owner-confirmed milestone is **v0.51.0
 (1 August 2026)**: **achievement flags** — right-click any achievement or trophy to mark it
 Unobtainable (servers down), Co-op/partner needed, or Glitched, with a row-level
 "N unobtainable — effectively complete" courtesy that leaves the completion tick, sorting
@@ -146,6 +146,15 @@ to the next milestone, all made 1 August 2026: `0.50.1` per-group completion cou
 the unseen-recap dot, and `0.51.4` the recap PNG export fix.
 A ninth confirmation joined them on 2 August 2026: `0.51.35`, a live Xbox unlock raising
 the row's Gamerscore at the same instant as its count.
+In Testing (5 August 2026, four candidates `0.51.60`–`0.51.63`): audit round two's last two
+confirmed highs, plus one owner-decided change. An Xbox 360 game can no longer get stuck showing
+none of your achievements as earned when the service call carrying your unlocks fails — it now
+says so and shows cached data instead. A renewed Xbox sign-in is no longer lost when something
+has the settings file open: the app keeps working, warns on the Xbox banner and retries, and that
+banner now yields to a more urgent alert instead of burying it. **An independent cross-family
+review found four defects in the first of those two candidates, which the second fixed.** And the
+recap dot now comes back when you play a game again — a new session re-arms it while carrying on
+with the same session still updates the card quietly.
 In Testing (4 August 2026 evening, eleven candidates `0.51.48`–`0.51.58`): three of audit round
 two's confirmed highs — a play session interrupted by a restart no longer reports zero unlocks,
 live Xbox unlocks no longer queue behind a budget-parked fetch for minutes, and a failed backup
