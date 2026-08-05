@@ -1545,12 +1545,50 @@ internal static partial class Program
         Equal("token-one", SettingsStore.TryGetXboxLiveRefreshToken(SettingsStore.Load(path, out _)));
 
         // (c) The retry lands it the moment the lock clears, which is the whole point of option 3:
-        // the trigger is transient, so the common case ends with nothing lost at all.
-        True(XboxRtaTokenPersistence.TryRetryPendingSave(settings, path));
+        // the trigger is transient, so the common case ends with nothing lost at all. A retry is
+        // the SAME call with the SAME held token — there is deliberately no no-token retry.
+        True(XboxRtaTokenPersistence.TryPersistRotatedToken(settings, "token-two", path));
         Equal("token-two", SettingsStore.TryGetXboxLiveRefreshToken(SettingsStore.Load(path, out _)));
-        // And a retry with nothing pending is a harmless successful rewrite, so the hooks never
-        // need to reason about whether some other code path saved first.
-        True(XboxRtaTokenPersistence.TryRetryPendingSave(settings, path));
+
+        // (c2) THE SETTINGS-INSTANCE SWAP (0.51.62, found by independent review). Opening Settings
+        // loads a FRESH AppSettings and ReconfigureAsync assigns it before DisposeRtaAsync runs the
+        // retry — so the retry meets an object that still holds the OLD token. Carrying the token
+        // rather than a "pending" flag is what makes this safe; a no-token re-save of the new
+        // object would persist token-one and report success.
+        var reloaded = SettingsStore.Load(path, out _);
+        SettingsStore.SetXboxLiveRefreshToken(reloaded, "token-one"); // the stale disk value
+        using (var blocker = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            True(!XboxRtaTokenPersistence.TryPersistRotatedToken(settings, "token-three", path));
+        }
+        // The retry runs against the REPLACED object, carrying the token the caller held.
+        True(XboxRtaTokenPersistence.TryPersistRotatedToken(reloaded, "token-three", path));
+        Equal("token-three", SettingsStore.TryGetXboxLiveRefreshToken(SettingsStore.Load(path, out _)));
+        // …and the swapped-in object itself now carries it, so nothing downstream rebuilds auth
+        // from the stale value.
+        Equal("token-three", SettingsStore.TryGetXboxLiveRefreshToken(reloaded));
+
+        // (c3) There must be NO retry entry point that saves without a token. Both defects the
+        // review found ended the same way — a cleared warning with no valid token on disk — and
+        // deleting that API is what makes them unrepresentable rather than merely guarded.
+        var persistenceSource = File.ReadAllText(Path.Combine(
+            FindRepositoryRoot(), "src", "AchievementTracker.Core", "XboxLive",
+            "XboxRtaTokenPersistence.cs"));
+        True(!persistenceSource.Contains("public static bool TryRetryPendingSave", StringComparison.Ordinal));
+
+        // (c4) The shared-banner rule (0.51.62). ConnectionAlert has several writers, so this
+        // composer must yield to a foreign alert AND clear only its own — 0.51.41's rule in BOTH
+        // directions. The first shape did only the second half, so a token warning buried an
+        // OpenXBL authentication alert and the later successful retry cleared the survivor.
+        const string foreign = "OpenXBL rejected the API key. Generate a new key at xbl.io and reconnect.";
+        Equal(XboxRtaTokenPersistence.SaveFailedAlert,
+            XboxRtaTokenPersistence.NextAlert("", persisted: false));
+        Equal(XboxRtaTokenPersistence.SaveFailedAlert,
+            XboxRtaTokenPersistence.NextAlert(XboxRtaTokenPersistence.SaveFailedAlert, persisted: false));
+        Equal(foreign, XboxRtaTokenPersistence.NextAlert(foreign, persisted: false)); // never stomp
+        Equal("", XboxRtaTokenPersistence.NextAlert(XboxRtaTokenPersistence.SaveFailedAlert, persisted: true));
+        Equal(foreign, XboxRtaTokenPersistence.NextAlert(foreign, persisted: true));  // never clear
+        Equal("", XboxRtaTokenPersistence.NextAlert("", persisted: true));
 
         // (d) The view-model wiring. UI-layer wiring has no behavioural coverage in this suite, so
         // these pins are the guard: the subscriber must route through the helper (a raw
@@ -1561,10 +1599,29 @@ internal static partial class Program
             FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels", "XboxViewModel.cs"));
         True(xboxVm.Contains("XboxRtaTokenPersistence.TryPersistRotatedToken(_settings, token)",
             StringComparison.Ordinal));
-        True(xboxVm.Contains("ConnectionAlert = XboxRtaTokenPersistence.SaveFailedAlert;",
+        // The pending state must carry the TOKEN, not a flag — a flag cannot survive the settings
+        // instance being replaced (leg c2), which is how the retry came to persist the old token.
+        True(xboxVm.Contains("private string? _pendingRtaRefreshToken;", StringComparison.Ordinal));
+        True(xboxVm.Contains("if (_pendingRtaRefreshToken is not { } token) return;", StringComparison.Ordinal));
+        // The banner goes through the shared rule rather than being assigned raw.
+        True(xboxVm.Contains("ConnectionAlert = XboxRtaTokenPersistence.NextAlert(ConnectionAlert, persisted);",
             StringComparison.Ordinal));
-        True(xboxVm.Contains("else if (ConnectionAlert == XboxRtaTokenPersistence.SaveFailedAlert)",
-            StringComparison.Ordinal));
+
+        // Shutdown must actually REACH the Xbox pane's retry: MainViewModel saves settings first,
+        // and its catch has to cover the same failures the persistence helper treats as retryable
+        // or an UnauthorizedAccessException there skips every disposal below it (0.51.62).
+        var mainVm = File.ReadAllText(Path.Combine(
+            FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
+        // SCOPED to DisposeAsync's own body, and that is not fussiness: the first version of this
+        // pin was a whole-file Contains, and it stayed GREEN under the exact break it existed to
+        // catch, because an unrelated `#if DEBUG` staged-update catch elsewhere in the file uses
+        // the identical filter text. Found only by injecting the break — the third unfalsifiable
+        // check found in one day, and the second of them mine.
+        var mainDispose = mainVm.IndexOf("public async ValueTask DisposeAsync()", StringComparison.Ordinal);
+        True(mainDispose > 0);
+        True(mainVm.AsSpan(mainDispose, Math.Min(900, mainVm.Length - mainDispose))
+            .Contains("catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)",
+                StringComparison.Ordinal));
 
         var disposeRta = xboxVm.IndexOf("private async Task DisposeRtaAsync()", StringComparison.Ordinal);
         True(disposeRta > 0);

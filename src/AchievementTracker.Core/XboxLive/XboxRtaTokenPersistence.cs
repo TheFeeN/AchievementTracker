@@ -63,9 +63,31 @@ public static class XboxRtaTokenPersistence
 
     /// <summary>
     /// Protects and persists a freshly rotated refresh token. Returns <c>false</c> when the token
-    /// is memory-only, which the caller surfaces and retries — it never throws for a persistence
+    /// is memory-only, which the caller holds and retries — it never throws for a persistence
     /// failure, because the token itself is perfectly good and authentication has not failed.
     /// </summary>
+    /// <remarks>
+    /// <b>This is the ONLY entry point, deliberately (0.51.62).</b> The first shape of this class
+    /// also offered a no-token <c>TryRetryPendingSave(settings)</c> that simply re-saved the
+    /// object, on the assumption the token was already inside it. Independent review found two
+    /// ways that assumption breaks, and both ended with the warning cleared and no valid token on
+    /// disk — the exact outcome this class exists to prevent:
+    /// <list type="number">
+    /// <item><description><b>The settings instance can be REPLACED between the failure and the
+    /// retry.</b> <c>MainViewModel.OpenSettings</c> assigns a freshly loaded <see cref="AppSettings"/>
+    /// and then calls <c>XboxViewModel.ReconfigureAsync</c>, which reassigns <c>_settings</c>
+    /// BEFORE <c>DisposeRtaAsync</c> runs the retry. The retry therefore saved the newly loaded
+    /// object — holding the OLD token — reported success, and cleared the banner.</description></item>
+    /// <item><description><b>A DPAPI failure leaves nothing to retry at all.</b>
+    /// <c>SettingsStore.SetXboxLiveRefreshToken</c> assigns only after <c>ProtectedData.Protect</c>
+    /// returns, so a <see cref="CryptographicException"/> mutates nothing; a later no-token
+    /// re-save of the unchanged object then succeeded and cleared the warning.</description></item>
+    /// </list>
+    /// Both dissolve by carrying the TOKEN rather than a "pending" flag: a retry is just this
+    /// method called again with the same token against whatever settings object is current, which
+    /// re-runs the protect and cannot report success without having stored it. Keep it that way —
+    /// do not reintroduce a retry that saves without a token.
+    /// </remarks>
     public static bool TryPersistRotatedToken(AppSettings settings, string refreshToken, string? path = null)
     {
         try
@@ -77,23 +99,13 @@ public static class XboxRtaTokenPersistence
         }
         catch (CryptographicException ex)
         {
-            // DPAPI refused to protect it. Nothing was written into the settings object, so there
-            // is nothing to retry later — but the session's in-memory token is still valid, and
-            // failing the auth chain over it would restart the mint loop this class exists to end.
+            // DPAPI refused to protect it: nothing was written into the settings object. The
+            // caller keeps the token and retries the WHOLE operation, protect included — failing
+            // the auth chain over it would restart the mint loop this class exists to end.
             Record(ex);
             return false;
         }
 
-        return TryRetryPendingSave(settings, path);
-    }
-
-    /// <summary>
-    /// Re-attempts a save whose token is already sitting in <paramref name="settings"/>. Used by
-    /// the retry hooks; also correct if some other code path saved first, in which case this is a
-    /// harmless rewrite that simply succeeds.
-    /// </summary>
-    public static bool TryRetryPendingSave(AppSettings settings, string? path = null)
-    {
         try
         {
             if (path is null) SettingsStore.Save(settings);
@@ -109,6 +121,27 @@ public static class XboxRtaTokenPersistence
             Record(ex);
             return false;
         }
+    }
+
+    /// <summary>
+    /// The banner text that should be showing after a persistence attempt, given what is already
+    /// there. Pure, so the rule is testable and lives in one place.
+    /// </summary>
+    /// <remarks>
+    /// 0.51.62, from independent review: <c>ConnectionAlert</c> is ONE shared string with several
+    /// writers (the OpenXBL auth path, the RTA reconnect banner, this). The first shape cleared
+    /// only its own line — correctly — but still OVERWROTE whatever was there, so a token warning
+    /// could bury an OpenXBL authentication alert and the later successful retry would then clear
+    /// the survivor, losing the more urgent message entirely. That is only half of 0.51.41's rule:
+    /// a composer must not stomp another composer's news, in EITHER direction. So this yields to a
+    /// foreign alert — the failure is still recorded in diagnostics, the token is still held and
+    /// retried, and if the foreign alert clears, the next attempt surfaces ours.
+    /// </remarks>
+    public static string NextAlert(string current, bool persisted)
+    {
+        if (!persisted)
+            return current.Length == 0 || current == SaveFailedAlert ? SaveFailedAlert : current;
+        return current == SaveFailedAlert ? "" : current;
     }
 
     private static void Record(Exception ex) => DiagnosticLog.Current.WriteException(

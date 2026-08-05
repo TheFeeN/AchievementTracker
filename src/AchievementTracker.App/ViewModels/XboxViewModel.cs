@@ -462,7 +462,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         // routed through XboxRtaTokenPersistence; a raw SettingsStore.Save here is the bug.
         _rtaAuth.RefreshTokenUpdated += token => RunOnUi(() =>
             ApplyRtaTokenSaveResult(
-                XboxRtaTokenPersistence.TryPersistRotatedToken(_settings, token)));
+                token, XboxRtaTokenPersistence.TryPersistRotatedToken(_settings, token)));
         _rtaConnection = new RtaConnection(
             _rtaAuth.GetAuthHeaderAsync, invalidateAuth: _rtaAuth.InvalidateAuthHeader);
         _rtaWatcher = new XboxRtaWatcher(_rtaConnection, _client!, _cache!, _settings.XboxXuid!);
@@ -511,37 +511,37 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
     }
 
     /// <summary>
-    /// RTA-2: true while the newest rotated refresh token exists only in memory. The session is
-    /// unaffected — the token is valid — but a restart before it lands costs a reconnect, so the
-    /// banner stays up and the retry hooks keep trying.
+    /// RTA-2: the newest rotated refresh token while it exists ONLY in memory, or null when disk
+    /// is current. The session is unaffected — the token is valid — but a restart before it lands
+    /// costs a reconnect, so the banner stays up and the retry hooks keep trying.
     /// </summary>
-    private bool _rtaTokenSavePending;
+    /// <remarks>
+    /// 0.51.62: this was a bare <c>bool</c>, and independent review found that a flag cannot say
+    /// WHICH token is pending. <c>ReconfigureAsync</c> assigns a freshly loaded <c>_settings</c>
+    /// before <c>DisposeRtaAsync</c> runs the retry, so the retry re-saved an object holding the
+    /// OLD token, reported success and cleared the banner — losing the good token and the warning
+    /// in one step. Holding the token itself makes a retry independent of which settings instance
+    /// is current, and it re-runs the DPAPI protect, so it cannot report success without storing.
+    /// </remarks>
+    private string? _pendingRtaRefreshToken;
 
-    private void ApplyRtaTokenSaveResult(bool persisted)
+    private void ApplyRtaTokenSaveResult(string token, bool persisted)
     {
-        _rtaTokenSavePending = !persisted;
-        if (!persisted)
-        {
-            ConnectionAlert = XboxRtaTokenPersistence.SaveFailedAlert;
-        }
-        else if (ConnectionAlert == XboxRtaTokenPersistence.SaveFailedAlert)
-        {
-            // Clear ONLY our own line. The 0.51.41 rule: a composer that clears unconditionally
-            // will one day wipe an OpenXBL outage warning or a reconnect prompt that matters more
-            // than this one did.
-            ConnectionAlert = "";
-        }
+        _pendingRtaRefreshToken = persisted ? null : token;
+        // One shared banner, several writers: yield to a foreign alert and clear only our own.
+        ConnectionAlert = XboxRtaTokenPersistence.NextAlert(ConnectionAlert, persisted);
     }
 
     /// <summary>
-    /// Retry hook for a pending token save (owner decision, option 3). Cheap and idempotent: the
-    /// token is already in the shared settings object, so this is a plain re-save, and if some
-    /// other code path saved first it simply succeeds and clears the banner.
+    /// Retry hook for a token that has not reached disk (owner decision, option 3). Re-runs the
+    /// whole operation — protect and save — against the CURRENT settings object, so a settings
+    /// reload between the failure and the retry cannot make it persist the wrong token.
     /// </summary>
     private void RetryPendingRtaTokenSave()
     {
-        if (!_rtaTokenSavePending) return;
-        ApplyRtaTokenSaveResult(XboxRtaTokenPersistence.TryRetryPendingSave(_settings));
+        if (_pendingRtaRefreshToken is not { } token) return;
+        ApplyRtaTokenSaveResult(
+            token, XboxRtaTokenPersistence.TryPersistRotatedToken(_settings, token));
     }
 
     private async Task DisposeRtaAsync()

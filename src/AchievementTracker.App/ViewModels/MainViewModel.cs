@@ -386,8 +386,13 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             _settings.LastSeenUnlockAt = DateTimeOffset.Now;
             SettingsStore.Save(_settings);
         }
-        catch (System.IO.IOException)
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
         {
+            // 0.51.62, from independent review: this filter must cover the SAME failures
+            // XboxRtaTokenPersistence treats as retryable, or an UnauthorizedAccessException here
+            // escapes before Xbox.DisposeAsync below — taking the RTA token's last-chance retry
+            // with it, in exactly the file-contention case that retry was written for. Everything
+            // after this point is shutdown work that must run regardless of a failed save.
         }
 
         _refreshClock.Stop();
