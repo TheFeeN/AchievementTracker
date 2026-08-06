@@ -6837,9 +6837,18 @@ internal static partial class Program
         var root = FindRepositoryRoot();
         var watcher = await File.ReadAllTextAsync(Path.Combine(
             root, "src", "AchievementTracker.Core", "Psn", "PsnWatcher.cs"));
-        True(watcher.Contains("catch (PsnApiException ex) when (ex.Unauthorized)", StringComparison.Ordinal));
-        True(watcher.Contains("AuthFailed = true;", StringComparison.Ordinal));
-        True(watcher.Contains("AuthRequired?.Invoke(guidance);", StringComparison.Ordinal));
+        // The LOOP's unauthorized catch is the site that stops polling and raises the guidance —
+        // the same filter text appears FOUR times in this file (trophy retry, loop, presence,
+        // fast lane), so a whole-file Contains could not fail for this site (sweep suspect,
+        // 6 Aug 2026). AuthFailed is assigned exactly once; the filter must sit immediately
+        // above that assignment, and the guidance must be raised from the same catch.
+        var authFailedAt = watcher.IndexOf("AuthFailed = true;", StringComparison.Ordinal);
+        True(authFailedAt >= 0);
+        True(watcher.LastIndexOf("catch (PsnApiException ex) when (ex.Unauthorized)",
+            authFailedAt, StringComparison.Ordinal) > authFailedAt - 300);
+        var guidanceAt = watcher.IndexOf(
+            "AuthRequired?.Invoke(guidance);", authFailedAt, StringComparison.Ordinal);
+        True(guidanceAt >= 0 && guidanceAt - authFailedAt < 300);
         var viewModel = await File.ReadAllTextAsync(Path.Combine(
             root, "src", "AchievementTracker.App", "ViewModels", "PsnViewModel.cs"));
         True(viewModel.Contains("_watcher.AuthRequired", StringComparison.Ordinal));
@@ -8553,7 +8562,13 @@ internal static partial class Program
         // check caught that move, correctly; the assertion follows the behaviour to its new home
         // rather than being dropped, and the flag actually landing on disk is now proven
         // behaviourally by "A rotated Xbox sign-in survives a blocked save and is retried".
-        True(xboxVm.Contains("XboxRtaTokenPersistence.TryPersistRotatedToken(", StringComparison.Ordinal));
+        // Scoped to the SUBSCRIBER: the retry hook carries the identical call text, so the
+        // whole-file form could not fail for this site (sweep suspect, 6 Aug 2026).
+        var rotationSub = xboxVm.IndexOf("_rtaAuth.RefreshTokenUpdated +=", StringComparison.Ordinal);
+        True(rotationSub >= 0);
+        var rotationCall = xboxVm.IndexOf(
+            "XboxRtaTokenPersistence.TryPersistRotatedToken(", rotationSub, StringComparison.Ordinal);
+        True(rotationCall >= 0 && rotationCall - rotationSub < 250);
         var tokenPersistence = File.ReadAllText(Path.Combine(
             FindRepositoryRoot(), "src", "AchievementTracker.Core", "XboxLive",
             "XboxRtaTokenPersistence.cs"));

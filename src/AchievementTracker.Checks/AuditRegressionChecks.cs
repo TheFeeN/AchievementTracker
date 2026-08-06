@@ -1597,8 +1597,17 @@ internal static partial class Program
         // clear will one day wipe an outage warning), and shutdown must make a last attempt.
         var xboxVm = File.ReadAllText(Path.Combine(
             FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels", "XboxViewModel.cs"));
-        True(xboxVm.Contains("XboxRtaTokenPersistence.TryPersistRotatedToken(_settings, token)",
-            StringComparison.Ordinal));
+        // The SUBSCRIBER must be the thing routing through the helper — the identical call text
+        // also exists in RetryPendingRtaTokenSave, so a whole-file Contains could not fail for
+        // this site (sweep suspect, 6 Aug 2026): a raw save in the subscriber with the retry
+        // intact would have stayed green, and the raw save is precisely the bug.
+        var rotationSubscriber = xboxVm.IndexOf(
+            "_rtaAuth.RefreshTokenUpdated +=", StringComparison.Ordinal);
+        True(rotationSubscriber >= 0);
+        var subscriberCall = xboxVm.IndexOf(
+            "XboxRtaTokenPersistence.TryPersistRotatedToken(_settings, token)",
+            rotationSubscriber, StringComparison.Ordinal);
+        True(subscriberCall >= 0 && subscriberCall - rotationSubscriber < 250);
         // The pending state must carry the TOKEN, not a flag — a flag cannot survive the settings
         // instance being replaced (leg c2), which is how the retry came to persist the old token.
         True(xboxVm.Contains("private string? _pendingRtaRefreshToken;", StringComparison.Ordinal));
@@ -2587,10 +2596,19 @@ internal static partial class Program
             StringComparison.Ordinal));
 
         // One dot per platform, each bound to that platform's existing running-game state and
-        // collapsed (not greyed) when nothing is playing.
+        // collapsed (not greyed) when nothing is playing. The STEAM dot's binding is the bare
+        // form, which also matches all three presence BANNERS (sweep suspect #49, 6 Aug 2026)
+        // — so it is pinned to the tab header's own neighbourhood, where deleting the dot's
+        // binding cannot be satisfied by a banner a thousand characters away.
+        var steamTabText = mainWindow.IndexOf(
+            @"<TextBlock Text=""Steam"" FontSize=""14""", StringComparison.Ordinal);
+        True(steamTabText >= 0);
+        var steamDotBinding = mainWindow.IndexOf(
+            @"Visibility=""{Binding IsGameRunning, Converter={StaticResource BoolToVis}}""",
+            steamTabText, StringComparison.Ordinal);
+        True(steamDotBinding >= 0 && steamDotBinding - steamTabText < 500);
         foreach (var binding in new[]
         {
-            @"Visibility=""{Binding IsGameRunning, Converter={StaticResource BoolToVis}}""",
             @"Visibility=""{Binding Xbox.IsGameRunning, Converter={StaticResource BoolToVis}}""",
             @"Visibility=""{Binding Psn.IsGameRunning, Converter={StaticResource BoolToVis}}""",
         })
