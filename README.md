@@ -85,7 +85,15 @@ decrypt them, and each credential is sent only to its corresponding service.
 - `src/AchievementTracker.App` — WPF desktop UI (.NET 10).
 - `src/AchievementTracker.Checks` — offline fixture checks for all platforms.
 
-Current source is v0.51.63; the latest owner-confirmed milestone is **v0.51.0
+Current source is v0.52.6; the latest owner-confirmed milestone is **v0.52.0
+(6 August 2026)**, which consolidated twenty-one owner-confirmed features — among them the
+recap toast and recap history, the PlayStation near-real-time trophy lane (15 s while playing),
+the 90-second provisional recap, and the debug-only update button. Six candidates
+`0.52.1`–`0.52.6` followed the same evening (taskbar identity, naming a Steam game the library
+APIs have not listed yet, live row counts, recap name repair, the idle Xbox presence cadence,
+and image load-failure fallbacks); `0.52.1` and `0.52.2` are already owner-confirmed.
+
+The previous milestone was **v0.51.0
 (1 August 2026)**: **achievement flags** — right-click any achievement or trophy to mark it
 Unobtainable (servers down), Co-op/partner needed, or Glitched, with a row-level
 "N unobtainable — effectively complete" courtesy that leaves the completion tick, sorting
