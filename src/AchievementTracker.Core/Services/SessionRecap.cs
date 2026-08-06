@@ -253,6 +253,14 @@ public sealed class SessionRecorder
                 _active[platform] = held with
                 {
                     Baseline = baseline,
+                    // Late NAME, the baseline's sibling (owner-reported 6 Aug 2026): a
+                    // session that began before its title could be named — "App 3749720"
+                    // for a store-lagged free-to-play launch, or a restored chain carrying
+                    // a pre-fix name — kept that first name for its whole life, so every
+                    // revision and its history entry stayed misnamed even while the banner
+                    // showed the real one. A later report's non-null name is strictly
+                    // better information: adopt it.
+                    GameName = gameName ?? held.GameName,
                     // Time is banked on EVERY observation rather than only when the session
                     // goes dormant, which makes ActiveSince double as the heartbeat: it is
                     // always the last moment the session was known alive. That is what lets a
@@ -553,6 +561,23 @@ public sealed class SessionRecorder
 /// signal — the card, or this.
 /// </remarks>
 public sealed record SessionEndedQuietly(string Platform, string GameName);
+
+/// <summary>
+/// Display-time repair for a STORED recap whose name went stale (0.52.4, owner-reported
+/// 6 August 2026): a card persisted as "App 3749720" before the title could be named stays
+/// misnamed in storage until a new session of the same game replaces it — which may be
+/// never. Identity is the KEY; the name is decoration, so every render may substitute the
+/// library's CURRENT name for the same key. Deliberately not written back: the persistence
+/// path is the seen-state's gatekeeper, and storage heals naturally on the next session.
+/// </summary>
+public static class SessionRecapDecoration
+{
+    public static SessionRecap WithCurrentName(SessionRecap recap, string? currentName) =>
+        currentName is { Length: > 0 }
+        && !string.Equals(currentName, recap.GameName, StringComparison.Ordinal)
+            ? recap with { GameName = currentName }
+            : recap;
+}
 
 /// <summary>A stored recap and whether the owner has looked at it.</summary>
 public sealed record StoredRecap(SessionRecap Recap, bool Seen)

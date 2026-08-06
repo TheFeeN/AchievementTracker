@@ -339,6 +339,7 @@ internal static partial class Program
             ("A session with nothing to show still says it ended", CheckQuietEndingToastAsync),
             ("A Steam game the library APIs don't list is named from the store", CheckUnknownSteamGameNamingAsync),
             ("A provisional Steam unlock advances the library row", CheckProvisionalUnlockAdvancesRowAsync),
+            ("A recap adopts its game's real name late", CheckRecapAdoptsRealNameLateAsync),
             ("A newly tracked game opens once, without stealing the window", CheckAutoOpenTrackedGameAsync),
             ("A blocked settings save retries and is never silent", CheckSettingsSaveRetryAsync),
             ("A stopped game clears the tracking line without stomping real news", CheckTrackingLineClearsAsync),
@@ -4526,6 +4527,72 @@ internal static partial class Program
         True(unknown.AchievementUnlocked is null);
         True(unknown.AchievementTotal is null);
     });
+
+    // Owner-reported 6 Aug 2026, the same evening's third Division Resurgence find: the
+    // recap card and its picker entry said "App 3749720" even after the banner had the real
+    // name, and survived both a session stop and an app restart. Two causes, two halves:
+    // the RECORDER captured a session's name once at start and never updated it (so a chain
+    // begun before the title could be named — or restored from a pre-fix session — stayed
+    // misnamed for life), and STORED entries keep their persisted name until a new session
+    // replaces them, which may be never. The recorder now adopts a later non-null name (the
+    // 0.51.5 "adopt it late" rule, extended from the baseline to the name), and every render
+    // repairs a stored name from the CURRENT library row by key — display-time only, because
+    // the persistence path gates seen-state and must not run for cosmetic repairs.
+    //
+    // Deliberate breaks, one at a time: keep the first name in the recorder (leg 1); return
+    // the recap unchanged from WithCurrentName (leg 2); unwire the repair from
+    // RefreshRecapHistory (leg 3's scoped pin).
+    private static Task CheckRecapAdoptsRealNameLateAsync()
+    {
+        // (1) The recorder: a session that started as "App 42" and later learns its real
+        // name finalises under the real name.
+        var t0 = new DateTimeOffset(2026, 8, 6, 19, 0, 0, TimeSpan.Zero);
+        var window = TimeSpan.FromMinutes(5);
+        var snap = new SessionSnapshot(1, 33, null);
+        var recorder = new SessionRecorder();
+        True(recorder.Observe("Steam", "42", "App 42", _ => snap, t0, window) is null);
+        True(recorder.Observe("Steam", "42", "The Division Resurgence", _ => snap,
+            t0.AddMinutes(4), window) is null);
+        True(recorder.Observe("Steam", null, null, _ => snap, t0.AddMinutes(8), window) is null);
+        var recap = recorder.Observe("Steam", null, null, _ => snap,
+            t0.AddMinutes(8) + window + TimeSpan.FromSeconds(1), window);
+        True(recap is not null);
+        Equal("The Division Resurgence", recap!.GameName);
+        // A null name on a later report never downgrades an adopted one. (The session runs
+        // four minutes so EmptySessionSilence does not bin it — a two-minute empty fixture
+        // finalises to null and the assertion dereferences nothing.)
+        var keeps = new SessionRecorder();
+        True(keeps.Observe("Steam", "7", "Portal", _ => snap, t0, window) is null);
+        True(keeps.Observe("Steam", "7", null, _ => snap, t0.AddMinutes(1), window) is null);
+        True(keeps.Observe("Steam", null, null, _ => snap, t0.AddMinutes(4), window) is null);
+        var kept = keeps.Observe("Steam", null, null, _ => snap,
+            t0.AddMinutes(4) + window + TimeSpan.FromSeconds(1), window);
+        Equal("Portal", kept!.GameName);
+
+        // (2) The display-time repair: a differing current name replaces; null, empty, or
+        // identical leaves the stored recap untouched (same instance, no churn).
+        var stored = new SessionRecap(
+            "Steam", "App 3749720", t0, t0.AddMinutes(29), 1, null, 0, 3.0)
+        { GameKey = "3749720" };
+        Equal("The Division Resurgence",
+            SessionRecapDecoration.WithCurrentName(stored, "The Division Resurgence").GameName);
+        True(ReferenceEquals(stored, SessionRecapDecoration.WithCurrentName(stored, null)));
+        True(ReferenceEquals(stored, SessionRecapDecoration.WithCurrentName(stored, "")));
+        True(ReferenceEquals(stored, SessionRecapDecoration.WithCurrentName(stored, "App 3749720")));
+
+        // (3) The wiring, scoped to RefreshRecapHistory's own body (the sweep convention):
+        // every rendered history entry routes through the repair with the key-resolved name.
+        var vm = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src",
+            "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
+        var refresh = vm.IndexOf("private void RefreshRecapHistory()", StringComparison.Ordinal);
+        True(refresh >= 0);
+        var repair = vm.IndexOf("SessionRecapDecoration.WithCurrentName(", refresh, StringComparison.Ordinal);
+        True(repair >= 0 && repair - refresh < 700);
+        var resolve = vm.IndexOf("ResolveRecapName(e.Recap.Platform, e.Recap.GameKey)",
+            refresh, StringComparison.Ordinal);
+        True(resolve >= 0 && resolve - refresh < 700);
+        return Task.CompletedTask;
+    }
 
     // Owner-reported 3 Aug 2026: after he stopped Destiny the bar still read "Xbox: Destiny
     // active — real-time unlocks connected; safety poll every 5 min." The nothing-playing

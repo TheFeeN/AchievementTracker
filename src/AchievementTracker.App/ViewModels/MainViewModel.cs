@@ -1672,8 +1672,14 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         if (_cache is not { } cache) return;
         try
         {
+            // 0.52.4: stored names are decoration keyed by GameKey — repair them from the
+            // CURRENT library row at every render (this method already runs after the
+            // library loads, the 0.51.40 ordering), never by writing storage back.
             Stats.SetRecapHistory(
-                [.. cache.LoadRecaps().Select(e => (BuildSessionCard(e.Recap), e.Seen))]);
+                [.. cache.LoadRecaps().Select(e => (
+                    BuildSessionCard(SessionRecapDecoration.WithCurrentName(
+                        e.Recap, ResolveRecapName(e.Recap.Platform, e.Recap.GameKey))),
+                    e.Seen))]);
         }
         catch (Exception ex)
         {
@@ -1681,6 +1687,21 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                 "Application", "Recap.Restore", ex, severity: "Warning");
         }
     }
+
+    /// <summary>The current library name for a stored recap's key, or null when the key
+    /// resolves to no loaded row (the stored name then stands).</summary>
+    private string? ResolveRecapName(string platform, string? gameKey) => gameKey is null
+        ? null
+        : platform switch
+        {
+            "Steam" => uint.TryParse(gameKey, out var appId)
+                ? Games.FirstOrDefault(g => g.AppId == appId)?.Name
+                : null,
+            "Xbox" => Xbox.Games.FirstOrDefault(g =>
+                g.TitleId.Equals(gameKey, StringComparison.OrdinalIgnoreCase))?.Name,
+            _ => Psn.Games.FirstOrDefault(g =>
+                g.NpCommunicationId.Equals(gameKey, StringComparison.OrdinalIgnoreCase))?.Name,
+        };
 
     [SuppressMessage("Design", "CA1031", Justification =
         "A failed restore must not block startup; the session is simply lost, as it was before.")]
