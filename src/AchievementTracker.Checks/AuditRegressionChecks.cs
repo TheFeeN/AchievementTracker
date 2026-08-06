@@ -2304,7 +2304,10 @@ internal static partial class Program
             var root = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
             var mainVm = File.ReadAllText(Path.Combine(root, "ViewModels", "MainViewModel.cs"));
             True(mainVm.Contains("_cache.GetOwnedGame(account, id)", StringComparison.Ordinal));
-            True(mainVm.Contains("row?.Name ?? cached?.Name ?? $\"App {id}\"", StringComparison.Ordinal));
+            // 0.52.2 added the store rung between the cache and the last-resort id.
+            True(mainVm.Contains(
+                "row?.Name ?? cached?.Name ?? storeKnown?.Name ?? $\"App {id}\"",
+                StringComparison.Ordinal));
             True(mainVm.Contains("row?.IconUrl ?? cached?.IconUrl", StringComparison.Ordinal));
             True(mainVm.Contains("NowPlayingToastPresenter(name, \"Steam\",", StringComparison.Ordinal));
             var xboxVm = File.ReadAllText(Path.Combine(root, "ViewModels", "XboxViewModel.cs"));

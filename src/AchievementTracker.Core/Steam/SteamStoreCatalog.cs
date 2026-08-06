@@ -43,6 +43,44 @@ public sealed class SteamStoreCatalog(HttpClient http)
         }
     }
 
+    /// <summary>
+    /// The app's own display name and header image, for a running title the library APIs
+    /// don't list (0.52.2 — GetOwnedGames lags brand-new free-to-play titles and never
+    /// lists playtest ids, even with include_played_free_games=1). Fail-soft null.
+    /// </summary>
+    public async Task<(string Name, string? HeaderImageUrl)?> LookupAppAsync(
+        uint appId, CancellationToken ct = default)
+    {
+        try
+        {
+            return ParseAppNameAndHeader(await FetchAsync(appId, ct).ConfigureAwait(false), appId);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
+        {
+            return null; // fail-soft: the caller falls back to the legacy "App {id}" name
+        }
+    }
+
+    /// <summary>The app's display name plus its https header image; null without a name.</summary>
+    internal static (string Name, string? HeaderImageUrl)? ParseAppNameAndHeader(string json, uint appId)
+    {
+        using var doc = JsonDocument.Parse(json);
+        if (!TryGetData(doc, appId, out var data) ||
+            !data.TryGetProperty("name", out var nameElement) ||
+            nameElement.GetString() is not { Length: > 0 } rawName)
+            return null;
+
+        string? header = null;
+        if (data.TryGetProperty("header_image", out var headerElement) &&
+            headerElement.GetString() is { Length: > 0 } url &&
+            Uri.TryCreate(url, UriKind.Absolute, out var parsed) &&
+            parsed.Scheme == Uri.UriSchemeHttps)
+        {
+            header = url;
+        }
+        return (DisplayName.Clean(rawName), header);
+    }
+
     private async Task<string> FetchAsync(uint appId, CancellationToken ct)
     {
         using var response = await http.GetAsync(

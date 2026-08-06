@@ -1327,7 +1327,24 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         }
     }
 
-    private void OnRunningGameChanged(uint? appId)
+    // 0.52.2 (owner-reported 6 August 2026: "App 3749720" for The Division Resurgence, and
+    // refreshing the library did not fix it): Steam titles the library APIs don't list resolve
+    // their name once via the keyless store catalog. Tri-state per app id: PENDING suppresses
+    // every announcement (the 0.50.10 rule — announce nothing until the name exists, gate
+    // un-consumed), RESOLVED feeds the normal path and persists a provisional row, FAILED
+    // falls back to the legacy "App {id}" — Steam-local presence has no later name source,
+    // so permanent silence would cost the session itself.
+    private readonly HashSet<uint> _unknownGamePending = [];
+    private readonly HashSet<uint> _unknownGameFailed = [];
+    private readonly Dictionary<uint, (string Name, string? HeaderImageUrl)> _unknownGameResolved = [];
+
+    /// <summary>Test seam: the store lookup for a running title the library doesn't know
+    /// (same pattern as <see cref="StoreSuggestionFetcher"/> — production default, checks
+    /// inject).</summary>
+    internal Func<uint, Task<(string Name, string? HeaderImageUrl)?>> UnknownGameLookup { get; set; }
+        = appId => new SteamStoreCatalog(App.Http).LookupAppAsync(appId);
+
+    internal void OnRunningGameChanged(uint? appId)
     {
         _runningAppId = appId;
         IsGameRunning = appId.HasValue;
@@ -1355,9 +1372,32 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             var cached = row is null && _cache is not null && _settings.SteamId64 is { } account
                 ? _cache.GetOwnedGame(account, id)
                 : null;
-            var name = row?.Name ?? cached?.Name ?? $"App {id}";
+            // 0.52.2: a running game can be REAL and still unknown to both rungs above —
+            // GetOwnedGames lags brand-new free-to-play titles by hours and never lists
+            // playtest ids, even with include_played_free_games=1 (the request already
+            // sends it), so "refresh the library" cannot help. One store lookup per app id
+            // resolves the name and toast art; while it runs, announce NOTHING (the 0.50.10
+            // rule), with the toast gate deliberately un-consumed so the announcement fires
+            // the moment the name exists. The lookup is kicked LAST: a synchronously
+            // completing seam re-enters this method, and the suppression below must not
+            // overwrite what the re-entry painted.
+            (string Name, string? HeaderImageUrl)? storeKnown =
+                row is null && cached is null && _unknownGameResolved.TryGetValue(id, out var known)
+                    ? known
+                    : null;
+            if (row is null && cached is null && storeKnown is null &&
+                !_unknownGameFailed.Contains(id))
+            {
+                IsGameRunning = false;
+                CurrentlyPlayingText = "";
+                ViewRunningGameCommand.NotifyCanExecuteChanged();
+                ObserveSession("Steam", null, null);
+                if (_unknownGamePending.Add(id)) _ = ResolveUnknownGameAsync(id);
+                return;
+            }
+            var name = row?.Name ?? cached?.Name ?? storeKnown?.Name ?? $"App {id}";
             sessionName = name;
-            var iconUrl = row?.IconUrl ?? cached?.IconUrl;
+            var iconUrl = row?.IconUrl ?? cached?.IconUrl ?? storeKnown?.HeaderImageUrl;
             CurrentlyPlayingText = $"Now playing: {name}";
             // Click-to-view toast on the first detection of a play session (owner
             // request, 25 July 2026); the gate keeps the post-library-load
@@ -1382,6 +1422,53 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         ObserveSession("Steam",
             appId?.ToString(System.Globalization.CultureInfo.InvariantCulture),
             sessionName);
+    }
+
+    /// <summary>Resolves an unknown running title's name from the store, then re-enters the
+    /// announce path. Failures latch for the run — one attempt per app id.</summary>
+    private async Task ResolveUnknownGameAsync(uint appId)
+    {
+        (string Name, string? HeaderImageUrl)? result = null;
+        try
+        {
+            result = await UnknownGameLookup(appId).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLog.Current.WriteException(
+                "Steam", "UnknownGameLookup", ex, severity: "Warning");
+        }
+        RunOnUi(() =>
+        {
+            _unknownGamePending.Remove(appId);
+            if (result is { } found)
+            {
+                _unknownGameResolved[appId] = found;
+                // Persist a provisional row: rows are never deleted (M-11 marks absence as
+                // reversible inactive metadata and revives on presence), so when Steam
+                // finally lists the game this row heals into the real one — and until
+                // then, future sessions name it from the cache rung with no lookup.
+                if (_cache is not null && _settings.SteamId64 is { } account)
+                {
+                    try
+                    {
+                        _cache.UpsertOwnedGames(account, [new OwnedGame(
+                            appId, found.Name, 0, null,
+                            DateTimeOffset.Now.ToUnixTimeSeconds())]);
+                    }
+                    catch (Exception ex)
+                    {
+                        DiagnosticLog.Current.WriteException(
+                            "Steam", "UnknownGameUpsert", ex, severity: "Warning");
+                    }
+                }
+            }
+            else
+            {
+                _unknownGameFailed.Add(appId);
+            }
+            if (_runningAppId == appId) OnRunningGameChanged(appId);
+        });
     }
 
     /// <summary>The session recorder (0.50.8): one active session per platform,

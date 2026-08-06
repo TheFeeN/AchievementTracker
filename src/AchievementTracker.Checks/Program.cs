@@ -337,6 +337,7 @@ internal static partial class Program
             ("The update button offers only a newer staged build, and Cancel aborts", CheckStagedBuildUpdateAsync),
             ("Only a session's first recap announces itself", CheckRecapToastAsync),
             ("A session with nothing to show still says it ended", CheckQuietEndingToastAsync),
+            ("A Steam game the library APIs don't list is named from the store", CheckUnknownSteamGameNamingAsync),
             ("A newly tracked game opens once, without stealing the window", CheckAutoOpenTrackedGameAsync),
             ("A blocked settings save retries and is never silent", CheckSettingsSaveRetryAsync),
             ("A stopped game clears the tracking line without stomping real news", CheckTrackingLineClearsAsync),
@@ -4400,6 +4401,95 @@ internal static partial class Program
         muted.TickSessions();
         Equal(0, mutedToasts.Count);
     }
+
+    // Owner-reported 6 Aug 2026: "The Division Resurgence" showed "NOW PLAYING / App 3749720"
+    // on the fresh 0.52.0 artifact, and refreshing the library did not fix it — GetOwnedGames
+    // lags brand-new free-to-play titles and never lists playtest ids, even with
+    // include_played_free_games=1 (the request already sends it). The fix resolves the name
+    // once from the keyless store catalog; while the lookup runs, the 0.50.10 rule applies
+    // (announce NOTHING, toast gate un-consumed); a failed lookup falls back to the legacy
+    // "App {id}" so the session is never lost. RunOnUi is inline in this environment, so a
+    // completed-task seam makes the whole resolution synchronous and deterministic.
+    //
+    // Deliberate breaks, one at a time: announce the placeholder instead of suppressing
+    // (leg a reds); consume the toast gate during suppression (leg b's toast never fires);
+    // start a lookup on every report instead of latching (leg a's count); read the name from
+    // a wrong store field (leg d).
+    private static Task CheckUnknownSteamGameNamingAsync() => RunOnStaAsync(() =>
+    {
+        // (a) While the lookup is pending: nothing is announced — no banner state, no text,
+        // no toast — and ONE lookup runs no matter how many presence reports arrive.
+        var pending = new MainViewModel();
+        var pendingToasts = new List<string>();
+        pending.NowPlayingToastPresenter = (name, _, _, _) => pendingToasts.Add(name);
+        var pendingLookups = 0;
+        pending.UnknownGameLookup = _ =>
+        {
+            pendingLookups++;
+            return new TaskCompletionSource<(string, string?)?>().Task;
+        };
+        pending.OnRunningGameChanged(3749720);
+        pending.OnRunningGameChanged(3749720);
+        True(!pending.IsGameRunning);
+        Equal("", pending.CurrentlyPlayingText);
+        Equal(0, pendingToasts.Count);
+        Equal(1, pendingLookups);
+
+        // (b) Resolution re-enters the announce path with the REAL name and the un-consumed
+        // gate: exactly one toast, carrying the store name and the header art; a later
+        // report of the same game must not toast again (the ordinary session gate).
+        var resolved = new MainViewModel();
+        var resolvedToasts = new List<(string Name, string? Icon)>();
+        resolved.NowPlayingToastPresenter = (name, _, icon, _) => resolvedToasts.Add((name, icon));
+        resolved.UnknownGameLookup = _ => Task.FromResult<(string, string?)?>(
+            ("The Division Resurgence",
+             "https://cdn.cloudflare.steamstatic.com/steam/apps/3749720/header.jpg"));
+        resolved.OnRunningGameChanged(3749720);
+        True(resolved.IsGameRunning);
+        Equal("Now playing: The Division Resurgence", resolved.CurrentlyPlayingText);
+        Equal(1, resolvedToasts.Count);
+        Equal("The Division Resurgence", resolvedToasts[0].Name);
+        Equal("https://cdn.cloudflare.steamstatic.com/steam/apps/3749720/header.jpg",
+            resolvedToasts[0].Icon);
+        resolved.OnRunningGameChanged(3749720);
+        Equal(1, resolvedToasts.Count);
+
+        // (c) A failed lookup falls back to the legacy name — the session must not be lost —
+        // and never retries within the run.
+        var failed = new MainViewModel();
+        var failedToasts = new List<string>();
+        failed.NowPlayingToastPresenter = (name, _, _, _) => failedToasts.Add(name);
+        var failedLookups = 0;
+        failed.UnknownGameLookup = _ =>
+        {
+            failedLookups++;
+            return Task.FromResult<(string, string?)?>(null);
+        };
+        failed.OnRunningGameChanged(999);
+        True(failed.IsGameRunning);
+        Equal("Now playing: App 999", failed.CurrentlyPlayingText);
+        Equal(1, failedToasts.Count);
+        Equal("App 999", failedToasts[0]);
+        failed.OnRunningGameChanged(999);
+        Equal(1, failedLookups);
+
+        // (d) The store parser: name plus https header from appdetails; a missing name is
+        // null (never a fabricated entry); a non-https header is dropped, name kept.
+        var parsed = AchievementTracker.Core.Steam.SteamStoreCatalog.ParseAppNameAndHeader(
+            """
+            {"3749720":{"success":true,"data":{"name":"The Division Resurgence",
+             "header_image":"https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/3749720/header.jpg"}}}
+            """, 3749720);
+        Equal("The Division Resurgence", parsed?.Name);
+        Equal("https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/3749720/header.jpg",
+            parsed?.HeaderImageUrl);
+        True(AchievementTracker.Core.Steam.SteamStoreCatalog.ParseAppNameAndHeader(
+            """{"10":{"success":true,"data":{}}}""", 10) is null);
+        var insecure = AchievementTracker.Core.Steam.SteamStoreCatalog.ParseAppNameAndHeader(
+            """{"10":{"success":true,"data":{"name":"X","header_image":"http://evil/h.jpg"}}}""", 10);
+        Equal("X", insecure?.Name);
+        True(insecure?.HeaderImageUrl is null);
+    });
 
     // Owner-reported 3 Aug 2026: after he stopped Destiny the bar still read "Xbox: Destiny
     // active — real-time unlocks connected; safety poll every 5 min." The nothing-playing
