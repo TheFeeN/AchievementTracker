@@ -4227,7 +4227,9 @@ internal static partial class Program
     // Deliberate breaks, one at a time: drop the per-platform latch (it re-fires every
     // presence tick); ignore the setting; latch only when the setting is on (switching it on
     // mid-session then yanks the view to an hour-old game); reuse OpenRunningGame so the
-    // window raises.
+    // window raises. The middle two were UNCATCHABLE until 0.51.64 — every leg ran with the
+    // setting at its default ON (the 5 August unfalsifiable-check class); the off/flip legs
+    // below now vary it via the SettingsForChecks seam.
     private static Task CheckAutoOpenTrackedGameAsync() => RunOnStaAsync(() =>
     {
         // STA because starting a session drives the real presence path, which reaches WPF
@@ -4264,6 +4266,27 @@ internal static partial class Program
         vm.Xbox.ActiveGameObserved!("t2", "Halo");
         Equal(4, opened.Count);
 
+        // With the setting OFF the same events must open NOTHING — the leg that makes
+        // "ignore the setting" catchable: deleting the gate in MaybeAutoOpen reddens here.
+        var off = new MainViewModel();
+        var offOpened = new List<string>();
+        off.NowPlayingToastPresenter = static (_, _, _, _) => { };
+        off.AutoOpenRequested += (platform, key) => offOpened.Add($"{platform}:{key}");
+        off.SettingsForChecks.AutoOpenTrackedGame = false;
+        off.Xbox.ActiveGameObserved!("t1", "Destiny");
+        Equal(0, offOpened.Count);
+
+        // And the latch is set even while the setting is off (the production comment's own
+        // rule): flipping it ON mid-session must NOT yank the view to the game that started
+        // earlier — only a NEW session may. Catches "latch only when the setting is on".
+        off.SettingsForChecks.AutoOpenTrackedGame = true;
+        off.Xbox.ActiveGameObserved!("t1", "Destiny");
+        Equal(0, offOpened.Count);
+        off.Xbox.ActiveGameObserved!(null, null);
+        off.Xbox.ActiveGameObserved!("t2", "Halo");
+        Equal(1, offOpened.Count);
+        Equal("Xbox:t2", offOpened[0]);
+
         // The window is the only thing that may raise or skip, and it must never reuse the
         // toast-click path, which activates and takes focus.
         var window = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src",
@@ -4292,7 +4315,10 @@ internal static partial class Program
     //
     // Deliberate breaks, one at a time: bank the quiet ending even when Build returned a card
     // (both fire); drop the `!wasReported` guard (a revision toasts); never drain in
-    // TickSessions; ignore the setting.
+    // TickSessions; ignore the setting. That last break was UNCATCHABLE until 0.51.64 —
+    // every leg ran at the setting's default (the 5 August unfalsifiable-check class); the
+    // muted leg below now runs the identical scenario with the toast off via the
+    // SettingsForChecks seam and requires silence.
     private static async Task CheckQuietEndingToastAsync()
     {
         var t0 = new DateTimeOffset(2026, 8, 3, 20, 0, 0, TimeSpan.Zero);
@@ -4359,6 +4385,20 @@ internal static partial class Program
         // Nothing is announced twice.
         vm.TickSessions();
         Equal(1, quietToasts.Count);
+
+        // The setting gates the channel: the identical scenario with the recap toast OFF
+        // must announce nothing at all. This is the leg that makes "ignore the setting"
+        // catchable — deleting the gate in AnnounceQuietEndings reddens exactly here.
+        await using var muted = new MainViewModel();
+        var mutedToasts = new List<string>();
+        muted.RecapToastPresenter = (_, _, _, _) => mutedToasts.Add("CARD");
+        muted.SessionEndedToastPresenter = (game, detail, _, _) => mutedToasts.Add($"{game}|{detail}");
+        muted.SettingsForChecks.ShowRecapToast = false;
+        muted.Sessions.Restore("Xbox", new SessionRecorder.Active(
+            "t1", "Destiny", live, null,
+            TimeSpan.FromMinutes(2), null, live.AddMinutes(2)));
+        muted.TickSessions();
+        Equal(0, mutedToasts.Count);
     }
 
     // Owner-reported 3 Aug 2026: after he stopped Destiny the bar still read "Xbox: Destiny

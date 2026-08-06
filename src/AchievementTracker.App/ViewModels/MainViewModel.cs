@@ -1173,6 +1173,15 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         = Views.NotificationWindow.ShowSessionEnded;
 
     /// <summary>
+    /// Test seam: the live settings object, for checks that must vary a toggle on a bare
+    /// view model — the file-backed load only happens in <see cref="InitializeAsync"/>,
+    /// which the toast checks deliberately never call, so until 0.51.64 every check ran
+    /// at the defaults and a setting-gate could be deleted without reddening anything.
+    /// Read-only and unread by the app itself.
+    /// </summary>
+    internal AppSettings SettingsForChecks => _settings;
+
+    /// <summary>
     /// The version of a promoted build waiting to be applied, or null when there is none.
     /// Drives the header's update button (owner request, 4 August 2026).
     /// </summary>
