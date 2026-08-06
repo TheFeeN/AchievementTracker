@@ -2740,12 +2740,23 @@ internal static partial class Program
     // active title is covered (that is what relieves the achievement polls and funds the
     // extra traffic). An uncovered title or a socket drop restores the base cadence
     // within one tick; the fast interval can only shorten presence, never stretch it.
+    //
+    // 0.52.5 (owner design, confirmed 6 Aug 2026): the fast cadence ALSO requires a
+    // RUNNING title. In production, All() over an EMPTY active set was vacuously true, so
+    // a healthy idle socket ran 30 s presence around the clock — ~120 of the free tier's
+    // 150 calls/hour. This check never caught it because FakeXboxSource DEFAULTS to an
+    // active title; the fixture now starts genuinely idle and the discriminator leg below
+    // outlaws the vacuous case.
     private static async Task CheckRtaFastPresenceAsync()
     {
         await WithCacheAsync(async cache =>
         {
             cache.UpsertXboxGames("account", [new XboxGame("title", "Game", null, null, 0, 1, 0, 10)]);
-            var source = new FakeXboxSource { CurrentSnapshot = Snapshot("title", false) };
+            var source = new FakeXboxSource
+            {
+                CurrentSnapshot = Snapshot("title", false),
+                CurrentPresence = new XboxPresence(true, []),
+            };
             var options = new XboxWatcherOptions(
                 TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(60),
                 TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(45), TimeSpan.FromSeconds(1))
@@ -2761,7 +2772,7 @@ internal static partial class Program
                 rtaCovered: _ => covered, rtaConnected: () => connected);
             watcher.Start();
 
-            // Baseline: first tick polls presence once.
+            // Baseline: first tick polls presence once (the source reports nothing running).
             await clock.WaitParkedAsync();
             var presence = Volatile.Read(ref source.PresenceCalls);
             True(presence > 0);
@@ -2771,25 +2782,46 @@ internal static partial class Program
             await clock.PumpAsync();
             Equal(presence, Volatile.Read(ref source.PresenceCalls));
 
-            // Connected AND covered: the next 30 s IS enough (60 s elapsed total also
-            // proves nothing was lost while slow).
+            // Connected and "covered" but IDLE: the 60 s base tick lands normally (30 s
+            // accumulated in the leg above plus this 30 s) — idle must not STOP presence.
             connected = true;
             covered = true;
             clock.Advance(TimeSpan.FromSeconds(30));
             await clock.PumpAsync();
             Equal(presence + 1, Volatile.Read(ref source.PresenceCalls));
 
-            // Fast cadence sustained: another 30 s ticks again…
+            // THE 0.52.5 DISCRIMINATOR: 30 s after that base tick, still idle — no active
+            // titles — presence must NOT tick. Fast presence is funded by RTA relieving a
+            // running title's polls; with nothing running there is nothing to relieve.
+            // (Before the fix, All() over the empty active set was vacuously true and this
+            // 30 s ticked — ~120 of the free tier's 150 calls/hour around the clock.)
+            clock.Advance(TimeSpan.FromSeconds(30));
+            await clock.PumpAsync();
+            Equal(presence + 1, Volatile.Read(ref source.PresenceCalls));
+
+            // The next 60 s base tick returns a RUNNING title…
+            source.CurrentPresence = new XboxPresence(
+                true, [new XboxActiveTitle("title", "Game", "Scarlett")]);
             clock.Advance(TimeSpan.FromSeconds(30));
             await clock.PumpAsync();
             Equal(presence + 2, Volatile.Read(ref source.PresenceCalls));
 
-            // …but an active title losing coverage restores the base cadence at once:
+            // …and running + connected + covered: NOW 30 s is enough…
+            clock.Advance(TimeSpan.FromSeconds(30));
+            await clock.PumpAsync();
+            Equal(presence + 3, Volatile.Read(ref source.PresenceCalls));
+
+            // …and sustained…
+            clock.Advance(TimeSpan.FromSeconds(30));
+            await clock.PumpAsync();
+            Equal(presence + 4, Volatile.Read(ref source.PresenceCalls));
+
+            // …but the active title losing coverage restores the base cadence at once:
             // 30 s no longer ticks presence.
             covered = false;
             clock.Advance(TimeSpan.FromSeconds(30));
             await clock.PumpAsync();
-            Equal(presence + 2, Volatile.Read(ref source.PresenceCalls));
+            Equal(presence + 4, Volatile.Read(ref source.PresenceCalls));
         });
     }
 

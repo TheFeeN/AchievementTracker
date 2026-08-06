@@ -123,7 +123,15 @@ public sealed class XboxWatcher : IAsyncDisposable
                 // active set, because THAT is what relieves the achievement
                 // polls and funds the extra presence traffic (see the option's
                 // remarks for the budget arithmetic).
-                var presenceInterval = _rtaConnected()
+                // 0.52.5 (owner design, confirmed 6 Aug 2026): the fast cadence also
+                // requires a RUNNING title. All() on an EMPTY active set is vacuously
+                // true, so a healthy idle socket used to run 30 s presence around the
+                // clock — ~120 of the free tier's 150 calls/hour for start-detection the
+                // design assigns to the BASE cadence. Fast presence is funded by RTA
+                // relieving a running title's achievement polls; with nothing running
+                // there is nothing to relieve.
+                var presenceInterval = activeTitles.Count > 0
+                        && _rtaConnected()
                         && activeTitles.Keys.All(id => _rtaCovered(id))
                     ? TimeSpan.FromTicks(Math.Min(
                         _options.RtaPresenceInterval.Ticks, _options.PresenceInterval.Ticks))
