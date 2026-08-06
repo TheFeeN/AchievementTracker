@@ -354,6 +354,18 @@ public partial class MainWindow : Window
                     ?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
             });
 
+    /// <summary>
+    /// Declares the taskbar button's relaunch icon, name, and command the moment the window
+    /// handle exists. Our explicit AppUserModelID has no shortcut registered anywhere, so
+    /// without this the Shell guesses both from fallbacks — the recurring blank taskbar icon
+    /// (escalated 30 July 2026) and a jump list reading "AchievementTracker.App".
+    /// </summary>
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        TaskbarIdentity.DeclareRelaunch(new System.Windows.Interop.WindowInteropHelper(this).Handle);
+    }
+
     public MainWindow()
     {
         InitializeComponent();

@@ -3325,7 +3325,7 @@ internal static partial class Program
         return Task.CompletedTask;
     }
 
-    private static Task CheckWindowIconWiringAsync()
+    private static async Task CheckWindowIconWiringAsync()
     {
         var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
         var csproj = File.ReadAllText(Path.Combine(appRoot, "AchievementTracker.App.csproj"));
@@ -3380,7 +3380,51 @@ internal static partial class Program
         {
             Marshal.FreeCoTaskMem(appIdPointer);
         }
-        return Task.CompletedTask;
+
+        // 0.52.1: an explicit AppUserModelID with NO shortcut registered anywhere ALSO obliges
+        // the app to declare the taskbar button's relaunch icon/name/command — the Shell
+        // otherwise guesses from fallbacks, observed for two weeks as the recurring blank
+        // taskbar icon (Alt-Tab correct throughout, because it reads Window.Icon) and a
+        // jump-list header showing the raw assembly name. The declaration must run once the
+        // window handle exists; the pin is scoped to OnSourceInitialized per the 6 Aug sweep
+        // convention.
+        var windowCode = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml.cs"));
+        var sourceInit = windowCode.IndexOf(
+            "protected override void OnSourceInitialized", StringComparison.Ordinal);
+        True(sourceInit >= 0);
+        var declareAt = windowCode.IndexOf(
+            "TaskbarIdentity.DeclareRelaunch(", sourceInit, StringComparison.Ordinal);
+        True(declareAt >= 0 && declareAt - sourceInit < 600);
+        // The friendly name also fixes fallback surfaces that read FileDescription.
+        True(csproj.Contains(
+            "<AssemblyTitle>Achievement Tracker</AssemblyTitle>", StringComparison.Ordinal));
+
+        // Live probe, CR-L02's pattern at window scope: declare against a real (hidden)
+        // window handle and read every property back through a fresh store instance.
+        // KNOWN LIMIT (proven by an injected break that did NOT break, 6 Aug 2026): this
+        // probe cannot falsify Commit's absence — uncommitted values still round-trip
+        // through a fresh store while the window lives. Commit stays on API contract, not
+        // on this probe's authority.
+        await RunOnStaAsync(() =>
+        {
+            var probeWindow = new System.Windows.Window { ShowInTaskbar = false };
+            try
+            {
+                var handle = new System.Windows.Interop.WindowInteropHelper(probeWindow)
+                    .EnsureHandle();
+                TaskbarIdentity.DeclareRelaunch(handle);
+                Equal($"\"{Environment.ProcessPath}\"", TaskbarIdentity.ReadRelaunchProperty(
+                    handle, TaskbarIdentity.RelaunchCommandPid));
+                Equal($"{Environment.ProcessPath},0", TaskbarIdentity.ReadRelaunchProperty(
+                    handle, TaskbarIdentity.RelaunchIconResourcePid));
+                Equal(TaskbarIdentity.DisplayName, TaskbarIdentity.ReadRelaunchProperty(
+                    handle, TaskbarIdentity.RelaunchDisplayNamePid));
+            }
+            finally
+            {
+                probeWindow.Close();
+            }
+        });
     }
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
