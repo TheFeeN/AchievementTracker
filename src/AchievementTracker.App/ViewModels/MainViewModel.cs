@@ -1773,6 +1773,10 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                     ArtFallbackUrl = steamRow is not null
                         ? SteamArtwork.HeaderUrl(steamRow.AppId)
                         : null,
+                    // 0.52.6: both store URLs 404 for a brand-new title (its assets live
+                    // only at the hashed store_item_assets paths) — the stored 32×32 icon
+                    // is the documented last resort so the panel is never empty.
+                    ArtLastResortUrl = steamRow?.IconUrl,
                 };
             case "Xbox":
                 var xboxRow = Xbox.Games.FirstOrDefault(g =>

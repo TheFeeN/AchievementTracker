@@ -4447,6 +4447,40 @@ internal static partial class Program
         True(Row(unlocked: false, "https://img.example/one.png", "").IsIconMuted);
         True(!Row(unlocked: true, "https://img.example/one.png", "").IsIconMuted);
 
+        // 0.52.6 (owner-reported: Steam's schema hands out grey URLs that 404 until Valve
+        // generates the variants for a brand-new title, blanking every locked row): a
+        // locked row with distinct grey art declares the colour icon as its LOAD-FAILURE
+        // stand-in; rows already showing the colour icon declare nothing.
+        Equal("https://img.example/colour.jpg", steamLocked.DisplayIconFallback);
+        True(xboxLocked.DisplayIconFallback is null);        // unlocked by this point
+        True(Row(unlocked: true, "https://img.example/colour.jpg",
+            "https://img.example/grey.jpg").DisplayIconFallback is null);
+        True(Row(unlocked: false, "https://img.example/one.png", "").DisplayIconFallback is null);
+        // The wiring, scoped: the row template binds it, and SafeRemoteImage walks it only
+        // after the primary yields nothing (per the sweep convention).
+        var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var rowXaml = File.ReadAllText(Path.Combine(appRoot, "App.xaml"));
+        var rowIcon = rowXaml.IndexOf(@"Url=""{Binding DisplayIcon}""", StringComparison.Ordinal);
+        True(rowIcon >= 0);
+        var rowFallback = rowXaml.IndexOf(
+            @"FallbackUrl=""{Binding DisplayIconFallback}""", rowIcon, StringComparison.Ordinal);
+        True(rowFallback >= 0 && rowFallback - rowIcon < 200);
+        var safeImage = File.ReadAllText(Path.Combine(appRoot, "SafeRemoteImage.cs"));
+        var primaryMiss = safeImage.IndexOf("if (bytes is null)", StringComparison.Ordinal);
+        True(primaryMiss >= 0);
+        var fallbackWalk = safeImage.IndexOf(
+            "bytes = await App.Images.DownloadAsync(fallback, cancellation.Token);",
+            primaryMiss, StringComparison.Ordinal);
+        True(fallbackWalk >= 0 && fallbackWalk - primaryMiss < 700);
+        // The card's chain gained the documented last resort the same way.
+        var renderer = File.ReadAllText(Path.Combine(appRoot, "SessionCardRenderer.cs"));
+        var artChain = renderer.IndexOf("LoadOneAsync(card.ArtUrl", StringComparison.Ordinal);
+        True(artChain >= 0);
+        var lastResort = renderer.IndexOf(
+            "?? await LoadOneAsync(card.ArtLastResortUrl, ct).ConfigureAwait(false);",
+            artChain, StringComparison.Ordinal);
+        True(lastResort >= 0 && lastResort - artChain < 300);
+
         // The greyscale copy: every pixel lands on R==G==B with alpha untouched.
         await RunOnStaAsync(() =>
         {

@@ -293,6 +293,15 @@ public partial class AchievementItemViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// The colour icon as a LOAD-FAILURE stand-in for a locked row's grey art (0.52.6):
+    /// Steam's schema hands out grey URLs that 404 until Valve generates the variants for
+    /// a brand-new title, and the empty-URL fallback above cannot see a failed load.
+    /// Null whenever <see cref="DisplayIcon"/> is already the colour icon.
+    /// </summary>
+    public string? DisplayIconFallback =>
+        !Unlocked && HasDistinctLockedIcon && IconUrl.Length > 0 ? IconUrl : null;
+
     /// <summary>The platform ships dedicated locked-state art (Steam's grey icons).</summary>
     public bool HasDistinctLockedIcon =>
         IconGrayUrl.Length > 0 && !string.Equals(IconUrl, IconGrayUrl, StringComparison.OrdinalIgnoreCase);

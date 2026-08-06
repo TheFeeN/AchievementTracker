@@ -93,10 +93,13 @@ public static class SessionCardRenderer
     {
         ArgumentNullException.ThrowIfNull(card);
         // Steam's portrait box art does not exist for much of the back catalogue, so the
-        // header capsule stands in. The second request only happens when the first genuinely
-        // has nothing.
+        // header capsule stands in, and the stored icon is the last resort (0.52.6 — a
+        // brand-new title 404s BOTH store URLs, its assets living only at the hashed
+        // store_item_assets paths, and the card panel rendered empty). Each later request
+        // only happens when the one before genuinely has nothing.
         return await LoadOneAsync(card.ArtUrl, ct).ConfigureAwait(false)
-            ?? await LoadOneAsync(card.ArtFallbackUrl, ct).ConfigureAwait(false);
+            ?? await LoadOneAsync(card.ArtFallbackUrl, ct).ConfigureAwait(false)
+            ?? await LoadOneAsync(card.ArtLastResortUrl, ct).ConfigureAwait(false);
     }
 
     /// <summary>

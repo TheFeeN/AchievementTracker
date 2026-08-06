@@ -602,6 +602,7 @@
                         </Grid.ColumnDefinitions>
                         <Border Width="48" Height="48" CornerRadius="4" Background="{DynamicResource BgDark}">
                             <conv:SafeRemoteImage Url="{Binding DisplayIcon}" DecodePixelWidth="48"
+                                                  FallbackUrl="{Binding DisplayIconFallback}"
                                                   Muted="{Binding IsIconMuted}"
                                                   Width="48" Height="48" />
                         </Border>

@@ -72,6 +72,13 @@ public sealed record SessionCardData(
     public string? ArtFallbackUrl { get; init; }
 
     /// <summary>
+    /// The documented last resort (0.52.6): the row's stored icon, so a card always
+    /// renders SOMETHING even when both store art URLs 404 — which they do for a
+    /// brand-new title, whose assets live only at the store's hashed paths.
+    /// </summary>
+    public string? ArtLastResortUrl { get; init; }
+
+    /// <summary>
     /// What the card CALLS the platform — "Xbox 360", "PS4" — where
     /// <see cref="SessionRecap.Platform"/> is the internal key ("Xbox", "PlayStation",
     /// "Steam"). Null falls back to the key.

@@ -28,6 +28,10 @@ public sealed class SafeRemoteImage : Image
         nameof(Muted), typeof(bool), typeof(SafeRemoteImage),
         new PropertyMetadata(false, OnMutedChanged));
 
+    public static readonly DependencyProperty FallbackUrlProperty = DependencyProperty.Register(
+        nameof(FallbackUrl), typeof(string), typeof(SafeRemoteImage),
+        new PropertyMetadata(null, OnLoadPropertyChanged));
+
     /// <summary>Shared decoded-image memo (0.50.5) — see its remarks for the bound.</summary>
     internal static readonly DecodedImageMemo Memo = new();
 
@@ -53,6 +57,21 @@ public sealed class SafeRemoteImage : Image
     {
         get => (int)GetValue(DecodePixelWidthProperty);
         set => SetValue(DecodePixelWidthProperty, value);
+    }
+
+    /// <summary>
+    /// A second URL tried when <see cref="Url"/> yields no image (0.52.6, owner-reported:
+    /// Steam's schema hands out grey-icon URLs that 404 until Valve generates the variants
+    /// for a brand-new title, so every locked row rendered blank while the colour icon
+    /// loaded fine). Same policy, downloader, and memo as the primary; the result is also
+    /// memoised under the PRIMARY key so a tab switch does not re-spend the failed request.
+    /// </summary>
+    [SuppressMessage("Design", "CA1056", Justification =
+        "Same contract as Url: an untrusted service-supplied string validated by SafeImageDownloader.")]
+    public string? FallbackUrl
+    {
+        get => (string?)GetValue(FallbackUrlProperty);
+        set => SetValue(FallbackUrlProperty, value);
     }
 
     /// <summary>
@@ -122,7 +141,20 @@ public sealed class SafeRemoteImage : Image
         try
         {
             var bytes = await App.Images.DownloadAsync(Url, cancellation.Token);
-            if (bytes is null || !ReferenceEquals(_loadCancellation, cancellation)) return;
+            if (!ReferenceEquals(_loadCancellation, cancellation)) return;
+            if (bytes is null)
+            {
+                // The 0.52.6 fallback walk: the primary yielded nothing (policy-rejected,
+                // 404, or unreadable), so try the declared stand-in through the identical
+                // safe path. Distinct-URL guard: a fallback equal to the primary would
+                // just re-spend the same failed request.
+                var fallback = FallbackUrl;
+                if (string.IsNullOrWhiteSpace(fallback)
+                    || string.Equals(fallback, Url, StringComparison.OrdinalIgnoreCase))
+                    return;
+                bytes = await App.Images.DownloadAsync(fallback, cancellation.Token);
+                if (bytes is null || !ReferenceEquals(_loadCancellation, cancellation)) return;
+            }
 
             // Owner-reported (31 July 2026): the decode used to run on the UI
             // thread, so a tab re-entry decoding dozens of big Xbox tiles froze
