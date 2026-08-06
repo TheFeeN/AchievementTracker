@@ -338,6 +338,7 @@ internal static partial class Program
             ("Only a session's first recap announces itself", CheckRecapToastAsync),
             ("A session with nothing to show still says it ended", CheckQuietEndingToastAsync),
             ("A Steam game the library APIs don't list is named from the store", CheckUnknownSteamGameNamingAsync),
+            ("A provisional Steam unlock advances the library row", CheckProvisionalUnlockAdvancesRowAsync),
             ("A newly tracked game opens once, without stealing the window", CheckAutoOpenTrackedGameAsync),
             ("A blocked settings save retries and is never silent", CheckSettingsSaveRetryAsync),
             ("A stopped game clears the tracking line without stomping real news", CheckTrackingLineClearsAsync),
@@ -4489,6 +4490,41 @@ internal static partial class Program
             """{"10":{"success":true,"data":{"name":"X","header_image":"http://evil/h.jpg"}}}""", 10);
         Equal("X", insecure?.Name);
         True(insecure?.HeaderImageUrl is null);
+    });
+
+    // Owner-reported 6 Aug 2026, minutes after 0.52.2 went live: unlocking "Chinatown
+    // Rescue" put the pane at 1/33 and the "1 new" badge on the row while the row's count
+    // stayed "0 / 33" until a double-click rebuilt it. Two surfaces disagreeing about one
+    // event is the 0.48.3 Xbox class, Steam edition: the provisional funnel updated every
+    // surface EXCEPT the row's count — the confirmed snapshot that normally feeds SetCounts
+    // cannot contain a provisional unlock, and this title's lagging stats meant no
+    // confirmation ever came to heal it. The fixture unlock is an hour old so the 0.51.51
+    // recency rule withholds the interruption (no banner, no sound) — record-keeping still
+    // runs, which is exactly what this check asserts.
+    //
+    // Deliberate breaks, one at a time: drop the row advance (leg 1 — the owner's exact
+    // symptom); advance rows with unknown counts (leg 2 fabricates a "1 / 0" game).
+    private static Task CheckProvisionalUnlockAdvancesRowAsync() => RunOnStaAsync(() =>
+    {
+        var vm = new MainViewModel();
+        vm.UnlockToastPresenter = static (_, _, _) => { };
+        var known = new GameItemViewModel(new OwnedGame(3749720, "The Division Resurgence", 0, null));
+        known.SetCounts(0, 33);
+        vm.Games.Add(known);
+        var oldUnlock = DateTimeOffset.Now.AddHours(-1);
+        vm.OnProvisionalUnlock(new UnlockedAchievement(3749720,
+            new AchievementDef("CHINATOWN", "Chinatown Rescue", "", false, "", ""), oldUnlock));
+        Equal(1, known.AchievementUnlocked);
+        Equal(33, known.AchievementTotal);
+        Equal(1, known.UnreadUnlockCount); // the badge and the count now move together
+
+        // A row that never learned its counts stays unknown — never a fabricated "1 / 0".
+        var unknown = new GameItemViewModel(new OwnedGame(42, "Counts unknown", 0, null));
+        vm.Games.Add(unknown);
+        vm.OnProvisionalUnlock(new UnlockedAchievement(42,
+            new AchievementDef("A", "A", "", false, "", ""), oldUnlock));
+        True(unknown.AchievementUnlocked is null);
+        True(unknown.AchievementTotal is null);
     });
 
     // Owner-reported 3 Aug 2026: after he stopped Destiny the bar still read "Xbox: Destiny

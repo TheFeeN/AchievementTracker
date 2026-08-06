@@ -1172,6 +1172,11 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     internal Action<string, string, string?, Action> SessionEndedToastPresenter { get; set; }
         = Views.NotificationWindow.ShowSessionEnded;
 
+    /// <summary>Test seam: the unlock toast (the last toast without one — 0.52.3). The
+    /// default is the real fail-soft notification window.</summary>
+    internal Action<UnlockedAchievement, bool, string> UnlockToastPresenter { get; set; }
+        = static (unlock, provisional, celebration) => ShowToast(unlock, provisional, celebration);
+
     /// <summary>
     /// Test seam: the live settings object, for checks that must vary a toggle on a bare
     /// view model — the file-backed load only happens in <see cref="InitializeAsync"/>,
@@ -1894,18 +1899,35 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     {
         StatusMessage = $"Achievement unlocked: {unlock.Def.DisplayName}!";
         var celebration = RecordSteamUnlock(unlock);
-        ShowToast(unlock, provisional: false, celebration);
+        UnlockToastPresenter(unlock, false, celebration);
+        // No row advance here: the poll that detected this unlock raises StateRefreshed in
+        // the same cycle, whose monotonic SetCounts is the row's designed reconciler.
     }
 
     /// <summary>
     /// An unlock spotted in Steam's local files (~1 s after it pops in-game),
     /// before the Web API knows. Show it immediately; the next API poll confirms.
     /// </summary>
-    private void OnProvisionalUnlock(UnlockedAchievement unlock)
+    internal void OnProvisionalUnlock(UnlockedAchievement unlock)
     {
         StatusMessage = UnlockStatusText.ProvisionalUnlock(unlock.Def.DisplayName);
         var celebration = RecordSteamUnlock(unlock);
-        ShowToast(unlock, provisional: true, celebration);
+        UnlockToastPresenter(unlock, true, celebration);
+
+        // The library row must agree with the other surfaces immediately (the 0.48.3 rule,
+        // Steam edition — owner-reported 6 Aug 2026: the pane read 1/33 and the "1 new"
+        // badge was up while the row still said 0/33, until a double-click rebuilt it; this
+        // title's lagging stats meant no confirmation ever came to heal it). A provisional
+        // unlock is by definition absent from the confirmed snapshots that feed SetCounts,
+        // and the watcher's history gate raises each at most once, so a one-step advance is
+        // monotonic; the next StateRefreshed reconciles via Math.Max. Counts the row has
+        // never learned stay unknown — advancing null would fabricate a "1 / 0" game.
+        if (Games.FirstOrDefault(g => g.AppId == unlock.AppId) is { } row
+            && row.AchievementUnlocked is { } unlockedSoFar
+            && row.AchievementTotal is { } total)
+        {
+            row.SetCounts(unlockedSoFar + 1, total);
+        }
 
         if (SelectedGame?.AppId == unlock.AppId)
         {
