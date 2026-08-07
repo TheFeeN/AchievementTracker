@@ -85,13 +85,18 @@ decrypt them, and each credential is sent only to its corresponding service.
 - `src/AchievementTracker.App` — WPF desktop UI (.NET 10).
 - `src/AchievementTracker.Checks` — offline fixture checks for all platforms.
 
-Current source is v0.52.6; the latest owner-confirmed milestone is **v0.52.0
+Current source is v0.52.8; the latest owner-confirmed milestone is **v0.52.0
 (6 August 2026)**, which consolidated twenty-one owner-confirmed features — among them the
 recap toast and recap history, the PlayStation near-real-time trophy lane (15 s while playing),
-the 90-second provisional recap, and the debug-only update button. Six candidates
-`0.52.1`–`0.52.6` followed the same evening (taskbar identity, naming a Steam game the library
-APIs have not listed yet, live row counts, recap name repair, the idle Xbox presence cadence,
-and image load-failure fallbacks); `0.52.1` and `0.52.2` are already owner-confirmed.
+the 90-second provisional recap, and the debug-only update button. Eight candidates
+`0.52.1`–`0.52.8` followed (taskbar identity, naming a Steam game the library APIs have not
+listed yet, live row counts, recap name repair, the idle Xbox presence cadence, image
+load-failure fallbacks, the negative art memo that makes a brand-new game's icons arrive in
+seconds with greyscaled stand-ins on locked rows, and the per-platform recap heal that stops a
+slow Xbox walk delaying a Steam card); `0.52.1` and `0.52.2` are already owner-confirmed.
+Since 7 August 2026, `publish-test/` is refreshed once per work arc so owner testing is always
+the real single-file exe, and root `publish/` holds the confirmed build cut at each milestone
+roll.
 
 The previous milestone was **v0.51.0
 (1 August 2026)**: **achievement flags** — right-click any achievement or trophy to mark it
@@ -102,10 +107,10 @@ Gamerscore/trophy target, or finish what is pinned in a game, with honest comple
 write-once stamps, and optional soft deadlines picked from a themed Monday-first month
 grid), and **instant tab switches under image load** (decoding moved off the dispatcher
 behind a bounded decoded-image memo). Design record:
-[`docs/V12-FLAGS-GOALS-PLAN.md`](docs/V12-FLAGS-GOALS-PLAN.md). **The `v0.51.0`
-`publish-test` artifact can NO LONGER open the local cache**, which moved to schema v13 and
-then v14 on 2 August 2026 and **v15 on 3 August 2026**, so **owner testing is Debug-only
-until the next milestone roll** (the v9/v10/v11/v12 precedent).
+[`docs/V12-FLAGS-GOALS-PLAN.md`](docs/V12-FLAGS-GOALS-PLAN.md). The `v0.51.0`
+`publish-test` artifact could no longer open the local cache once it moved to schema v13/v14
+(2 August 2026) and **v15 (3 August 2026)**, which kept owner testing Debug-only until the
+**v0.52.0 roll ended that window on 6 August 2026**.
 
 The previous milestone was **v0.50.0 (31 July 2026) — twenty-one features in one roll**,
 the project's largest: the whole
@@ -197,7 +202,7 @@ new-content event candidates (`0.49.5`/`0.49.7`/`0.49.8`/`0.49.11`), the remaini
 (mostly event-dependent hardening from the July audit and review — see
 `FeatureRequests.md` for each one's confirm/disconfirm signature), plus the long-carried
 retry-banner counter, PSN expiry reminder, and cache-interference message. The
-deterministic suite is 269/269
+deterministic suite is 305/305
 with clean Debug and Release warnings-as-errors builds, run as one command via
 `tools/validate.ps1`; the check-suite convention (including the deterministic
 watcher-clock harness) is documented in
@@ -224,8 +229,8 @@ work remaining; every Phase 3 package is now fully owner-accepted. (Two later, s
 application audits exist and are not covered by that sentence: round 1,
 [`docs/AUDIT-2026-07.md`](docs/AUDIT-2026-07.md), whose findings are all fixed as of
 4 August 2026 bar seven low verify-phase leads; and round 2,
-[`docs/AUDIT-2026-08.md`](docs/AUDIT-2026-08.md), **currently open** over the subsystems
-round 1 never reached, with its hunt complete and verification about a fifth done.) There is no
-published build: root `publish/` is empty, and `publish-test/` contains only the owner-test
-milestone artifact at 0.51.0 — which **can no longer open the local cache** now that it has
-moved to schema v15, so **owner testing runs the Debug build until the next milestone roll**.
+[`docs/AUDIT-2026-08.md`](docs/AUDIT-2026-08.md), **effectively closed 5 August 2026** — all
+five confirmed highs built and every remaining lead given a verdict.) Root `publish/` is the
+milestone home (empty until the first roll under the 7 August 2026 artifact-first rule), and
+`publish-test/` holds the current candidate artifact — v0.52.8 — refreshed once per work arc so
+owner testing is always the real single-file exe.
