@@ -85,15 +85,17 @@ decrypt them, and each credential is sent only to its corresponding service.
 - `src/AchievementTracker.App` — WPF desktop UI (.NET 10).
 - `src/AchievementTracker.Checks` — offline fixture checks for all platforms.
 
-Current source is v0.52.8; the latest owner-confirmed milestone is **v0.52.0
+Current source is v0.52.9; the latest owner-confirmed milestone is **v0.52.0
 (6 August 2026)**, which consolidated twenty-one owner-confirmed features — among them the
 recap toast and recap history, the PlayStation near-real-time trophy lane (15 s while playing),
-the 90-second provisional recap, and the debug-only update button. Eight candidates
-`0.52.1`–`0.52.8` followed (taskbar identity, naming a Steam game the library APIs have not
+the 90-second provisional recap, and the debug-only update button. Nine candidates
+`0.52.1`–`0.52.9` followed (taskbar identity, naming a Steam game the library APIs have not
 listed yet, live row counts, recap name repair, the idle Xbox presence cadence, image
 load-failure fallbacks, the negative art memo that makes a brand-new game's icons arrive in
-seconds with greyscaled stand-ins on locked rows, and the per-platform recap heal that stops a
-slow Xbox walk delaying a Steam card); `0.52.1` and `0.52.2` are already owner-confirmed.
+seconds with greyscaled stand-ins on locked rows, the per-platform recap heal that stops a
+slow Xbox walk delaying a Steam card, and the per-platform outage indicator — an amber dot on
+each platform tab naming what broke and what still works); `0.52.1` and `0.52.2` are already
+owner-confirmed.
 Since 7 August 2026, `publish-test/` is refreshed once per work arc so owner testing is always
 the real single-file exe, and root `publish/` holds the confirmed build cut at each milestone
 roll.
@@ -202,7 +204,7 @@ new-content event candidates (`0.49.5`/`0.49.7`/`0.49.8`/`0.49.11`), the remaini
 (mostly event-dependent hardening from the July audit and review — see
 `FeatureRequests.md` for each one's confirm/disconfirm signature), plus the long-carried
 retry-banner counter, PSN expiry reminder, and cache-interference message. The
-deterministic suite is 305/305
+deterministic suite is 308/308
 with clean Debug and Release warnings-as-errors builds, run as one command via
 `tools/validate.ps1`; the check-suite convention (including the deterministic
 watcher-clock harness) is documented in
@@ -232,5 +234,5 @@ application audits exist and are not covered by that sentence: round 1,
 [`docs/AUDIT-2026-08.md`](docs/AUDIT-2026-08.md), **effectively closed 5 August 2026** — all
 five confirmed highs built and every remaining lead given a verdict.) Root `publish/` is the
 milestone home (empty until the first roll under the 7 August 2026 artifact-first rule), and
-`publish-test/` holds the current candidate artifact — v0.52.8 — refreshed once per work arc so
+`publish-test/` holds the current candidate artifact — v0.52.9 — refreshed once per work arc so
 owner testing is always the real single-file exe.
