@@ -8364,6 +8364,74 @@ internal sealed class FailOncePsnSource(DateTimeOffset updated, int failuresBefo
     }
 }
 
+/// <summary>
+/// Drives the watcher's 0.52.10 refusal-streak semantics: while armed, presence,
+/// activity-titles and trophy-detail calls ALL refuse authentication — mirroring
+/// reality, where a failed NPSSO mint fails every call rather than one endpoint.
+/// One refusal per loop iteration (the throw aborts the iteration), so
+/// <see cref="AuthFailuresRemaining"/> counts failing ITERATIONS. Re-armable;
+/// int.MaxValue means "refuse until disarmed" and never decrements.
+/// </summary>
+internal sealed class AuthFlappyPsnSource(DateTimeOffset updated) : IPsnDataSource
+{
+    public int AuthFailuresRemaining;
+    public int AuthRefusals;
+
+    private void MaybeRefuse()
+    {
+        while (true)
+        {
+            var remaining = Volatile.Read(ref AuthFailuresRemaining);
+            if (remaining <= 0) return;
+            if (remaining == int.MaxValue
+                || Interlocked.CompareExchange(
+                    ref AuthFailuresRemaining, remaining - 1, remaining) == remaining)
+            {
+                Interlocked.Increment(ref AuthRefusals);
+                throw new PsnApiException(
+                    PsnApiException.ExpiredNpssoMessage, unauthorized: true);
+            }
+        }
+    }
+
+    public Task<PsnAccount> GetAccountAsync(CancellationToken ct = default) =>
+        Task.FromResult(new PsnAccount("acct", "Player"));
+
+    public Task<PsnPresence> GetPresenceAsync(string accountId, CancellationToken ct = default)
+    {
+        MaybeRefuse();
+        return Task.FromResult(new PsnPresence(false, null, null, null, null));
+    }
+
+    public Task<IReadOnlyList<PsnGame>> GetTrophyTitlesAsync(
+        int maxTitles = int.MaxValue, CancellationToken ct = default)
+    {
+        MaybeRefuse();
+        return Task.FromResult<IReadOnlyList<PsnGame>>
+        ([
+            new PsnGame("NPWR1_00", "trophy2", "Game", null, "PS5", updated, 50,
+                new PsnTrophyCounts(2, 0, 0, 0), new PsnTrophyCounts(3, 0, 0, 0)),
+        ]);
+    }
+
+    public Task<IReadOnlyList<PsnPlayedTitle>> GetPlayedTitlesAsync(CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<PsnPlayedTitle>>([]);
+
+    public Task<PsnSnapshot> GetTrophiesAsync(
+        string npCommunicationId, string npServiceName, CancellationToken ct = default)
+    {
+        MaybeRefuse();
+        return Task.FromResult(new PsnSnapshot(
+            "NPWR1_00",
+            [new PsnTrophyDef(1, "bronze", "First", "", "", false, null)],
+            new Dictionary<int, PsnTrophyState>
+            {
+                [1] = new(1, true, DateTimeOffset.UtcNow.AddDays(-2), 40, null),
+            },
+            DateTimeOffset.UtcNow));
+    }
+}
+
 /// <summary>Throws a fresh exception from the factory on every request (M-03 timeout simulation).</summary>
 internal sealed class ThrowingHandler(Func<Exception> factory) : HttpMessageHandler
 {

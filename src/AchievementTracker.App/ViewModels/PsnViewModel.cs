@@ -372,6 +372,11 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
         _watcher.PresenceChanged += presence => RunOnUi(() => OnPresenceChanged(presence));
         _watcher.StatusChanged += s => RunOnUi(() => StatusMessage = s);
         _watcher.AuthRequired += text => RunOnUi(() => ConnectionAlert = text);
+        // A later authenticated success proves the refusal streak was Sony-side
+        // flakiness, not expiry — withdraw the renewal prompt, whichever path
+        // raised it (the watcher above or a load's ShowAuthenticationReminder;
+        // this pane's ConnectionAlert carries nothing else). 0.52.10.
+        _watcher.AuthRecovered += () => RunOnUi(() => ConnectionAlert = "");
         _watcher.SetPaused(IsAutoSyncPaused);
         _watcher.Start();
     }

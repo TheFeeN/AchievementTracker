@@ -132,7 +132,10 @@ internal static partial class Program
             ("PSN playtime cache updates are monotonic and account-scoped", CheckPsnPlaytimeCacheAsync),
             ("PSN cache is isolated by account and pins are scoped", CheckPsnCacheScopingAsync),
             ("PSN watcher suppresses history and detects new trophies", CheckPsnWatcherBaselineAsync),
-            ("Expired PlayStation NPSSO stops sync and prompts renewal", CheckPsnExpiredCredentialAsync),
+            ("Expired PlayStation NPSSO prompts renewal and keeps retrying", CheckPsnExpiredCredentialAsync),
+            ("A lone PlayStation sign-in refusal retries without a renewal prompt", CheckPsnAuthRefusalRetriesQuietlyAsync),
+            ("Persistent PlayStation sign-in refusals prompt once and keep retrying", CheckPsnAuthRefusalPersistentPromptAsync),
+            ("A recovered PlayStation sign-in withdraws the renewal prompt", CheckPsnAuthRecoveryClearsPromptAsync),
             ("PSN failed detail fetch retains checkpoint and retries", CheckPsnFailedCheckpointRetryAsync),
             ("PSN pending checkpoint survives watcher restart", CheckPsnPendingCheckpointRestartAsync),
             ("PSN cancellation does not consume a pending checkpoint", CheckPsnCancelledCheckpointRestartAsync),
@@ -5614,8 +5617,11 @@ internal static partial class Program
             Equal(1, Volatile.Read(ref stateCalls)); // the cool-down held while polling continued
         });
 
-        // Authentication trouble from the fast lane stops ALL automatic traffic, exactly
-        // as it does from every other path.
+        // Fast-lane authentication refusals beside HEALTHY presence/activity polls are
+        // the flapping-mint shape (0.52.10): every success resets the refusal streak,
+        // so the renewal prompt must NOT rise and the lane must keep trying. (Before
+        // 0.52.10 the first refusal from any path killed the whole loop — the 7 Aug
+        // 2026 owner-refuted "expired NPSSO" incident.)
         await WithCacheAsync(async cache =>
         {
             var updated = DateTimeOffset.UtcNow.AddHours(-1);
@@ -5624,16 +5630,144 @@ internal static partial class Program
             cache.SavePsnSnapshot("acct", PsnSnapshotWith(secondEarned: false));
 
             var authPrompts = 0;
+            var stateCalls = 0;
+            var presenceTicks = 0;
             var source = new FailOncePsnSource(updated, failuresBeforeSuccess: int.MaxValue);
             await using var watcher = new PsnWatcher(source, cache, "acct", () => 0,
                 FastLaneOptions(),
                 fastPollTarget: () => ("NPWR1_00", "trophy2"),
                 fetchEarnedStates: (_, _, _) =>
-                    throw new PsnApiException("expired", unauthorized: true));
+                {
+                    Interlocked.Increment(ref stateCalls);
+                    throw new PsnApiException("expired", unauthorized: true);
+                });
             watcher.AuthRequired += _ => Interlocked.Increment(ref authPrompts);
+            watcher.PresenceChanged += _ => Interlocked.Increment(ref presenceTicks);
             watcher.Start();
-            await WaitUntilAsync(() => watcher.AuthFailed);
-            await WaitUntilAsync(() => Volatile.Read(ref authPrompts) == 1);
+            await WaitUntilAsync(() => Volatile.Read(ref stateCalls) >= 3);
+            await WaitUntilAsync(() => Volatile.Read(ref presenceTicks) >= 3);
+            Equal(0, Volatile.Read(ref authPrompts));
+            True(!watcher.AuthFailed);
+        });
+    }
+
+    // 0.52.10 — the owner-refuted "expired NPSSO" diagnosis (7 August 2026). Sony's
+    // authorize endpoint refuses a VALID token intermittently (the live log showed the
+    // same NPSSO fail at 19:17/19:21/19:45 and succeed at 19:46), and the old watcher
+    // died on the FIRST refusal — killing presence, the fast lane and trophy polls for
+    // the whole run while the banner claimed the token was expired. The contract now:
+    // refusals retry on the ordinary backoff; the renewal prompt needs
+    // AuthFailureThreshold (2) CONSECUTIVE refusals; ANY authenticated success resets
+    // the streak and withdraws a raised prompt via AuthRecovered.
+    private static async Task CheckPsnAuthRefusalRetriesQuietlyAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            var updated = DateTimeOffset.UtcNow.AddHours(-1);
+            cache.UpsertPsnGames("acct", [PsnGameAt(updated, earnedBronze: 1)]);
+            cache.CommitPsnActivityCheckpoint("acct", "NPWR1_00", updated);
+
+            var prompts = 0;
+            var presenceTicks = 0;
+            var source = new AuthFlappyPsnSource(updated) { AuthFailuresRemaining = 1 };
+            await using var watcher = new PsnWatcher(source, cache, "acct", () => 0,
+                FastLaneOptions());
+            watcher.AuthRequired += _ => Interlocked.Increment(ref prompts);
+            watcher.PresenceChanged += _ => Interlocked.Increment(ref presenceTicks);
+            watcher.Start();
+
+            // One refusal, then Sony answers again: polling must simply resume.
+            await WaitUntilAsync(() => Volatile.Read(ref source.AuthRefusals) == 1);
+            await WaitUntilAsync(() => Volatile.Read(ref presenceTicks) >= 3);
+
+            // A SECOND lone refusal later must stay quiet too — the streak resets on
+            // success. (A lifetime count of refusals would prompt right here.)
+            Volatile.Write(ref source.AuthFailuresRemaining, 1);
+            await WaitUntilAsync(() => Volatile.Read(ref source.AuthRefusals) == 2);
+            var seen = Volatile.Read(ref presenceTicks);
+            await WaitUntilAsync(() => Volatile.Read(ref presenceTicks) >= seen + 3);
+            Equal(0, Volatile.Read(ref prompts));
+            True(!watcher.AuthFailed);
+        });
+    }
+
+    private static async Task CheckPsnAuthRefusalPersistentPromptAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            var updated = DateTimeOffset.UtcNow.AddHours(-1);
+            cache.UpsertPsnGames("acct", [PsnGameAt(updated, earnedBronze: 1)]);
+            cache.CommitPsnActivityCheckpoint("acct", "NPWR1_00", updated);
+
+            var prompts = 0;
+            var refusalsAtPrompt = -1;
+            string? guidance = null;
+            var source = new AuthFlappyPsnSource(updated) { AuthFailuresRemaining = int.MaxValue };
+            await using var watcher = new PsnWatcher(source, cache, "acct", () => 0,
+                FastLaneOptions());
+            watcher.AuthRequired += text =>
+            {
+                // The handler runs on the loop thread inside the catch, before the
+                // backoff delay — so the refusal count read here is exact.
+                if (Interlocked.Increment(ref prompts) == 1)
+                {
+                    Volatile.Write(ref refusalsAtPrompt, Volatile.Read(ref source.AuthRefusals));
+                    Volatile.Write(ref guidance, text);
+                }
+            };
+            watcher.Start();
+
+            await WaitUntilAsync(() => Volatile.Read(ref prompts) == 1);
+            True(watcher.AuthFailed);
+            // The prompt waited for the SECOND consecutive refusal — one blip is not
+            // an expiry — and its wording admits the app is still retrying.
+            Equal(2, Volatile.Read(ref refusalsAtPrompt));
+            True(Volatile.Read(ref guidance)!.Contains(
+                "paused while the app retries", StringComparison.Ordinal));
+
+            // The loop is still alive and retrying — the terminal stop IS the 7 Aug
+            // defect — and it never re-prompts mid-streak.
+            var seen = Volatile.Read(ref source.AuthRefusals);
+            await WaitUntilAsync(() => Volatile.Read(ref source.AuthRefusals) >= seen + 2);
+            Equal(1, Volatile.Read(ref prompts));
+        });
+    }
+
+    private static async Task CheckPsnAuthRecoveryClearsPromptAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            var updated = DateTimeOffset.UtcNow.AddHours(-1);
+            cache.UpsertPsnGames("acct", [PsnGameAt(updated, earnedBronze: 1)]);
+            cache.CommitPsnActivityCheckpoint("acct", "NPWR1_00", updated);
+
+            var prompts = 0;
+            var recoveries = 0;
+            var titleBatches = 0;
+            var source = new AuthFlappyPsnSource(updated) { AuthFailuresRemaining = int.MaxValue };
+            await using var watcher = new PsnWatcher(source, cache, "acct", () => 0,
+                FastLaneOptions());
+            watcher.AuthRequired += _ => Interlocked.Increment(ref prompts);
+            watcher.AuthRecovered += () => Interlocked.Increment(ref recoveries);
+            watcher.TitlesRefreshed += _ => Interlocked.Increment(ref titleBatches);
+            watcher.Start();
+
+            await WaitUntilAsync(() => Volatile.Read(ref prompts) == 1);
+            Volatile.Write(ref source.AuthFailuresRemaining, 0); // Sony answers again
+            await WaitUntilAsync(() => Volatile.Read(ref recoveries) == 1);
+            True(!watcher.AuthFailed);
+            // Full resumption, not just a cleared flag: the activity poll runs again.
+            await WaitUntilAsync(() => Volatile.Read(ref titleBatches) >= 1);
+            Equal(1, Volatile.Read(ref prompts));
+
+            // The wiring that makes recovery VISIBLE: the PlayStation pane's renewal
+            // banner clears when the watcher recovers (its ConnectionAlert carries
+            // nothing but auth guidance, so a plain clear is safe).
+            var vm = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
+                "src", "AchievementTracker.App", "ViewModels", "PsnViewModel.cs"));
+            True(vm.Contains(
+                "_watcher.AuthRecovered += () => RunOnUi(() => ConnectionAlert = \"\");",
+                StringComparison.Ordinal));
         });
     }
 
@@ -7108,24 +7242,42 @@ internal static partial class Program
         var message = AchievementTracker.Core.Psn.PsnApiException.AuthRequiredMessage(
             AchievementTracker.Core.Psn.PsnApiException.ExpiredNpssoMessage);
         True(message.Contains("fresh", StringComparison.OrdinalIgnoreCase));
-        True(message.Contains("Automatic PlayStation trophy syncing is stopped", StringComparison.Ordinal));
+        // 0.52.10 wording: "paused while the app retries", NOT "stopped" — the watcher
+        // keeps retrying, and the guidance must not claim otherwise.
+        True(message.Contains(
+            "Automatic PlayStation trophy syncing is paused while the app retries",
+            StringComparison.Ordinal));
         True(message.Contains("cached data remains available", StringComparison.OrdinalIgnoreCase));
 
         var root = FindRepositoryRoot();
         var watcher = await File.ReadAllTextAsync(Path.Combine(
             root, "src", "AchievementTracker.Core", "Psn", "PsnWatcher.cs"));
-        // The LOOP's unauthorized catch is the site that stops polling and raises the guidance —
-        // the same filter text appears FOUR times in this file (trophy retry, loop, presence,
-        // fast lane), so a whole-file Contains could not fail for this site (sweep suspect,
-        // 6 Aug 2026). AuthFailed is assigned exactly once; the filter must sit immediately
-        // above that assignment, and the guidance must be raised from the same catch.
+        // The LOOP's unauthorized catch raises the guidance — the same filter text
+        // appears FOUR times in this file (trophy retry, loop, presence, fast lane), so
+        // every pin here is scoped to its site (sweep rule, 6 Aug 2026). The 0.52.10
+        // shape: the loop must NOT gate on AuthFailed (the terminal stop was the 7 Aug
+        // owner-refuted defect), the single AuthFailed assignment sits behind the
+        // consecutive-refusal threshold inside the unauthorized catch, and the recovery
+        // path withdraws the prompt.
+        True(!watcher.Contains("&& !AuthFailed", StringComparison.Ordinal));
         var authFailedAt = watcher.IndexOf("AuthFailed = true;", StringComparison.Ordinal);
         True(authFailedAt >= 0);
+        True(watcher.IndexOf("AuthFailed = true;", authFailedAt + 1, StringComparison.Ordinal) < 0);
         True(watcher.LastIndexOf("catch (PsnApiException ex) when (ex.Unauthorized)",
+            authFailedAt, StringComparison.Ordinal) > authFailedAt - 700);
+        True(watcher.LastIndexOf("_authStrikes == AuthFailureThreshold",
             authFailedAt, StringComparison.Ordinal) > authFailedAt - 300);
         var guidanceAt = watcher.IndexOf(
             "AuthRequired?.Invoke(guidance);", authFailedAt, StringComparison.Ordinal);
-        True(guidanceAt >= 0 && guidanceAt - authFailedAt < 300);
+        True(guidanceAt >= 0 && guidanceAt - authFailedAt < 400);
+        // Recovery: NoteAuthenticatedSuccess resets the streak, drops AuthFailed and
+        // raises AuthRecovered — pinned inside the method, not anywhere in the file.
+        var recoveryAt = watcher.IndexOf(
+            "private void NoteAuthenticatedSuccess()", StringComparison.Ordinal);
+        True(recoveryAt >= 0);
+        var recoveredInvokeAt = watcher.IndexOf(
+            "AuthRecovered?.Invoke();", recoveryAt, StringComparison.Ordinal);
+        True(recoveredInvokeAt >= 0 && recoveredInvokeAt - recoveryAt < 700);
         var viewModel = await File.ReadAllTextAsync(Path.Combine(
             root, "src", "AchievementTracker.App", "ViewModels", "PsnViewModel.cs"));
         True(viewModel.Contains("_watcher.AuthRequired", StringComparison.Ordinal));

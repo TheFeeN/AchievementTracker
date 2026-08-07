@@ -158,12 +158,38 @@ public sealed class PsnWatcher : IAsyncDisposable
     public event Action<string>? StatusChanged;
 
     /// <summary>
-    /// Raised once when Sony rejects the saved NPSSO/refresh chain. Carries
-    /// renewal guidance for a persistent PlayStation-tab prompt.
+    /// Raised when Sony refuses the saved NPSSO/refresh chain on consecutive
+    /// attempts (the streak threshold below). Carries renewal guidance for a
+    /// persistent PlayStation-tab prompt. The loop KEEPS RETRYING on the ordinary
+    /// backoff (0.52.10) — Sony's authorize endpoint demonstrably refuses a VALID
+    /// token intermittently, so a refusal is evidence, not a verdict; a later
+    /// success raises <see cref="AuthRecovered"/> and withdraws the prompt.
     /// </summary>
     public event Action<string>? AuthRequired;
 
+    /// <summary>
+    /// Raised when a sign-in refusal streak that reached the prompt ends in an
+    /// authenticated success — the renewal prompt must be withdrawn, and automatic
+    /// trophy syncing has already resumed by the time this fires.
+    /// </summary>
+    public event Action? AuthRecovered;
+
+    /// <summary>
+    /// True while the refusal streak has reached the prompt threshold and no
+    /// authenticated call has succeeded since. No longer terminal (0.52.10): the
+    /// 7 Aug 2026 log showed the same NPSSO refused at 19:17/19:21/19:45 and
+    /// accepted at 19:46, so the old stop-on-first-refusal killed whole runs
+    /// over Sony-side flakiness.
+    /// </summary>
     public bool AuthFailed { get; private set; }
+
+    /// <summary>
+    /// Consecutive sign-in refusals before the renewal prompt rises (the 0.52.9
+    /// two-strike idiom applied to auth: one blip is not an expiry).
+    /// </summary>
+    private const int AuthFailureThreshold = 2;
+
+    private int _authStrikes;
 
     public void SetPaused(bool paused) => Volatile.Write(ref _isPaused, paused ? 1 : 0);
 
@@ -195,7 +221,7 @@ public sealed class PsnWatcher : IAsyncDisposable
         var pending = new Dictionary<string, PendingTitleRefresh>(StringComparer.OrdinalIgnoreCase);
         var firstPoll = true;
 
-        while (!ct.IsCancellationRequested && !AuthFailed)
+        while (!ct.IsCancellationRequested)
         {
             try
             {
@@ -219,6 +245,7 @@ public sealed class PsnWatcher : IAsyncDisposable
                     lastPoll = now;
                     var recent = await _source.GetTrophyTitlesAsync(ActivityPageSize, ct)
                         .ConfigureAwait(false);
+                    NoteAuthenticatedSuccess();
                     TitlesRefreshed?.Invoke(recent);
 
                     foreach (var title in recent)
@@ -304,11 +331,30 @@ public sealed class PsnWatcher : IAsyncDisposable
             }
             catch (PsnApiException ex) when (ex.Unauthorized)
             {
-                _diagnostics.WriteException("PlayStation", "Watcher.Authentication", ex);
-                AuthFailed = true;
-                var guidance = PsnApiException.AuthRequiredMessage(ex.Message);
-                StatusChanged?.Invoke(guidance);
-                AuthRequired?.Invoke(guidance);
+                // 0.52.10: a refusal joins the ordinary backoff-retry path instead of
+                // killing the run. Strikes count CONSECUTIVE refusals only — the reset
+                // sites are every authenticated success the loop owns (presence,
+                // activity titles, fast poll). The prompt rises exactly once per
+                // streak, at the threshold.
+                _authStrikes++;
+                if (_authStrikes == AuthFailureThreshold)
+                {
+                    _diagnostics.WriteException("PlayStation", "Watcher.Authentication", ex);
+                    AuthFailed = true;
+                    var guidance = PsnApiException.AuthRequiredMessage(ex.Message);
+                    StatusChanged?.Invoke(guidance);
+                    AuthRequired?.Invoke(guidance);
+                }
+                else
+                {
+                    _diagnostics.WriteException(
+                        "PlayStation", "Watcher.Authentication", ex, severity: "Warning");
+                    // Past the threshold the guidance line and banner are already up —
+                    // never stomp them with per-retry chatter.
+                    if (!AuthFailed) StatusChanged?.Invoke($"PSN sync: {ex.Message}");
+                }
+                try { await Task.Delay(backoff = NextBackoff(backoff), ct).ConfigureAwait(false); }
+                catch (OperationCanceledException) { break; }
             }
             catch (Exception ex)
             {
@@ -328,7 +374,9 @@ public sealed class PsnWatcher : IAsyncDisposable
     {
         try
         {
-            PresenceChanged?.Invoke(await _source.GetPresenceAsync(_accountId, ct).ConfigureAwait(false));
+            var presence = await _source.GetPresenceAsync(_accountId, ct).ConfigureAwait(false);
+            NoteAuthenticatedSuccess();
+            PresenceChanged?.Invoke(presence);
         }
         catch (PsnApiException ex) when (ex.Unauthorized)
         {
@@ -429,6 +477,7 @@ public sealed class PsnWatcher : IAsyncDisposable
                 .ConfigureAwait(false);
             _fastFailures = 0;
             _fastBackoff = TimeSpan.Zero;
+            NoteAuthenticatedSuccess();
             FastPollSucceeded?.Invoke();
 
             var fresh = states.Where(s => s.Earned && !_fastEarned!.Contains(s.TrophyId)).ToList();
@@ -499,6 +548,23 @@ public sealed class PsnWatcher : IAsyncDisposable
         _fastEarned = new HashSet<int>(
             cached.PlayerState.Values.Where(s => s.Earned).Select(s => s.TrophyId));
         _fastDefs = cached.Defs;
+    }
+
+    /// <summary>
+    /// Any successful authenticated call proves the saved NPSSO still works, so it
+    /// resets the consecutive-refusal streak — and if the renewal prompt was raised,
+    /// withdraws it (0.52.10: a refusal streak can be Sony-side flakiness, not
+    /// expiry, and the owner must not be trained to ignore a prompt that lies).
+    /// Loop-thread only, like every other piece of watcher state.
+    /// </summary>
+    private void NoteAuthenticatedSuccess()
+    {
+        if (_authStrikes == 0) return;
+        _authStrikes = 0;
+        if (!AuthFailed) return;
+        AuthFailed = false;
+        StatusChanged?.Invoke("PlayStation connection restored.");
+        AuthRecovered?.Invoke();
     }
 
     private static TimeSpan Max(TimeSpan a, TimeSpan b) => a >= b ? a : b;

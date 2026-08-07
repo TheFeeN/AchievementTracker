@@ -156,7 +156,12 @@ public sealed class PsnApiException : Exception
         or ApiFailureKind.RateLimited
         or ApiFailureKind.Service;
 
-    /// <summary>Persistent UI guidance shown after an unrecoverable authentication failure.</summary>
+    /// <summary>
+    /// Persistent UI guidance shown after repeated authentication refusals. Worded
+    /// "paused while the app retries" rather than "stopped" (0.52.10): the watcher
+    /// keeps retrying on its backoff, because Sony refuses a valid NPSSO
+    /// intermittently and a false "stopped" would train the owner to ignore it.
+    /// </summary>
     public static string AuthRequiredMessage(string failureMessage) =>
-        $"{failureMessage} Automatic PlayStation trophy syncing is stopped; cached data remains available.";
+        $"{failureMessage} Automatic PlayStation trophy syncing is paused while the app retries; cached data remains available.";
 }
