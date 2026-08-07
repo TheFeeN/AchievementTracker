@@ -3254,7 +3254,7 @@ internal static partial class Program
         Equal("Last session — Destiny (Xbox)", SessionRecapText.Title(recap));
         var lines = SessionRecapText.Lines(recap);
         True(lines.Contains("Played for 42 min"));
-        True(lines.Contains("3 achievements unlocked · +90 G"));
+        True(lines.Contains("3 achievements unlocked worth 90 G")); // owner wording, 7 Aug 2026
         True(lines.Contains("Completion 35% → 40%"));
 
         // A short empty session stays silent. Under the threshold, which the owner lowered

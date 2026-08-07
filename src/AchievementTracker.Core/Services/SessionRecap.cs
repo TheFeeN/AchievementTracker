@@ -747,7 +747,9 @@ public static class SessionRecapText
         };
         var word = recap.Platform == "PlayStation" ? "trophies earned" : "achievements unlocked";
         var earned = $"{recap.UnlocksEarned} {word}";
-        if (recap.ScoreEarned is { } score && score > 0) earned += $" · +{score:N0} G";
+        // "worth …" rather than "· +…", matching the card headline (owner, 7 August 2026:
+        // "update the digest as well to be the same").
+        if (recap.ScoreEarned is { } score && score > 0) earned += $" worth {score:N0} G";
         lines.Add(earned);
         if (Math.Abs(recap.CompletionAfter - recap.CompletionBefore) >= 0.05)
         {
