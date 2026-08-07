@@ -85,6 +85,10 @@
                 <StackPanel Grid.Column="0" VerticalAlignment="Top">
                     <TextBlock Text="This session" FontSize="22"
                                Foreground="{DynamicResource TextMuted}" />
+                    <!-- The size is chosen in Populate (FitHeadlineSize) so the line fits
+                         beside the ring in ONE line — "3 Achievements · +600 G" used to
+                         wrap its G (owner-reported 7 Aug 2026). Wrap stays as the last
+                         resort below the floor, where wrapping beats clipping. -->
                     <TextBlock x:Name="HeadlineText" FontSize="44" FontWeight="SemiBold"
                                Margin="0,12,0,0" TextWrapping="Wrap"
                                Foreground="{DynamicResource Accent}" />

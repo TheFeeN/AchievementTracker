@@ -72,6 +72,42 @@ public sealed partial class SessionCardTemplate : UserControl
     public const double MaxWrappedNameFontSize = 44;
 
     /// <summary>
+    /// The headline's width and size range. The width is the content column less the
+    /// completion ring beside it (196px) and the ring's 24px margin — the headline, unlike
+    /// the game name, never runs under the ring.
+    /// </summary>
+    /// <remarks>
+    /// Owner-reported 7 August 2026: "3 Achievements · +600 G" wrapped its "G" onto a second
+    /// line ("the +600G is cut off and looks bad"). The floor sits just above the 26px
+    /// detail line below it, so a shrunken headline still reads as the block's loudest line.
+    /// </remarks>
+    public const double HeadlineWidth = 476;
+    public const double MaxHeadlineFontSize = 44;
+    public const double MinHeadlineFontSize = 28;
+
+    /// <summary>
+    /// The largest size (44 down to the floor) at which <paramref name="headline"/> fits on
+    /// ONE line beside the ring. The XAML keeps <c>TextWrapping</c> as the last resort for a
+    /// headline that cannot fit even at the floor, where wrapping beats clipping.
+    /// </summary>
+    public static double FitHeadlineSize(string? headline)
+    {
+        if (string.IsNullOrWhiteSpace(headline)) return MaxHeadlineFontSize;
+        var typeface = new Typeface(
+            new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+        for (var size = MaxHeadlineFontSize; size > MinHeadlineFontSize; size -= 2)
+        {
+            if (WrappedHeight(headline, typeface, size, HeadlineWidth)
+                <= SingleLineHeight(typeface, size) + 0.5)
+            {
+                return size;
+            }
+        }
+
+        return MinHeadlineFontSize;
+    }
+
+    /// <summary>
     /// The largest size at which <paramref name="name"/> fits in two lines, down to
     /// <see cref="MinNameFontSize"/> (owner-reported 2 August 2026: "Minecraft:
     /// PlayStation®5 Edition" was ellipsised).
@@ -119,11 +155,12 @@ public sealed partial class SessionCardTemplate : UserControl
         new FormattedText("Ag", CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
             typeface, size, Brushes.Black, pixelsPerDip: 1.0).Height;
 
-    private static double WrappedHeight(string name, Typeface typeface, double size) =>
+    private static double WrappedHeight(
+        string name, Typeface typeface, double size, double width = NameWidth) =>
         new FormattedText(name, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
             typeface, size, Brushes.Black, pixelsPerDip: 1.0)
         {
-            MaxTextWidth = NameWidth,
+            MaxTextWidth = width,
         }.Height;
 
     public SessionCardTemplate() => InitializeComponent();
@@ -163,7 +200,9 @@ public sealed partial class SessionCardTemplate : UserControl
         AttributionText.Text = SessionCardText.Attribution(data);
         GameNameText.Text = data.Recap.GameName;
         GameNameText.FontSize = FitGameNameSize(data.Recap.GameName);
-        HeadlineText.Text = SessionCardText.Headline(data.Recap);
+        var headline = SessionCardText.Headline(data.Recap);
+        HeadlineText.Text = headline;
+        HeadlineText.FontSize = FitHeadlineSize(headline);
         SessionDetailText.Text = SessionCardText.SessionDetail(data);
 
         ApplyRing(SessionCardRing.For(data));

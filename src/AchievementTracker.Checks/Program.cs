@@ -220,6 +220,7 @@ internal static partial class Program
             ("The Xbox companion app never becomes a session or a poll", CheckXboxCompanionTitleFilterAsync),
             ("A stored companion-app recap is swept at startup", CheckXboxCompanionRecapSweepAsync),
             ("A recap chip adopts its DLC's real name once it exists", CheckRecapGroupNameAdoptionAsync),
+            ("The card headline shrinks to one line instead of wrapping", CheckCardHeadlineFitsOneLineAsync),
             ("Xbox account summary shows a compact Gamerscore with no prefix", CheckCompactXboxGamerscoreSummaryAsync),
             ("Xbox achievements worth 0 G still show a Gamerscore badge", CheckGamerscoreZeroIsShownAsync),
             ("Xbox Gamerscore survives a zero report and repairs from achievements", CheckXboxGamerscoreSurvivesZeroReportAsync),
@@ -1416,6 +1417,73 @@ internal static partial class Program
             "cache.GetXboxContentBatchLabels(_settings.XboxXuid, gameKey)",
             resolverAt, StringComparison.Ordinal);
         True(readAt >= 0 && readAt - resolverAt < 700);
+    }
+
+    // 0.52.13 — owner-reported 7 August 2026 on his exported Quake card: the headline
+    // "3 Achievements · +600 G" wrapped its "G" onto a second line. The headline now sizes
+    // itself in Populate the way the game name always has: the largest size (44 down to 28)
+    // that fits ONE line beside the ring. One-line-ness is recomputed here with FormattedText
+    // directly — trusting FitHeadlineSize's own comparison would let the sizer grade its own
+    // homework. Visual result on the rendered card is owner-verified by definition (UI has
+    // no coverage in this suite).
+    private static Task CheckCardHeadlineFitsOneLineAsync()
+    {
+        // The geometry: the headline column is the name column less the 196px ring and its
+        // 24px margin. A drifted constant would make the sizer and the card disagree.
+        Equal(AchievementTracker.App.Views.SessionCardTemplate.NameWidth - 196 - 24,
+            AchievementTracker.App.Views.SessionCardTemplate.HeadlineWidth);
+
+        // A short headline keeps the full size — shrinking everything would be a regression.
+        Equal(AchievementTracker.App.Views.SessionCardTemplate.MaxHeadlineFontSize,
+            AchievementTracker.App.Views.SessionCardTemplate.FitHeadlineSize("1 Trophy"));
+
+        // His exact case, composed by the real composer.
+        var quake = new SessionRecap("Xbox", "Quake",
+            DateTimeOffset.FromUnixTimeSeconds(1_770_000_000),
+            DateTimeOffset.FromUnixTimeSeconds(1_770_001_260),
+            UnlocksEarned: 3, ScoreEarned: 600, CompletionBefore: 92, CompletionAfter: 100);
+        var headline = SessionCardText.Headline(quake);
+        Equal("3 Achievements · +600 G", headline);
+
+        var typeface = new System.Windows.Media.Typeface(
+            new System.Windows.Media.FontFamily("Segoe UI"), System.Windows.FontStyles.Normal,
+            System.Windows.FontWeights.SemiBold, System.Windows.FontStretches.Normal);
+        double OneLineWidth(string text, double size) =>
+            new System.Windows.Media.FormattedText(text,
+                CultureInfo.CurrentCulture, System.Windows.FlowDirection.LeftToRight,
+                typeface, size, System.Windows.Media.Brushes.Black, pixelsPerDip: 1.0).Width;
+
+        // At 44 it genuinely overflows the column (the wrap he photographed)…
+        True(OneLineWidth(headline,
+            AchievementTracker.App.Views.SessionCardTemplate.MaxHeadlineFontSize)
+            > AchievementTracker.App.Views.SessionCardTemplate.HeadlineWidth);
+        // …and the chosen size fits it on one line, measured independently.
+        var chosen = AchievementTracker.App.Views.SessionCardTemplate.FitHeadlineSize(headline);
+        True(chosen < AchievementTracker.App.Views.SessionCardTemplate.MaxHeadlineFontSize);
+        True(chosen >= AchievementTracker.App.Views.SessionCardTemplate.MinHeadlineFontSize);
+        True(OneLineWidth(headline, chosen)
+            <= AchievementTracker.App.Views.SessionCardTemplate.HeadlineWidth);
+
+        // A longer real-world headline also lands on one fitting line.
+        var longer = SessionCardText.Headline(quake with { UnlocksEarned = 15, ScoreEarned = 1500 });
+        var longerChosen = AchievementTracker.App.Views.SessionCardTemplate.FitHeadlineSize(longer);
+        True(OneLineWidth(longer, longerChosen)
+            <= AchievementTracker.App.Views.SessionCardTemplate.HeadlineWidth
+            || longerChosen == AchievementTracker.App.Views.SessionCardTemplate.MinHeadlineFontSize);
+
+        // Wiring, scoped to Populate: the size is assigned from the SAME string the card
+        // shows — sizing a different string than the one rendered is the classic drift.
+        var template = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src",
+            "AchievementTracker.App", "Views", "SessionCardTemplate.xaml.cs"));
+        var populateAt = template.IndexOf("public void Populate(", StringComparison.Ordinal);
+        True(populateAt >= 0);
+        var assignAt = template.IndexOf(
+            "HeadlineText.FontSize = FitHeadlineSize(headline);", populateAt, StringComparison.Ordinal);
+        True(assignAt >= 0);
+        var textAt = template.IndexOf(
+            "HeadlineText.Text = headline;", populateAt, StringComparison.Ordinal);
+        True(textAt >= 0 && textAt < assignAt);
+        return Task.CompletedTask;
     }
 
     private static Task CheckCompactXboxGamerscoreSummaryAsync()
