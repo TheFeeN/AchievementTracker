@@ -1711,10 +1711,15 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             // 0.52.4: stored names are decoration keyed by GameKey — repair them from the
             // CURRENT library row at every render (this method already runs after the
             // library loads, the 0.51.40 ordering), never by writing storage back.
+            // 0.52.12: the group chip is decoration too — a generic "Added after launch"
+            // stored before the group's real name existed adopts the title's single
+            // current batch name the same way.
             Stats.SetRecapHistory(
                 [.. cache.LoadRecaps().Select(e => (
-                    BuildSessionCard(SessionRecapDecoration.WithCurrentName(
-                        e.Recap, ResolveRecapName(e.Recap.Platform, e.Recap.GameKey))),
+                    BuildSessionCard(SessionRecapDecoration.WithCurrentGroupNames(
+                        SessionRecapDecoration.WithCurrentName(
+                            e.Recap, ResolveRecapName(e.Recap.Platform, e.Recap.GameKey)),
+                        ResolveRecapBatchLabels(e.Recap.Platform, e.Recap.GameKey))),
                     e.Seen))]);
         }
         catch (Exception ex)
@@ -1723,6 +1728,16 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                 "Application", "Recap.Restore", ex, severity: "Warning");
         }
     }
+
+    /// <summary>The title's current named content batches for a stored recap's key —
+    /// Xbox only, where the generic launch-split label exists (0.52.12); null elsewhere,
+    /// and the stored labels then stand.</summary>
+    private IReadOnlyList<string>? ResolveRecapBatchLabels(string platform, string? gameKey) =>
+        platform.Equals("Xbox", StringComparison.Ordinal)
+        && gameKey is not null
+        && _cache is { } cache
+            ? cache.GetXboxContentBatchLabels(_settings.XboxXuid, gameKey)
+            : null;
 
     /// <summary>The current library name for a stored recap's key, or null when the key
     /// resolves to no loaded row (the stored name then stands).</summary>

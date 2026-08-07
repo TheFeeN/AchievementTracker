@@ -432,6 +432,29 @@ public sealed class CacheDb
         return groups;
     }
 
+    /// <summary>
+    /// The distinct non-empty labels of a title's content batches — "which real group
+    /// names does this title have right now", for the recap chip's late adoption
+    /// (0.52.12). Order is storage order; callers only branch on the COUNT.
+    /// </summary>
+    public IReadOnlyList<string> GetXboxContentBatchLabels(string? accountId, string titleId)
+    {
+        var labels = new List<string>();
+        if (string.IsNullOrEmpty(accountId) || string.IsNullOrEmpty(titleId)) return labels;
+
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT DISTINCT label FROM xbox_content_batches
+            WHERE account_id = $account AND title_id = $title AND IFNULL(label, '') <> ''
+            """;
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$title", titleId);
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read()) labels.Add(reader.GetString(0));
+        return labels;
+    }
+
     /// <summary>Xbox title ids with at least one batch born unseen (the row glow).</summary>
     public IReadOnlySet<string> GetXboxTitlesWithUnseenBatches(string accountId)
     {

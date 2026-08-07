@@ -219,6 +219,7 @@ internal static partial class Program
             ("Xbox presence hides PlayStation-device sessions by default", CheckXboxPlayStationPresenceFilterAsync),
             ("The Xbox companion app never becomes a session or a poll", CheckXboxCompanionTitleFilterAsync),
             ("A stored companion-app recap is swept at startup", CheckXboxCompanionRecapSweepAsync),
+            ("A recap chip adopts its DLC's real name once it exists", CheckRecapGroupNameAdoptionAsync),
             ("Xbox account summary shows a compact Gamerscore with no prefix", CheckCompactXboxGamerscoreSummaryAsync),
             ("Xbox achievements worth 0 G still show a Gamerscore badge", CheckGamerscoreZeroIsShownAsync),
             ("Xbox Gamerscore survives a zero report and repairs from achievements", CheckXboxGamerscoreSurvivesZeroReportAsync),
@@ -1327,6 +1328,94 @@ internal static partial class Program
         var matchesAt = watcher.IndexOf(
             "XboxCompanionTitles.Matches(t.TitleId, t.Name)", filterAt, StringComparison.Ordinal);
         True(matchesAt >= 0 && matchesAt - filterAt < 900);
+    }
+
+    // 0.52.12 — the owner's Quake report (7 August 2026): the card's chip read "Added after
+    // launch complete" while the pane's own group header read "Dawn of the Machine", because
+    // the PSN sibling import wrote the name at 20:30:54 — ninety seconds AFTER the recap was
+    // composed at 20:29:24. The 0.52.4 adopt-late rule extended to the group label: a stored
+    // GENERIC label upgrades at render to the title's single current batch name; ambiguous
+    // titles (two named batches) and real stored names are never touched; storage is never
+    // written back.
+    private static async Task CheckRecapGroupNameAdoptionAsync()
+    {
+        var generic = XboxLaunchBoundary.PostLaunchLabel;
+        var stored = new SessionRecap("Xbox", "Quake",
+            DateTimeOffset.FromUnixTimeSeconds(1_770_000_000),
+            DateTimeOffset.FromUnixTimeSeconds(1_770_001_260),
+            UnlocksEarned: 3, ScoreEarned: 600, CompletionBefore: 92, CompletionAfter: 100)
+        { GameKey = "1843641391", GroupsCompleted = [generic] };
+
+        // The rule itself: one named batch upgrades the generic; the chip follows.
+        var adopted = SessionRecapDecoration.WithCurrentGroupNames(stored, ["Dawn of the Machine"]);
+        Equal(1, adopted.GroupsCompleted.Count);
+        Equal("Dawn of the Machine", adopted.GroupsCompleted[0]);
+        Equal("Dawn of the Machine complete", SessionCardText.MilestoneBanner(adopted));
+
+        // Refusals, each its own reason: two named batches is a guess ("Forsaken complete"
+        // when the session finished Shadowkeep); no batches is nothing to adopt; a stored
+        // REAL name is data and stands even beside one current batch; a base-game label has
+        // no generic to upgrade; and a batch literally named like the generic is a no-op.
+        Equal(generic, SessionRecapDecoration.WithCurrentGroupNames(
+            stored, ["Forsaken", "Shadowkeep"]).GroupsCompleted[0]);
+        Equal(generic, SessionRecapDecoration.WithCurrentGroupNames(stored, []).GroupsCompleted[0]);
+        Equal(generic, SessionRecapDecoration.WithCurrentGroupNames(stored, null).GroupsCompleted[0]);
+        var named = stored with { GroupsCompleted = ["Forsaken"] };
+        Equal("Forsaken", SessionRecapDecoration.WithCurrentGroupNames(
+            named, ["Dawn of the Machine"]).GroupsCompleted[0]);
+        var baseOnly = stored with { GroupsCompleted = ["Base game"] };
+        Equal("Base game", SessionRecapDecoration.WithCurrentGroupNames(
+            baseOnly, ["Dawn of the Machine"]).GroupsCompleted[0]);
+        Equal(generic, SessionRecapDecoration.WithCurrentGroupNames(
+            stored, [generic]).GroupsCompleted[0]);
+        // A card carrying the generic AND the real name (a revision raced the import)
+        // collapses to the one real label instead of duplicating it.
+        var both = stored with { GroupsCompleted = [generic, "Dawn of the Machine"] };
+        Equal(1, SessionRecapDecoration.WithCurrentGroupNames(
+            both, ["Dawn of the Machine"]).GroupsCompleted.Count);
+        // And a DIFFERENT stored real name beside the generic survives the upgrade —
+        // only the generic may change. (Added after an injected substitute-everything
+        // break stayed green: the rows above never reach the substitution, because the
+        // no-generic gate returns early — this one does.)
+        var mixed = stored with { GroupsCompleted = [generic, "Forsaken"] };
+        var mixedAdopted = SessionRecapDecoration.WithCurrentGroupNames(
+            mixed, ["Dawn of the Machine"]);
+        Equal(2, mixedAdopted.GroupsCompleted.Count);
+        True(mixedAdopted.GroupsCompleted.Contains("Forsaken", StringComparer.Ordinal));
+        True(mixedAdopted.GroupsCompleted.Contains("Dawn of the Machine", StringComparer.Ordinal));
+
+        // The reader feeding it, driven through the REAL import writer (the exact
+        // psn-import path that named Quake's batch): distinct non-empty labels only,
+        // account-scoped, and a null account answers empty rather than throwing.
+        await WithCacheAsync(cache =>
+        {
+            True(cache.ApplyXboxImportBatches("acct", "1843641391",
+                [("Dawn of the Machine", (IReadOnlyList<string>)[])]) || true);
+            var labels = cache.GetXboxContentBatchLabels("acct", "1843641391");
+            Equal(1, labels.Count);
+            Equal("Dawn of the Machine", labels[0]);
+            Equal(0, cache.GetXboxContentBatchLabels("other", "1843641391").Count);
+            Equal(0, cache.GetXboxContentBatchLabels(null, "1843641391").Count);
+            Equal(0, cache.GetXboxContentBatchLabels("acct", "999").Count);
+            return Task.CompletedTask;
+        });
+
+        // Wiring, scoped to its site: the history render chains the group repair over the
+        // name repair, and the resolver hands the XUID-scoped labels to Xbox cards only.
+        var mainVm = await File.ReadAllTextAsync(Path.Combine(FindRepositoryRoot(),
+            "src", "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
+        var renderAt = mainVm.IndexOf("private void RefreshRecapHistory()", StringComparison.Ordinal);
+        True(renderAt >= 0);
+        var chainAt = mainVm.IndexOf(
+            "SessionRecapDecoration.WithCurrentGroupNames(", renderAt, StringComparison.Ordinal);
+        True(chainAt >= 0 && chainAt - renderAt < 1400);
+        var resolverAt = mainVm.IndexOf(
+            "private IReadOnlyList<string>? ResolveRecapBatchLabels(", StringComparison.Ordinal);
+        True(resolverAt >= 0);
+        var readAt = mainVm.IndexOf(
+            "cache.GetXboxContentBatchLabels(_settings.XboxXuid, gameKey)",
+            resolverAt, StringComparison.Ordinal);
+        True(readAt >= 0 && readAt - resolverAt < 700);
     }
 
     private static Task CheckCompactXboxGamerscoreSummaryAsync()
@@ -4782,11 +4871,13 @@ internal static partial class Program
             "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
         var refresh = vm.IndexOf("private void RefreshRecapHistory()", StringComparison.Ordinal);
         True(refresh >= 0);
+        // (Window widened at 0.52.12, when the group-label repair chained around this one
+        // and its comment block grew the method's preamble.)
         var repair = vm.IndexOf("SessionRecapDecoration.WithCurrentName(", refresh, StringComparison.Ordinal);
-        True(repair >= 0 && repair - refresh < 700);
+        True(repair >= 0 && repair - refresh < 1600);
         var resolve = vm.IndexOf("ResolveRecapName(e.Recap.Platform, e.Recap.GameKey)",
             refresh, StringComparison.Ordinal);
-        True(resolve >= 0 && resolve - refresh < 700);
+        True(resolve >= 0 && resolve - refresh < 1600);
         return Task.CompletedTask;
     }
 

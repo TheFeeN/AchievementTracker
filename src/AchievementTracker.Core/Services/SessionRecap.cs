@@ -577,6 +577,43 @@ public static class SessionRecapDecoration
         && !string.Equals(currentName, recap.GameName, StringComparison.Ordinal)
             ? recap with { GameName = currentName }
             : recap;
+
+    /// <summary>
+    /// The group-label half of the same repair (0.52.12, owner request 7 August 2026):
+    /// a card stored with the generic "Added after launch" — because the group's real
+    /// name did not exist yet — adopts the title's CURRENT batch name at render. The
+    /// live case: Quake's card composed at 20:29:24 while the PSN sibling import wrote
+    /// "Dawn of the Machine" at 20:30:54, ninety seconds too late.
+    /// </summary>
+    /// <remarks>
+    /// Upgrades ONLY when the title has exactly one named batch. The generic label
+    /// covers the WHOLE post-launch set, so with two named batches the substitution
+    /// would be a guess — "Forsaken complete" when the session finished Shadowkeep —
+    /// and this card refuses guesses it can avoid. Real stored names are never touched
+    /// ("Base game" included), and nothing is written back to storage.
+    /// </remarks>
+    public static SessionRecap WithCurrentGroupNames(
+        SessionRecap recap, IReadOnlyList<string>? currentNamedBatches)
+    {
+        ArgumentNullException.ThrowIfNull(recap);
+        if (currentNamedBatches is not { Count: 1 }) return recap;
+        var real = currentNamedBatches[0];
+        if (string.IsNullOrWhiteSpace(real)
+            || string.Equals(real, Xbox.XboxLaunchBoundary.PostLaunchLabel, StringComparison.Ordinal)
+            || !recap.GroupsCompleted.Contains(
+                Xbox.XboxLaunchBoundary.PostLaunchLabel, StringComparer.Ordinal))
+        {
+            return recap;
+        }
+
+        return recap with
+        {
+            GroupsCompleted = [.. recap.GroupsCompleted
+                .Select(g => string.Equals(
+                    g, Xbox.XboxLaunchBoundary.PostLaunchLabel, StringComparison.Ordinal) ? real : g)
+                .Distinct(StringComparer.Ordinal)],
+        };
+    }
 }
 
 /// <summary>A stored recap and whether the owner has looked at it.</summary>
