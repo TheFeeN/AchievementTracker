@@ -345,9 +345,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         // are concurrent instead of Steam -> Xbox -> PlayStation sequential.
         var startupTimer = System.Diagnostics.Stopwatch.StartNew();
         await ConcurrentStartup.RunAsync(
-            () => TimedInitAsync("PlayStation", () => Psn.InitializeAsync(_settings, _cache)),
-            () => TimedInitAsync("Xbox", () => Xbox.InitializeAsync(_settings, _cache)),
-            () => TimedInitAsync("Steam", InitializeSteamAsync));
+            () => InitThenHealRecapsAsync("PlayStation", () => Psn.InitializeAsync(_settings, _cache)),
+            () => InitThenHealRecapsAsync("Xbox", () => Xbox.InitializeAsync(_settings, _cache)),
+            () => InitThenHealRecapsAsync("Steam", InitializeSteamAsync));
         DiagnosticLog.Current.WritePerf("Application", "Startup.Initialize", startupTimer.Elapsed);
 
         // Owner-reported 3 August 2026: the restored card read "All time 0 / 0" with a blank
@@ -357,6 +357,24 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         // it. The 0.51.5 shape ("every watcher starts before its library loads") in a new
         // consumer. Rebuilding here is the same call a finished session already makes, and
         // it healed his stale card in exactly this way when a new recap arrived.
+        // Kept as the completion backstop even though 0.52.8's per-platform heals usually
+        // beat it here.
+        RefreshRecapHistory();
+    }
+
+    /// <summary>
+    /// One platform's timed startup init, then a recap-strip heal the moment ITS rows exist
+    /// (0.52.8, owner-reported 7 August 2026: the restored Division card showed "App 3749720"
+    /// and a blank art panel for ~20 seconds). The heal below used to run only after ALL
+    /// three inits — his log showed Steam's rows live at 781 ms while Xbox's 998-title walk
+    /// took 20.6 s, so a Steam card sat stale behind a platform it does not use. The refresh
+    /// is cheap (at most four stored recaps rebuilt from in-memory rows) and runs on the UI
+    /// context, since ConcurrentStartup starts each initializer on the calling thread and
+    /// nothing on this path detaches its continuations.
+    /// </summary>
+    private async Task InitThenHealRecapsAsync(string platform, Func<Task> initializer)
+    {
+        await TimedInitAsync(platform, initializer);
         RefreshRecapHistory();
     }
 

@@ -3158,6 +3158,31 @@ internal static partial class Program
         // …and it must come AFTER the libraries load, not merely exist somewhere in the method.
         True(initBody.IndexOf("RefreshRecapHistory();", StringComparison.Ordinal)
              > initBody.IndexOf("ConcurrentStartup.RunAsync", StringComparison.Ordinal));
+        // 0.52.8 (owner-reported 7 Aug: the raw name and blank art panel stayed for ~20
+        // seconds): the heal above is gated on the SLOWEST platform — his log showed Steam's
+        // rows live at 781 ms while Xbox's 998-title walk took 20.6 s. Each platform now ALSO
+        // heals the moment its own init completes: all three startup lambdas route through
+        // the wrapper — none may call TimedInitAsync directly, or that platform's cards wait
+        // on the fleet again — and the wrapper's refresh sits after its awaited init.
+        var concurrentCall = initBody.IndexOf(
+            "ConcurrentStartup.RunAsync(", StringComparison.Ordinal);
+        True(concurrentCall > 0);
+        var startupLambdas = initBody[concurrentCall..startupDone];
+        True(startupLambdas.Contains(
+            "InitThenHealRecapsAsync(\"PlayStation\"", StringComparison.Ordinal));
+        True(startupLambdas.Contains(
+            "InitThenHealRecapsAsync(\"Xbox\"", StringComparison.Ordinal));
+        True(startupLambdas.Contains(
+            "InitThenHealRecapsAsync(\"Steam\"", StringComparison.Ordinal));
+        True(!startupLambdas.Contains("TimedInitAsync(\"", StringComparison.Ordinal));
+        var healWrapper = mainVm.IndexOf(
+            "private async Task InitThenHealRecapsAsync(", StringComparison.Ordinal);
+        True(healWrapper > 0);
+        var wrapperInit = mainVm.IndexOf(
+            "await TimedInitAsync(platform, initializer);", healWrapper, StringComparison.Ordinal);
+        var wrapperHeal = mainVm.IndexOf(
+            "RefreshRecapHistory();", healWrapper, StringComparison.Ordinal);
+        True(wrapperInit > 0 && wrapperHeal > wrapperInit && wrapperHeal - healWrapper < 300);
         // The text twin withholds the arrow too, rather than contradicting the missing ring.
         True(!SessionCardText.SessionDetail(Card(43.3, 51.2, 61, 119, true))
             .Contains('→', StringComparison.Ordinal));
