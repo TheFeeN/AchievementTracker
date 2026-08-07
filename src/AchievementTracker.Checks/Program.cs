@@ -1443,7 +1443,7 @@ internal static partial class Program
             DateTimeOffset.FromUnixTimeSeconds(1_770_001_260),
             UnlocksEarned: 3, ScoreEarned: 600, CompletionBefore: 92, CompletionAfter: 100);
         var headline = SessionCardText.Headline(quake);
-        Equal("3 Achievements · +600 G", headline);
+        Equal("3 Achievements worth 600 G", headline); // owner wording, 7 Aug 2026
 
         var typeface = new System.Windows.Media.Typeface(
             new System.Windows.Media.FontFamily("Segoe UI"), System.Windows.FontStyles.Normal,
@@ -3494,7 +3494,7 @@ internal static partial class Program
 
         // The session's own counts are NEVER suppressed by the lower bound: they are
         // direct counts of what happened, not a fraction of an unreliable denominator.
-        Equal("6 Achievements · +185 G",
+        Equal("6 Achievements worth 185 G",
             SessionCardText.Headline(Card(43.3, 51.2, 61, 119, true).Recap));
 
         // The ring's two arcs come from a SATURATION pair, not a lightness one (owner
@@ -3549,7 +3549,7 @@ internal static partial class Program
         Equal("0 Achievements", SessionCardText.Headline(Recap("Steam", 0, null)));
         // Zero Gamerscore is omitted rather than printed as "+0 G".
         Equal("4 Achievements", SessionCardText.Headline(Recap("Xbox", 4, 0)));
-        Equal("4 Achievements · +1,250 G", SessionCardText.Headline(Recap("Xbox", 4, 1250)));
+        Equal("4 Achievements worth 1,250 G", SessionCardText.Headline(Recap("Xbox", 4, 1250)));
         // The PlayStation card never says "achievement" anywhere, capitalised or not.
         True(!SessionCardText.Headline(Recap("PlayStation", 2, null))
             .Contains("chievement", StringComparison.OrdinalIgnoreCase));

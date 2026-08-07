@@ -211,18 +211,22 @@ public static class SessionCardRing
 /// </summary>
 public static class SessionCardText
 {
-    /// <summary>"6 achievements · +185 G" — the session headline, the card's whole point.</summary>
+    /// <summary>"6 Achievements worth 185 G" — the session headline, the card's whole point.</summary>
     public static string Headline(SessionRecap recap)
     {
         ArgumentNullException.ThrowIfNull(recap);
         // Capitalised (owner decision, 2 August 2026) — the card's labels are titles, not
         // running prose. Platform terminology is the standing rule: PlayStation says trophy.
+        // "worth …" rather than "· +…" (owner decision, 7 August 2026: "I don't like the
+        // random · in the middle… Maybe 3 achievements worth 600G?") — the separator read
+        // as leftover markup at headline size. "600 G" keeps its space to match the
+        // Gamerscore tile below it ("1,600 G of 1,600 G").
         var word = recap.Platform == "PlayStation"
             ? recap.UnlocksEarned == 1 ? "Trophy" : "Trophies"
             : recap.UnlocksEarned == 1 ? "Achievement" : "Achievements";
         var text = string.Create(CultureInfo.InvariantCulture, $"{recap.UnlocksEarned:N0} {word}");
         if (recap.ScoreEarned is { } score && score > 0)
-            text += string.Create(CultureInfo.InvariantCulture, $" · +{score:N0} G");
+            text += string.Create(CultureInfo.InvariantCulture, $" worth {score:N0} G");
         return text;
     }
 
