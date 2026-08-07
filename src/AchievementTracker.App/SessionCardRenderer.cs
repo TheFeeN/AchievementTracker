@@ -96,10 +96,14 @@ public static class SessionCardRenderer
         // header capsule stands in, and the stored icon is the last resort (0.52.6 — a
         // brand-new title 404s BOTH store URLs, its assets living only at the hashed
         // store_item_assets paths, and the card panel rendered empty). Each later request
-        // only happens when the one before genuinely has nothing.
-        return await LoadOneAsync(card.ArtUrl, ct).ConfigureAwait(false)
-            ?? await LoadOneAsync(card.ArtFallbackUrl, ct).ConfigureAwait(false)
-            ?? await LoadOneAsync(card.ArtLastResortUrl, ct).ConfigureAwait(false);
+        // only happens when the one before genuinely has nothing — and a rung the
+        // negative memo knows 404'd this session is skipped outright (0.52.7): the card
+        // renders several times an evening, and re-spending the same dead store requests
+        // each time is half of what made it slow. The walker never skips the last
+        // candidate, so a stale memo can cost art quality but never blank the panel.
+        return await SafeRemoteImage.ArtMisses.WalkAsync(
+            new[] { card.ArtUrl, card.ArtFallbackUrl, card.ArtLastResortUrl },
+            url => LoadOneAsync(url, ct)).ConfigureAwait(false);
     }
 
     /// <summary>

@@ -262,6 +262,7 @@ internal static partial class Program
             ("Hidden reveal keeps masking and search safe until an explicit click", CheckHiddenRevealMaskingAsync),
             ("Hidden-name toggles unmask names only and keep descriptions click-to-reveal", CheckHiddenNameTogglesAsync),
             ("Locked icons mute only where the platform ships no grey art", CheckMutedLockedIconsAsync),
+            ("Known-missing art skips its dead requests but never the last rung", CheckMissingArtMemoAsync),
             ("Milestone unlocks celebrate with a restyled toast only", CheckUnlockCelebrationsAsync),
             ("Closest-to-100% sort ranks in-progress games and bottoms completed", CheckClosestToCompletionSortAsync),
             ("Data backup zips live files safely and prunes to the newest five", CheckDataBackupAsync),
@@ -2730,8 +2731,13 @@ internal static partial class Program
             "src", "AchievementTracker.App", "SafeRemoteImage.cs"));
         True(source.Contains("Memo.TryGet(", StringComparison.Ordinal));
         True(source.Contains("Memo.Set(", StringComparison.Ordinal));
-        True(source.Contains("await Task.Run(() => CreateTileSource(bytes, tilePixels)",
-            StringComparison.Ordinal));
+        // Since 0.52.7 the decode lambda also mutes a stand-in, so the pin is the
+        // tile decode sitting INSIDE the worker-thread hop rather than one exact line.
+        var decodeHop = source.IndexOf("await Task.Run(() =>", StringComparison.Ordinal);
+        True(decodeHop >= 0);
+        var decodeCall = source.IndexOf(
+            "CreateTileSource(bytes, tilePixels)", decodeHop, StringComparison.Ordinal);
+        True(decodeCall >= 0 && decodeCall - decodeHop < 200);
         return Task.CompletedTask;
     }
 

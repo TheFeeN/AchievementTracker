@@ -32,8 +32,19 @@ public sealed class SafeRemoteImage : Image
         nameof(FallbackUrl), typeof(string), typeof(SafeRemoteImage),
         new PropertyMetadata(null, OnLoadPropertyChanged));
 
+    public static readonly DependencyProperty MuteFallbackProperty = DependencyProperty.Register(
+        nameof(MuteFallback), typeof(bool), typeof(SafeRemoteImage),
+        new PropertyMetadata(false));
+
     /// <summary>Shared decoded-image memo (0.50.5) — see its remarks for the bound.</summary>
     internal static readonly DecodedImageMemo Memo = new();
+
+    /// <summary>
+    /// Session-scoped negative memo of art URLs known to 404 (0.52.7) — shared with
+    /// the recap card's art chain (<see cref="SessionCardRenderer"/>) so both
+    /// owner-reported surfaces stop re-spending dead requests.
+    /// </summary>
+    internal static readonly MissingArtMemo ArtMisses = new();
 
     private CancellationTokenSource? _loadCancellation;
     private BitmapSource? _colourSource;
@@ -72,6 +83,20 @@ public sealed class SafeRemoteImage : Image
     {
         get => (string?)GetValue(FallbackUrlProperty);
         set => SetValue(FallbackUrlProperty, value);
+    }
+
+    /// <summary>
+    /// Greyscales an image served by <see cref="FallbackUrl"/> (0.52.7, owner
+    /// decision): the pane's fallback is the colour icon standing in for a locked
+    /// row's MISSING grey art, and an unmuted colour icon is the one place a locked
+    /// row could read as unlocked at a glance. Applied at decode time — before the
+    /// memo store — so a tab-switch re-present is identical. Static in the template,
+    /// so changing it does not reload; meaningless without a FallbackUrl.
+    /// </summary>
+    public bool MuteFallback
+    {
+        get => (bool)GetValue(MuteFallbackProperty);
+        set => SetValue(MuteFallbackProperty, value);
     }
 
     /// <summary>
@@ -140,20 +165,36 @@ public sealed class SafeRemoteImage : Image
     {
         try
         {
-            var bytes = await App.Images.DownloadAsync(Url, cancellation.Token);
-            if (!ReferenceEquals(_loadCancellation, cancellation)) return;
+            // The 0.52.7 negative memo: a primary the memo knows is missing — this URL
+            // already 404'd this session, or a couple of its game's sibling greys did —
+            // skips straight to its stand-in instead of re-spending the failed round
+            // trip (owner-reported: a brand-new title's 33-row pane took ~a minute).
+            // Only a primary with a distinct stand-in may skip; a lone URL always tries.
+            var fallback = FallbackUrl;
+            var hasStandIn = !string.IsNullOrWhiteSpace(fallback)
+                && !string.Equals(fallback, Url, StringComparison.OrdinalIgnoreCase);
+            var skipPrimary = hasStandIn && ArtMisses.ShouldSkip(Url!);
+            var standInServed = false;
+            byte[]? bytes = null;
+            if (!skipPrimary)
+            {
+                bytes = await App.Images.DownloadAsync(Url, cancellation.Token);
+                if (!ReferenceEquals(_loadCancellation, cancellation)) return;
+            }
             if (bytes is null)
             {
                 // The 0.52.6 fallback walk: the primary yielded nothing (policy-rejected,
                 // 404, or unreadable), so try the declared stand-in through the identical
-                // safe path. Distinct-URL guard: a fallback equal to the primary would
-                // just re-spend the same failed request.
-                var fallback = FallbackUrl;
-                if (string.IsNullOrWhiteSpace(fallback)
-                    || string.Equals(fallback, Url, StringComparison.OrdinalIgnoreCase))
-                    return;
+                // safe path.
+                if (!hasStandIn) return;
                 bytes = await App.Images.DownloadAsync(fallback, cancellation.Token);
                 if (bytes is null || !ReferenceEquals(_loadCancellation, cancellation)) return;
+                standInServed = true;
+                // Recorded only here, with the stand-in's success in hand: a failed
+                // primary beside a failed stand-in is what an outage looks like, and
+                // memoising an outage would skip real art for the rest of the session.
+                if (!skipPrimary && Url is { Length: > 0 } missedUrl)
+                    ArtMisses.RecordMiss(missedUrl);
             }
 
             // Owner-reported (31 July 2026): the decode used to run on the UI
@@ -163,7 +204,16 @@ public sealed class SafeRemoteImage : Image
             // assignment below needs the dispatcher. The dependency property is
             // read here, on the UI thread, before hopping.
             var tilePixels = DecodePixelWidth;
-            var image = await Task.Run(() => CreateTileSource(bytes, tilePixels), cancellation.Token);
+            var muteStandIn = standInServed && MuteFallback;
+            var image = await Task.Run(() =>
+            {
+                var tile = CreateTileSource(bytes, tilePixels);
+                // 0.52.7 (owner decision): the colour icon standing in for missing
+                // grey art greyscales at decode time, so a locked row never reads
+                // unlocked at a glance — and the memo store below stays
+                // self-consistent when a tab switch re-presents it.
+                return muteStandIn ? CreateMutedSource(tile) : tile;
+            }, cancellation.Token);
             if (ReferenceEquals(_loadCancellation, cancellation))
             {
                 // Still the current request, so Url is the one this load fetched.

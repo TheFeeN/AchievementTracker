@@ -4472,14 +4472,17 @@ internal static partial class Program
             "bytes = await App.Images.DownloadAsync(fallback, cancellation.Token);",
             primaryMiss, StringComparison.Ordinal);
         True(fallbackWalk >= 0 && fallbackWalk - primaryMiss < 700);
-        // The card's chain gained the documented last resort the same way.
+        // The card's chain gained the documented last resort the same way. Since
+        // 0.52.7 the chain runs through the negative-art memo's walker, so the pin
+        // is the rung ORDER handed to it — portrait, header, stored icon.
         var renderer = File.ReadAllText(Path.Combine(appRoot, "SessionCardRenderer.cs"));
-        var artChain = renderer.IndexOf("LoadOneAsync(card.ArtUrl", StringComparison.Ordinal);
+        var artChain = renderer.IndexOf(
+            "SafeRemoteImage.ArtMisses.WalkAsync(", StringComparison.Ordinal);
         True(artChain >= 0);
         var lastResort = renderer.IndexOf(
-            "?? await LoadOneAsync(card.ArtLastResortUrl, ct).ConfigureAwait(false);",
+            "card.ArtUrl, card.ArtFallbackUrl, card.ArtLastResortUrl",
             artChain, StringComparison.Ordinal);
-        True(lastResort >= 0 && lastResort - artChain < 300);
+        True(lastResort >= 0 && lastResort - artChain < 200);
 
         // The greyscale copy: every pixel lands on R==G==B with alpha untouched.
         await RunOnStaAsync(() =>
@@ -4512,6 +4515,112 @@ internal static partial class Program
             root, "src", "AchievementTracker.App", "SafeRemoteImage.cs"));
         True(control.Contains("new PropertyMetadata(false, OnMutedChanged)", StringComparison.Ordinal));
         True(control.Contains("image.ApplyPresentation();", StringComparison.Ordinal));
+    }
+
+    private static async Task CheckMissingArtMemoAsync()
+    {
+        // 0.52.7 (owner-reported: a brand-new title's 33-row pane took ~a minute —
+        // every locked row paid a grey-art 404 round trip before its colour stand-in —
+        // and the recap card re-spent its two dead store URLs on every render): a
+        // session-scoped negative memo. Scope = the URL's directory, which for Steam
+        // art is …/apps/{appid}/ — one scope per game, no platform-specific parsing.
+        Equal("https://cdn.example/images/apps/123/",
+            MissingArtMemo.Scope("https://cdn.example/images/apps/123/abc.jpg"));
+        True(MissingArtMemo.Scope("https://cdn.example") is null);
+
+        var memo = new MissingArtMemo();
+        const string g1 = "https://cdn.example/images/apps/123/g1.jpg";
+        const string g2 = "https://cdn.example/images/apps/123/g2.jpg";
+        const string g3 = "https://cdn.example/images/apps/123/g3.jpg";
+
+        // An exact recorded miss skips at once; an unseen sibling needs the threshold.
+        memo.RecordMiss(g1);
+        True(memo.ShouldSkip(g1));
+        True(!memo.ShouldSkip(g2));   // one sibling miss is not yet a pattern
+        memo.RecordMiss(g1);          // re-recording the same URL is not a second miss
+        True(!memo.ShouldSkip(g2));
+        memo.RecordMiss(g2);
+        True(memo.ShouldSkip(g3));    // two distinct siblings: the game's greys are missing
+        True(!memo.ShouldSkip("https://cdn.example/images/apps/999/g9.jpg")); // other games untouched
+
+        // The capacity stop: a full memo silently refuses new entries rather than grow.
+        var bounded = new MissingArtMemo(capacity: 2);
+        bounded.RecordMiss("https://cap.example/a/1.jpg");
+        bounded.RecordMiss("https://cap.example/a/2.jpg");
+        bounded.RecordMiss("https://cap.example/b/3.jpg");
+        True(!bounded.ShouldSkip("https://cap.example/b/3.jpg"));
+
+        // The chain walker. A miss before a hit is recorded once the hit lands...
+        var walkMemo = new MissingArtMemo();
+        var attempts = new List<string>();
+        Task<string?> Load(string url)
+        {
+            attempts.Add(url);
+            return Task.FromResult(url.EndsWith("/ok.jpg", StringComparison.Ordinal)
+                ? (string?)"loaded" : null);
+        }
+
+        var chain = new[] { "https://a.example/art/dead.jpg", "https://a.example/art/ok.jpg" };
+        Equal("loaded", await walkMemo.WalkAsync(chain, Load));
+        True(walkMemo.ShouldSkip("https://a.example/art/dead.jpg"));
+        Equal(2, attempts.Count);
+
+        // ...so the next walk skips straight to the rung that exists: one request.
+        attempts.Clear();
+        Equal("loaded", await walkMemo.WalkAsync(chain, Load));
+        Equal(1, attempts.Count);
+        Equal("https://a.example/art/ok.jpg", attempts[0]);
+
+        // The FINAL candidate is never skipped — even when its scope has tripped, and
+        // even when trailing null rungs would miscount it as non-final.
+        var final = new MissingArtMemo();
+        final.RecordMiss("https://b.example/apps/5/x.jpg");
+        final.RecordMiss("https://b.example/apps/5/y.jpg");
+        True(final.ShouldSkip("https://b.example/apps/5/z.jpg"));
+        attempts.Clear();
+        True(await final.WalkAsync(new[] { "https://b.example/apps/5/z.jpg", null }, Load) is null);
+        Equal(1, attempts.Count);
+
+        // An all-miss walk records nothing: that is what an outage looks like.
+        var outage = new MissingArtMemo();
+        True(await outage.WalkAsync(
+            new[] { "https://c.example/art/a.jpg", "https://c.example/art/b.jpg" }, Load) is null);
+        True(!outage.ShouldSkip("https://c.example/art/a.jpg"));
+
+        // The wiring, scoped (sweep convention). SafeRemoteImage consults the memo only
+        // for a primary with a distinct stand-in…
+        var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var safeImage = await File.ReadAllTextAsync(Path.Combine(appRoot, "SafeRemoteImage.cs"));
+        True(safeImage.Contains(
+            "var skipPrimary = hasStandIn && ArtMisses.ShouldSkip(", StringComparison.Ordinal));
+        // …records a miss only INSIDE the fallback-success window (after the download,
+        // past the null/stale return)…
+        var fallbackDownload = safeImage.IndexOf(
+            "bytes = await App.Images.DownloadAsync(fallback, cancellation.Token);",
+            StringComparison.Ordinal);
+        True(fallbackDownload >= 0);
+        var nullGuard = safeImage.IndexOf(
+            "if (bytes is null || !ReferenceEquals(_loadCancellation, cancellation)) return;",
+            fallbackDownload, StringComparison.Ordinal);
+        True(nullGuard >= 0);
+        var record = safeImage.IndexOf(
+            "ArtMisses.RecordMiss(", fallbackDownload, StringComparison.Ordinal);
+        True(record >= 0 && nullGuard < record && record - fallbackDownload < 700);
+        // …and greyscales the stand-in at decode time, before the memo store, so a
+        // tab-switch re-present is identical.
+        var muteAtDecode = safeImage.IndexOf(
+            "return muteStandIn ? CreateMutedSource(tile) : tile;", StringComparison.Ordinal);
+        var memoStore = safeImage.IndexOf(
+            "Memo.Set(DecodedImageMemo.Key(loadedUrl, tilePixels), image);", StringComparison.Ordinal);
+        True(muteAtDecode >= 0 && memoStore >= 0 && muteAtDecode < memoStore);
+        // The row template opts in beside its FallbackUrl binding.
+        var rowXaml = await File.ReadAllTextAsync(Path.Combine(appRoot, "App.xaml"));
+        var fallbackBinding = rowXaml.IndexOf(
+            @"FallbackUrl=""{Binding DisplayIconFallback}""", StringComparison.Ordinal);
+        True(fallbackBinding >= 0);
+        var muteOptIn = rowXaml.IndexOf(
+            @"MuteFallback=""True""", fallbackBinding, StringComparison.Ordinal);
+        True(muteOptIn >= 0 && muteOptIn - fallbackBinding < 200);
     }
 
     private static async Task CheckHiddenRevealWiringAsync()
