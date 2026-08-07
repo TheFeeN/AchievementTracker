@@ -85,17 +85,18 @@ decrypt them, and each credential is sent only to its corresponding service.
 - `src/AchievementTracker.App` — WPF desktop UI (.NET 10).
 - `src/AchievementTracker.Checks` — offline fixture checks for all platforms.
 
-Current source is v0.52.9; the latest owner-confirmed milestone is **v0.52.0
+Current source is v0.52.15; the latest owner-confirmed milestone is **v0.52.0
 (6 August 2026)**, which consolidated twenty-one owner-confirmed features — among them the
 recap toast and recap history, the PlayStation near-real-time trophy lane (15 s while playing),
-the 90-second provisional recap, and the debug-only update button. Nine candidates
-`0.52.1`–`0.52.9` followed (taskbar identity, naming a Steam game the library APIs have not
+the 90-second provisional recap, and the debug-only update button. Fifteen candidates
+`0.52.1`–`0.52.15` followed (taskbar identity, naming a Steam game the library APIs have not
 listed yet, live row counts, recap name repair, the idle Xbox presence cadence, image
-load-failure fallbacks, the negative art memo that makes a brand-new game's icons arrive in
-seconds with greyscaled stand-ins on locked rows, the per-platform recap heal that stops a
-slow Xbox walk delaying a Steam card, and the per-platform outage indicator — an amber dot on
-each platform tab naming what broke and what still works); `0.52.1` and `0.52.2` are already
-owner-confirmed.
+load-failure fallbacks, the negative art memo, the per-platform recap heal, the per-platform
+outage indicator — an amber dot on each platform tab naming what broke and what still works —
+a PlayStation sign-in refusal retrying instead of killing the run, the Xbox companion app
+excluded from tracking, the recap chip adopting its DLC's real name late, and the card
+headline sizing itself to one line with the owner's "worth N G" wording on card and digest);
+**five are already owner-confirmed** (`0.52.1`, `0.52.2`, `0.52.12`, `0.52.13`, `0.52.14`).
 Since 7 August 2026, `publish-test/` is refreshed once per work arc so owner testing is always
 the real single-file exe, and root `publish/` holds the confirmed build cut at each milestone
 roll.
