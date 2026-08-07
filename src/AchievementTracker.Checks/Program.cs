@@ -217,6 +217,8 @@ internal static partial class Program
             ("Steam running game re-sorts to the top of the list", CheckSteamRunningGameResortAsync),
             ("Xbox presence maps API device identifiers to friendly labels", CheckFriendlyXboxPresenceLabelsAsync),
             ("Xbox presence hides PlayStation-device sessions by default", CheckXboxPlayStationPresenceFilterAsync),
+            ("The Xbox companion app never becomes a session or a poll", CheckXboxCompanionTitleFilterAsync),
+            ("A stored companion-app recap is swept at startup", CheckXboxCompanionRecapSweepAsync),
             ("Xbox account summary shows a compact Gamerscore with no prefix", CheckCompactXboxGamerscoreSummaryAsync),
             ("Xbox achievements worth 0 G still show a Gamerscore badge", CheckGamerscoreZeroIsShownAsync),
             ("Xbox Gamerscore survives a zero report and repairs from achievements", CheckXboxGamerscoreSurvivesZeroReportAsync),
@@ -1218,6 +1220,113 @@ internal static partial class Program
         True(settingsCode.Contains(
             "_settings.XboxHidePlayStationPresence = XboxHidePlayStationBox.IsChecked == true",
             StringComparison.Ordinal));
+    }
+
+    // 0.52.11 — the owner's Xbox App report (7 August 2026): opening the Xbox mobile app
+    // produced "Now playing: Xbox App on iOS", a tracked session, and a stored recap card
+    // ("0 Achievements · Played 9 min") occupying a history slot. Companion titles are
+    // dropped at the same presence boundary as hidden device types — unconditionally, and
+    // by TITLE rather than device, because a real game streamed to a phone must keep
+    // tracking (0.50.9/0.50.10).
+    private static async Task CheckXboxCompanionTitleFilterAsync()
+    {
+        // The classifier itself: id match is case-insensitive; the name fallback is exact,
+        // trimmed, case-insensitive — and a real game on a mobile device matches nothing.
+        True(XboxCompanionTitles.Matches("328178078", null));
+        True(XboxCompanionTitles.Matches("999999", "  xbox app "));
+        True(!XboxCompanionTitles.Matches("999999", "Halo Infinite"));
+        True(!XboxCompanionTitles.Matches(null, null));
+        True(!XboxCompanionTitles.Matches("999999", "Xbox Apple")); // exact, not prefix
+
+        static XboxWatcherOptions FastOptions() => new(
+            TimeSpan.FromMilliseconds(5), TimeSpan.FromMilliseconds(10),
+            TimeSpan.FromMilliseconds(10), TimeSpan.FromMilliseconds(10), TimeSpan.FromSeconds(1));
+
+        await WithCacheAsync(async cache =>
+        {
+            var source = new FakeXboxSource
+            {
+                CurrentPresence = new XboxPresence(true,
+                [
+                    new XboxActiveTitle("328178078", "Xbox App", "iOS"),      // known id
+                    new XboxActiveTitle("999999", "Xbox App", "Android"),     // name fallback
+                    new XboxActiveTitle("xcloud-game", "Halo Infinite", "iOS"), // REAL game, phone
+                    new XboxActiveTitle("console-game", "Quake", "Scarlett"),
+                ]),
+            };
+            await using var watcher = new XboxWatcher(source, cache, "account", () => 0, FastOptions());
+            XboxPresence? seen = null;
+            watcher.PresenceChanged += p => Volatile.Write(ref seen, p);
+            watcher.Start();
+
+            await WaitUntilAsync(() => source.AchievementCalls >= 2);
+            var presence = Volatile.Read(ref seen);
+            True(presence is not null);
+            // Both companion entries are gone; both REAL games — including the one on a
+            // phone — survive, and the account's online flag is untouched.
+            Equal(2, presence!.ActiveTitles.Count);
+            True(presence.ActiveTitles.Any(t => t.TitleId == "xcloud-game"));
+            True(presence.ActiveTitles.Any(t => t.TitleId == "console-game"));
+            True(presence.Online);
+            // The request budget never pays for a companion title.
+            True(source.AchievementTitles.All(t =>
+                t.Equals("xcloud-game", StringComparison.Ordinal)
+                || t.Equals("console-game", StringComparison.Ordinal)));
+        });
+    }
+
+    private static async Task CheckXboxCompanionRecapSweepAsync()
+    {
+        await WithCacheAsync(cache =>
+        {
+            var companion = new SessionRecap("Xbox", "Xbox App",
+                DateTimeOffset.FromUnixTimeSeconds(1_770_000_000),
+                DateTimeOffset.FromUnixTimeSeconds(1_770_000_540),
+                UnlocksEarned: 0, ScoreEarned: null, CompletionBefore: 0, CompletionAfter: 0)
+            { GameKey = "328178078" };
+            var real = companion with { GameName = "Quake", GameKey = "1843641391", UnlocksEarned = 3 };
+            cache.SaveRecap(companion);
+            cache.SaveRecap(real);
+            Equal(2, cache.LoadRecaps().Count);
+
+            // The sweep's exact call shape: delete by identity; only the junk card goes,
+            // and deleting a row that does not exist is a no-op.
+            cache.DeleteRecap("Xbox|328178078");
+            cache.DeleteRecap("Xbox|328178078");
+            var kept = cache.LoadRecaps();
+            Equal(1, kept.Count);
+            Equal("1843641391", kept[0].Recap.GameKey);
+            return Task.CompletedTask;
+        });
+
+        var root = FindRepositoryRoot();
+        // Wiring, each pin scoped to its site (sweep rule): the startup sweep runs BEFORE
+        // sessions restore, the restore path refuses a lingering companion session, and the
+        // watcher's session filter consults the classifier.
+        var mainVm = await File.ReadAllTextAsync(Path.Combine(
+            root, "src", "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
+        var sweepAt = mainVm.IndexOf("RemoveCompanionRecaps();", StringComparison.Ordinal);
+        var restoreAt = mainVm.IndexOf("RestoreSessions();", StringComparison.Ordinal);
+        True(sweepAt >= 0 && restoreAt >= 0 && sweepAt < restoreAt);
+        var sweepBodyAt = mainVm.IndexOf(
+            "private void RemoveCompanionRecaps()", StringComparison.Ordinal);
+        True(sweepBodyAt >= 0);
+        var deleteAt = mainVm.IndexOf("cache.DeleteRecap($\"Xbox|{id}\");", sweepBodyAt, StringComparison.Ordinal);
+        True(deleteAt >= 0 && deleteAt - sweepBodyAt < 900);
+        var restoreBodyAt = mainVm.IndexOf(
+            "private void RestoreSessions()", StringComparison.Ordinal);
+        var guardAt = mainVm.IndexOf(
+            "XboxCompanionTitles.Matches(session.GameKey, session.GameName)",
+            restoreBodyAt, StringComparison.Ordinal);
+        True(guardAt >= 0 && guardAt - restoreBodyAt < 1200);
+        var watcher = await File.ReadAllTextAsync(Path.Combine(
+            root, "src", "AchievementTracker.Core", "Xbox", "XboxWatcher.cs"));
+        var filterAt = watcher.IndexOf(
+            "private XboxPresence FilterHiddenSessions(", StringComparison.Ordinal);
+        True(filterAt >= 0);
+        var matchesAt = watcher.IndexOf(
+            "XboxCompanionTitles.Matches(t.TitleId, t.Name)", filterAt, StringComparison.Ordinal);
+        True(matchesAt >= 0 && matchesAt - filterAt < 900);
     }
 
     private static Task CheckCompactXboxGamerscoreSummaryAsync()

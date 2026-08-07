@@ -350,6 +350,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         Stats.NamesProvider = () => (PersonaName, Xbox.Gamertag, Psn.OnlineId);
         // Before any watcher reports presence, so a game still running is seen as a REVIVAL
         // of the restored session rather than the start of a new one.
+        RemoveCompanionRecaps();
         RestoreSessions();
         RestoreLastRecap();
         // DEBUG-only, and cheap: one directory probe and two version reads. No-op in Release.
@@ -1738,6 +1739,29 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                 g.NpCommunicationId.Equals(gameKey, StringComparison.OrdinalIgnoreCase))?.Name,
         };
 
+    /// <summary>
+    /// One-time startup sweep (0.52.11): a companion-app session recorded before the
+    /// presence filter existed left a junk card — "Xbox App · 0 Achievements" — that,
+    /// as its platform's newest entry, the retention rule would hold indefinitely.
+    /// Startup is a mutation site; renders stay read-only (the 0.52.4 doctrine).
+    /// </summary>
+    [SuppressMessage("Design", "CA1031", Justification =
+        "A failed cleanup must not block startup; the junk card simply survives one more run.")]
+    private void RemoveCompanionRecaps()
+    {
+        if (_cache is not { } cache) return;
+        try
+        {
+            foreach (var id in Core.Xbox.XboxCompanionTitles.TitleIds)
+                cache.DeleteRecap($"Xbox|{id}");
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLog.Current.WriteException(
+                "Application", "Recap.CompanionCleanup", ex, severity: "Warning");
+        }
+    }
+
     [SuppressMessage("Design", "CA1031", Justification =
         "A failed restore must not block startup; the session is simply lost, as it was before.")]
     private void RestoreSessions()
@@ -1752,6 +1776,11 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             var reported = cache.LoadRecaps();
             foreach (var (platform, session) in cache.LoadPlaySessions())
             {
+                // 0.52.11: a companion-app session persisted before the presence filter
+                // existed must not come back as a ghost the silence rule then "ends".
+                if (platform.Equals("Xbox", StringComparison.Ordinal)
+                    && Core.Xbox.XboxCompanionTitles.Matches(session.GameKey, session.GameName))
+                    continue;
                 var dormantSince = session.DormantSince ?? session.ActiveSince ?? session.StartedAt;
                 var alreadyReported = reported.Any(stored =>
                     string.Equals(stored.Recap.GameKey, session.GameKey, StringComparison.Ordinal)

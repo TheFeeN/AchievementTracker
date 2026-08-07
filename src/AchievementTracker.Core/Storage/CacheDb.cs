@@ -1433,6 +1433,21 @@ public sealed class CacheDb
         tx.Commit();
     }
 
+    /// <summary>
+    /// Removes one stored recap by its identity ("Platform|GameKey"). Added for the
+    /// 0.52.11 companion-app sweep: a card recorded for a non-game title before the
+    /// presence filter existed would otherwise be held by the newest-per-platform
+    /// retention rule indefinitely. Deleting a row that does not exist is a no-op.
+    /// </summary>
+    public void DeleteRecap(string identity)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "DELETE FROM session_recaps WHERE identity = $identity";
+        cmd.Parameters.AddWithValue("$identity", identity);
+        cmd.ExecuteNonQuery();
+    }
+
     /// <summary>Every stored recap, newest first.</summary>
     public IReadOnlyList<Services.StoredRecap> LoadRecaps()
     {

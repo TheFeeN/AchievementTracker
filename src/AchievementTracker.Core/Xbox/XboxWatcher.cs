@@ -139,7 +139,7 @@ public sealed class XboxWatcher : IAsyncDisposable
                 if (now - lastPresence >= presenceInterval)
                 {
                     lastPresence = now;
-                    var presence = FilterHiddenDevices(await _source.GetPresenceAsync(_xuid, ct).ConfigureAwait(false));
+                    var presence = FilterHiddenSessions(await _source.GetPresenceAsync(_xuid, ct).ConfigureAwait(false));
                     var reportedIds = presence.ActiveTitles
                         .Select(t => t.TitleId)
                         .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -262,20 +262,25 @@ public sealed class XboxWatcher : IAsyncDisposable
         return true;
     }
 
-    // Sessions on a hidden device type are dropped before they can become watched titles: they
-    // must not surface as Xbox presence and must not spend the shared request budget on
-    // achievement polls. Concretely (owner decision, 19 July 2026): the PS5 version of Minecraft
-    // reports on device type "PlayStation" but earns PlayStation trophies, not Xbox
-    // achievements, and the PlayStation tab tracks that session natively. The account's online
-    // flag is deliberately preserved. A title with no reported device type is never filtered.
-    private XboxPresence FilterHiddenDevices(XboxPresence presence)
+    // Sessions on a hidden device type — or on a companion-app title — are dropped before they
+    // can become watched titles: they must not surface as Xbox presence and must not spend the
+    // shared request budget on achievement polls. Concretely (owner decision, 19 July 2026):
+    // the PS5 version of Minecraft reports on device type "PlayStation" but earns PlayStation
+    // trophies, not Xbox achievements, and the PlayStation tab tracks that session natively.
+    // The companion filter (owner report, 7 August 2026) is UNCONDITIONAL and by TITLE, never
+    // by device: the Xbox mobile app is not a game on any device, while a real game streamed
+    // to a phone must keep tracking. The account's online flag is deliberately preserved.
+    // A title with no reported device type is never device-filtered.
+    private XboxPresence FilterHiddenSessions(XboxPresence presence)
     {
-        if (_options.HiddenPresenceDeviceTypes.Count == 0 || presence.ActiveTitles.Count == 0)
-            return presence;
+        if (presence.ActiveTitles.Count == 0) return presence;
 
         var kept = presence.ActiveTitles
-            .Where(t => t.DeviceType is null || !_options.HiddenPresenceDeviceTypes.Contains(
-                t.DeviceType.Trim(), StringComparer.OrdinalIgnoreCase))
+            .Where(t => !XboxCompanionTitles.Matches(t.TitleId, t.Name))
+            .Where(t => _options.HiddenPresenceDeviceTypes.Count == 0
+                || t.DeviceType is null
+                || !_options.HiddenPresenceDeviceTypes.Contains(
+                    t.DeviceType.Trim(), StringComparer.OrdinalIgnoreCase))
             .ToList();
         return kept.Count == presence.ActiveTitles.Count
             ? presence
