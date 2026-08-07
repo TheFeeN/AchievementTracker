@@ -91,6 +91,15 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
 
     partial void OnConnectionAlertChanged(string value) => OnPropertyChanged(nameof(HasConnectionAlert));
 
+    /// <summary>The tab-header outage dot (FeatureRequests #3): amber while the
+    /// PlayStation Network is tripped. Recomposed on the main view model's
+    /// one-second clock — shared state only, no traffic.</summary>
+    [ObservableProperty]
+    private bool hasServiceOutage;
+
+    [ObservableProperty]
+    private string serviceOutageText = "";
+
     public PsnViewModel()
     {
         GamesView = CollectionViewSource.GetDefaultView(Games);
@@ -254,6 +263,14 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
     {
         LastRefreshText = TimeText.Ago(_syncActivity.Latest);
         LastRefreshToolTip = TimeText.SyncToolTip(_syncActivity, "trophy");
+
+        // The outage dot (FeatureRequests #3), on the same clock as every other
+        // freshness surface.
+        ServiceOutageText = ServiceOutageStatus.Line(
+            ServiceHealthTracker.PlayStation,
+            ServiceHealth.Current.OutageFor(ServiceHealthTracker.PlayStation),
+            ServiceHealth.Current.TrippedCount) ?? "";
+        HasServiceOutage = ServiceOutageText.Length > 0;
     }
 
     public async Task InitializeAsync(AppSettings settings, CacheDb cache)

@@ -28,12 +28,18 @@ public sealed class PsnClient : IPsnDataSource, IDisposable
     // ParseGuardAsync clears the body as soon as the public operation finishes.
     private readonly AsyncLocal<ResponseCapture?> _responseCapture = new();
 
-    /// <summary>Takes ownership of <paramref name="auth"/>; it is disposed with this client.</summary>
-    public PsnClient(HttpClient http, PsnAuthenticator auth, DiagnosticLog? diagnostics = null)
+    private readonly ServiceHealthTracker _health;
+
+    /// <summary>Takes ownership of <paramref name="auth"/>; it is disposed with this client.
+    /// <paramref name="health"/> is the outage-dot seam (FeatureRequests #3); production
+    /// records into the app-wide <see cref="ServiceHealth.Current"/>.</summary>
+    public PsnClient(HttpClient http, PsnAuthenticator auth, DiagnosticLog? diagnostics = null,
+        ServiceHealthTracker? health = null)
     {
         _http = http;
         _auth = auth;
         _diagnostics = diagnostics ?? DiagnosticLog.Current;
+        _health = health ?? ServiceHealth.Current;
     }
 
     public void Dispose() => _auth.Dispose();
@@ -500,7 +506,34 @@ public sealed class PsnClient : IPsnDataSource, IDisposable
             FlexInt(counts, "platinum"));
     }
 
+    /// <summary>
+    /// The client's single HTTP boundary, so recording here counts every caller —
+    /// watcher, presence, and manual refreshes alike (the outage dot's aggregation
+    /// point, FeatureRequests #3). Deliberately wraps the token mint too: Sony's
+    /// token service failing IS PlayStation being down for this app. Caller
+    /// cancellation passes through unrecorded: shutdown is not evidence about the
+    /// service.
+    /// </summary>
     private async Task<JsonDocument> GetAsync(
+        string url,
+        CancellationToken ct,
+        bool retryOn401 = true,
+        string? forbiddenMessage = null)
+    {
+        try
+        {
+            var doc = await GetCoreAsync(url, ct, retryOn401, forbiddenMessage).ConfigureAwait(false);
+            _health.RecordSuccess(ServiceHealthTracker.PlayStation);
+            return doc;
+        }
+        catch (PsnApiException ex)
+        {
+            _health.RecordFailure(ServiceHealthTracker.PlayStation, ex.Kind, ex.Message);
+            throw;
+        }
+    }
+
+    private async Task<JsonDocument> GetCoreAsync(
         string url,
         CancellationToken ct,
         bool retryOn401 = true,
@@ -551,9 +584,11 @@ public sealed class PsnClient : IPsnDataSource, IDisposable
             switch (response.StatusCode)
             {
                 case HttpStatusCode.Unauthorized when retryOn401:
-                    // Access token may have just lapsed; force one refresh.
+                    // Access token may have just lapsed; force one refresh. Core, not
+                    // the recording wrapper: one logical request must record ONE
+                    // outcome, or a failed retry would double-count the streak.
                     _auth.InvalidateAccessToken();
-                    return await GetAsync(url, ct, retryOn401: false,
+                    return await GetCoreAsync(url, ct, retryOn401: false,
                         forbiddenMessage: forbiddenMessage).ConfigureAwait(false);
                 case HttpStatusCode.Forbidden when forbiddenMessage is not null:
                     // Privacy is classified but NOT an authentication stop: presence

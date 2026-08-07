@@ -86,6 +86,15 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
 
     partial void OnConnectionAlertChanged(string value) => OnPropertyChanged(nameof(HasConnectionAlert));
 
+    /// <summary>The tab-header outage dot (FeatureRequests #3): amber while OpenXBL
+    /// is tripped, tooltip naming what broke and what still works. Recomposed on
+    /// the main view model's one-second clock — shared state only, no traffic.</summary>
+    [ObservableProperty]
+    private bool hasServiceOutage;
+
+    [ObservableProperty]
+    private string serviceOutageText = "";
+
     public event Action<InAppUnlockInfo>? InAppAchievementUnlocked;
 
     public XboxViewModel()
@@ -262,7 +271,21 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         // clock's 1 s tick, so the countdown is live.
         if (IsBusy && _busyStatusBase is { } paced)
             StatusMessage = XboxBudgetStatus.Compose(paced, App.XboxRequests.EstimateWait());
+
+        // The outage dot (FeatureRequests #3). The RTA flag picks which honest
+        // Xbox wording applies: with a healthy socket, unlocks still arrive.
+        ServiceOutageText = ServiceOutageStatus.Line(
+            ServiceHealthTracker.Xbox,
+            ServiceHealth.Current.OutageFor(ServiceHealthTracker.Xbox),
+            ServiceHealth.Current.TrippedCount,
+            xboxRtaConnected: IsRtaConnectedForHealth) ?? "";
+        HasServiceOutage = ServiceOutageText.Length > 0;
     }
+
+    /// <summary>The same socket-health condition the outage wording keys on
+    /// (FeatureRequests #3), for the Health page's Service status section.</summary>
+    internal bool IsRtaConnectedForHealth =>
+        _rtaConnection is { IsConnected: true, AuthFailed: false };
 
     /// <summary>The RTA status line for the Health page (0.50.4) — the same wording
     /// the sync-age tooltip shows, null when nothing is configured.</summary>

@@ -221,7 +221,23 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     {
         SteamRefreshText = TimeText.Ago(_steamSyncActivity.Latest);
         SteamRefreshToolTip = TimeText.SyncToolTip(_steamSyncActivity);
+
+        // The Steam tab-header outage dot (FeatureRequests #3), recomposed on the
+        // same one-second clock as the sync ages — shared state only, no traffic.
+        SteamServiceOutageText = ServiceOutageStatus.Line(
+            ServiceHealthTracker.Steam,
+            ServiceHealth.Current.OutageFor(ServiceHealthTracker.Steam),
+            ServiceHealth.Current.TrippedCount) ?? "";
+        SteamHasServiceOutage = SteamServiceOutageText.Length > 0;
     }
+
+    /// <summary>The Steam tab-header outage dot (FeatureRequests #3): amber while
+    /// Steam's Web API is tripped; unlocks still track from the local files.</summary>
+    [ObservableProperty]
+    private bool steamHasServiceOutage;
+
+    [ObservableProperty]
+    private string steamServiceOutageText = "";
 
     [ObservableProperty]
     private bool isConfigured;
@@ -617,7 +633,8 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     private IReadOnlyList<HealthLine> BuildHealthReport() =>
         _cache is { } cache
             ? HealthReport.Build(_settings, cache, Xbox.RtaHealthLine(),
-                ListUnresolvedSteamGames().Count)
+                ListUnresolvedSteamGames().Count,
+                xboxRtaConnected: Xbox.IsRtaConnectedForHealth)
             : [new HealthLine("Cache", "not open")];
 
     /// <summary>Manually excludes a game from automatic achievement checks, or re-includes it.</summary>

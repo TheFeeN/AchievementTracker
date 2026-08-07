@@ -36,13 +36,18 @@ public sealed class OpenXblClient : IXboxDataSource
     /// </summary>
     private readonly AsyncLocal<ResponseCapture?> _responseCapture = new();
 
+    private readonly ServiceHealthTracker _health;
+
+    /// <summary><paramref name="health"/> is the outage-dot seam (FeatureRequests #3);
+    /// production records into the app-wide <see cref="ServiceHealth.Current"/>.</summary>
     public OpenXblClient(HttpClient http, string apiKey, XboxRequestScheduler? requests = null,
-        DiagnosticLog? diagnostics = null)
+        DiagnosticLog? diagnostics = null, ServiceHealthTracker? health = null)
     {
         _http = http;
         _apiKey = apiKey.Trim();
         _requests = requests ?? new XboxRequestScheduler();
         _diagnostics = diagnostics ?? DiagnosticLog.Current;
+        _health = health ?? ServiceHealth.Current;
     }
 
     public Task<XboxAccount> GetAccountAsync(CancellationToken ct = default) =>
@@ -676,7 +681,29 @@ public sealed class OpenXblClient : IXboxDataSource
     private Task<JsonDocument> PostAsync(string path, string jsonBody, CancellationToken ct) =>
         RequestAsync(HttpMethod.Post, path, jsonBody, ct);
 
+    /// <summary>
+    /// The client's single HTTP boundary, so recording here counts every caller —
+    /// watcher, RTA reconciles, library sync, and manual refreshes alike (the
+    /// outage dot's aggregation point, FeatureRequests #3). Caller cancellation
+    /// passes through unrecorded: shutdown is not evidence about the service.
+    /// </summary>
     private async Task<JsonDocument> RequestAsync(
+        HttpMethod method, string path, string? jsonBody, CancellationToken ct)
+    {
+        try
+        {
+            var doc = await RequestCoreAsync(method, path, jsonBody, ct).ConfigureAwait(false);
+            _health.RecordSuccess(ServiceHealthTracker.Xbox);
+            return doc;
+        }
+        catch (XboxApiException ex)
+        {
+            _health.RecordFailure(ServiceHealthTracker.Xbox, ex.Kind, ex.Message);
+            throw;
+        }
+    }
+
+    private async Task<JsonDocument> RequestCoreAsync(
         HttpMethod method, string path, string? jsonBody, CancellationToken ct)
     {
         await _requests.WaitAsync(ct).ConfigureAwait(false);

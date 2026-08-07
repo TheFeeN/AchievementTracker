@@ -21,7 +21,8 @@ public static class HealthReport
     public const int RecentFailureCount = 5;
 
     public static IReadOnlyList<HealthLine> Build(
-        AppSettings settings, CacheDb cache, string? rtaLine, int steamProblemGames)
+        AppSettings settings, CacheDb cache, string? rtaLine, int steamProblemGames,
+        ServiceHealthTracker? health = null, bool xboxRtaConnected = false)
     {
         var lines = new List<HealthLine>();
         void Header(string text) => lines.Add(new HealthLine(text, "", true));
@@ -52,6 +53,23 @@ public static class HealthReport
             };
             lines.Add(new HealthLine(stamp.Platform,
                 $"library {TimeText.Ago(stamp.LibrarySynced)} · {stateWord} {TimeText.Ago(stamp.StateSynced)}{paused}"));
+        }
+
+        // The outage dots' state (FeatureRequests #3), one line per service. Labels
+        // deliberately differ from the Platform sync section's ("Steam" etc.) —
+        // duplicate labels would be ambiguous on the page and in the checks.
+        Header("Service status");
+        var tracker = health ?? ServiceHealth.Current;
+        foreach (var (platform, label) in new[]
+                 {
+                     (ServiceHealthTracker.Steam, "Steam API"),
+                     (ServiceHealthTracker.Xbox, "OpenXBL"),
+                     (ServiceHealthTracker.PlayStation, "PlayStation Network"),
+                 })
+        {
+            lines.Add(new HealthLine(label, ServiceOutageStatus.Line(
+                platform, tracker.OutageFor(platform), tracker.TrippedCount,
+                xboxRtaConnected) ?? "OK"));
         }
 
         Header("Xbox service");

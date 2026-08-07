@@ -15,11 +15,15 @@ public sealed class SteamWebApiClient
     private const string BaseUrl = "https://api.steampowered.com";
     private readonly HttpClient _http;
     private readonly string _apiKey;
+    private readonly ServiceHealthTracker _health;
 
-    public SteamWebApiClient(HttpClient http, string apiKey)
+    /// <summary><paramref name="health"/> is the outage-dot seam (FeatureRequests #3);
+    /// production records into the app-wide <see cref="ServiceHealth.Current"/>.</summary>
+    public SteamWebApiClient(HttpClient http, string apiKey, ServiceHealthTracker? health = null)
     {
         _http = http;
         _apiKey = apiKey.Trim();
+        _health = health ?? ServiceHealth.Current;
     }
 
     /// <summary>Shared HttpClient, reused by the community-page progress scraper.</summary>
@@ -251,7 +255,29 @@ public sealed class SteamWebApiClient
         return null;
     }
 
+    /// <summary>
+    /// The client's single HTTP boundary, so recording here counts every caller —
+    /// watcher polls, library sync, and manual refreshes alike (the outage dot's
+    /// aggregation point, FeatureRequests #3). Caller cancellation passes through
+    /// unrecorded: shutdown is not evidence about the service.
+    /// </summary>
     private async Task<JsonDocument> GetAsync(string path, string query, CancellationToken ct,
+        bool treatNoStatsAsEmpty = false)
+    {
+        try
+        {
+            var doc = await GetCoreAsync(path, query, ct, treatNoStatsAsEmpty).ConfigureAwait(false);
+            _health.RecordSuccess(ServiceHealthTracker.Steam);
+            return doc;
+        }
+        catch (SteamApiException ex)
+        {
+            _health.RecordFailure(ServiceHealthTracker.Steam, ex.Kind, ex.Message);
+            throw;
+        }
+    }
+
+    private async Task<JsonDocument> GetCoreAsync(string path, string query, CancellationToken ct,
         bool treatNoStatsAsEmpty = false)
     {
         HttpResponseMessage resp;

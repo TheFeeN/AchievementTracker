@@ -351,6 +351,9 @@ internal static partial class Program
             ("A short PlayStation snapshot cannot manufacture a completion", CheckPsnStateRefreshNoFalseFireAsync),
             ("The Xbox unlocked aggregate counts definitions, once each", CheckXboxUnlockedAggregateJoinsAsync),
             ("The RTA subscription SCID is chosen deterministically", CheckRtaScidTieBreakAsync),
+            ("A platform outage trips after two consecutive failures and clears on recovery", CheckServiceHealthTrackerAsync),
+            ("The outage wording names what broke, what still works, and this side's network", CheckServiceOutageWordingAsync),
+            ("Every platform client records outcomes at its HTTP boundary for the outage dot", CheckServiceOutageClientRecordingAsync),
         };
 
         foreach (var check in checks)
@@ -2635,9 +2638,27 @@ internal static partial class Program
                 XboxApiKeyProtected = "protected-blob",
                 LastAutoBackupAt = new DateTimeOffset(2026, 7, 31, 9, 0, 0, TimeSpan.Zero),
             };
-            var lines = HealthReport.Build(settings, cache, rtaLine: null, steamProblemGames: 2);
+            // An explicit tracker keeps this deterministic: ServiceHealth.Current is
+            // recorded into by every other check that drives a real client.
+            var lines = HealthReport.Build(settings, cache, rtaLine: null, steamProblemGames: 2,
+                health: new ServiceHealthTracker());
 
             True(lines.Any(l => l is { IsHeader: true, Label: "Platform sync" }));
+
+            // The outage dots' section (FeatureRequests #3): a quiet tracker reads OK
+            // on all three services; a tripped one surfaces the same Core wording the
+            // tab-header tooltip shows.
+            True(lines.Any(l => l is { IsHeader: true, Label: "Service status" }));
+            Equal("OK", lines.Single(l => l.Label == "Steam API").Value);
+            Equal("OK", lines.Single(l => l.Label == "OpenXBL").Value);
+            Equal("OK", lines.Single(l => l.Label == "PlayStation Network").Value);
+            var trippedHealth = new ServiceHealthTracker();
+            trippedHealth.RecordFailure(ServiceHealthTracker.PlayStation, ApiFailureKind.Service, "503");
+            trippedHealth.RecordFailure(ServiceHealthTracker.PlayStation, ApiFailureKind.Service, "503");
+            var degradedLines = HealthReport.Build(settings, cache, rtaLine: null,
+                steamProblemGames: 2, health: trippedHealth);
+            True(degradedLines.Single(l => l.Label == "PlayStation Network").Value
+                .Contains("PlayStation Network is having trouble", StringComparison.Ordinal));
             Equal("not connected", lines.Single(l => l.Label == "Steam").Value);
             True(lines.Single(l => l.Label == "Xbox").Value.Contains("achievements", StringComparison.Ordinal));
             // Trophy terminology on the PlayStation line even when unconfigured elsewhere.
@@ -9111,6 +9132,201 @@ internal static partial class Program
         }
         var xaml = File.ReadAllText(Path.Combine(root, "MainWindow.xaml"));
         Equal(3, xaml.Split("ClearSelectedGameCommand").Length - 1);
+    }
+
+    // FeatureRequests #3 (owner-designed 8 August 2026): the outage dot's aggregator.
+    // Two CONSECUTIVE outage-class failures trip a platform; one blip is silent; the
+    // first proof of reachability — a success, or any classification that required
+    // the service to ANSWER — clears it.
+    private static Task CheckServiceHealthTrackerAsync()
+    {
+        var now = new DateTimeOffset(2026, 8, 8, 20, 0, 0, TimeSpan.Zero);
+        var tracker = new ServiceHealthTracker(() => now);
+
+        // One blip is silent.
+        tracker.RecordFailure(ServiceHealthTracker.Steam, ApiFailureKind.Service, "500");
+        Equal(null, tracker.OutageFor(ServiceHealthTracker.Steam));
+        Equal(0, tracker.TrippedCount);
+
+        // The second consecutive failure trips, stamping the trip time.
+        now = now.AddSeconds(30);
+        tracker.RecordFailure(ServiceHealthTracker.Steam, ApiFailureKind.TransientNetwork, "unreachable");
+        var tripped = tracker.OutageFor(ServiceHealthTracker.Steam);
+        True(tripped is not null);
+        Equal("unreachable", tripped!.Message);
+        Equal(now, tripped.Since);
+        Equal(1, tracker.TrippedCount);
+
+        // Later failures keep the FIRST trip time but surface the NEWEST message,
+        // so a changing error is visible mid-outage.
+        var since = now;
+        now = now.AddSeconds(30);
+        tracker.RecordFailure(ServiceHealthTracker.Steam, ApiFailureKind.Timeout, "timed out");
+        Equal("timed out", tracker.OutageFor(ServiceHealthTracker.Steam)!.Message);
+        Equal(since, tracker.OutageFor(ServiceHealthTracker.Steam)!.Since);
+
+        // Platforms are independent.
+        Equal(null, tracker.OutageFor(ServiceHealthTracker.Xbox));
+
+        // Success clears.
+        tracker.RecordSuccess(ServiceHealthTracker.Steam);
+        Equal(null, tracker.OutageFor(ServiceHealthTracker.Steam));
+        Equal(0, tracker.TrippedCount);
+
+        // A classified ANSWER is reachability evidence too: auth, privacy,
+        // rate-limit, unsupported and unknown all reset the streak — each has its
+        // own surface (amber banners, budget wording) and must not read as an
+        // outage, nor keep one alive.
+        foreach (var kind in new[]
+                 {
+                     ApiFailureKind.Authentication, ApiFailureKind.Privacy,
+                     ApiFailureKind.RateLimited, ApiFailureKind.Unsupported,
+                     ApiFailureKind.Unknown,
+                 })
+        {
+            tracker.RecordFailure(ServiceHealthTracker.PlayStation, ApiFailureKind.Service, "503");
+            tracker.RecordFailure(ServiceHealthTracker.PlayStation, kind, "answered");
+            tracker.RecordFailure(ServiceHealthTracker.PlayStation, ApiFailureKind.Service, "503");
+            Equal(null, tracker.OutageFor(ServiceHealthTracker.PlayStation));
+        }
+
+        // MalformedResponse IS outage-class: a service answering garbage is not
+        // syncing either.
+        tracker.RecordFailure(ServiceHealthTracker.Xbox, ApiFailureKind.MalformedResponse, "garbage");
+        tracker.RecordFailure(ServiceHealthTracker.Xbox, ApiFailureKind.MalformedResponse, "garbage");
+        True(tracker.OutageFor(ServiceHealthTracker.Xbox) is not null);
+
+        // Corroboration input: two platforms tripped at once.
+        tracker.RecordFailure(ServiceHealthTracker.Steam, ApiFailureKind.Service, "500");
+        tracker.RecordFailure(ServiceHealthTracker.Steam, ApiFailureKind.Service, "500");
+        Equal(2, tracker.TrippedCount);
+        return Task.CompletedTask;
+    }
+
+    // The outage wording table (the 0.46.12 precedent: owner-facing wording lives in
+    // Core and is check-pinned). The Xbox variants name WHICH dependency broke and
+    // what still works; 2+ platforms tripped switches every line to the
+    // connection-side reading — three independent services failing together is
+    // evidence about this side, not them.
+    private static Task CheckServiceOutageWordingAsync()
+    {
+        var outage = new ServiceOutage("OpenXBL says: down",
+            new DateTimeOffset(2026, 8, 8, 20, 0, 0, TimeSpan.Zero));
+
+        Equal(null, ServiceOutageStatus.Line(ServiceHealthTracker.Steam, null, 0));
+
+        var steam = ServiceOutageStatus.Line(ServiceHealthTracker.Steam, outage, 1)!;
+        True(steam.StartsWith("Steam's API is having trouble.", StringComparison.Ordinal));
+        True(steam.Contains("local files", StringComparison.Ordinal));
+        True(steam.EndsWith("Latest error: OpenXBL says: down", StringComparison.Ordinal));
+
+        var xboxCovered = ServiceOutageStatus.Line(
+            ServiceHealthTracker.Xbox, outage, 1, xboxRtaConnected: true)!;
+        True(xboxCovered.Contains("Real-time unlocks still arrive", StringComparison.Ordinal));
+        var xboxBare = ServiceOutageStatus.Line(
+            ServiceHealthTracker.Xbox, outage, 1, xboxRtaConnected: false)!;
+        True(xboxBare.Contains("real-time unlocks are not connected", StringComparison.Ordinal));
+        True(xboxBare.Contains("will not be noticed", StringComparison.Ordinal));
+
+        var psn = ServiceOutageStatus.Line(ServiceHealthTracker.PlayStation, outage, 1)!;
+        True(psn.Contains("Trophy sync is paused", StringComparison.Ordinal));
+        True(psn.Contains("picked up automatically", StringComparison.Ordinal));
+
+        // With 2+ platforms tripped the app stops blaming the platform and names
+        // this side's connection — on EVERY tripped platform's line.
+        foreach (var platform in new[]
+                 {
+                     ServiceHealthTracker.Steam, ServiceHealthTracker.Xbox,
+                     ServiceHealthTracker.PlayStation,
+                 })
+        {
+            var line = ServiceOutageStatus.Line(platform, outage, 2)!;
+            True(line.Contains("connection problem on this side", StringComparison.Ordinal));
+            True(!line.Contains("having trouble", StringComparison.Ordinal));
+        }
+        return Task.CompletedTask;
+    }
+
+    // Every platform client records request outcomes at its single HTTP boundary,
+    // so watcher, sync and manual traffic all count without per-call-site wiring.
+    // Failure legs are integration-proven through real clients over fake handlers;
+    // the hookups that would fail silently are source-pinned (the L-02 precedent),
+    // each with a needle unique in its file (the 6 Aug sweep's counting rule).
+    private static async Task CheckServiceOutageClientRecordingAsync()
+    {
+        var tracker = new ServiceHealthTracker(() => DateTimeOffset.UnixEpoch);
+
+        // Steam: two network failures trip; a success clears. GetGlobalPercentages
+        // swallows its own failures, which is exactly why recording must live
+        // INSIDE the boundary rather than at call sites.
+        var steamDown = new AchievementTracker.Core.Steam.SteamWebApiClient(
+            new HttpClient(new ThrowingHandler(() => new HttpRequestException("down"))),
+            "key", tracker);
+        await steamDown.GetGlobalPercentagesAsync(1);
+        Equal(null, tracker.OutageFor(ServiceHealthTracker.Steam)); // one blip is silent
+        await steamDown.GetGlobalPercentagesAsync(1);
+        True(tracker.OutageFor(ServiceHealthTracker.Steam) is not null);
+        var steamUp = new AchievementTracker.Core.Steam.SteamWebApiClient(
+            new HttpClient(new StaticJsonHandler("{}")), "key", tracker);
+        await steamUp.GetGlobalPercentagesAsync(1);
+        Equal(null, tracker.OutageFor(ServiceHealthTracker.Steam));
+
+        // Xbox: two OpenXBL 503s trip (the 0.48.17 Service classification).
+        var xbox = new OpenXblClient(
+            new HttpClient(new StatusJsonHandler(HttpStatusCode.ServiceUnavailable, "{}")),
+            "key", new XboxRequestScheduler(), health: tracker);
+        for (var i = 0; i < 2; i++)
+        {
+            try { await xbox.GetAccountAsync(); } catch (XboxApiException) { }
+        }
+        True(tracker.OutageFor(ServiceHealthTracker.Xbox) is not null);
+
+        // PlayStation: Sony's TOKEN service failing is a PlayStation outage too —
+        // the recording wrapper deliberately covers the mint.
+        using var psn = new PsnClient(
+            new HttpClient(new ThrowingHandler(() => new HttpRequestException("down"))),
+            new PsnAuthenticator("npsso", new HttpClient(
+                new ThrowingHandler(() => new HttpRequestException("token service down")))),
+            health: tracker);
+        for (var i = 0; i < 2; i++)
+        {
+            try { await psn.GetAccountAsync(); } catch (PsnApiException) { }
+        }
+        True(tracker.OutageFor(ServiceHealthTracker.PlayStation) is not null);
+
+        // Success recording sits at the same boundary in all three clients (Steam is
+        // integration-proven above); each needle occurs exactly once in its file.
+        var root = FindRepositoryRoot();
+        var openXbl = File.ReadAllText(Path.Combine(
+            root, "src", "AchievementTracker.Core", "Xbox", "OpenXblClient.cs"));
+        Equal(1, openXbl.Split("RecordSuccess(ServiceHealthTracker.Xbox)").Length - 1);
+        var psnSource = File.ReadAllText(Path.Combine(
+            root, "src", "AchievementTracker.Core", "Psn", "PsnClient.cs"));
+        Equal(1, psnSource.Split("RecordSuccess(ServiceHealthTracker.PlayStation)").Length - 1);
+        // The PSN 401 retry goes through the CORE, not the recording wrapper, so one
+        // logical request cannot double-count the streak.
+        True(psnSource.Contains("await GetCoreAsync(url, ct, retryOn401: false",
+            StringComparison.Ordinal));
+
+        // The three header dots and their per-second recomposition (presentation
+        // bindings fail silently — the L-02 pin precedent).
+        var xaml = File.ReadAllText(Path.Combine(
+            root, "src", "AchievementTracker.App", "MainWindow.xaml"));
+        True(xaml.Contains("Binding SteamHasServiceOutage", StringComparison.Ordinal));
+        True(xaml.Contains("Binding Xbox.HasServiceOutage", StringComparison.Ordinal));
+        True(xaml.Contains("Binding Psn.HasServiceOutage", StringComparison.Ordinal));
+        Equal(3, xaml.Split("ServiceOutageText").Length - 1);
+        var vmRoot = Path.Combine(root, "src", "AchievementTracker.App", "ViewModels");
+        foreach (var vm in new[] { "MainViewModel.cs", "XboxViewModel.cs", "PsnViewModel.cs" })
+        {
+            var source = File.ReadAllText(Path.Combine(vmRoot, vm));
+            Equal(1, source.Split("ServiceOutageStatus.Line(").Length - 1);
+        }
+        // The Health page passes the live RTA condition so its Xbox wording matches
+        // the tooltip's.
+        var mainVm = File.ReadAllText(Path.Combine(vmRoot, "MainViewModel.cs"));
+        True(mainVm.Contains("xboxRtaConnected: Xbox.IsRtaConnectedForHealth",
+            StringComparison.Ordinal));
     }
 
     private static void Equal<T>(T expected, T actual)
