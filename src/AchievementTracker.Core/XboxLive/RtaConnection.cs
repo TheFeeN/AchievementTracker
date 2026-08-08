@@ -205,6 +205,13 @@ public sealed class RtaConnection : IAsyncDisposable, IRtaSubscriber
     /// <summary>Raised per event frame with the subscription id and its detached payload.</summary>
     public event Action<int, JsonElement>? EventReceived;
 
+    /// <summary>
+    /// Raised for the service's [4] Resync control frame — Microsoft's explicit "data may
+    /// have been lost" signal (SDK contract; adopted 8 Aug 2026). Subscribers answer with
+    /// a bounded REST reconciliation, never by resubscribing — the subscriptions survive.
+    /// </summary>
+    public event Action? ResyncRequested;
+
     /// <summary>Raised once when only a fresh connect can fix the auth chain; the loop stops.</summary>
     public event Action<string>? AuthRequired;
 
@@ -398,6 +405,9 @@ public sealed class RtaConnection : IAsyncDisposable, IRtaSubscriber
             case RtaFrameType.Event:
                 if (frame.SubscriptionId is { } subId && frame.Payload is { } payload)
                     EventReceived?.Invoke(subId, payload);
+                break;
+            case RtaFrameType.Resync:
+                ResyncRequested?.Invoke();
                 break;
             default:
                 break; // unknown frame types are tolerated — protocol drift must not kill the loop

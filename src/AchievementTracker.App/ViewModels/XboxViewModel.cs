@@ -511,6 +511,9 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         _rtaConnection.Disconnected += _ => watcher.HandleDisconnected();
         _rtaConnection.EventReceived += (subId, payload) =>
             ObserveRta(watcher.HandleEventAsync(subId, payload));
+        // The service's own "data may have been lost" signal repairs state immediately
+        // instead of waiting for the next reconnect or poll (adopted 8 Aug 2026).
+        _rtaConnection.ResyncRequested += () => ObserveRta(watcher.HandleResyncAsync());
         // The amber reconnect reminder (plan decision 4) reuses the Xbox connection
         // banner the OpenXBL auth path already shows; polling continues untouched.
         _rtaConnection.AuthRequired += message => RunOnUi(() => ConnectionAlert = message);

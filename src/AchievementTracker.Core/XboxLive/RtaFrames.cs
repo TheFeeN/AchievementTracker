@@ -8,14 +8,19 @@ public enum RtaFrameType
     SubscribeResponse = 1,
     UnsubscribeResponse = 2,
     Event = 3,
+
+    /// <summary>The service's "data may have been lost — resync via REST" control frame
+    /// (type 4). Microsoft's SDK reads nothing beyond the type element, so it must parse
+    /// even as a bare <c>[4]</c> (adopted 8 Aug 2026 from the RTA capability review).</summary>
+    Resync = 4,
 }
 
 /// <summary>
 /// One parsed RTA V2 frame. The wire shapes are the ones the 25 July 2026 live probe
 /// captured (docs/RTA-RESEARCH.md): subscribe <c>[1,seq,"uri"]</c> is acknowledged
 /// <c>[1,seq,0,subId,initialPayload]</c> or rejected <c>[1,seq,&lt;code&gt;,"message"]</c>;
-/// events push as <c>[3,subId,payload]</c>. <see cref="Payload"/> is a detached clone —
-/// safe to hold after parsing.
+/// events push as <c>[3,subId,payload]</c>; <c>[4]</c> is the Resync loss signal.
+/// <see cref="Payload"/> is a detached clone — safe to hold after parsing.
 /// </summary>
 public sealed record RtaFrame(
     RtaFrameType Type,
@@ -59,9 +64,16 @@ public static class RtaFrames
         {
             using var doc = JsonDocument.Parse(text);
             var root = doc.RootElement;
-            if (root.ValueKind != JsonValueKind.Array || root.GetArrayLength() < 2)
+            if (root.ValueKind != JsonValueKind.Array || root.GetArrayLength() < 1)
                 return null;
             if (!TryReadInt(root[0], out var rawType))
+                return null;
+
+            // Resync is read from the type element alone — a bare [4] is a complete,
+            // meaningful frame. Every other type keeps the original two-element minimum.
+            if (rawType == 4)
+                return new RtaFrame(RtaFrameType.Resync, rawType, null, null, null, null, null);
+            if (root.GetArrayLength() < 2)
                 return null;
 
             return rawType switch

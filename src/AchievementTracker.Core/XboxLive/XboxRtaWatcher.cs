@@ -10,6 +10,15 @@ public sealed record XboxRtaWatcherOptions(int MaxTrackedTitles, long ProgressCa
 {
     public static readonly XboxRtaWatcherOptions Default = new(
         MaxTrackedTitles: 20, ProgressCaptureMaxBytes: 256 * 1024);
+
+    /// <summary>
+    /// How long after a (re)connect — or after a previous Resync pass — a [4] Resync frame
+    /// is absorbed without reconciling. Mirrors Microsoft's SDK, which suppresses resync
+    /// callbacks for five minutes after a fresh connection because the connect's own
+    /// subscribe/reconcile already fetched current state; the same window coalesces
+    /// repeated frames so a misbehaving service cannot drain the OpenXBL budget here.
+    /// </summary>
+    public TimeSpan ResyncSuppression { get; init; } = TimeSpan.FromMinutes(5);
 }
 
 /// <summary>
@@ -42,6 +51,11 @@ public sealed class XboxRtaWatcher
     private readonly Dictionary<string, TrackedTitle> _titles = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<int, string> _bySubscription = [];
     private int _nextAddedIndex;
+
+    // Resync suppression stamps (guarded by _gate): a fresh connect's reconcile already
+    // covers the loss window, and repeated Resync frames coalesce to one pass.
+    private DateTimeOffset _lastConnectedAt = DateTimeOffset.MinValue;
+    private DateTimeOffset _lastResyncAt = DateTimeOffset.MinValue;
 
     private sealed class TrackedTitle
     {
@@ -221,6 +235,7 @@ public sealed class XboxRtaWatcher
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            _lastConnectedAt = _utcNow();
             ClearSubscriptions();
             foreach (var tracked in SnapshotTitles())
             {
@@ -242,6 +257,44 @@ public sealed class XboxRtaWatcher
 
     /// <summary>The socket dropped: every subscription id is now meaningless.</summary>
     public void HandleDisconnected() => ClearSubscriptions();
+
+    /// <summary>
+    /// Answer to the service's [4] Resync control frame — Microsoft's explicit "data may
+    /// have been lost" signal (adopted 8 Aug 2026; before this the frame was silently
+    /// dropped, leaving an announced loss unrepaired until the next reconnect or poll).
+    /// Reconciles the ACTIVE subscribed titles through the existing bounded REST path;
+    /// subscriptions themselves survive a Resync and are not rebuilt. Suppressed inside
+    /// <see cref="XboxRtaWatcherOptions.ResyncSuppression"/> of a (re)connect (whose own
+    /// reconcile already fetched current state) and of a previous Resync pass (repeated
+    /// frames coalesce).
+    /// </summary>
+    public async Task HandleResyncAsync(CancellationToken ct = default)
+    {
+        List<string>? pending = null;
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var now = _utcNow();
+            if (now - _lastConnectedAt < _options.ResyncSuppression
+                || now - _lastResyncAt < _options.ResyncSuppression)
+            {
+                return;
+            }
+            _lastResyncAt = now;
+            var due = SnapshotTitles()
+                .Where(t => t.Active && t.SubscriptionId is not null)
+                .Select(t => t.TitleId)
+                .ToList();
+            if (due.Count > 0) pending = due;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+
+        // Outside the gate deliberately (the RTA-1 rule shared by every reconcile caller).
+        await ReconcilePendingAsync(pending, ct).ConfigureAwait(false);
+    }
 
     /// <summary>
     /// One RTA event frame. "Achieved" progression entries feed the shared unlock funnel

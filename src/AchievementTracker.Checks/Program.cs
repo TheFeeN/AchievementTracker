@@ -106,6 +106,8 @@ internal static partial class Program
             ("RTA push unlocks heal cached state through a failed reconcile", CheckRtaWatcherPushHealsStateAsync),
             ("RTA sockets ping for liveness and act on a missing pong", CheckRtaSocketLivenessAsync),
             ("RTA reconnect resubscribes and reconciles missed unlocks", CheckRtaWatcherReconnectReconcileAsync),
+            ("A bare Resync frame dispatches a loss signal, not protocol drift", CheckRtaResyncDispatchAsync),
+            ("A Resync loss signal reconciles active titles once per window", CheckRtaResyncReconcileAsync),
             ("RTA non-Achieved frames capture verbatim without toasting", CheckRtaWatcherProgressCaptureAsync),
             ("RTA subscribe failures stay fail-soft and retry later", CheckRtaWatcherSubscribeFailSoftAsync),
             ("RTA live progress updates cache and UI monotonically", CheckRtaWatcherLiveProgressAsync),
@@ -6497,7 +6499,100 @@ internal static partial class Program
         True(RtaFrames.TryParse("not json at all") is null);
         True(RtaFrames.TryParse("""{"type":1}""") is null);
         True(RtaFrames.TryParse("""["one",2]""") is null);
+
+        // The service's loss signal (type 4, adopted 8 Aug 2026) parses from the type
+        // element alone — Microsoft's SDK reads nothing further, so a bare [4] is a
+        // complete frame. A bare single element of any OTHER type stays unparseable.
+        Equal(RtaFrameType.Resync, RtaFrames.TryParse("[4]")!.Type);
+        Equal(RtaFrameType.Resync, RtaFrames.TryParse("[4,0]")!.Type);
+        True(RtaFrames.TryParse("[9]") is null);
+        True(RtaFrames.TryParse("[]") is null);
         return Task.CompletedTask;
+    }
+
+    private static async Task CheckRtaResyncDispatchAsync()
+    {
+        var socket = new FakeRtaSocket();
+        var connected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resynced = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var connection = new RtaConnection(
+            _ => Task.FromResult("XBL3.0 x=U;T"),
+            socketFactory: () => socket,
+            delay: (_, ct) => Task.Delay(Timeout.InfiniteTimeSpan, ct));
+        connection.Connected += () => connected.TrySetResult();
+        connection.ResyncRequested += () => resynced.TrySetResult();
+        connection.Start();
+        await connected.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        // The bare [4] dispatches as a loss signal — and is NOT counted as protocol
+        // drift (before 0.52.17 it failed the two-element minimum and incremented
+        // the unparseable counter while the announced loss went unrepaired).
+        socket.Deliver("[4]");
+        await resynced.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Equal(0, connection.UnparseableFrames);
+    }
+
+    private static async Task CheckRtaResyncReconcileAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            const string scid = "00000000-0000-0000-0000-0000000000ab";
+            static XboxAchievementDef Def(string id) => new(id, scid, id, "", "", false, "", 50, null);
+            static Dictionary<string, XboxAchievementState> States(string s2, string s3) => new()
+            {
+                [$"{scid}:1"] = new("1", scid, "achieved", DateTimeOffset.UtcNow.AddDays(-2), null, null),
+                [$"{scid}:2"] = new("2", scid, s2, s2 == "achieved" ? DateTimeOffset.UtcNow : null, null, null),
+                [$"{scid}:3"] = new("3", scid, s3, s3 == "achieved" ? DateTimeOffset.UtcNow : null, null, null),
+            };
+            cache.SaveXboxSnapshot("u", new XboxSnapshot("777", [Def("1"), Def("2"), Def("3")],
+                States("notStarted", "notStarted"), DateTimeOffset.UtcNow));
+            True(cache.RecordXboxUnlock("u", "777", "1", scid, DateTimeOffset.UtcNow.AddDays(-2)));
+
+            var now = DateTimeOffset.UtcNow;
+            var subscriber = new FakeRtaSubscriber();
+            var source = new FakeXboxSource();
+            var watcher = new XboxRtaWatcher(subscriber, source, cache, "u", utcNow: () => now);
+            var unlocks = new List<string>();
+            watcher.AchievementUnlocked += (_, def, _) => unlocks.Add(def.Id);
+
+            source.CurrentSnapshot = new XboxSnapshot("777", [Def("1"), Def("2"), Def("3")],
+                States("notStarted", "notStarted"), DateTimeOffset.UtcNow);
+            await watcher.NotifyPresenceAsync(new XboxPresence(true, [
+                new XboxActiveTitle("777", "Game", "PC")]));
+            await watcher.HandleConnectedAsync();
+            Equal(0, unlocks.Count);
+
+            // "2" unlocks and the service announces possible loss INSIDE the connect
+            // grace: absorbed — the connect's own reconcile already covered this window.
+            source.CurrentSnapshot = new XboxSnapshot("777", [Def("1"), Def("2"), Def("3")],
+                States("achieved", "notStarted"), DateTimeOffset.UtcNow);
+            now += TimeSpan.FromMinutes(1);
+            await watcher.HandleResyncAsync();
+            Equal(0, unlocks.Count);
+
+            // Outside the grace the same signal reconciles and the miss becomes a toast.
+            now += TimeSpan.FromMinutes(5);
+            await watcher.HandleResyncAsync();
+            Equal(1, unlocks.Count);
+            Equal("2", unlocks[0]);
+
+            // A second Resync inside the coalescing window is absorbed…
+            source.CurrentSnapshot = new XboxSnapshot("777", [Def("1"), Def("2"), Def("3")],
+                States("achieved", "achieved"), DateTimeOffset.UtcNow);
+            now += TimeSpan.FromMinutes(1);
+            await watcher.HandleResyncAsync();
+            Equal(1, unlocks.Count);
+
+            // …and honored again once the window passes.
+            now += TimeSpan.FromMinutes(5);
+            await watcher.HandleResyncAsync();
+            Equal(2, unlocks.Count);
+            Equal("3", unlocks[1]);
+
+            // A Resync reconciles — it never resubscribes (presence subscribe + the
+            // reconnect resubscribe are the only two, across four Resync frames).
+            Equal(2, subscriber.Subscriptions.Count);
+        });
     }
 
     private static async Task CheckRtaSubscribeCorrelationAsync()
