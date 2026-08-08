@@ -499,8 +499,11 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         {
             // Coverage dropped for a title that is no longer the running one: the open game's line
             // must stop claiming real-time tracking too.
-            StatusMessage = $"{selected.Name}: {UnlockedCount}/{TotalCount} unlocked." +
-                SnapshotStatusText.TrackingNote(IsRtaCovering(titleId), PollSecondsFor(titleId), null);
+            // Owner request (8 Aug 2026): the selected game's name and counts are on
+            // screen three times already (row, header, pane) — the status line keeps
+            // only the state note, on every platform.
+            StatusMessage = SnapshotStatusText.TrackingNote(
+                IsRtaCovering(titleId), PollSecondsFor(titleId), null).TrimStart();
         }
     }
 
@@ -1159,7 +1162,10 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
                 : TotalCount < game.AchievementTotal
                     ? $"{game.Name}: showing only your {UnlockedCount} earned achievements — " +
                       $"the full Xbox 360 list ({game.AchievementTotal} total) isn't available from the data source."
-                    : $"{game.Name}: {UnlockedCount}/{TotalCount} unlocked.{cacheNote}{partialNote}";
+                    // The standard line drops the name/counts prefix (owner request,
+                    // 8 Aug 2026 — they are on screen three times); only the state note
+                    // remains, and a fresh live load may honestly show nothing.
+                    : $"{cacheNote}{partialNote}".TrimStart();
             DiagnosticLog.Current.WritePerf("Xbox", "Achievements.Load", perf.Elapsed,
                 $"{Achievements.Count} rows, cached={fromCache}");
         }

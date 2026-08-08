@@ -892,7 +892,10 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                 ? $"{game.Name}: showing cached achievements because {result.Failure?.Message}"
                 : snapshot.Defs.Count == 0
                 ? $"{game.Name} has no Steam achievements."
-                : $"{game.Name}: {UnlockedCount}/{TotalCount} unlocked.";
+                // The standard line drops the name/counts entirely (owner request,
+                // 8 Aug 2026 — they are on screen three times); a live Steam load has
+                // no state note to keep, so the bar honestly shows nothing.
+                : "";
             DiagnosticLog.Current.WritePerf("Steam", "Achievements.Load", perf.Elapsed,
                 $"{Achievements.Count} rows, live={result.IsLive}");
         }

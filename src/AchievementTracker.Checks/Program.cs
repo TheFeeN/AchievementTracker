@@ -115,6 +115,7 @@ internal static partial class Program
             ("Text-only presence re-pushes are suppressed; transitions poke", CheckPresenceRtaEventFingerprintAsync),
             ("A healthy presence channel relaxes the poll and pokes run now", CheckXboxWatcherPresenceSafetyCadenceAsync),
             ("Presence channel status wording and app wiring are pinned", CheckPresenceRtaStatusAndWiringAsync),
+            ("Selected-game status lines carry the state only, on every platform", CheckSelectedGameStatusIsStateOnlyAsync),
             ("RTA non-Achieved frames capture verbatim without toasting", CheckRtaWatcherProgressCaptureAsync),
             ("RTA subscribe failures stay fail-soft and retry later", CheckRtaWatcherSubscribeFailSoftAsync),
             ("RTA live progress updates cache and UI monotonically", CheckRtaWatcherLiveProgressAsync),
@@ -6927,6 +6928,25 @@ internal static partial class Program
         True(debounceHolds.TryDequeue(out var quitHold));
         quitHold!.TrySetResult();
         await WaitForConditionAsync(() => Volatile.Read(ref pokes) == 3, "the transition's poke");
+    }
+
+    private static Task CheckSelectedGameStatusIsStateOnlyAsync()
+    {
+        // Owner request (8 Aug 2026): the selected game's name and counts appear three
+        // times on screen already, so the bottom-left line keeps ONLY the state note
+        // ("Tracking unlocks in real time." / "(cached 49 min — Refresh to re-check)")
+        // on every platform. Counted pins: the old prefix compositions are GONE and the
+        // trimmed state-only compositions exist once per platform pane.
+        var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var xbox = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "XboxViewModel.cs"));
+        var psn = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "PsnViewModel.cs"));
+        var steam = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"));
+        Equal(0, CountOf(xbox, "{UnlockedCount}/{TotalCount} unlocked."));
+        Equal(0, CountOf(psn, "{UnlockedCount}/{TotalCount} earned."));
+        Equal(0, CountOf(steam, "{UnlockedCount}/{TotalCount} unlocked."));
+        Equal(1, CountOf(xbox, "$\"{cacheNote}{partialNote}\".TrimStart()"));
+        Equal(1, CountOf(psn, "$\"{cacheNote}{partialNote}\".TrimStart()"));
+        return Task.CompletedTask;
     }
 
     private static Task CheckPresenceRtaStatusAndWiringAsync()

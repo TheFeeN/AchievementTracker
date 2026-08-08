@@ -766,7 +766,10 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
                 ? $"{liveFailure.Message} Showing cached trophies for {game.Name}."
                 : snapshot.Defs.Count == 0
                     ? $"{game.Name} has no trophies."
-                    : $"{game.Name}: {UnlockedCount}/{TotalCount} earned.{cacheNote}{partialNote}";
+                    // The standard line drops the name/counts prefix (owner request,
+                    // 8 Aug 2026 — they are on screen three times); only the state note
+                    // remains, and a fresh live load may honestly show nothing.
+                    : $"{cacheNote}{partialNote}".TrimStart();
             DiagnosticLog.Current.WritePerf("PlayStation", "Trophies.Load", perf.Elapsed,
                 $"{Achievements.Count} rows, cached={fromCache}");
         }
