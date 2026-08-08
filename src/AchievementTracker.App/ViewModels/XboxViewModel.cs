@@ -30,6 +30,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
     private XboxRtaWatcher? _rtaWatcher;
     private RtaConnection? _presenceRtaConnection;
     private XboxPresenceRta? _presenceRta;
+    private XboxTitlePresenceRta? _titlePresence;
     private readonly LatestOperationCoordinator _foregroundLoad = new();
     private readonly ProgressBaselines _progressBaselines = new();
 
@@ -570,6 +571,25 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         // The service's own "data may have been lost" signal repairs state immediately
         // instead of waiting for the next reconnect or poll (adopted 8 Aug 2026).
         _rtaConnection.ResyncRequested += () => ObserveRta(watcher.HandleResyncAsync());
+
+        // Per-title presence push on THIS socket's deterministic sign-in (0.52.24,
+        // probe-proven the same evening): recent titles get instant start/stop events
+        // regardless of the account-wide channel's server-side lottery. Purely
+        // additive — every event is one poke into the ordinary confirm path.
+        var cache = _cache!;
+        var xuid = _settings.XboxXuid!;
+        _titlePresence = new XboxTitlePresenceRta(_rtaConnection, xuid,
+            () => cache.GetXboxGames(xuid)
+                .OrderByDescending(g => g.LastPlayed ?? DateTimeOffset.MinValue)
+                .Select(g => g.TitleId)
+                .ToList());
+        var titlePresence = _titlePresence;
+        _titlePresence.PokeRequested += () => _watcher?.RequestPresencePoll();
+        _rtaConnection.Connected += () => ObserveRta(titlePresence.HandleConnectedAsync());
+        _rtaConnection.Disconnected += _ => titlePresence.HandleDisconnected();
+        _rtaConnection.EventReceived += (subId, payload) =>
+            titlePresence.HandleEvent(subId, payload);
+        _watcher!.PresenceChanged += p => ObserveRta(titlePresence.NotifyPresenceAsync(p));
         // The amber reconnect reminder (plan decision 4) reuses the Xbox connection
         // banner the OpenXBL auth path already shows; polling continues untouched.
         _rtaConnection.AuthRequired += message => RunOnUi(() => ConnectionAlert = message);
@@ -648,6 +668,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         _rtaAuth?.Dispose();
         _rtaAuth = null;
         _rtaWatcher = null;
+        _titlePresence = null; // its subscriptions die with the connection above
         if (_presenceRta is not null)
         {
             // Disposes its connection too; the watcher seam reads unhealthy at once.

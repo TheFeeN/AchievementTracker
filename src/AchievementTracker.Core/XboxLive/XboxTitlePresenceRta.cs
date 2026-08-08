@@ -1,0 +1,155 @@
+using System.Text.Json;
+
+namespace AchievementTracker.Core.XboxLive;
+
+/// <summary>
+/// Per-title presence push over the ACHIEVEMENT socket's deterministic sign-in (owner
+/// build order 8 Aug 2026 evening, after the third probe proved the route live:
+/// `…/titles/{titleId}` subscriptions were accepted instantly on the owner's own XSTS
+/// where the nonce route's account-wide subscription is a server-side lottery, and the
+/// quit/launch events — plain <c>"ended:2015790908"</c> / <c>"started:2015790908"</c>
+/// strings — arrived within seconds of the real transitions).
+/// <para>
+/// The subscription set is the recently played titles (the launch a push must catch is
+/// by definition of a title we know) plus anything active. Events are TRIGGERS like
+/// every presence push: one poke, one ordinary confirm poll — no state is parsed beyond
+/// the started/ended shape, and each such event is material by definition, so no
+/// fingerprint is needed. This layer is ADDITIVE: it changes no cadence rule — the
+/// account-wide channel still owns the 5-minute idle relief when Microsoft accepts it,
+/// and when that channel is refused these subscriptions keep recent-title transitions
+/// instant while the polls run at the ordinary cadence.
+/// </para>
+/// </summary>
+public sealed class XboxTitlePresenceRta
+{
+    /// <summary>How many recently played titles hold a presence subscription. Presence
+    /// subscriptions are cheap (Microsoft's published cap is 2,500) — this bounds the
+    /// resubscribe burst on every reconnect, not the service.</summary>
+    public const int MaxSubscribedTitles = 20;
+
+    private readonly RtaConnection _connection;
+    private readonly string _xuid;
+    private readonly Func<IReadOnlyList<string>> _recentTitleIds;
+    private readonly object _gate = new();
+    private readonly Dictionary<int, string> _bySubscription = [];
+    private readonly HashSet<string> _subscribed = new(StringComparer.OrdinalIgnoreCase);
+
+    public XboxTitlePresenceRta(RtaConnection connection, string xuid,
+        Func<IReadOnlyList<string>> recentTitleIds)
+    {
+        _connection = connection;
+        _xuid = xuid;
+        _recentTitleIds = recentTitleIds;
+    }
+
+    /// <summary>A subscribed title started or ended: run one confirm poll now.</summary>
+    public event Action? PokeRequested;
+
+    /// <summary>
+    /// Answer to every (re)connect: server-side subscriptions died with the old socket,
+    /// so the current recent-titles set subscribes afresh. Individual refusals are
+    /// tolerated silently — a title Microsoft declines simply stays poll-covered, and
+    /// the next reconnect tries again.
+    /// </summary>
+    public async Task HandleConnectedAsync(CancellationToken ct = default)
+    {
+        List<string> wanted;
+        lock (_gate)
+        {
+            _bySubscription.Clear();
+            _subscribed.Clear();
+            wanted = _recentTitleIds().Take(MaxSubscribedTitles).ToList();
+        }
+        foreach (var titleId in wanted)
+        {
+            await TrySubscribeAsync(titleId, ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>The socket dropped: every subscription id is now meaningless.</summary>
+    public void HandleDisconnected()
+    {
+        lock (_gate)
+        {
+            _bySubscription.Clear();
+            _subscribed.Clear();
+        }
+    }
+
+    /// <summary>
+    /// The ordinary presence pass reported the active set: any running title not yet
+    /// covered joins live, so a brand-new game gets push coverage for the REST of its
+    /// session (its launch was caught by the poll; its quit will push).
+    /// </summary>
+    public async Task NotifyPresenceAsync(Xbox.XboxPresence presence, CancellationToken ct = default)
+    {
+        List<string> missing;
+        lock (_gate)
+        {
+            missing = presence.ActiveTitles
+                .Select(t => t.TitleId)
+                .Where(id => !_subscribed.Contains(id))
+                .ToList();
+        }
+        foreach (var titleId in missing)
+        {
+            await TrySubscribeAsync(titleId, ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// One RTA event frame, shared with every other consumer of the socket: only frames
+    /// on THIS component's subscription ids are considered, and only the started/ended
+    /// shape pokes — each such event is material by definition.
+    /// </summary>
+    public void HandleEvent(int subscriptionId, JsonElement payload)
+    {
+        lock (_gate)
+        {
+            if (!_bySubscription.ContainsKey(subscriptionId)) return;
+        }
+        if (TryParseTransition(payload) is not null) PokeRequested?.Invoke();
+    }
+
+    /// <summary>
+    /// The probe-verified per-title event shape: a JSON string <c>"started:{titleId}"</c>
+    /// or <c>"ended:{titleId}"</c>. Null for anything else — an unknown shape on a
+    /// presence subscription is ignored rather than poked, because the 60 s active poll
+    /// and the attention window already bound every miss.
+    /// </summary>
+    public static (bool Started, string TitleId)? TryParseTransition(JsonElement payload)
+    {
+        if (payload.ValueKind != JsonValueKind.String) return null;
+        var text = payload.GetString();
+        if (text is null) return null;
+        if (text.StartsWith("started:", StringComparison.OrdinalIgnoreCase))
+            return (true, text["started:".Length..]);
+        if (text.StartsWith("ended:", StringComparison.OrdinalIgnoreCase))
+            return (false, text["ended:".Length..]);
+        return null;
+    }
+
+    private async Task TrySubscribeAsync(string titleId, CancellationToken ct)
+    {
+        try
+        {
+            var subId = await _connection.SubscribeAsync(
+                $"https://userpresence.xboxlive.com/users/xuid({_xuid})/titles/{titleId}",
+                ct).ConfigureAwait(false);
+            lock (_gate)
+            {
+                _bySubscription[subId] = titleId;
+                _subscribed.Add(titleId);
+            }
+        }
+        catch (RtaException)
+        {
+            // Declined or unacknowledged: this title stays poll-covered; the next
+            // reconnect (or a later active sighting) tries again. Never fatal.
+        }
+        catch (OperationCanceledException)
+        {
+            // Shutdown/reconfigure — the caller owns lifecycle.
+        }
+    }
+}

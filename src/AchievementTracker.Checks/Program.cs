@@ -114,6 +114,7 @@ internal static partial class Program
             ("The presence channel subscribes, coalesces pokes, and reports health", CheckPresenceRtaLifecycleAsync),
             ("Text-only presence re-pushes are suppressed; transitions poke", CheckPresenceRtaEventFingerprintAsync),
             ("A refused presence subscribe recycles the socket, paced", CheckPresenceRtaRefusalRecycleAsync),
+            ("Recent titles hold presence subscriptions; started and ended poke", CheckTitlePresencePushAsync),
             ("A healthy presence channel relaxes the poll and pokes run now", CheckXboxWatcherPresenceSafetyCadenceAsync),
             ("Presence channel status wording and app wiring are pinned", CheckPresenceRtaStatusAndWiringAsync),
             ("Selected-game status lines carry the state only, on every platform", CheckSelectedGameStatusIsStateOnlyAsync),
@@ -6177,10 +6178,12 @@ internal static partial class Program
         // The ONLY permitted null-forgiving account-id reads are the synchronous
         // Configure-time constructions, each gated by Is*Configured upstream. Any new
         // `!` site re-opens the crash and must fail here. Third Xbox site added
-        // 0.52.18: ConfigurePresenceRta, gated by IsXboxConfigured on its first line —
-        // the same permitted class as the two originals.
+        // 0.52.18: ConfigurePresenceRta, gated by IsXboxConfigured on its first line.
+        // Fourth added 0.52.24: ConfigureRta's title-presence wiring — ConfigureRta
+        // only runs from Configure, itself gated by IsXboxConfigured. Both are the
+        // same permitted class as the two originals.
         Equal(1, System.Text.RegularExpressions.Regex.Matches(psn, @"PsnAccountId!").Count);
-        Equal(3, System.Text.RegularExpressions.Regex.Matches(xbox, @"XboxXuid!").Count);
+        Equal(4, System.Text.RegularExpressions.Regex.Matches(xbox, @"XboxXuid!").Count);
         return Task.CompletedTask;
     }
 
@@ -7049,6 +7052,110 @@ internal static partial class Program
         await third.WaitForSentAsync(1);
         third.Deliver($"[1,{FakeRtaSocket.SequenceOf(third.Sent[0])},0,55,null]");
         await WaitForConditionAsync(() => presence.IsHealthy, "the fresh socket's acceptance");
+    }
+
+    private static async Task CheckTitlePresencePushAsync()
+    {
+        // The probe-verified per-title wire shape (8 Aug 2026 evening: Jewel's quit
+        // pushed "ended:2015790908" seconds after close, relaunch "started:…").
+        static (bool Started, string TitleId)? Parse(string json)
+        {
+            using var doc = JsonDocument.Parse(json);
+            return XboxTitlePresenceRta.TryParseTransition(doc.RootElement);
+        }
+        True(Parse("\"started:2015790908\"") == (true, "2015790908"));
+        True(Parse("\"ended:2015790908\"") == (false, "2015790908"));
+        True(Parse("\"paused:2015790908\"") is null);
+        True(Parse("""{"started":1}""") is null);
+        True(Parse("3") is null);
+
+        // Lifecycle over the real connection: connect subscribes the recent set;
+        // started/ended on OUR subscription ids poke; foreign ids and foreign shapes
+        // do not; a newly active title joins live; a reconnect resubscribes afresh
+        // and the dead socket's ids go foreign.
+        var sockets = new List<FakeRtaSocket>();
+        var recent = new List<string> { "111", "222" };
+        var pokes = 0;
+        var connects = 0;
+        var firstConnect = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondConnect = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var connection = new RtaConnection(
+            _ => Task.FromResult(new RtaConnectTicket(new Uri("wss://example.test/connect"), null)),
+            socketFactory: () => { var s = new FakeRtaSocket(); lock (sockets) sockets.Add(s); return s; },
+            delay: (duration, ct) => duration == RtaConnectionOptions.Default.AckTimeout
+                ? Task.Delay(Timeout.InfiniteTimeSpan, ct)
+                : Task.CompletedTask,
+            jitterSample: () => 0);
+        var titlePresence = new XboxTitlePresenceRta(connection, "123456", () => recent);
+        titlePresence.PokeRequested += () => Interlocked.Increment(ref pokes);
+        connection.Connected += () =>
+        {
+            var n = Interlocked.Increment(ref connects);
+            if (n == 1) firstConnect.TrySetResult();
+            else if (n == 2) secondConnect.TrySetResult();
+            _ = titlePresence.HandleConnectedAsync();
+        };
+        connection.Disconnected += _ => titlePresence.HandleDisconnected();
+        connection.EventReceived += (subId, payload) => titlePresence.HandleEvent(subId, payload);
+        connection.Start();
+        await firstConnect.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        FakeRtaSocket first;
+        lock (sockets) first = sockets[0];
+
+        // The recent set subscribes sequentially (each awaits its ack).
+        await first.WaitForSentAsync(1);
+        True(first.Sent[0].Contains("/titles/111"));
+        first.Deliver($"[1,{FakeRtaSocket.SequenceOf(first.Sent[0])},0,10,null]");
+        await first.WaitForSentAsync(2);
+        True(first.Sent[1].Contains("/titles/222"));
+        first.Deliver($"[1,{FakeRtaSocket.SequenceOf(first.Sent[1])},0,11,null]");
+
+        // Started and ended on our ids poke; foreign shapes and foreign ids do not.
+        first.Deliver("""[3,10,"ended:111"]""");
+        await WaitForConditionAsync(() => Volatile.Read(ref pokes) == 1, "the ended poke");
+        first.Deliver("""[3,11,"started:222"]""");
+        await WaitForConditionAsync(() => Volatile.Read(ref pokes) == 2, "the started poke");
+        first.Deliver("""[3,10,{"junk":1}]""");
+        first.Deliver("""[3,99,"ended:111"]""");
+        await Task.Delay(100);
+        Equal(2, Volatile.Read(ref pokes));
+
+        // A newly ACTIVE title joins the set live and its events poke.
+        var notify = titlePresence.NotifyPresenceAsync(new XboxPresence(true, [
+            new XboxActiveTitle("333", "New Game", "PC")]));
+        await first.WaitForSentAsync(3);
+        True(first.Sent[2].Contains("/titles/333"));
+        first.Deliver($"[1,{FakeRtaSocket.SequenceOf(first.Sent[2])},0,12,null]");
+        await notify.WaitAsync(TimeSpan.FromSeconds(10));
+        first.Deliver("""[3,12,"ended:333"]""");
+        await WaitForConditionAsync(() => Volatile.Read(ref pokes) == 3, "the joined title's poke");
+
+        // A reconnect resubscribes the fresh recent list; the dead socket's ids are
+        // now foreign and cannot poke.
+        first.Deliver(null);
+        await secondConnect.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        FakeRtaSocket second;
+        lock (sockets) second = sockets[1];
+        await second.WaitForSentAsync(1);
+        True(second.Sent[0].Contains("/titles/111"));
+        second.Deliver($"[1,{FakeRtaSocket.SequenceOf(second.Sent[0])},0,20,null]");
+        await second.WaitForSentAsync(2);
+        second.Deliver($"[1,{FakeRtaSocket.SequenceOf(second.Sent[1])},0,21,null]");
+        second.Deliver("""[3,10,"ended:111"]""");
+        await Task.Delay(100);
+        Equal(3, Volatile.Read(ref pokes));
+        second.Deliver("""[3,20,"ended:111"]""");
+        await WaitForConditionAsync(() => Volatile.Read(ref pokes) == 4, "the fresh id's poke");
+
+        // App wiring pins (counted, exact): built beside the achievement watcher on
+        // the SAME socket, poking the polling watcher, fed presence for live joins.
+        var vm = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
+            "src", "AchievementTracker.App", "ViewModels", "XboxViewModel.cs"));
+        Equal(1, CountOf(vm, "_titlePresence = new XboxTitlePresenceRta(_rtaConnection, xuid,"));
+        Equal(1, CountOf(vm, "_titlePresence.PokeRequested += () => _watcher?.RequestPresencePoll();"));
+        Equal(1, CountOf(vm, "titlePresence.HandleEvent(subId, payload);"));
+        Equal(1, CountOf(vm,
+            "_watcher!.PresenceChanged += p => ObserveRta(titlePresence.NotifyPresenceAsync(p));"));
     }
 
     private static Task CheckSelectedGameStatusIsStateOnlyAsync()
