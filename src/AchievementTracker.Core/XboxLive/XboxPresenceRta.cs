@@ -251,12 +251,29 @@ public sealed class XboxPresenceRta : IAsyncDisposable
 /// XboxRtaStatus idiom).</summary>
 public static class XboxPresenceRtaStatus
 {
-    /// <summary>Null when the channel is not configured at all (no line beats noise).</summary>
-    public static string? Line(bool configured, bool healthy, TimeSpan safetyInterval) =>
-        !configured
-            ? null
-            : healthy
-                ? string.Create(CultureInfo.InvariantCulture,
-                    $"Real-time presence: connected — presence poll relaxed to {(int)safetyInterval.TotalMinutes} min")
-                : "Real-time presence: reconnecting — presence polls at the normal cadence";
+    /// <summary>
+    /// Null when neither presence layer is configured (no line beats noise). Three
+    /// real states since 0.52.25 (owner-reported the same evening: "presence is still
+    /// not connecting" while the per-title layer was working — the line only described
+    /// the account-wide lottery channel and read as a failure): account-wide connected
+    /// (everything instant, the relaxed poll); per-title only (recent games instant,
+    /// ordinary polls — the expected state whenever Microsoft refuses the account-wide
+    /// subscription); genuinely reconnecting (nothing pushing).
+    /// </summary>
+    public static string? Line(bool configured, bool healthy, TimeSpan safetyInterval,
+        int perTitleCount = 0)
+    {
+        if (!configured && perTitleCount <= 0) return null;
+        if (configured && healthy)
+        {
+            return string.Create(CultureInfo.InvariantCulture,
+                $"Real-time presence: connected — presence poll relaxed to {(int)safetyInterval.TotalMinutes} min");
+        }
+        if (perTitleCount > 0)
+        {
+            return string.Create(CultureInfo.InvariantCulture,
+                $"Real-time presence: your {perTitleCount} recent games push instantly — other titles poll at the normal cadence");
+        }
+        return "Real-time presence: reconnecting — presence polls at the normal cadence";
+    }
 }

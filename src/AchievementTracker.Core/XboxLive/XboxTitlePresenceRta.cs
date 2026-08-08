@@ -45,6 +45,13 @@ public sealed class XboxTitlePresenceRta
     /// <summary>A subscribed title started or ended: run one confirm poll now.</summary>
     public event Action? PokeRequested;
 
+    /// <summary>How many titles currently hold a live presence subscription — the
+    /// tooltip's honest "recent games connected" figure (0.52.25).</summary>
+    public int SubscribedCount
+    {
+        get { lock (_gate) { return _subscribed.Count; } }
+    }
+
     /// <summary>
     /// Answer to every (re)connect: server-side subscriptions died with the old socket,
     /// so the current recent-titles set subscribes afresh. Individual refusals are

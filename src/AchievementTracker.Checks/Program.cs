@@ -7179,12 +7179,21 @@ internal static partial class Program
 
     private static Task CheckPresenceRtaStatusAndWiringAsync()
     {
-        // Pinned tooltip wording (the XboxRtaStatus idiom): no line when the channel
-        // is not configured, and the two health states name what the poll is doing.
+        // Pinned tooltip wording (the XboxRtaStatus idiom). Three states since 0.52.25
+        // (owner-reported: the line only described the account-wide lottery channel and
+        // read as a failure while per-title push was working): connected outranks the
+        // per-title line, the per-title line outranks "reconnecting", and no layer at
+        // all means no line.
         True(XboxPresenceRtaStatus.Line(false, false, TimeSpan.FromMinutes(5)) is null);
         True(XboxPresenceRtaStatus.Line(false, true, TimeSpan.FromMinutes(5)) is null);
         Equal("Real-time presence: connected — presence poll relaxed to 5 min",
             XboxPresenceRtaStatus.Line(true, true, TimeSpan.FromMinutes(5)));
+        Equal("Real-time presence: connected — presence poll relaxed to 5 min",
+            XboxPresenceRtaStatus.Line(true, true, TimeSpan.FromMinutes(5), perTitleCount: 20));
+        Equal("Real-time presence: your 20 recent games push instantly — other titles poll at the normal cadence",
+            XboxPresenceRtaStatus.Line(true, false, TimeSpan.FromMinutes(5), perTitleCount: 20));
+        Equal("Real-time presence: your 3 recent games push instantly — other titles poll at the normal cadence",
+            XboxPresenceRtaStatus.Line(false, false, TimeSpan.FromMinutes(5), perTitleCount: 3));
         Equal("Real-time presence: reconnecting — presence polls at the normal cadence",
             XboxPresenceRtaStatus.Line(true, false, TimeSpan.FromMinutes(5)));
 
@@ -7202,6 +7211,7 @@ internal static partial class Program
         Equal(1, CountOf(vm, "_presenceRta.PokeRequested += () => _watcher?.RequestPresencePoll();"));
         Equal(1, CountOf(vm, "await _presenceRta.DisposeAsync();"));
         Equal(1, CountOf(vm, "XboxPresenceRtaStatus.Line("));
+        Equal(1, CountOf(vm, "perTitleCount: _titlePresence?.SubscribedCount ?? 0)"));
         return Task.CompletedTask;
     }
 

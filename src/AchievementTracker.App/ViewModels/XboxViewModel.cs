@@ -275,11 +275,14 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         {
             tooltip += $"\n{rtaLine}";
         }
-        // The presence push channel's health at a glance (0.52.18); wording in Core.
+        // The presence push health at a glance (0.52.18; both layers since 0.52.25 —
+        // the per-title count keeps the line honest while the account-wide channel is
+        // refused server-side). Wording in Core.
         if (XboxPresenceRtaStatus.Line(
                 configured: _presenceRta is not null,
                 healthy: _presenceRta?.IsHealthy == true,
-                _watcherOptions.PresenceSafetyInterval) is { } presenceLine)
+                _watcherOptions.PresenceSafetyInterval,
+                perTitleCount: _titlePresence?.SubscribedCount ?? 0) is { } presenceLine)
         {
             tooltip += $"\n{presenceLine}";
         }
