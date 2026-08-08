@@ -86,6 +86,9 @@ internal static partial class Program
             ("OpenXBL MinutesPlayed stats parse tolerantly", CheckXboxPlaytimeStatsParseAsync),
             ("Xbox playtime cache updates are monotonic and account-scoped", CheckXboxPlaytimeCacheAsync),
             ("Playtime tooltip wording matches the pinned table", CheckPlaytimeTextWordingAsync),
+            ("Header play block wording matches the pinned table", CheckHeaderPlaytimeWordingAsync),
+            ("Header session line shows only the tracked, active, selected game", CheckHeaderSessionGatingAsync),
+            ("Header play lines are bound in all three panes and ticked", CheckHeaderPlayLinesWiringAsync),
             ("Service game names collapse control characters and stray whitespace", CheckDisplayNameCleanAsync),
             ("Xbox Live device-code flow mints the full XSTS chain", CheckXboxLiveDeviceCodeFlowAsync),
             ("Xbox Live refresh chain resumes silently and rotates the token", CheckXboxLiveRefreshChainAsync),
@@ -844,6 +847,78 @@ internal static partial class Program
         Equal("1 h played", PlaytimeText.Line(60));
         Equal("1.5 h played", PlaytimeText.Line(90));
         Equal("34.2 h played", PlaytimeText.Line(2053));
+        return Task.CompletedTask;
+    }
+
+    private static Task CheckHeaderPlaytimeWordingAsync()
+    {
+        // Pinned wording for the pane header's play block (owner design, 8 August 2026:
+        // total on top, session underneath). No playtime hides the line entirely — the
+        // 25 July no-"N/A" rule, and Steam's genuine 0 hides too.
+        True(HeaderPlaytime.TotalLine(null) is null);
+        True(HeaderPlaytime.TotalLine(0) is null);
+        True(HeaderPlaytime.TotalLine(-5) is null);
+        Equal("42 min total", HeaderPlaytime.TotalLine(42));
+        Equal("1 h total", HeaderPlaytime.TotalLine(60));
+        Equal("1.5 h total", HeaderPlaytime.TotalLine(90));
+        Equal("48.2 h total", HeaderPlaytime.TotalLine(2893));
+        // The live line: sub-minute reads "<1 min" (no seconds counter), and an exact
+        // hour reads "3 h", never "3 h 0 min" (the SessionCard rule).
+        Equal("Session <1 min", HeaderPlaytime.SessionLine(TimeSpan.FromSeconds(30)));
+        Equal("Session 1 min", HeaderPlaytime.SessionLine(TimeSpan.FromSeconds(61)));
+        Equal("Session 42 min", HeaderPlaytime.SessionLine(TimeSpan.FromMinutes(42)));
+        Equal("Session 1 h 12 min", HeaderPlaytime.SessionLine(TimeSpan.FromMinutes(72)));
+        Equal("Session 3 h", HeaderPlaytime.SessionLine(TimeSpan.FromHours(3)));
+        return Task.CompletedTask;
+    }
+
+    private static Task CheckHeaderSessionGatingAsync()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var active = new SessionRecorder.Active(
+            "1091500", "Cyberpunk 2077", now.AddMinutes(-42), null,
+            TimeSpan.Zero, now.AddMinutes(-42), null);
+        // Shows for the tracked game itself, matching keys case-insensitively the way
+        // the platforms' own row matching does (Xbox title ids arrive in mixed case)…
+        Equal("Session 42 min", HeaderPlaytime.SessionLineFor(active, "1091500", now));
+        var xbox = active with { GameKey = "ABCDEF01" };
+        Equal("Session 42 min", HeaderPlaytime.SessionLineFor(xbox, "abcdef01", now));
+        // …and never for a different selection, no selection, no session, or a DORMANT
+        // session — dormant is not "currently playing", which is the owner's reasoning
+        // for the always-there total sitting on top of a line that comes and goes.
+        True(HeaderPlaytime.SessionLineFor(active, "570", now) is null);
+        True(HeaderPlaytime.SessionLineFor(active, null, now) is null);
+        True(HeaderPlaytime.SessionLineFor(null, "1091500", now) is null);
+        var dormant = active with { ActiveSince = null, DormantSince = now };
+        True(HeaderPlaytime.SessionLineFor(dormant, "1091500", now) is null);
+        // The time shown is ActiveFor: dormant gaps excluded, so 30 min banked plus a
+        // 12-minute live stretch reads 42 min, not the hour of wall clock since start.
+        var resumed = new SessionRecorder.Active(
+            "1091500", "Cyberpunk 2077", now.AddMinutes(-60), null,
+            TimeSpan.FromMinutes(30), now.AddMinutes(-12), null);
+        Equal("Session 42 min", HeaderPlaytime.SessionLineFor(resumed, "1091500", now));
+        return Task.CompletedTask;
+    }
+
+    private static Task CheckHeaderPlayLinesWiringAsync()
+    {
+        // All three pane headers carry both lines, each collapsing on its own null —
+        // counted exact-binding pins, the outage-dot idiom, never a loose Contains.
+        var mainWindow = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
+            "src", "AchievementTracker.App", "MainWindow.xaml"));
+        Equal(3, CountOf(mainWindow, "Text=\"{Binding SelectedGameHoursLine}\""));
+        Equal(3, CountOf(mainWindow, "Text=\"{Binding SelectedGameSessionLine}\""));
+        Equal(3, CountOf(mainWindow,
+            "Visibility=\"{Binding SelectedGameHoursLine, Converter={StaticResource NotNullToVis}}\""));
+        Equal(3, CountOf(mainWindow,
+            "Visibility=\"{Binding SelectedGameSessionLine, Converter={StaticResource NotNullToVis}}\""));
+        // The 1 s clock recomposes all three panes: the tick calls the recompose once,
+        // which fans out to both platform view models with their platform's session.
+        var mainVm = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
+            "src", "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
+        Equal(1, CountOf(mainVm, "UpdateHeaderPlayLines();"));
+        Equal(1, CountOf(mainVm, "Xbox.UpdateHeaderPlayLines(Sessions.CurrentSession(\"Xbox\"), now);"));
+        Equal(1, CountOf(mainVm, "Psn.UpdateHeaderPlayLines(Sessions.CurrentSession(\"PlayStation\"), now);"));
         return Task.CompletedTask;
     }
 

@@ -210,6 +210,14 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
     [ObservableProperty]
     private PsnGameItemViewModel? selectedGame;
 
+    // The pane header's play block (owner request, 8 August 2026): total on top so the
+    // header doesn't shift when the session line appears and disappears beneath it.
+    [ObservableProperty]
+    private string? selectedGameHoursLine;
+
+    [ObservableProperty]
+    private string? selectedGameSessionLine;
+
     // M-07: keyboard users reveal the selected row with Enter; the click path is unchanged.
     [ObservableProperty]
     private AchievementItemViewModel? selectedAchievement;
@@ -1296,7 +1304,21 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
     partial void OnSelectedGameChanged(PsnGameItemViewModel? value)
     {
         AchievementSearchText = "";
+        // Hours follow the selection immediately; the session line is nulled rather than
+        // recomputed so the previous game's timer never flashes under the new name — the
+        // main view model's next 1 s tick restores it when this IS the tracked game.
+        SelectedGameHoursLine = HeaderPlaytime.TotalLine(value?.PlaytimeMinutes);
+        SelectedGameSessionLine = null;
         _ = LoadTrophiesAsync(value);
+    }
+
+    /// <summary>Recomposes the header play-time lines; called by the main view model's
+    /// clock with this platform's held session, if any.</summary>
+    public void UpdateHeaderPlayLines(SessionRecorder.Active? session, DateTimeOffset now)
+    {
+        SelectedGameHoursLine = HeaderPlaytime.TotalLine(SelectedGame?.PlaytimeMinutes);
+        SelectedGameSessionLine = HeaderPlaytime.SessionLineFor(
+            session, SelectedGame?.NpCommunicationId, now);
     }
 
     private static void RunOnUi(Action action)

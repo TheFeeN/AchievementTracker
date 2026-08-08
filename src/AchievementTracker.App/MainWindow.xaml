@@ -241,6 +241,16 @@
                                             ToolTip="Close this game's achievement list" />
                                     <Button DockPanel.Dock="Right" Content="Refresh" Style="{StaticResource ActionButton}"
                                             VerticalAlignment="Top" Command="{Binding RefreshGameCommand}" />
+                                    <StackPanel DockPanel.Dock="Right" Margin="0,2,10,0" VerticalAlignment="Top">
+                                        <TextBlock Text="{Binding SelectedGameHoursLine}" FontSize="13" TextAlignment="Right"
+                                                   Foreground="{StaticResource TextPrimary}"
+                                                   ToolTip="Total play time as Steam reports it — the current session counts after the next sync"
+                                                   Visibility="{Binding SelectedGameHoursLine, Converter={StaticResource NotNullToVis}}" />
+                                        <TextBlock Text="{Binding SelectedGameSessionLine}" FontSize="12" Margin="0,2,0,0" TextAlignment="Right"
+                                                   Foreground="{StaticResource TextMuted}"
+                                                   ToolTip="Live play time this session, as tracked by the app"
+                                                   Visibility="{Binding SelectedGameSessionLine, Converter={StaticResource NotNullToVis}}" />
+                                    </StackPanel>
                                     <StackPanel>
                                         <TextBlock Text="{Binding SelectedGame.Name}" FontSize="20" FontWeight="Bold"
                                                    Foreground="{StaticResource TextPrimary}" TextTrimming="CharacterEllipsis" />
@@ -462,6 +472,16 @@
                                                 ToolTip="Close this game's achievement list" />
                                         <Button DockPanel.Dock="Right" Content="Refresh" Style="{StaticResource ActionButton}"
                                                 VerticalAlignment="Top" Command="{Binding RefreshGameCommand}" />
+                                        <StackPanel DockPanel.Dock="Right" Margin="0,2,10,0" VerticalAlignment="Top">
+                                            <TextBlock Text="{Binding SelectedGameHoursLine}" FontSize="13" TextAlignment="Right"
+                                                       Foreground="{StaticResource TextPrimary}"
+                                                       ToolTip="Total play time as Xbox reports it — the current session counts after the next sync"
+                                                       Visibility="{Binding SelectedGameHoursLine, Converter={StaticResource NotNullToVis}}" />
+                                            <TextBlock Text="{Binding SelectedGameSessionLine}" FontSize="12" Margin="0,2,0,0" TextAlignment="Right"
+                                                       Foreground="{StaticResource TextMuted}"
+                                                       ToolTip="Live play time this session, as tracked by the app"
+                                                       Visibility="{Binding SelectedGameSessionLine, Converter={StaticResource NotNullToVis}}" />
+                                        </StackPanel>
                                         <StackPanel>
                                             <TextBlock Text="{Binding SelectedGame.Name}" FontSize="20" FontWeight="Bold"
                                                        Foreground="{StaticResource TextPrimary}" TextTrimming="CharacterEllipsis" />
@@ -698,6 +718,16 @@
                                             ToolTip="Close this game's trophy list" />
                                     <Button DockPanel.Dock="Right" Content="Refresh" Style="{StaticResource ActionButton}"
                                             VerticalAlignment="Top" Command="{Binding RefreshGameCommand}" />
+                                    <StackPanel DockPanel.Dock="Right" Margin="0,2,10,0" VerticalAlignment="Top">
+                                        <TextBlock Text="{Binding SelectedGameHoursLine}" FontSize="13" TextAlignment="Right"
+                                                   Foreground="{StaticResource TextPrimary}"
+                                                   ToolTip="Total play time as PlayStation reports it — the current session counts after the next sync"
+                                                   Visibility="{Binding SelectedGameHoursLine, Converter={StaticResource NotNullToVis}}" />
+                                        <TextBlock Text="{Binding SelectedGameSessionLine}" FontSize="12" Margin="0,2,0,0" TextAlignment="Right"
+                                                   Foreground="{StaticResource TextMuted}"
+                                                   ToolTip="Live play time this session, as tracked by the app"
+                                                   Visibility="{Binding SelectedGameSessionLine, Converter={StaticResource NotNullToVis}}" />
+                                    </StackPanel>
                                     <StackPanel>
                                         <TextBlock Text="{Binding SelectedGame.Name}" FontSize="20" FontWeight="Bold"
                                                    Foreground="{StaticResource TextPrimary}" TextTrimming="CharacterEllipsis" />

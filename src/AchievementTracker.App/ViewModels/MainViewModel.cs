@@ -107,6 +107,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             Xbox.UpdateRefreshText();
             Psn.UpdateRefreshText();
             TickSessions();
+            UpdateHeaderPlayLines();
 #if DEBUG
             // The button is useless if it only looks once at startup: a build promoted while
             // he is using the app would not appear until he restarted, which is the very thing
@@ -289,6 +290,14 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
 
     [ObservableProperty]
     private GameItemViewModel? selectedGame;
+
+    // The pane header's play block (owner request, 8 August 2026): total on top so the
+    // header doesn't shift when the session line appears and disappears beneath it.
+    [ObservableProperty]
+    private string? selectedGameHoursLine;
+
+    [ObservableProperty]
+    private string? selectedGameSessionLine;
 
     // M-07: keyboard users reveal the selected row with Enter; the click path is unchanged.
     [ObservableProperty]
@@ -1629,6 +1638,23 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     }
 
     /// <summary>
+    /// Recomposes the three pane headers' play-time lines on the 1 s clock. The hours
+    /// line re-reads its row every tick so a sync that lands new playtime shows without
+    /// reselecting; the [ObservableProperty] setters skip PropertyChanged on unchanged
+    /// text, so a quiet tick costs three string formats, like the refresh ages.
+    /// </summary>
+    private void UpdateHeaderPlayLines()
+    {
+        var now = DateTimeOffset.Now;
+        SelectedGameHoursLine = HeaderPlaytime.TotalLine(SelectedGame?.PlaytimeMinutes);
+        SelectedGameSessionLine = HeaderPlaytime.SessionLineFor(
+            Sessions.CurrentSession("Steam"),
+            SelectedGame?.AppId.ToString(CultureInfo.InvariantCulture), now);
+        Xbox.UpdateHeaderPlayLines(Sessions.CurrentSession("Xbox"), now);
+        Psn.UpdateHeaderPlayLines(Sessions.CurrentSession("PlayStation"), now);
+    }
+
+    /// <summary>
     /// Writes the recorder's sessions to the cache after every observation.
     /// </summary>
     /// <remarks>
@@ -2495,6 +2521,11 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     partial void OnSelectedGameChanged(GameItemViewModel? value)
     {
         AchievementSearchText = "";
+        // The hours line changes with the selection immediately; the session line is
+        // nulled rather than recomputed so the previous game's timer can never flash
+        // under the new name — the next 1 s tick restores it when this IS the tracked game.
+        SelectedGameHoursLine = HeaderPlaytime.TotalLine(value?.PlaytimeMinutes);
+        SelectedGameSessionLine = null;
         _ = LoadAchievementsAsync(value);
     }
 

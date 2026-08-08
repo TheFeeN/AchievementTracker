@@ -205,6 +205,13 @@ public sealed class SessionRecorder
         get { lock (_gate) { return new Dictionary<string, Active>(_active, StringComparer.Ordinal); } }
     }
 
+    /// <summary>One platform's held session (active or dormant), or null. For per-second
+    /// consumers — <see cref="Sessions"/> copies the whole dictionary per read.</summary>
+    public Active? CurrentSession(string platform)
+    {
+        lock (_gate) { return _active.TryGetValue(platform, out var held) ? held : null; }
+    }
+
     /// <summary>
     /// Restores a session persisted by a previous run. Never overwrites a live one, so a
     /// restore arriving after play has already resumed cannot rewind it.
