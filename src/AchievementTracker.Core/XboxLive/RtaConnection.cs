@@ -268,6 +268,17 @@ public sealed class RtaConnection : IAsyncDisposable, IRtaSubscriber
         _loop = Task.Run(() => RunAsync(_cts.Token));
     }
 
+    /// <summary>
+    /// Deliberately ends the CURRENT socket so the loop reconnects with a fresh ticket.
+    /// For a subscriber whose subscription was REFUSED on this connection: acceptance is
+    /// per-CONNECTION (probe-proven 8 Aug 2026 — the same account's richpresence
+    /// subscribe was accepted twice in the morning run and refused in the evening run
+    /// and in the owner's live app), so retrying the same socket may never succeed,
+    /// while a fresh nonce gets a fresh authorization decision. Rides the ordinary
+    /// drop path: Disconnected fires, subscriptions clear, backoff, reconnect.
+    /// </summary>
+    public void Recycle() => _socket?.Abort();
+
     public async ValueTask DisposeAsync()
     {
         if (_cts is null) return;

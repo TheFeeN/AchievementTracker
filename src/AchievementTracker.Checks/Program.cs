@@ -113,6 +113,7 @@ internal static partial class Program
             ("A planned RTA rotation reconnects immediately without backoff", CheckRtaSessionRotationAsync),
             ("The presence channel subscribes, coalesces pokes, and reports health", CheckPresenceRtaLifecycleAsync),
             ("Text-only presence re-pushes are suppressed; transitions poke", CheckPresenceRtaEventFingerprintAsync),
+            ("A refused presence subscribe recycles the socket, paced", CheckPresenceRtaRefusalRecycleAsync),
             ("A healthy presence channel relaxes the poll and pokes run now", CheckXboxWatcherPresenceSafetyCadenceAsync),
             ("Presence channel status wording and app wiring are pinned", CheckPresenceRtaStatusAndWiringAsync),
             ("Selected-game status lines carry the state only, on every platform", CheckSelectedGameStatusIsStateOnlyAsync),
@@ -6966,6 +6967,88 @@ internal static partial class Program
         True(debounceHolds.TryDequeue(out var quitHold));
         quitHold!.TrySetResult();
         await WaitForConditionAsync(() => Volatile.Read(ref pokes) == 3, "the transition's poke");
+    }
+
+    private static async Task CheckPresenceRtaRefusalRecycleAsync()
+    {
+        // Acceptance is per-CONNECTION (probe, 8 Aug 2026: accepted twice in the
+        // morning, refused that evening on the probe AND the owner's live app, which
+        // sat "reconnecting"): after two refusals the socket recycles for a fresh
+        // nonce; recycles are paced at five minutes so a stubborn streak cannot drain
+        // the budget; a fresh socket's acceptance restores health.
+        var sockets = new List<FakeRtaSocket>();
+        var now = DateTimeOffset.UtcNow;
+        var holds = new System.Collections.Concurrent.ConcurrentQueue<TaskCompletionSource>();
+        await using var connection = new RtaConnection(
+            _ => Task.FromResult(new RtaConnectTicket(new Uri("wss://example.test/connect"), null)),
+            socketFactory: () => { var s = new FakeRtaSocket(); lock (sockets) sockets.Add(s); return s; },
+            // Ack timeouts park forever (they must not fire); backoff is instant so
+            // the post-recycle reconnect happens without real waiting.
+            delay: (duration, ct) => duration == RtaConnectionOptions.Default.AckTimeout
+                ? Task.Delay(Timeout.InfiniteTimeSpan, ct)
+                : Task.CompletedTask,
+            jitterSample: () => 0);
+        await using var presence = new XboxPresenceRta(connection, "123456",
+            delay: (_, _) =>
+            {
+                var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                holds.Enqueue(hold);
+                return hold.Task;
+            },
+            utcNow: () => now);
+        presence.Start();
+
+        static async Task<FakeRtaSocket> SocketAt(List<FakeRtaSocket> sockets, int index)
+        {
+            for (var i = 0; i < 400; i++)
+            {
+                lock (sockets)
+                {
+                    if (sockets.Count > index) return sockets[index];
+                }
+                await Task.Delay(10);
+            }
+            throw new InvalidOperationException($"Socket {index} never appeared.");
+        }
+        static async Task RefuseNextAsync(FakeRtaSocket socket, int sentIndex)
+        {
+            await socket.WaitForSentAsync(sentIndex + 1);
+            socket.Deliver(
+                $"[1,{FakeRtaSocket.SequenceOf(socket.Sent[sentIndex])},3,\"no data associated with this resource\"]");
+        }
+
+        // Socket 0: refusal #1 retries the SAME socket (free); refusal #2 recycles it.
+        var first = await SocketAt(sockets, 0);
+        await RefuseNextAsync(first, 0);
+        await WaitForConditionAsync(() => holds.Count == 1, "the first retry to park");
+        True(!first.AbortCalled);
+        True(holds.TryDequeue(out var retry1));
+        retry1!.TrySetResult();
+        await RefuseNextAsync(first, 1);
+        await WaitForConditionAsync(() => first.AbortCalled, "the second refusal to recycle");
+
+        // Socket 1: two more refusals INSIDE the pacing window must not recycle.
+        var second = await SocketAt(sockets, 1);
+        await RefuseNextAsync(second, 0);
+        await WaitForConditionAsync(() => holds.Count == 1, "the paced retry to park");
+        True(holds.TryDequeue(out var retry2));
+        retry2!.TrySetResult();
+        await RefuseNextAsync(second, 1);
+        await WaitForConditionAsync(() => holds.Count == 1, "the still-paced retry to park");
+        True(!second.AbortCalled);
+
+        // The pacing window passing lets the next refusal recycle…
+        now += TimeSpan.FromMinutes(6);
+        True(holds.TryDequeue(out var retry3));
+        retry3!.TrySetResult();
+        await RefuseNextAsync(second, 2);
+        await WaitForConditionAsync(() => second.AbortCalled, "the paced recycle");
+
+        // …and the fresh socket's ACCEPTANCE restores health.
+        var third = await SocketAt(sockets, 2);
+        await third.WaitForSentAsync(1);
+        third.Deliver($"[1,{FakeRtaSocket.SequenceOf(third.Sent[0])},0,55,null]");
+        await WaitForConditionAsync(() => presence.IsHealthy, "the fresh socket's acceptance");
     }
 
     private static Task CheckSelectedGameStatusIsStateOnlyAsync()

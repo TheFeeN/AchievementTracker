@@ -31,22 +31,42 @@ public sealed class XboxPresenceRta : IAsyncDisposable
     /// frames only, never an OpenXBL call).</summary>
     public static readonly TimeSpan SubscribeRetryDelay = TimeSpan.FromMinutes(1);
 
+    /// <summary>
+    /// Consecutive refusals before the socket is recycled for a fresh nonce. Acceptance
+    /// is per-CONNECTION (probe-proven 8 Aug 2026: accepted twice in the morning,
+    /// refused that evening on both the probe and the owner's live app, which sat
+    /// "reconnecting" until noticed) — so same-socket retries may never succeed. Two
+    /// strikes: the 0.52.10 idiom.
+    /// </summary>
+    public const int RefusalRecycleThreshold = 2;
+
+    /// <summary>Minimum spacing between refusal-driven recycles — each costs one
+    /// budgeted OpenXBL nonce call, so a stubborn refusal streak is bounded at
+    /// ~12 calls/hour worst case (the safety-poll scale) while same-socket retries
+    /// continue for free in between.</summary>
+    public static readonly TimeSpan RecycleMinimumInterval = TimeSpan.FromMinutes(5);
+
     private readonly RtaConnection _connection;
     private readonly string _xuid;
     private readonly TimeSpan _pokeDebounce;
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
+    private readonly Func<DateTimeOffset> _utcNow;
     private readonly CancellationTokenSource _cts = new();
     private volatile bool _subscribed;
     private int _pokePending;
+    private int _subscribeRefusals;
+    private long _lastRecycleTicks;
 
     public XboxPresenceRta(RtaConnection connection, string xuid,
         TimeSpan? pokeDebounce = null,
-        Func<TimeSpan, CancellationToken, Task>? delay = null)
+        Func<TimeSpan, CancellationToken, Task>? delay = null,
+        Func<DateTimeOffset>? utcNow = null)
     {
         _connection = connection;
         _xuid = xuid;
         _pokeDebounce = pokeDebounce ?? DefaultPokeDebounce;
         _delay = delay ?? (static (duration, ct) => Task.Delay(duration, ct));
+        _utcNow = utcNow ?? (static () => DateTimeOffset.UtcNow);
         _connection.Connected += () => _ = SubscribeLoopAsync();
         _connection.Disconnected += _ =>
         {
@@ -90,6 +110,7 @@ public sealed class XboxPresenceRta : IAsyncDisposable
                 await _connection.SubscribeAsync(
                     $"https://userpresence.xboxlive.com/users/xuid({_xuid})/richpresence",
                     _cts.Token).ConfigureAwait(false);
+                _subscribeRefusals = 0;
                 _subscribed = true;
                 HealthChanged?.Invoke();
                 // The ack's initial payload is null (probe fact) and RTA replays
@@ -104,11 +125,23 @@ public sealed class XboxPresenceRta : IAsyncDisposable
             catch (RtaException)
             {
                 // A timed-out ack already aborted the socket (the connection's own
-                // rule) and the loop condition ends this task; a REJECTION leaves the
-                // socket up, so retry on a slow cadence until it works or the socket
-                // cycles to a fresh nonce.
+                // rule) and the loop condition ends this task. A REJECTION leaves the
+                // socket up — and acceptance is per-connection, so after the threshold
+                // the socket is RECYCLED for a fresh nonce (paced: each recycle costs
+                // one budgeted call; between recycles the same-socket retry is free).
                 _subscribed = false;
                 HealthChanged?.Invoke();
+                _subscribeRefusals++;
+                var now = _utcNow();
+                if (_subscribeRefusals >= RefusalRecycleThreshold
+                    && now.UtcTicks - Interlocked.Read(ref _lastRecycleTicks)
+                        >= RecycleMinimumInterval.Ticks)
+                {
+                    Interlocked.Exchange(ref _lastRecycleTicks, now.UtcTicks);
+                    _subscribeRefusals = 0;
+                    _connection.Recycle();
+                    return; // the fresh socket's Connected starts a new loop
+                }
             }
 
             try
