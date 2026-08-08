@@ -6828,17 +6828,31 @@ internal static partial class Program
             Equal(baseline + 1, Volatile.Read(ref source.PresenceCalls));
 
             // A poke (a pushed change) runs the confirm pass on the next tick, no
-            // interval required.
+            // interval required — and opens the attention window.
             watcher.RequestPresencePoll();
             clock.Advance(TimeSpan.FromSeconds(5));
             await clock.PumpAsync();
             Equal(baseline + 2, Volatile.Read(ref source.PresenceCalls));
 
+            // Inside the window the FAST cadence holds (0.52.20: REST presence lags
+            // its own push on quits, so the follow-ups are what settle a transition)…
+            clock.Advance(TimeSpan.FromSeconds(30));
+            await clock.PumpAsync();
+            Equal(baseline + 3, Volatile.Read(ref source.PresenceCalls));
+
+            // …and once the window expires, quiet again until the safety cadence.
+            clock.Advance(TimeSpan.FromMinutes(2));
+            await clock.PumpAsync();
+            Equal(baseline + 3, Volatile.Read(ref source.PresenceCalls));
+            clock.Advance(TimeSpan.FromMinutes(3));
+            await clock.PumpAsync();
+            Equal(baseline + 4, Volatile.Read(ref source.PresenceCalls));
+
             // Unhealthy: the base cadence is back in charge within one tick.
             healthy = false;
             clock.Advance(TimeSpan.FromSeconds(65));
             await clock.PumpAsync();
-            Equal(baseline + 3, Volatile.Read(ref source.PresenceCalls));
+            Equal(baseline + 5, Volatile.Read(ref source.PresenceCalls));
         });
     }
 

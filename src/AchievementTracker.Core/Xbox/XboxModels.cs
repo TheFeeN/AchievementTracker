@@ -141,6 +141,17 @@ public sealed record XboxWatcherOptions(
     /// </summary>
     public TimeSpan PresenceSafetyInterval { get; init; } = TimeSpan.FromMinutes(5);
 
+    /// <summary>
+    /// How long after a poke the presence poll stays at the FAST cadence before
+    /// relaxing again (owner-reported 8 Aug 2026: quitting Halo took "over a minute"
+    /// to clear — Microsoft's REST presence lags its own push on quits, so the single
+    /// poked confirm still saw the game running and the next look was the safety poll).
+    /// A material push now opens this attention window of 30 s confirms, which
+    /// out-waits the REST lag on transitions while quiet hours stay quiet: a handful
+    /// of extra calls per transition, none while nothing changes.
+    /// </summary>
+    public TimeSpan PresenceAttentionWindow { get; init; } = TimeSpan.FromMinutes(2);
+
     public static XboxWatcherOptions Default { get; } = new(
         TimeSpan.FromSeconds(5),
         TimeSpan.FromSeconds(60),

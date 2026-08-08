@@ -25,6 +25,7 @@ public sealed class XboxWatcher : IAsyncDisposable
     private Task? _loop;
     private int _isPaused;
     private int _presencePoke;
+    private long _attentionUntilTicks;
 
     private sealed class WatchedTitle
     {
@@ -72,11 +73,18 @@ public sealed class XboxWatcher : IAsyncDisposable
 
     /// <summary>
     /// The presence push channel saw a change (or a possible loss): run the next tick's
-    /// presence pass immediately instead of waiting out the interval. Safe from any
-    /// thread; repeated requests coalesce until the loop consumes the flag, and the
-    /// 5 s tick bounds how stale a poke can go.
+    /// presence pass immediately instead of waiting out the interval, and hold the fast
+    /// cadence for the attention window — Microsoft's REST presence lags its own push
+    /// on quits, so the first confirm may still see the old state and the follow-ups
+    /// are what actually settle it. Safe from any thread; repeated requests coalesce
+    /// until the loop consumes the flag, and the 5 s tick bounds how stale a poke goes.
     /// </summary>
-    public void RequestPresencePoll() => Interlocked.Exchange(ref _presencePoke, 1);
+    public void RequestPresencePoll()
+    {
+        Interlocked.Exchange(ref _attentionUntilTicks,
+            (_utcNow() + _options.PresenceAttentionWindow).UtcTicks);
+        Interlocked.Exchange(ref _presencePoke, 1);
+    }
 
     /// <summary>
     /// Raised once when automatic sync stops because only the user can fix the
@@ -149,9 +157,14 @@ public sealed class XboxWatcher : IAsyncDisposable
                 // channel outranks both cadences below — pushes carry every start/stop
                 // (probe-proven on PC and console), so the poll is only the safety net
                 // against silent loss, and a poke runs the pass immediately anyway.
-                // Any unhealthiness falls straight through to the pre-existing logic.
+                // Inside the post-poke attention window the fast cadence holds, because
+                // REST presence lags its own push on transitions (0.52.20). Any
+                // unhealthiness falls straight through to the pre-existing logic.
                 var presenceInterval = _presenceRtaHealthy()
-                    ? _options.PresenceSafetyInterval
+                    ? (now.UtcTicks < Interlocked.Read(ref _attentionUntilTicks)
+                        ? TimeSpan.FromTicks(Math.Min(
+                            _options.RtaPresenceInterval.Ticks, _options.PresenceInterval.Ticks))
+                        : _options.PresenceSafetyInterval)
                     : activeTitles.Count > 0
                         && _rtaConnected()
                         && activeTitles.Keys.All(id => _rtaCovered(id))
