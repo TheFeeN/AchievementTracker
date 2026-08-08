@@ -108,6 +108,12 @@ internal static partial class Program
             ("RTA reconnect resubscribes and reconciles missed unlocks", CheckRtaWatcherReconnectReconcileAsync),
             ("A bare Resync frame dispatches a loss signal, not protocol drift", CheckRtaResyncDispatchAsync),
             ("A Resync loss signal reconciles active titles once per window", CheckRtaResyncReconcileAsync),
+            ("OpenXBL mints the RTA connect nonce through the recorded boundary", CheckOpenXblRtaNonceAsync),
+            ("Ticket-mode RTA connects mint per cycle with no auth header", CheckRtaTicketConnectAsync),
+            ("A planned RTA rotation reconnects immediately without backoff", CheckRtaSessionRotationAsync),
+            ("The presence channel subscribes, coalesces pokes, and reports health", CheckPresenceRtaLifecycleAsync),
+            ("A healthy presence channel relaxes the poll and pokes run now", CheckXboxWatcherPresenceSafetyCadenceAsync),
+            ("Presence channel status wording and app wiring are pinned", CheckPresenceRtaStatusAndWiringAsync),
             ("RTA non-Achieved frames capture verbatim without toasting", CheckRtaWatcherProgressCaptureAsync),
             ("RTA subscribe failures stay fail-soft and retry later", CheckRtaWatcherSubscribeFailSoftAsync),
             ("RTA live progress updates cache and UI monotonically", CheckRtaWatcherLiveProgressAsync),
@@ -6167,9 +6173,11 @@ internal static partial class Program
 
         // The ONLY permitted null-forgiving account-id reads are the synchronous
         // Configure-time constructions, each gated by Is*Configured upstream. Any new
-        // `!` site re-opens the crash and must fail here.
+        // `!` site re-opens the crash and must fail here. Third Xbox site added
+        // 0.52.18: ConfigurePresenceRta, gated by IsXboxConfigured on its first line —
+        // the same permitted class as the two originals.
         Equal(1, System.Text.RegularExpressions.Regex.Matches(psn, @"PsnAccountId!").Count);
-        Equal(2, System.Text.RegularExpressions.Regex.Matches(xbox, @"XboxXuid!").Count);
+        Equal(3, System.Text.RegularExpressions.Regex.Matches(xbox, @"XboxXuid!").Count);
         return Task.CompletedTask;
     }
 
@@ -6595,6 +6603,272 @@ internal static partial class Program
         });
     }
 
+    private static async Task WaitForConditionAsync(Func<bool> condition, string description)
+    {
+        for (var i = 0; i < 400; i++)
+        {
+            if (condition()) return;
+            await Task.Delay(10);
+        }
+        throw new InvalidOperationException($"Timed out waiting for {description}.");
+    }
+
+    private static async Task CheckOpenXblRtaNonceAsync()
+    {
+        // The probe-verified body shape (8 Aug 2026): {content:{nonce},code}. The nonce
+        // is URI-escaped into the documented connect URL, and the request rides the
+        // ordinary recorded boundary (path pin below).
+        var handler = new StaticJsonHandler("""{"content":{"nonce":"abc+/="},"code":200}""");
+        var client = new OpenXblClient(new HttpClient(handler), "not-a-real-key");
+        var uri = await client.GetRtaConnectUriAsync();
+        Equal("wss://rta.xboxlive.com/connect?nonce=abc%2B%2F%3D", uri.OriginalString);
+        Equal("/api/v2/rta", handler.LastRequestUri?.AbsolutePath);
+
+        // A nonce-less answer is malformed — retried by the connection loop — and must
+        // never yield a credential-less connect URL.
+        var empty = new StaticJsonHandler("""{"content":{},"code":200}""");
+        try
+        {
+            await new OpenXblClient(new HttpClient(empty), "not-a-real-key")
+                .GetRtaConnectUriAsync();
+            throw new InvalidOperationException("Expected the malformed-nonce rejection.");
+        }
+        catch (XboxApiException ex)
+        {
+            Equal(ApiFailureKind.MalformedResponse, ex.Kind);
+        }
+    }
+
+    private static async Task CheckRtaTicketConnectAsync()
+    {
+        // Ticket mode (0.52.18): each cycle asks for a fresh endpoint — the nonce is
+        // single-use — and presents NO Authorization header at all.
+        var tickets = 0;
+        var connectCount = 0;
+        var sockets = new List<FakeRtaSocket>();
+        var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var second = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var connection = new RtaConnection(
+            _ =>
+            {
+                var n = Interlocked.Increment(ref tickets);
+                return Task.FromResult(new RtaConnectTicket(
+                    new Uri($"wss://example.test/connect?nonce=n{n}"), AuthorizationHeader: null));
+            },
+            socketFactory: () => { var s = new FakeRtaSocket(); lock (sockets) sockets.Add(s); return s; },
+            delay: (_, _) => Task.CompletedTask,
+            jitterSample: () => 0);
+        connection.Connected += () =>
+        {
+            var n = Interlocked.Increment(ref connectCount);
+            if (n == 1) first.TrySetResult();
+            else if (n == 2) second.TrySetResult();
+        };
+        connection.Start();
+
+        await first.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        FakeRtaSocket initial;
+        lock (sockets) initial = sockets[0];
+        Equal("wss://example.test/connect?nonce=n1", initial.ConnectedEndpoint!.OriginalString);
+        True(initial.ConnectedAuthorizationHeader is null);
+
+        // The socket drops: the reconnect mints a FRESH ticket, never reuses the nonce.
+        initial.Deliver(null);
+        await second.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        FakeRtaSocket replacement;
+        lock (sockets) replacement = sockets[1];
+        Equal("wss://example.test/connect?nonce=n2", replacement.ConnectedEndpoint!.OriginalString);
+        True(replacement.ConnectedAuthorizationHeader is null);
+    }
+
+    private static async Task CheckRtaSessionRotationAsync()
+    {
+        // Microsoft ends RTA connections at ~2 h; the SDK rotates ahead (~90 min). A
+        // PLANNED rotation aborts the socket deliberately and reconnects with NO
+        // backoff delay — it is maintenance, not a failure.
+        var lifetime = TimeSpan.FromMinutes(90);
+        var rotationHold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var rotationCalls = 0;
+        var backoffDelays = 0;
+        var connectCount = 0;
+        var sockets = new List<FakeRtaSocket>();
+        var reasons = new List<string>();
+        var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var second = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var connection = new RtaConnection(
+            _ => Task.FromResult(new RtaConnectTicket(new Uri("wss://example.test/connect"), null)),
+            socketFactory: () => { var s = new FakeRtaSocket(); lock (sockets) sockets.Add(s); return s; },
+            options: RtaConnectionOptions.Default with { SessionLifetime = lifetime },
+            delay: (duration, ct) =>
+            {
+                if (duration == lifetime)
+                {
+                    return Interlocked.Increment(ref rotationCalls) == 1
+                        ? rotationHold.Task
+                        : Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                }
+                Interlocked.Increment(ref backoffDelays);
+                return Task.CompletedTask;
+            },
+            jitterSample: () => 0);
+        connection.Connected += () =>
+        {
+            var n = Interlocked.Increment(ref connectCount);
+            if (n == 1) first.TrySetResult();
+            else if (n == 2) second.TrySetResult();
+        };
+        connection.Disconnected += reason => { lock (reasons) reasons.Add(reason); };
+        connection.Start();
+
+        await first.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        rotationHold.TrySetResult(); // the planned lifetime elapses
+        await second.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        FakeRtaSocket rotatedSocket;
+        lock (sockets) rotatedSocket = sockets[0];
+        True(rotatedSocket.AbortCalled);
+        Equal(0, Volatile.Read(ref backoffDelays));
+        lock (reasons)
+        {
+            Equal(1, reasons.Count(r => r.Contains("rotated on schedule")));
+        }
+    }
+
+    private static async Task CheckPresenceRtaLifecycleAsync()
+    {
+        // The presence channel: subscribes the account-level richpresence resource on
+        // connect, turns healthy on the ack, pokes once for initial state, coalesces
+        // event bursts into one debounced poke, answers Resync with a poke, and reads
+        // unhealthy the moment the socket drops.
+        var socket = new FakeRtaSocket();
+        var pokes = 0;
+        var debounceHolds = new System.Collections.Concurrent.ConcurrentQueue<TaskCompletionSource>();
+        await using var connection = new RtaConnection(
+            _ => Task.FromResult(new RtaConnectTicket(new Uri("wss://example.test/connect"), null)),
+            socketFactory: () => socket,
+            delay: (_, ct) => Task.Delay(Timeout.InfiniteTimeSpan, ct));
+        await using var presence = new XboxPresenceRta(connection, "123456",
+            delay: (_, _) =>
+            {
+                var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                debounceHolds.Enqueue(hold);
+                return hold.Task;
+            });
+        presence.PokeRequested += () => Interlocked.Increment(ref pokes);
+        presence.Start();
+
+        await socket.WaitForSentAsync(1);
+        True(socket.Sent[0].Contains(
+            "https://userpresence.xboxlive.com/users/xuid(123456)/richpresence"));
+        True(!presence.IsHealthy);
+
+        // The ack (initial payload null — the probe fact): healthy, and one immediate
+        // poke fetches current state because RTA replays nothing.
+        socket.Deliver($"[1,{FakeRtaSocket.SequenceOf(socket.Sent[0])},0,55,null]");
+        await WaitForConditionAsync(() => presence.IsHealthy, "the subscribe ack");
+        await WaitForConditionAsync(() => Volatile.Read(ref pokes) == 1, "the initial poke");
+
+        // An event burst coalesces: two pushes, ONE parked debounce, no second poke
+        // until the debounce elapses.
+        socket.Deliver("""[3,55,{"change":1}]""");
+        await WaitForConditionAsync(() => debounceHolds.Count == 1, "the debounce to park");
+        socket.Deliver("""[3,55,{"change":2}]""");
+        await Task.Delay(100);
+        Equal(1, debounceHolds.Count);
+        Equal(1, Volatile.Read(ref pokes));
+        True(debounceHolds.TryDequeue(out var firstHold));
+        firstHold!.TrySetResult();
+        await WaitForConditionAsync(() => Volatile.Read(ref pokes) == 2, "the debounced poke");
+
+        // A Resync loss signal is answered the same way: one confirm poke.
+        socket.Deliver("[4]");
+        await WaitForConditionAsync(() => debounceHolds.Count == 1, "the resync debounce");
+        True(debounceHolds.TryDequeue(out var resyncHold));
+        resyncHold!.TrySetResult();
+        await WaitForConditionAsync(() => Volatile.Read(ref pokes) == 3, "the resync poke");
+
+        // The socket drops: unhealthy at once — the watcher's next tick restores the
+        // normal cadence.
+        socket.Deliver(null);
+        await WaitForConditionAsync(() => !presence.IsHealthy, "the drop to read unhealthy");
+    }
+
+    private static async Task CheckXboxWatcherPresenceSafetyCadenceAsync()
+    {
+        // Owner decision (8 Aug 2026): a HEALTHY presence channel relaxes the base
+        // presence poll to the 5-minute safety cadence; a poke runs the pass NOW; any
+        // unhealthiness restores the normal cadence within one tick.
+        await WithCacheAsync(async cache =>
+        {
+            var source = new FakeXboxSource();
+            var options = new XboxWatcherOptions(
+                TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(60),
+                TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(45), TimeSpan.FromSeconds(1))
+            { PresenceSafetyInterval = TimeSpan.FromMinutes(5) };
+            var healthy = true;
+            using var clock = new DeterministicWatcherClock();
+            await using var watcher = new XboxWatcher(source, cache, "account", () => 0, options,
+                utcNow: clock.UtcNow, delay: clock.DelayAsync,
+                presenceRtaHealthy: () => healthy);
+            watcher.Start();
+
+            await clock.WaitParkedAsync();
+            var baseline = Volatile.Read(ref source.PresenceCalls);
+            True(baseline > 0);
+
+            // Healthy: the 60 s base cadence no longer polls…
+            clock.Advance(TimeSpan.FromSeconds(90));
+            await clock.PumpAsync();
+            Equal(baseline, Volatile.Read(ref source.PresenceCalls));
+
+            // …the 5-minute safety cadence does.
+            clock.Advance(TimeSpan.FromMinutes(4));
+            await clock.PumpAsync();
+            Equal(baseline + 1, Volatile.Read(ref source.PresenceCalls));
+
+            // A poke (a pushed change) runs the confirm pass on the next tick, no
+            // interval required.
+            watcher.RequestPresencePoll();
+            clock.Advance(TimeSpan.FromSeconds(5));
+            await clock.PumpAsync();
+            Equal(baseline + 2, Volatile.Read(ref source.PresenceCalls));
+
+            // Unhealthy: the base cadence is back in charge within one tick.
+            healthy = false;
+            clock.Advance(TimeSpan.FromSeconds(65));
+            await clock.PumpAsync();
+            Equal(baseline + 3, Volatile.Read(ref source.PresenceCalls));
+        });
+    }
+
+    private static Task CheckPresenceRtaStatusAndWiringAsync()
+    {
+        // Pinned tooltip wording (the XboxRtaStatus idiom): no line when the channel
+        // is not configured, and the two health states name what the poll is doing.
+        True(XboxPresenceRtaStatus.Line(false, false, TimeSpan.FromMinutes(5)) is null);
+        True(XboxPresenceRtaStatus.Line(false, true, TimeSpan.FromMinutes(5)) is null);
+        Equal("Real-time presence: connected — presence poll relaxed to 5 min",
+            XboxPresenceRtaStatus.Line(true, true, TimeSpan.FromMinutes(5)));
+        Equal("Real-time presence: reconnecting — presence polls at the normal cadence",
+            XboxPresenceRtaStatus.Line(true, false, TimeSpan.FromMinutes(5)));
+
+        // App wiring pins (counted, exact — the outage-dot idiom): constructed on the
+        // shared toggle gate, relaxing the watcher through the health seam, rotating
+        // at 90 minutes, poking the watcher, showing the tooltip line, and disposed
+        // with the rest of RTA.
+        var vm = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
+            "src", "AchievementTracker.App", "ViewModels", "XboxViewModel.cs"));
+        Equal(1, CountOf(vm, "ConfigurePresenceRta();"));
+        Equal(1, CountOf(vm,
+            "if (!_settings.XboxRtaEnabled || !_settings.IsXboxConfigured || _client is null) return;"));
+        Equal(1, CountOf(vm, "presenceRtaHealthy: () => _presenceRta?.IsHealthy == true);"));
+        Equal(1, CountOf(vm, "SessionLifetime = TimeSpan.FromMinutes(90),"));
+        Equal(1, CountOf(vm, "_presenceRta.PokeRequested += () => _watcher?.RequestPresencePoll();"));
+        Equal(1, CountOf(vm, "await _presenceRta.DisposeAsync();"));
+        Equal(1, CountOf(vm, "XboxPresenceRtaStatus.Line("));
+        return Task.CompletedTask;
+    }
+
     private static async Task CheckRtaSubscribeCorrelationAsync()
     {
         var socket = new FakeRtaSocket();
@@ -6733,14 +7007,16 @@ internal static partial class Program
         var disconnects = new List<string>();
         var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var connection = new RtaConnection(
-            _ =>
+            // Explicitly typed: a throw-only lambda converts to BOTH the header and
+            // the ticket constructor (0.52.18), so the compiler needs telling.
+            (Func<CancellationToken, Task<string>>)(_ =>
             {
                 authCalls++;
                 throw authCalls <= 2
                     ? new XboxLiveAuthException("busy", kind: ApiFailureKind.Service)
                     : new XboxLiveAuthException(
                         XboxLiveAuthException.ReconnectMessage, unauthorized: true);
-            },
+            }),
             socketFactory: () => { factoryCalls++; return new FakeRtaSocket(); },
             delay: (_, _) => { delayCount++; return Task.CompletedTask; },
             jitterSample: () => 0);
@@ -10017,8 +10293,15 @@ internal sealed class FakeRtaSocket : IRtaSocket
     /// <summary>Runs inside ConnectAsync; throw to model a refused connection.</summary>
     public Action? OnConnect { get; set; }
 
-    public Task ConnectAsync(Uri endpoint, string authorizationHeader, CancellationToken ct)
+    /// <summary>What the connection dialed — the ticket-mode checks read these.</summary>
+    public Uri? ConnectedEndpoint { get; private set; }
+
+    public string? ConnectedAuthorizationHeader { get; private set; }
+
+    public Task ConnectAsync(Uri endpoint, string? authorizationHeader, CancellationToken ct)
     {
+        ConnectedEndpoint = endpoint;
+        ConnectedAuthorizationHeader = authorizationHeader;
         OnConnect?.Invoke();
         return Task.CompletedTask;
     }

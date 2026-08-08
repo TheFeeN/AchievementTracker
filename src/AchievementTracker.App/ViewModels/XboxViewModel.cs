@@ -28,6 +28,8 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
     private XboxLiveAuth? _rtaAuth;
     private RtaConnection? _rtaConnection;
     private XboxRtaWatcher? _rtaWatcher;
+    private RtaConnection? _presenceRtaConnection;
+    private XboxPresenceRta? _presenceRta;
     private readonly LatestOperationCoordinator _foregroundLoad = new();
     private readonly ProgressBaselines _progressBaselines = new();
 
@@ -272,6 +274,14 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         {
             tooltip += $"\n{rtaLine}";
         }
+        // The presence push channel's health at a glance (0.52.18); wording in Core.
+        if (XboxPresenceRtaStatus.Line(
+                configured: _presenceRta is not null,
+                healthy: _presenceRta?.IsHealthy == true,
+                _watcherOptions.PresenceSafetyInterval) is { } presenceLine)
+        {
+            tooltip += $"\n{presenceLine}";
+        }
         LastRefreshToolTip = tooltip;
 
         // 0.49.15: while a foreground operation is paced by the shared OpenXBL
@@ -396,7 +406,10 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
             // Presence speeds up only while the socket is genuinely healthy —
             // the same connection state the coverage seam requires (0.50.6).
             rtaConnected: () => _rtaConnection?.IsConnected == true
-                && _rtaConnection?.AuthFailed != true);
+                && _rtaConnection?.AuthFailed != true,
+            // The presence PUSH channel relaxes the base poll to the safety cadence
+            // (owner decision 8 Aug 2026); reads false the moment anything degrades.
+            presenceRtaHealthy: () => _presenceRta?.IsHealthy == true);
         _watcher.PresenceChanged += p => RunOnUi(() => OnPresenceChanged(p));
         _watcher.AchievementUnlocked += (titleId, def, at) => RunOnUi(() => OnAchievementUnlocked(titleId, def, at));
         _watcher.StateRefreshed += s => RunOnUi(() => OnStateRefreshed(s));
@@ -404,7 +417,47 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         _watcher.AuthRequired += text => RunOnUi(() => ConnectionAlert = text);
         _watcher.SetPaused(IsAutoSyncPaused);
         ConfigureRta();
+        ConfigurePresenceRta();
         _watcher.Start();
+    }
+
+    /// <summary>
+    /// The presence push channel (owner go 8 Aug 2026, probe-proven that evening).
+    /// Deliberately INDEPENDENT of <see cref="ConfigureRta"/>: it needs only the
+    /// OpenXBL key — no Xbox Live sign-in — so it works where the achievement socket
+    /// cannot. Shares the XboxRtaEnabled toggle (owner decision: one real-time switch).
+    /// </summary>
+    private void ConfigurePresenceRta()
+    {
+        if (!_settings.XboxRtaEnabled || !_settings.IsXboxConfigured || _client is null) return;
+
+        var client = _client;
+        _presenceRtaConnection = new RtaConnection(
+            async ct =>
+            {
+                // Steady background traffic: the per-cycle nonce mint yields the
+                // shared OpenXBL budget to interactive requests, like the watcher.
+                using var _ = XboxRequestLanes.EnterBackground();
+                return new RtaConnectTicket(
+                    await client.GetRtaConnectUriAsync(ct), AuthorizationHeader: null);
+            },
+            options: RtaConnectionOptions.Default with
+            {
+                // Each reconnect attempt costs one OpenXBL call, so a dead key must
+                // retry patiently rather than at the 2-minute cap (≤4 calls/hour
+                // worst case — the 0.52.10 cadence); the polling path owns telling
+                // the owner about a genuinely dead key.
+                ReconnectMaxDelay = TimeSpan.FromMinutes(15),
+                // Microsoft ends RTA connections at ~2 h; rotate ahead of it like
+                // their own SDK (banked 8 Aug 2026). Rotation reconnects with no
+                // backoff and re-mints the nonce.
+                SessionLifetime = TimeSpan.FromMinutes(90),
+            });
+        _presenceRta = new XboxPresenceRta(_presenceRtaConnection, _settings.XboxXuid!);
+        _presenceRta.PokeRequested += () => _watcher?.RequestPresencePoll();
+        // Repaint the tooltip line the moment health flips instead of waiting a tick.
+        _presenceRta.HealthChanged += () => RunOnUi(UpdateRefreshText);
+        _presenceRta.Start();
     }
 
     /// <summary>
@@ -592,6 +645,13 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         _rtaAuth?.Dispose();
         _rtaAuth = null;
         _rtaWatcher = null;
+        if (_presenceRta is not null)
+        {
+            // Disposes its connection too; the watcher seam reads unhealthy at once.
+            await _presenceRta.DisposeAsync();
+            _presenceRta = null;
+            _presenceRtaConnection = null;
+        }
     }
 
     /// <summary>Fire-and-forget guard for RTA handlers: a faulted dispatch lands in

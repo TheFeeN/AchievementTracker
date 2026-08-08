@@ -20,9 +20,11 @@ public sealed class XboxWatcher : IAsyncDisposable
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
     private readonly Func<string, bool> _rtaCovered;
     private readonly Func<bool> _rtaConnected;
+    private readonly Func<bool> _presenceRtaHealthy;
     private CancellationTokenSource? _cts;
     private Task? _loop;
     private int _isPaused;
+    private int _presencePoke;
 
     private sealed class WatchedTitle
     {
@@ -37,7 +39,8 @@ public sealed class XboxWatcher : IAsyncDisposable
         Func<DateTimeOffset>? utcNow = null,
         Func<TimeSpan, CancellationToken, Task>? delay = null,
         Func<string, bool>? rtaCovered = null,
-        Func<bool>? rtaConnected = null)
+        Func<bool>? rtaConnected = null,
+        Func<bool>? presenceRtaHealthy = null)
     {
         _source = source;
         _cache = cache;
@@ -56,12 +59,24 @@ public sealed class XboxWatcher : IAsyncDisposable
         // without RTA the poll cadence is exactly the pre-candidate-5 behavior.
         _rtaCovered = rtaCovered ?? (static _ => false);
         _rtaConnected = rtaConnected ?? (static () => false);
+        // Presence push relief (owner decision 8 Aug 2026): while the presence channel is
+        // healthy, the base presence poll relaxes to the safety cadence — pushes carry the
+        // launches, the poll only guards against silent loss. Default: never relaxed.
+        _presenceRtaHealthy = presenceRtaHealthy ?? (static () => false);
     }
 
     public event Action<XboxPresence>? PresenceChanged;
     public event Action<string, XboxAchievementDef, DateTimeOffset>? AchievementUnlocked;
     public event Action<XboxSnapshot>? StateRefreshed;
     public event Action<string>? StatusChanged;
+
+    /// <summary>
+    /// The presence push channel saw a change (or a possible loss): run the next tick's
+    /// presence pass immediately instead of waiting out the interval. Safe from any
+    /// thread; repeated requests coalesce until the loop consumes the flag, and the
+    /// 5 s tick bounds how stale a poke can go.
+    /// </summary>
+    public void RequestPresencePoll() => Interlocked.Exchange(ref _presencePoke, 1);
 
     /// <summary>
     /// Raised once when automatic sync stops because only the user can fix the
@@ -130,13 +145,21 @@ public sealed class XboxWatcher : IAsyncDisposable
                 // design assigns to the BASE cadence. Fast presence is funded by RTA
                 // relieving a running title's achievement polls; with nothing running
                 // there is nothing to relieve.
-                var presenceInterval = activeTitles.Count > 0
+                // Presence push relief (owner decision 8 Aug 2026): a HEALTHY presence
+                // channel outranks both cadences below — pushes carry every start/stop
+                // (probe-proven on PC and console), so the poll is only the safety net
+                // against silent loss, and a poke runs the pass immediately anyway.
+                // Any unhealthiness falls straight through to the pre-existing logic.
+                var presenceInterval = _presenceRtaHealthy()
+                    ? _options.PresenceSafetyInterval
+                    : activeTitles.Count > 0
                         && _rtaConnected()
                         && activeTitles.Keys.All(id => _rtaCovered(id))
                     ? TimeSpan.FromTicks(Math.Min(
                         _options.RtaPresenceInterval.Ticks, _options.PresenceInterval.Ticks))
                     : _options.PresenceInterval;
-                if (now - lastPresence >= presenceInterval)
+                var poked = Interlocked.Exchange(ref _presencePoke, 0) == 1;
+                if (poked || now - lastPresence >= presenceInterval)
                 {
                     lastPresence = now;
                     var presence = FilterHiddenSessions(await _source.GetPresenceAsync(_xuid, ct).ConfigureAwait(false));

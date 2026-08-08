@@ -16,7 +16,9 @@ namespace AchievementTracker.Core.XboxLive;
 /// </summary>
 public interface IRtaSocket : IDisposable
 {
-    Task ConnectAsync(Uri endpoint, string authorizationHeader, CancellationToken ct);
+    /// <summary>A null <paramref name="authorizationHeader"/> means the endpoint carries
+    /// its own credential (the nonce-authorized presence route, 8 Aug 2026).</summary>
+    Task ConnectAsync(Uri endpoint, string? authorizationHeader, CancellationToken ct);
     Task SendAsync(string message, CancellationToken ct);
 
     /// <summary>The next complete text message, or null once the socket is closed/aborted.</summary>
@@ -51,10 +53,11 @@ public sealed class ClientWebSocketRtaSocket : IRtaSocket
         _keepAliveTimeout = keepAliveTimeout;
     }
 
-    public async Task ConnectAsync(Uri endpoint, string authorizationHeader, CancellationToken ct)
+    public async Task ConnectAsync(Uri endpoint, string? authorizationHeader, CancellationToken ct)
     {
         _ws.Options.AddSubProtocol(SubProtocol);
-        _ws.Options.SetRequestHeader("Authorization", authorizationHeader);
+        if (authorizationHeader is not null)
+            _ws.Options.SetRequestHeader("Authorization", authorizationHeader);
         // A-1 (26 July 2026 review): the liveness watchdog the RTA plan specified and
         // which was never built. The receive loop has no timer, so a socket that stops
         // delivering WITHOUT closing used to leave the connection "up" forever — keeping
@@ -116,6 +119,14 @@ public sealed class ClientWebSocketRtaSocket : IRtaSocket
     public void Dispose() => _ws.Dispose();
 }
 
+/// <summary>
+/// How one RTA socket cycle is established: the endpoint to dial and the Authorization
+/// header to present. A null header means the endpoint carries its own credential —
+/// the OpenXBL nonce route (probe-verified 8 Aug 2026), where each cycle mints a fresh
+/// single-use nonce into the connect URI.
+/// </summary>
+public sealed record RtaConnectTicket(Uri Endpoint, string? AuthorizationHeader);
+
 public sealed record RtaConnectionOptions(
     TimeSpan ReconnectBaseDelay,
     TimeSpan ReconnectMaxDelay,
@@ -142,6 +153,16 @@ public sealed record RtaConnectionOptions(
     /// still returns the safety poll to its normal cadence inside a minute.
     /// </summary>
     public TimeSpan KeepAliveTimeout { get; init; } = TimeSpan.FromSeconds(20);
+
+    /// <summary>
+    /// Planned socket lifetime; null = reconnect only on failure. Microsoft's RTA V2
+    /// service ends connections at ~2 hours and its own SDK proactively rotates at
+    /// ~90 minutes because some WebSocket stacks miss the service-side close (banked
+    /// 8 Aug 2026 from the capability review). A planned rotation reconnects
+    /// IMMEDIATELY — no backoff — and rides the ordinary Connected path, whose
+    /// resubscribe + reconciliation covers the no-replay gap like any other reconnect.
+    /// </summary>
+    public TimeSpan? SessionLifetime { get; init; }
 }
 
 /// <summary>
@@ -157,7 +178,7 @@ public sealed class RtaConnection : IAsyncDisposable, IRtaSubscriber
 {
     public static readonly Uri Endpoint = new("wss://rta.xboxlive.com/connect");
 
-    private readonly Func<CancellationToken, Task<string>> _authHeader;
+    private readonly Func<CancellationToken, Task<RtaConnectTicket>> _connect;
     private readonly Action? _invalidateAuth;
     private readonly Func<IRtaSocket> _socketFactory;
     private readonly RtaConnectionOptions _options;
@@ -185,8 +206,26 @@ public sealed class RtaConnection : IAsyncDisposable, IRtaSubscriber
         RtaConnectionOptions? options = null,
         Func<TimeSpan, CancellationToken, Task>? delay = null,
         Func<double>? jitterSample = null)
+        : this(async ct => new RtaConnectTicket(Endpoint, await authHeader(ct).ConfigureAwait(false)),
+            invalidateAuth, socketFactory, options, delay, jitterSample)
     {
-        _authHeader = authHeader;
+    }
+
+    /// <summary>
+    /// Ticket-mode constructor (8 Aug 2026): each cycle asks <paramref name="connectTicket"/>
+    /// how to establish the socket — endpoint plus optional Authorization header. The
+    /// nonce-authorized presence route mints a fresh OpenXBL nonce per cycle here and
+    /// presents no header at all; the XSTS route above is a ticket that never changes
+    /// its endpoint.
+    /// </summary>
+    public RtaConnection(Func<CancellationToken, Task<RtaConnectTicket>> connectTicket,
+        Action? invalidateAuth = null,
+        Func<IRtaSocket>? socketFactory = null,
+        RtaConnectionOptions? options = null,
+        Func<TimeSpan, CancellationToken, Task>? delay = null,
+        Func<double>? jitterSample = null)
+    {
+        _connect = connectTicket;
         _invalidateAuth = invalidateAuth;
         _options = options ?? RtaConnectionOptions.Default;
         _socketFactory = socketFactory
@@ -326,16 +365,19 @@ public sealed class RtaConnection : IAsyncDisposable, IRtaSubscriber
         {
             IRtaSocket? socket = null;
             var reason = "The real-time connection closed.";
+            var rotated = false;
             try
             {
-                var header = await _authHeader(ct).ConfigureAwait(false);
+                var ticket = await _connect(ct).ConfigureAwait(false);
                 socket = _socketFactory();
-                await socket.ConnectAsync(Endpoint, header, ct).ConfigureAwait(false);
+                await socket.ConnectAsync(ticket.Endpoint, ticket.AuthorizationHeader, ct)
+                    .ConfigureAwait(false);
                 _socket = socket;
                 failures = 0;
                 _isConnected = true;
                 Connected?.Invoke();
-                await ReceiveUntilClosedAsync(socket).ConfigureAwait(false);
+                rotated = await ReceiveUntilClosedOrRotatedAsync(socket, ct).ConfigureAwait(false);
+                if (rotated) reason = "The real-time connection rotated on schedule.";
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -351,6 +393,10 @@ public sealed class RtaConnection : IAsyncDisposable, IRtaSubscriber
             {
                 reason = ex.Message;
                 // An expired XSTS surfaces as a rejected connect; re-mint next cycle.
+                // (Nonce-route failures are XboxApiExceptions and land here too — ALL
+                // of them retry on the backoff below, never stop: a sign-in refusal
+                // must not kill the run (the 0.52.10 rule), and the polling path owns
+                // telling the owner about a genuinely dead key.)
                 _invalidateAuth?.Invoke();
             }
             finally
@@ -363,6 +409,8 @@ public sealed class RtaConnection : IAsyncDisposable, IRtaSubscriber
 
             if (ct.IsCancellationRequested) return;
             Disconnected?.Invoke(reason);
+            // A planned rotation is not a failure: reconnect immediately, no backoff.
+            if (rotated) continue;
             var backoff = ComputeBackoff(failures);
             failures++;
             try
@@ -374,6 +422,44 @@ public sealed class RtaConnection : IAsyncDisposable, IRtaSubscriber
             {
                 return;
             }
+        }
+    }
+
+    /// <summary>
+    /// Receives until the socket closes — or, with <see cref="RtaConnectionOptions.SessionLifetime"/>
+    /// set, until the planned lifetime elapses first, in which case the socket is aborted
+    /// deliberately and true is returned so the caller reconnects without backoff.
+    /// </summary>
+    private async Task<bool> ReceiveUntilClosedOrRotatedAsync(IRtaSocket socket, CancellationToken ct)
+    {
+        if (_options.SessionLifetime is not { } lifetime)
+        {
+            await ReceiveUntilClosedAsync(socket).ConfigureAwait(false);
+            return false;
+        }
+
+        using var cycle = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var receive = ReceiveUntilClosedAsync(socket);
+        var rotation = RotationElapsedAsync(lifetime, cycle.Token);
+        var first = await Task.WhenAny(receive, rotation).ConfigureAwait(false);
+        var rotated = first == rotation && await rotation.ConfigureAwait(false)
+            && !ct.IsCancellationRequested;
+        if (rotated) socket.Abort();
+        await receive.ConfigureAwait(false);
+        cycle.Cancel(); // releases the parked rotation timer when the socket died first
+        return rotated;
+    }
+
+    private async Task<bool> RotationElapsedAsync(TimeSpan lifetime, CancellationToken ct)
+    {
+        try
+        {
+            await _delay(lifetime, ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
         }
     }
 

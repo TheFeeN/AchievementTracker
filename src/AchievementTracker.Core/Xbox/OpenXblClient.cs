@@ -673,6 +673,31 @@ public sealed class OpenXblClient : IXboxDataSource
         return new XboxSnapshot(titleId, defs, state, DateTimeOffset.UtcNow, dropped == 0);
     }
 
+    /// <summary>
+    /// Mints a one-shot Microsoft RTA connect URI from OpenXBL's documented /rta endpoint
+    /// (probe-verified 8 Aug 2026: the nonce-authorized socket accepts the account-level
+    /// richpresence subscription that direct XSTS auth refuses). One budgeted request per
+    /// call; the nonce is single-use, so every presence (re)connect mints afresh. Rides
+    /// the same boundary as every other call — scheduler wait, rate-limit capture,
+    /// envelope unwrap, outage recording — with zero special cases.
+    /// </summary>
+    public async Task<Uri> GetRtaConnectUriAsync(CancellationToken ct = default)
+    {
+        using var doc = await GetAsync("rta", ct).ConfigureAwait(false);
+        var nonce = doc.RootElement.ValueKind == JsonValueKind.Object
+            && doc.RootElement.TryGetProperty("nonce", out var el)
+            && el.ValueKind == JsonValueKind.String
+                ? el.GetString()
+                : null;
+        if (string.IsNullOrWhiteSpace(nonce))
+        {
+            throw new XboxApiException(
+                "OpenXBL's RTA response carried no connection nonce.",
+                kind: ApiFailureKind.MalformedResponse);
+        }
+        return new Uri($"wss://rta.xboxlive.com/connect?nonce={Uri.EscapeDataString(nonce)}");
+    }
+
     private Task<JsonDocument> GetAsync(string path, CancellationToken ct) =>
         RequestAsync(HttpMethod.Get, path, jsonBody: null, ct);
 

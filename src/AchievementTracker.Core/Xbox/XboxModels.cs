@@ -131,6 +131,16 @@ public sealed record XboxWatcherOptions(
     /// </summary>
     public IReadOnlyCollection<string> HiddenPresenceDeviceTypes { get; init; } = [];
 
+    /// <summary>
+    /// The base presence cadence while the presence PUSH channel is healthy (owner
+    /// decision 8 Aug 2026: five minutes). Launches are detected by push — probe-proven
+    /// within seconds on PC and console — so this poll only catches what a
+    /// dead-but-undetected socket might miss; a poke still runs a pass immediately, and
+    /// any unhealthiness restores the normal cadence within one tick. Cuts presence
+    /// spend from ~60–120 calls/hour to ~12 plus one confirm per pushed change.
+    /// </summary>
+    public TimeSpan PresenceSafetyInterval { get; init; } = TimeSpan.FromMinutes(5);
+
     public static XboxWatcherOptions Default { get; } = new(
         TimeSpan.FromSeconds(5),
         TimeSpan.FromSeconds(60),
