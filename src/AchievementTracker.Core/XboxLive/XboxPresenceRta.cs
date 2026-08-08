@@ -145,11 +145,18 @@ public sealed class XboxPresenceRta : IAsyncDisposable
     }
 
     /// <summary>
-    /// The material content of a pushed richpresence event: top-level presence state
-    /// plus the sorted (device, titleId, state, isGame) tuples of presenceDetails —
-    /// deliberately EXCLUDING presence/rich-presence text and the isPrimary flag,
-    /// which flap without the tracked picture changing. Null = unreadable, and the
-    /// caller must poke (fail-open).
+    /// The material content of a pushed richpresence event: the sorted
+    /// (device, titleId, state) tuples of the GAME entries in presenceDetails — and
+    /// nothing else. Excluded on purpose: presence/rich-presence text and isPrimary
+    /// (flap without the picture changing, owner-observed within the hour of 0.52.18);
+    /// entries marked isGame:false and the account's top-level Online/Offline flag
+    /// (owner's OpenXBL dashboard, 8 Aug 2026 evening: shell/app churn on an idle PC —
+    /// the "Online"/Xbox-app rows the REST parser itself filters out — kept opening
+    /// attention windows, pairs of presence calls a minute apart). An entry missing
+    /// the isGame flag COUNTS — only an explicit false is excluded — so an omitted
+    /// flag can never hide a launch, and an unreadable payload returns null so the
+    /// caller pokes (fail-open). An empty game set prints as "" — the games→none
+    /// transition still differs from games-present, so quits always poke.
     /// </summary>
     public static string? PresenceFingerprint(System.Text.Json.JsonElement payload)
     {
@@ -164,6 +171,11 @@ public sealed class XboxPresenceRta : IAsyncDisposable
         foreach (var detail in details.EnumerateArray())
         {
             if (detail.ValueKind != System.Text.Json.JsonValueKind.Object) return null;
+            if (detail.TryGetProperty("isGame", out var gameEl)
+                && gameEl.ValueKind == System.Text.Json.JsonValueKind.False)
+            {
+                continue;
+            }
             var device = detail.TryGetProperty("device", out var deviceEl)
                 && deviceEl.ValueKind == System.Text.Json.JsonValueKind.String
                     ? deviceEl.GetString() : "?";
@@ -174,16 +186,10 @@ public sealed class XboxPresenceRta : IAsyncDisposable
             var state = detail.TryGetProperty("state", out var stateEl)
                 && stateEl.ValueKind == System.Text.Json.JsonValueKind.String
                     ? stateEl.GetString() : "?";
-            var isGame = detail.TryGetProperty("isGame", out var gameEl)
-                && gameEl.ValueKind == System.Text.Json.JsonValueKind.True;
-            parts.Add($"{device}|{titleId}|{state}|{isGame}");
+            parts.Add($"{device}|{titleId}|{state}");
         }
         parts.Sort(StringComparer.Ordinal);
-
-        var presenceState = payload.TryGetProperty("presenceState", out var ps)
-            && ps.ValueKind == System.Text.Json.JsonValueKind.String
-                ? ps.GetString() : "?";
-        return $"{presenceState}::{string.Join(",", parts)}";
+        return string.Join(",", parts);
     }
 
     private void SchedulePoke()

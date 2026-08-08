@@ -153,18 +153,23 @@ public sealed class XboxWatcher : IAsyncDisposable
                 // design assigns to the BASE cadence. Fast presence is funded by RTA
                 // relieving a running title's achievement polls; with nothing running
                 // there is nothing to relieve.
-                // Presence push relief (owner decision 8 Aug 2026): a HEALTHY presence
-                // channel outranks both cadences below — pushes carry every start/stop
-                // (probe-proven on PC and console), so the poll is only the safety net
-                // against silent loss, and a poke runs the pass immediately anyway.
-                // Inside the post-poke attention window the fast cadence holds, because
-                // REST presence lags its own push on transitions (0.52.20). Any
-                // unhealthiness falls straight through to the pre-existing logic.
+                // Presence push relief (owner decision 8 Aug 2026, cadence revised the
+                // same evening on his live evidence): pushes are RELIABLE FOR LAUNCHES
+                // — probe-proven in seconds on both devices — but NOT for quits: twice
+                // tonight a quit event never arrived promptly and the game lingered
+                // until a poll noticed (0.52.20's Halo report, then again under the
+                // dedupe). So the 5-minute relaxation applies only while NOTHING is
+                // playing — the idle hours, which are most hours; a LIVE session keeps
+                // the base cadence as the quit guarantor, and the post-poke attention
+                // window holds the fast cadence while a transition settles (REST lags
+                // its own push). Any unhealthiness falls through to the old logic.
                 var presenceInterval = _presenceRtaHealthy()
                     ? (now.UtcTicks < Interlocked.Read(ref _attentionUntilTicks)
                         ? TimeSpan.FromTicks(Math.Min(
                             _options.RtaPresenceInterval.Ticks, _options.PresenceInterval.Ticks))
-                        : _options.PresenceSafetyInterval)
+                        : activeTitles.Count > 0
+                            ? _options.PresenceInterval
+                            : _options.PresenceSafetyInterval)
                     : activeTitles.Count > 0
                         && _rtaConnected()
                         && activeTitles.Keys.All(id => _rtaCovered(id))

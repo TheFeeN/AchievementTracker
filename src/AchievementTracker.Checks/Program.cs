@@ -6797,12 +6797,15 @@ internal static partial class Program
 
     private static async Task CheckXboxWatcherPresenceSafetyCadenceAsync()
     {
-        // Owner decision (8 Aug 2026): a HEALTHY presence channel relaxes the base
-        // presence poll to the 5-minute safety cadence; a poke runs the pass NOW; any
-        // unhealthiness restores the normal cadence within one tick.
+        // Owner decision (8 Aug 2026, cadence revised the same evening on his live
+        // evidence): a HEALTHY presence channel relaxes the base poll to the 5-minute
+        // safety cadence ONLY while nothing is playing — pushes are reliable for
+        // launches but not for quits, so a live session keeps the 60 s base cadence
+        // as the quit guarantor. A poke runs the pass NOW; any unhealthiness restores
+        // the normal cadence within one tick.
         await WithCacheAsync(async cache =>
         {
-            var source = new FakeXboxSource();
+            var source = new FakeXboxSource { CurrentPresence = new XboxPresence(true, []) };
             var options = new XboxWatcherOptions(
                 TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(60),
                 TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(45), TimeSpan.FromSeconds(1))
@@ -6854,6 +6857,22 @@ internal static partial class Program
             clock.Advance(TimeSpan.FromSeconds(65));
             await clock.PumpAsync();
             Equal(baseline + 5, Volatile.Read(ref source.PresenceCalls));
+
+            // A LIVE session under a healthy channel keeps the base cadence — the
+            // quit guarantor (owner evidence 8 Aug 2026: the quit push twice never
+            // arrived promptly and Halo lingered until a poll noticed).
+            healthy = true;
+            source.CurrentPresence = new XboxPresence(true, [
+                new XboxActiveTitle("title", "Game", "PC")]);
+            clock.Advance(TimeSpan.FromMinutes(5));
+            await clock.PumpAsync();
+            Equal(baseline + 6, Volatile.Read(ref source.PresenceCalls)); // observes the launch
+            clock.Advance(TimeSpan.FromSeconds(35));
+            await clock.PumpAsync();
+            Equal(baseline + 6, Volatile.Read(ref source.PresenceCalls)); // 35 s < 60 s base
+            clock.Advance(TimeSpan.FromSeconds(30));
+            await clock.PumpAsync();
+            Equal(baseline + 7, Volatile.Read(ref source.PresenceCalls)); // 65 s ≥ base, not 5 min
         });
     }
 
@@ -6878,6 +6897,19 @@ internal static partial class Program
               {"device":"Scarlett","presenceText":"Destiny","state":"LastSeen",
                "titleId":"247546985","isGame":true,"isPrimary":true}]}
             """;
+        // Shell/app rows (isGame:false — the same class the REST parser filters by
+        // name) and the account's top-level flag joining or flapping must not change
+        // the print: the owner's OpenXBL dashboard showed exactly that churn opening
+        // attention windows all evening (0.52.22).
+        const string shellChurn = """
+            {"presenceState":"Away","presenceText":"Online","presenceDetails":[
+              {"device":"Scarlett","presenceText":"In orbit","state":"Active",
+               "titleId":"247546985","isGame":true,"isPrimary":false},
+              {"device":"WindowsOneCore","presenceText":"Online","state":"Active",
+               "titleId":"704208617","isGame":false,"isPrimary":true},
+              {"device":"WindowsOneCore","presenceText":"Online","state":"Active",
+               "titleId":"1022622766","isGame":false,"isPrimary":false}]}
+            """;
         static string? PrintOf(string json)
         {
             using var doc = JsonDocument.Parse(json);
@@ -6885,9 +6917,15 @@ internal static partial class Program
         }
         True(PrintOf(orbit) is not null);
         Equal(PrintOf(orbit)!, PrintOf(strike)!);          // text + isPrimary churn: same print
+        Equal(PrintOf(orbit)!, PrintOf(shellChurn)!);      // shells + account flag: same print
         True(PrintOf(orbit) != PrintOf(quit));             // a state transition: different
         True(PrintOf("""{"change":1}""") is null);         // shape drift fails open
         True(PrintOf("""[1,2,3]""") is null);
+        // Only an EXPLICIT isGame:false is excluded — a missing flag counts, so an
+        // omitted field can never hide a launch; and no games at all prints "".
+        True(PrintOf("""{"presenceDetails":[{"device":"Scarlett","state":"Active","titleId":"1"}]}""")
+            != PrintOf("""{"presenceDetails":[]}"""));
+        Equal("", PrintOf("""{"presenceDetails":[]}""")!);
 
         // Live behavior: a text-only re-push schedules NOTHING; a state change pokes.
         var socket = new FakeRtaSocket();
