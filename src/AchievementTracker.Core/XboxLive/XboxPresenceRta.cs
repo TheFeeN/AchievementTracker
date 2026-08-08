@@ -51,11 +51,14 @@ public sealed class XboxPresenceRta : IAsyncDisposable
         _connection.Disconnected += _ =>
         {
             _subscribed = false;
+            // A new socket's event stream starts from unknown state; the resubscribe's
+            // own poke re-anchors, so nothing real can be suppressed by a stale print.
+            _lastEventFingerprint = null;
             HealthChanged?.Invoke();
         };
-        // Any pushed change — and any Resync loss signal — is answered the same way:
-        // one confirmed snapshot through the ordinary presence path.
-        _connection.EventReceived += (_, _) => SchedulePoke();
+        // Any MATERIAL pushed change — and any Resync loss signal — is answered the
+        // same way: one confirmed snapshot through the ordinary presence path.
+        _connection.EventReceived += (_, payload) => OnEventReceived(payload);
         _connection.ResyncRequested += SchedulePoke;
     }
 
@@ -117,6 +120,70 @@ public sealed class XboxPresenceRta : IAsyncDisposable
                 return;
             }
         }
+    }
+
+    // Touched only on the connection's receive-loop thread (events and disconnects
+    // both dispatch from there, sequentially), so no lock is needed.
+    private string? _lastEventFingerprint;
+
+    /// <summary>
+    /// Owner-observed 8 Aug 2026, within the hour of `0.52.18` going live: during
+    /// stable play his game re-pushed presence with only cosmetic differences —
+    /// rich-presence text rewrites — and every push bought a confirm poll ("it synced
+    /// again", ~1–2 min apart, each one OpenXBL call). A poke is now warranted only
+    /// when the MATERIAL presence picture changed: the set of devices, titles, and
+    /// their states. Anything the fingerprint cannot read fails OPEN to a poke, so a
+    /// service shape-change can never silence real transitions; the 5-minute safety
+    /// poll bounds every remaining case.
+    /// </summary>
+    private void OnEventReceived(System.Text.Json.JsonElement payload)
+    {
+        var fingerprint = PresenceFingerprint(payload);
+        if (fingerprint is not null && fingerprint == _lastEventFingerprint) return;
+        _lastEventFingerprint = fingerprint;
+        SchedulePoke();
+    }
+
+    /// <summary>
+    /// The material content of a pushed richpresence event: top-level presence state
+    /// plus the sorted (device, titleId, state, isGame) tuples of presenceDetails —
+    /// deliberately EXCLUDING presence/rich-presence text and the isPrimary flag,
+    /// which flap without the tracked picture changing. Null = unreadable, and the
+    /// caller must poke (fail-open).
+    /// </summary>
+    public static string? PresenceFingerprint(System.Text.Json.JsonElement payload)
+    {
+        if (payload.ValueKind != System.Text.Json.JsonValueKind.Object) return null;
+        if (!payload.TryGetProperty("presenceDetails", out var details)
+            || details.ValueKind != System.Text.Json.JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        var parts = new List<string>();
+        foreach (var detail in details.EnumerateArray())
+        {
+            if (detail.ValueKind != System.Text.Json.JsonValueKind.Object) return null;
+            var device = detail.TryGetProperty("device", out var deviceEl)
+                && deviceEl.ValueKind == System.Text.Json.JsonValueKind.String
+                    ? deviceEl.GetString() : "?";
+            var titleId = detail.TryGetProperty("titleId", out var titleEl)
+                ? (titleEl.ValueKind == System.Text.Json.JsonValueKind.String
+                    ? titleEl.GetString() : titleEl.GetRawText())
+                : "?";
+            var state = detail.TryGetProperty("state", out var stateEl)
+                && stateEl.ValueKind == System.Text.Json.JsonValueKind.String
+                    ? stateEl.GetString() : "?";
+            var isGame = detail.TryGetProperty("isGame", out var gameEl)
+                && gameEl.ValueKind == System.Text.Json.JsonValueKind.True;
+            parts.Add($"{device}|{titleId}|{state}|{isGame}");
+        }
+        parts.Sort(StringComparer.Ordinal);
+
+        var presenceState = payload.TryGetProperty("presenceState", out var ps)
+            && ps.ValueKind == System.Text.Json.JsonValueKind.String
+                ? ps.GetString() : "?";
+        return $"{presenceState}::{string.Join(",", parts)}";
     }
 
     private void SchedulePoke()

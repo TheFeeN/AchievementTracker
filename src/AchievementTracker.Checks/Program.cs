@@ -112,6 +112,7 @@ internal static partial class Program
             ("Ticket-mode RTA connects mint per cycle with no auth header", CheckRtaTicketConnectAsync),
             ("A planned RTA rotation reconnects immediately without backoff", CheckRtaSessionRotationAsync),
             ("The presence channel subscribes, coalesces pokes, and reports health", CheckPresenceRtaLifecycleAsync),
+            ("Text-only presence re-pushes are suppressed; transitions poke", CheckPresenceRtaEventFingerprintAsync),
             ("A healthy presence channel relaxes the poll and pokes run now", CheckXboxWatcherPresenceSafetyCadenceAsync),
             ("Presence channel status wording and app wiring are pinned", CheckPresenceRtaStatusAndWiringAsync),
             ("RTA non-Achieved frames capture verbatim without toasting", CheckRtaWatcherProgressCaptureAsync),
@@ -6839,6 +6840,79 @@ internal static partial class Program
             await clock.PumpAsync();
             Equal(baseline + 3, Volatile.Read(ref source.PresenceCalls));
         });
+    }
+
+    private static async Task CheckPresenceRtaEventFingerprintAsync()
+    {
+        // Owner-observed within the hour of 0.52.18 going live: stable play re-pushes
+        // presence with only text differences, and every push bought a confirm poll.
+        // The fingerprint keeps device/title/state/isGame and the top-level state,
+        // ignores presence text and isPrimary, and fails OPEN (null) when unreadable.
+        const string orbit = """
+            {"presenceState":"Online","presenceText":"In orbit","presenceDetails":[
+              {"device":"Scarlett","presenceText":"In orbit","state":"Active",
+               "titleId":"247546985","isGame":true,"isPrimary":true}]}
+            """;
+        const string strike = """
+            {"presenceState":"Online","presenceText":"Strike - Lake of Shadows","presenceDetails":[
+              {"device":"Scarlett","presenceText":"Strike - Lake of Shadows","state":"Active",
+               "titleId":"247546985","isGame":true,"isPrimary":false}]}
+            """;
+        const string quit = """
+            {"presenceState":"Offline","presenceText":"Destiny","presenceDetails":[
+              {"device":"Scarlett","presenceText":"Destiny","state":"LastSeen",
+               "titleId":"247546985","isGame":true,"isPrimary":true}]}
+            """;
+        static string? PrintOf(string json)
+        {
+            using var doc = JsonDocument.Parse(json);
+            return XboxPresenceRta.PresenceFingerprint(doc.RootElement);
+        }
+        True(PrintOf(orbit) is not null);
+        Equal(PrintOf(orbit)!, PrintOf(strike)!);          // text + isPrimary churn: same print
+        True(PrintOf(orbit) != PrintOf(quit));             // a state transition: different
+        True(PrintOf("""{"change":1}""") is null);         // shape drift fails open
+        True(PrintOf("""[1,2,3]""") is null);
+
+        // Live behavior: a text-only re-push schedules NOTHING; a state change pokes.
+        var socket = new FakeRtaSocket();
+        var pokes = 0;
+        var debounceHolds = new System.Collections.Concurrent.ConcurrentQueue<TaskCompletionSource>();
+        await using var connection = new RtaConnection(
+            _ => Task.FromResult(new RtaConnectTicket(new Uri("wss://example.test/connect"), null)),
+            socketFactory: () => socket,
+            delay: (_, ct) => Task.Delay(Timeout.InfiniteTimeSpan, ct));
+        await using var presence = new XboxPresenceRta(connection, "123456",
+            delay: (_, _) =>
+            {
+                var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                debounceHolds.Enqueue(hold);
+                return hold.Task;
+            });
+        presence.PokeRequested += () => Interlocked.Increment(ref pokes);
+        presence.Start();
+        await socket.WaitForSentAsync(1);
+        socket.Deliver($"[1,{FakeRtaSocket.SequenceOf(socket.Sent[0])},0,55,null]");
+        await WaitForConditionAsync(() => Volatile.Read(ref pokes) == 1, "the initial poke");
+
+        socket.Deliver($"[3,55,{orbit.ReplaceLineEndings("")}]");
+        await WaitForConditionAsync(() => debounceHolds.Count == 1, "the first event's debounce");
+        True(debounceHolds.TryDequeue(out var firstHold));
+        firstHold!.TrySetResult();
+        await WaitForConditionAsync(() => Volatile.Read(ref pokes) == 2, "the first event's poke");
+
+        // The same material picture with different text: suppressed outright.
+        socket.Deliver($"[3,55,{strike.ReplaceLineEndings("")}]");
+        await Task.Delay(100);
+        Equal(0, debounceHolds.Count);
+        Equal(2, Volatile.Read(ref pokes));
+
+        // A real transition (Active -> LastSeen) pokes again.
+        socket.Deliver($"[3,55,{quit.ReplaceLineEndings("")}]");
+        await WaitForConditionAsync(() => debounceHolds.Count == 1, "the transition's debounce");
+        True(debounceHolds.TryDequeue(out var quitHold));
+        quitHold!.TrySetResult();
+        await WaitForConditionAsync(() => Volatile.Read(ref pokes) == 3, "the transition's poke");
     }
 
     private static Task CheckPresenceRtaStatusAndWiringAsync()
