@@ -21,6 +21,7 @@ public sealed class XboxWatcher : IAsyncDisposable
     private readonly Func<string, bool> _rtaCovered;
     private readonly Func<bool> _rtaConnected;
     private readonly Func<bool> _presenceRtaHealthy;
+    private readonly Func<bool> _titlePresenceCovered;
     private CancellationTokenSource? _cts;
     private Task? _loop;
     private int _isPaused;
@@ -42,7 +43,8 @@ public sealed class XboxWatcher : IAsyncDisposable
         Func<TimeSpan, CancellationToken, Task>? delay = null,
         Func<string, bool>? rtaCovered = null,
         Func<bool>? rtaConnected = null,
-        Func<bool>? presenceRtaHealthy = null)
+        Func<bool>? presenceRtaHealthy = null,
+        Func<bool>? titlePresenceCovered = null)
     {
         _source = source;
         _cache = cache;
@@ -65,6 +67,11 @@ public sealed class XboxWatcher : IAsyncDisposable
         // healthy, the base presence poll relaxes to the safety cadence — pushes carry the
         // launches, the poll only guards against silent loss. Default: never relaxed.
         _presenceRtaHealthy = presenceRtaHealthy ?? (static () => false);
+        // 0.52.29: true while the PER-TITLE layer holds live subscriptions on a connected
+        // socket. Earns the same idle relaxation as the account-wide channel, which is the
+        // state the owner is actually in most of the time. Default: never — so nothing that
+        // does not wire this sees any cadence change.
+        _titlePresenceCovered = titlePresenceCovered ?? (static () => false);
     }
 
     /// <summary>
@@ -174,25 +181,43 @@ public sealed class XboxWatcher : IAsyncDisposable
                 // the base cadence as the quit guarantor, and the post-poke attention
                 // window holds the fast cadence while a transition settles (REST lags
                 // its own push). Any unhealthiness falls through to the old logic.
-                var healthyPush = _presenceRtaHealthy();
+                // 0.52.29 (owner decision 9 Aug 2026, on his own live evidence): the
+                // PER-TITLE layer now earns the idle relaxation too. Until this, relief
+                // required the ACCOUNT-WIDE subscription — which Microsoft grants by a
+                // per-connection lottery he mostly loses, so the arc's headline saving
+                // almost never applied: his normal state polled 60/hour while idle rather
+                // than the intended 12. Per-title coverage is deterministic on his own
+                // XSTS and pushes start/stop for the 20 most recent titles within seconds.
+                // ACCEPTED COST, his words: a title OUTSIDE that set is noticed in up to
+                // the safety interval instead of 60 s — "If needed i can run a manual sync
+                // to catch the game if it's not showing" — and once seen active it
+                // subscribes live, so the gap never recurs for that game.
+                var accountWidePush = _presenceRtaHealthy();
+                var perTitlePush = _titlePresenceCovered();
+                var pushCovered = accountWidePush || perTitlePush;
                 var settling = now.UtcTicks < Interlocked.Read(ref _attentionUntilTicks);
-                var presenceInterval = healthyPush
-                    ? (settling
-                        ? TimeSpan.FromTicks(Math.Min(
-                            _options.RtaPresenceInterval.Ticks, _options.PresenceInterval.Ticks))
-                        : activeTitles.Count > 0
-                            ? _options.PresenceInterval
-                            : _options.PresenceSafetyInterval)
+                var fastCadence = TimeSpan.FromTicks(Math.Min(
+                    _options.RtaPresenceInterval.Ticks, _options.PresenceInterval.Ticks));
+                var presenceInterval =
+                    // A transition settles fast under EITHER layer: REST lags its own push,
+                    // so relaxing straight back after a quit poke would confirm nothing.
+                    settling && pushCovered ? fastCadence
+                    // Nothing playing and something is pushing: the safety poll.
+                    : pushCovered && activeTitles.Count == 0 ? _options.PresenceSafetyInterval
+                    // A LIVE session under the account-wide channel keeps the quit
+                    // guarantor (0.52.22) — unchanged.
+                    : accountWidePush && activeTitles.Count > 0 ? _options.PresenceInterval
+                    // Candidate-5 fast presence, unchanged: funded by RTA relieving a
+                    // running title's achievement polls.
                     : activeTitles.Count > 0
                         && _rtaConnected()
                         && activeTitles.Keys.All(id => _rtaCovered(id))
-                    ? TimeSpan.FromTicks(Math.Min(
-                        _options.RtaPresenceInterval.Ticks, _options.PresenceInterval.Ticks))
+                    ? fastCadence
                     : _options.PresenceInterval;
                 // Publish the decision the loop just made, so the tooltip quotes reality
                 // rather than a constant. Written only on a real change: the ordinary tick
                 // must stay allocation-free.
-                var reason = !healthyPush ? XboxPresenceCadenceReason.Degraded
+                var reason = !pushCovered ? XboxPresenceCadenceReason.Degraded
                     : settling ? XboxPresenceCadenceReason.Settling
                     : activeTitles.Count > 0 ? XboxPresenceCadenceReason.Playing
                     : XboxPresenceCadenceReason.Idle;

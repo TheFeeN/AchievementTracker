@@ -118,6 +118,8 @@ internal static partial class Program
             ("A refused presence subscribe recycles the socket, paced", CheckPresenceRtaRefusalRecycleAsync),
             ("Recent titles hold presence subscriptions; started and ended poke", CheckTitlePresencePushAsync),
             ("A healthy presence channel relaxes the poll and pokes run now", CheckXboxWatcherPresenceSafetyCadenceAsync),
+            ("Per-title coverage earns the idle relaxation on its own",
+                CheckPerTitleCoverageRelaxesIdlePollAsync),
             ("Presence channel status wording and app wiring are pinned", CheckPresenceRtaStatusAndWiringAsync),
             ("The presence push channel spends nothing while Xbox auto-sync is paused",
                 CheckPresenceRtaPausedSpendsNothingAsync),
@@ -6834,7 +6836,7 @@ internal static partial class Program
             // so the line can never quote a number the watcher is not actually using.
             Equal(XboxPresenceCadenceReason.Idle, watcher.PresenceCadence.Reason);
             Equal(TimeSpan.FromMinutes(5), watcher.PresenceCadence.Interval);
-            Equal("Real-time presence: connected — presence poll relaxed to 5 min while idle",
+            Equal("Real-time presence: connected",
                 XboxPresenceRtaStatus.Line(true, true, watcher.PresenceCadence));
 
             // Healthy: the 60 s base cadence no longer polls…
@@ -6863,7 +6865,7 @@ internal static partial class Program
             // The 30 s the owner actually watched on 9 Aug 2026, now stated honestly.
             Equal(XboxPresenceCadenceReason.Settling, watcher.PresenceCadence.Reason);
             Equal(TimeSpan.FromSeconds(30), watcher.PresenceCadence.Interval);
-            Equal("Real-time presence: connected — presence poll every 30 s while a change settles",
+            Equal("Real-time presence: connected — 30 s",
                 XboxPresenceRtaStatus.Line(true, true, watcher.PresenceCadence));
 
             // …and once the window expires, quiet again until the safety cadence.
@@ -6901,8 +6903,73 @@ internal static partial class Program
             // 60 s cadence is real, so wording and behaviour cannot drift apart.
             Equal(XboxPresenceCadenceReason.Playing, watcher.PresenceCadence.Reason);
             Equal(TimeSpan.FromSeconds(60), watcher.PresenceCadence.Interval);
-            Equal("Real-time presence: connected — presence poll every 60 s while a game is running",
+            Equal("Real-time presence: connected — 60 s",
                 XboxPresenceRtaStatus.Line(true, true, watcher.PresenceCadence));
+        });
+    }
+
+    private static async Task CheckPerTitleCoverageRelaxesIdlePollAsync()
+    {
+        // 0.52.29 (owner decision 9 Aug 2026, on his own live evidence). The idle
+        // relaxation used to require the ACCOUNT-WIDE subscription — which Microsoft grants
+        // by a per-connection lottery he mostly loses — so the arc's headline saving almost
+        // never applied: his NORMAL state polled 60/hour while idle instead of the intended
+        // 12. Per-title coverage is deterministic on his own sign-in, so it now earns the
+        // same relief. Accepted cost, his words: a title outside the subscribed set is
+        // noticed in up to the safety interval instead of 60 s — "If needed i can run a
+        // manual sync to catch the game if it's not showing".
+        await WithCacheAsync(async cache =>
+        {
+            var source = new FakeXboxSource { CurrentPresence = new XboxPresence(true, []) };
+            var options = new XboxWatcherOptions(
+                TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(60),
+                TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(45), TimeSpan.FromSeconds(1))
+            { PresenceSafetyInterval = TimeSpan.FromMinutes(5) };
+            var perTitle = false;
+            using var clock = new DeterministicWatcherClock();
+            // Account-wide REFUSED throughout — the state this candidate is about.
+            await using var watcher = new XboxWatcher(source, cache, "account", () => 0, options,
+                utcNow: clock.UtcNow, delay: clock.DelayAsync,
+                presenceRtaHealthy: () => false,
+                titlePresenceCovered: () => perTitle);
+            watcher.Start();
+
+            await clock.WaitParkedAsync();
+            var baseline = Volatile.Read(ref source.PresenceCalls);
+            True(baseline > 0);
+
+            // Neither layer covering: the pre-arc 60 s base cadence, unchanged.
+            Equal(XboxPresenceCadenceReason.Degraded, watcher.PresenceCadence.Reason);
+            Equal(TimeSpan.FromSeconds(60), watcher.PresenceCadence.Interval);
+            clock.Advance(TimeSpan.FromSeconds(65));
+            await clock.PumpAsync();
+            Equal(baseline + 1, Volatile.Read(ref source.PresenceCalls));
+
+            // Per-title coverage arrives: idle relaxes within one tick.
+            perTitle = true;
+            clock.Advance(TimeSpan.FromSeconds(5));
+            await clock.PumpAsync();
+            Equal(XboxPresenceCadenceReason.Idle, watcher.PresenceCadence.Reason);
+            Equal(TimeSpan.FromMinutes(5), watcher.PresenceCadence.Interval);
+
+            // THE SAVING: 90 s no longer buys a poll where it used to buy one…
+            var relaxed = Volatile.Read(ref source.PresenceCalls);
+            clock.Advance(TimeSpan.FromSeconds(90));
+            await clock.PumpAsync();
+            Equal(relaxed, Volatile.Read(ref source.PresenceCalls));
+
+            // …and the safety cadence is what does.
+            clock.Advance(TimeSpan.FromMinutes(4));
+            await clock.PumpAsync();
+            Equal(relaxed + 1, Volatile.Read(ref source.PresenceCalls));
+
+            // Coverage lost: the base cadence is back within one tick (invariant 1 — no
+            // failure mode may be worse than the pre-change app).
+            perTitle = false;
+            clock.Advance(TimeSpan.FromSeconds(65));
+            await clock.PumpAsync();
+            Equal(relaxed + 2, Volatile.Read(ref source.PresenceCalls));
+            Equal(XboxPresenceCadenceReason.Degraded, watcher.PresenceCadence.Reason);
         });
     }
 
@@ -7220,14 +7287,15 @@ internal static partial class Program
 
         True(XboxPresenceRtaStatus.Line(false, false, idle) is null);
         True(XboxPresenceRtaStatus.Line(false, true, idle) is null);
-        Equal("Real-time presence: connected — presence poll relaxed to 5 min while idle",
-            XboxPresenceRtaStatus.Line(true, true, idle));
-        Equal("Real-time presence: connected — presence poll every 60 s while a game is running",
+        // Full coverage is SILENT at the safety cadence — the resting state needs no number.
+        Equal("Real-time presence: connected", XboxPresenceRtaStatus.Line(true, true, idle));
+        // …and names the cadence the moment spend rises above it.
+        Equal("Real-time presence: connected — 60 s",
             XboxPresenceRtaStatus.Line(true, true, playing));
-        Equal("Real-time presence: connected — presence poll every 30 s while a change settles",
+        Equal("Real-time presence: connected — 30 s",
             XboxPresenceRtaStatus.Line(true, true, settling));
-        // The three healthy states must be DISTINGUISHABLE — a wording change that collapsed
-        // any two of them back together would re-create the defect this candidate fixes.
+        // The three healthy states must stay DISTINGUISHABLE — collapsing any two back
+        // together would re-create the 0.52.28 defect in a shorter disguise.
         True(XboxPresenceRtaStatus.Line(true, true, idle)
             != XboxPresenceRtaStatus.Line(true, true, playing));
         True(XboxPresenceRtaStatus.Line(true, true, playing)
@@ -7236,14 +7304,24 @@ internal static partial class Program
         // be misread the way "1 min" beside "5 min" can.
         True(XboxPresenceRtaStatus.Line(true, true, playing)!
             .Contains("60 s", StringComparison.Ordinal));
-        Equal("Real-time presence: connected — presence poll relaxed to 5 min while idle",
+        Equal("Real-time presence: connected",
             XboxPresenceRtaStatus.Line(true, true, idle, perTitleCount: 20));
-        Equal("Real-time presence: your 20 recent games push instantly — other titles poll at the normal cadence",
+        // 0.52.29: partial coverage ALWAYS names its cadence — a caveated state, and the
+        // number is what qualifies it now this layer earns the relaxation too. The game
+        // count is gone (owner: not needed); the count still SELECTS this line.
+        Equal("Real-time presence: partial connection — 5 min",
             XboxPresenceRtaStatus.Line(true, false, idle, perTitleCount: 20));
-        Equal("Real-time presence: your 3 recent games push instantly — other titles poll at the normal cadence",
+        Equal("Real-time presence: partial connection — 5 min",
             XboxPresenceRtaStatus.Line(false, false, idle, perTitleCount: 3));
-        Equal("Real-time presence: reconnecting — presence polls at the normal cadence",
-            XboxPresenceRtaStatus.Line(true, false, idle));
+        // …and it MOVES with the cadence rather than being a second constant.
+        Equal("Real-time presence: partial connection — 60 s",
+            XboxPresenceRtaStatus.Line(false, false, playing, perTitleCount: 3));
+        True(XboxPresenceRtaStatus.Line(false, false, idle, perTitleCount: 3)
+            != XboxPresenceRtaStatus.Line(false, false, playing, perTitleCount: 3));
+        // No push at all: the cadence really is the degraded one, so quote that.
+        var degraded = new XboxPresenceCadence(TimeSpan.FromSeconds(60), XboxPresenceCadenceReason.Degraded);
+        Equal("Real-time presence: reconnecting — 60 s",
+            XboxPresenceRtaStatus.Line(true, false, degraded));
 
         // App wiring pins (counted, exact — the outage-dot idiom): constructed on the
         // shared toggle gate, relaxing the watcher through the health seam, rotating
@@ -7257,7 +7335,10 @@ internal static partial class Program
         // the pause flag is the argument — not a constant someone wired in by mistake.
         Equal(1, CountOf(vm, "if (!XboxPresenceRtaGate.ShouldStart(_settings.XboxRtaEnabled,"));
         Equal(1, CountOf(vm, "_settings.IsXboxConfigured, _client is not null, IsAutoSyncPaused)) return;"));
-        Equal(1, CountOf(vm, "presenceRtaHealthy: () => _presenceRta?.IsHealthy == true);"));
+        Equal(1, CountOf(vm, "presenceRtaHealthy: () => _presenceRta?.IsHealthy == true,"));
+        // 0.52.29: the per-title layer is wired to the SAME relief seam. Behaviourally
+        // pinned in the watcher cadence check; this only pins that the app connects it.
+        Equal(1, CountOf(vm, "titlePresenceCovered: () => _titlePresence?.SubscribedCount > 0"));
         Equal(1, CountOf(vm, "SessionLifetime = TimeSpan.FromMinutes(90),"));
         Equal(1, CountOf(vm, "_presenceRta.PokeRequested += () => _watcher?.RequestPresencePoll();"));
         Equal(1, CountOf(vm, "await _presenceRta.DisposeAsync();"));

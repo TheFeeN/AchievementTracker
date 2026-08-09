@@ -414,7 +414,12 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
                 && _rtaConnection?.AuthFailed != true,
             // The presence PUSH channel relaxes the base poll to the safety cadence
             // (owner decision 8 Aug 2026); reads false the moment anything degrades.
-            presenceRtaHealthy: () => _presenceRta?.IsHealthy == true);
+            presenceRtaHealthy: () => _presenceRta?.IsHealthy == true,
+            // 0.52.29: the per-title layer earns the same idle relaxation. Deterministic on
+            // this account's own XSTS, unlike the account-wide lottery, so this is the
+            // relief that actually applies most of the time.
+            titlePresenceCovered: () => _titlePresence?.SubscribedCount > 0
+                && _rtaConnection?.IsConnected == true);
         _watcher.PresenceChanged += p => RunOnUi(() => OnPresenceChanged(p));
         _watcher.AchievementUnlocked += (titleId, def, at) => RunOnUi(() => OnAchievementUnlocked(titleId, def, at));
         _watcher.StateRefreshed += s => RunOnUi(() => OnStateRefreshed(s));

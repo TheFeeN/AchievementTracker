@@ -298,27 +298,39 @@ public static class XboxPresenceRtaStatus
     {
         ArgumentNullException.ThrowIfNull(cadence);
         if (!configured && perTitleCount <= 0) return null;
+        // 0.52.29 (owner picked this from three rendered mocks): short labels, no
+        // explanatory clause — he knows the model now and called the long form "long for
+        // no reason". Coverage is the LABEL, cadence is the NUMBER, and the number is
+        // bare: no "polls" suffix, no game count.
+        //
+        // FULL coverage stays SILENT while relaxed: that is the expected resting state, so
+        // no news is good news, and a number appearing means spend is above the safety
+        // cadence. PARTIAL always names its cadence — it is a caveated state, and the
+        // number is what qualifies it now that this layer earns the relaxation too.
+        var interval = Cadence(cadence.Interval);
         if (configured && healthy)
         {
-            // Seconds deliberately stay seconds here even at a whole minute: "60 s" beside
-            // "5 min" is unmistakable at a glance, where "1 min" beside "5 min" is exactly
-            // the misreading this line exists to stop.
-            var seconds = (long)cadence.Interval.TotalSeconds;
-            return cadence.Reason switch
-            {
-                XboxPresenceCadenceReason.Settling => string.Create(CultureInfo.InvariantCulture,
-                    $"Real-time presence: connected — presence poll every {seconds} s while a change settles"),
-                XboxPresenceCadenceReason.Playing => string.Create(CultureInfo.InvariantCulture,
-                    $"Real-time presence: connected — presence poll every {seconds} s while a game is running"),
-                _ => string.Create(CultureInfo.InvariantCulture,
-                    $"Real-time presence: connected — presence poll relaxed to {XboxPollStatus.FormatInterval(cadence.Interval)} while idle"),
-            };
+            return cadence.Reason == XboxPresenceCadenceReason.Idle
+                ? "Real-time presence: connected"
+                : string.Create(CultureInfo.InvariantCulture,
+                    $"Real-time presence: connected — {interval}");
         }
         if (perTitleCount > 0)
         {
             return string.Create(CultureInfo.InvariantCulture,
-                $"Real-time presence: your {perTitleCount} recent games push instantly — other titles poll at the normal cadence");
+                $"Real-time presence: partial connection — {interval}");
         }
-        return "Real-time presence: reconnecting — presence polls at the normal cadence";
+        return string.Create(CultureInfo.InvariantCulture,
+            $"Real-time presence: reconnecting — {interval}");
     }
+
+    /// <summary>
+    /// Cadences under five minutes read in seconds. "60 s" beside "5 min" is unmistakable;
+    /// "1 min" beside "5 min" is the exact misreading these lines exist to prevent — proven
+    /// by an injected break on 9 Aug 2026 that rendered precisely that.
+    /// </summary>
+    private static string Cadence(TimeSpan interval) =>
+        interval >= TimeSpan.FromMinutes(5)
+            ? XboxPollStatus.FormatInterval(interval)
+            : string.Create(CultureInfo.InvariantCulture, $"{(long)interval.TotalSeconds} s");
 }
