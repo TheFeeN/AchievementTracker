@@ -325,6 +325,29 @@ public static class XboxPresenceRtaStatus
     }
 
     /// <summary>
+    /// The Health page's row (0.52.30, owner request 9 Aug 2026: the presence channel was
+    /// missing from that page entirely). Deliberately says NOTHING about cadence — his
+    /// words: "the app health section is purely to see if the services are connected or
+    /// not", and the poll spend already has a home in the OpenXBL balance row above and in
+    /// the sync-age tooltip. What it MUST make unambiguous is full versus partial: those
+    /// are different coverage guarantees, and telling them apart has mattered repeatedly.
+    /// </summary>
+    public static string HealthLine(bool configured, bool healthy, int perTitleCount)
+    {
+        // Account-wide accepted: Microsoft pushes for EVERY title, not just recent ones.
+        if (configured && healthy) return "full connection — all titles push";
+        // The account-wide subscription is a per-connection lottery (probe-proven 8 Aug
+        // 2026); losing it is the ordinary state, and the per-title layer still covers the
+        // recent set deterministically. That is a real, useful distinction, not a failure.
+        if (perTitleCount > 0)
+        {
+            return string.Create(CultureInfo.InvariantCulture,
+                $"partial connection — {perTitleCount} recent games push");
+        }
+        return configured ? "not connected" : "off";
+    }
+
+    /// <summary>
     /// Cadences under five minutes read in seconds. "60 s" beside "5 min" is unmistakable;
     /// "1 min" beside "5 min" is the exact misreading these lines exist to prevent — proven
     /// by an injected break on 9 Aug 2026 that rendered precisely that.

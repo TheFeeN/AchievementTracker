@@ -3033,6 +3033,38 @@ internal static partial class Program
             Equal("absent", lines.Single(l => l.Label == "Steam API key").Value);
             Equal("present", lines.Single(l => l.Label == "OpenXBL key").Value);
             Equal("not connected", lines.Single(l => l.Label == "Real-time unlocks").Value);
+
+            // 0.52.30 (owner request 9 Aug 2026: the presence channel was missing from this
+            // page entirely). A caller that supplies nothing gets NO row — better than a
+            // row claiming "not connected" for a caller that simply never asked…
+            True(!lines.Any(l => l.Label == "Real-time presence"));
+            // …and when supplied it appears in the Xbox service section. FULL versus
+            // PARTIAL must be unmistakable: they are different coverage guarantees, and
+            // telling them apart mattered repeatedly on 9 Aug.
+            var covered = HealthReport.Build(settings, cache, rtaLine: null,
+                steamProblemGames: 0, health: new ServiceHealthTracker(),
+                presenceLine: XboxPresenceRtaStatus.HealthLine(
+                    configured: true, healthy: true, perTitleCount: 20));
+            Equal("full connection — all titles push",
+                covered.Single(l => l.Label == "Real-time presence").Value);
+            // The page answers "connected?", never "what is it spending?" — the poll
+            // cadence lives in the tooltip and the OpenXBL balance row above it.
+            True(!covered.Single(l => l.Label == "Real-time presence").Value
+                .Contains("min", StringComparison.Ordinal));
+            True(!covered.Single(l => l.Label == "Real-time presence").Value
+                .Contains(" s", StringComparison.Ordinal));
+
+            // Every coverage state, distinct.
+            Equal("partial connection — 20 recent games push",
+                XboxPresenceRtaStatus.HealthLine(configured: true, healthy: false, perTitleCount: 20));
+            Equal("partial connection — 3 recent games push",
+                XboxPresenceRtaStatus.HealthLine(configured: false, healthy: false, perTitleCount: 3));
+            Equal("not connected",
+                XboxPresenceRtaStatus.HealthLine(configured: true, healthy: false, perTitleCount: 0));
+            Equal("off",
+                XboxPresenceRtaStatus.HealthLine(configured: false, healthy: false, perTitleCount: 0));
+            True(XboxPresenceRtaStatus.HealthLine(true, true, 20)
+                != XboxPresenceRtaStatus.HealthLine(true, false, 20));
             True(lines.Single(l => l.Label == "Last backup").Value
                 .Contains("(automatic)", StringComparison.Ordinal));
             True(lines.Single(l => l.Label == "Weekly auto-backup").Value
@@ -7351,7 +7383,10 @@ internal static partial class Program
         // specified for CHK-H1/H2/H3 — Configure is private and builds its own client, so
         // there is nothing to drive today. This at least fails if the argument is edited.
         Equal(1, CountOf(vm, "_watcher?.PresenceCadence ?? XboxPresenceCadence.Unknown,"));
-        Equal(1, CountOf(vm, "perTitleCount: _titlePresence?.SubscribedCount ?? 0)"));
+        // TWO readers since 0.52.30 — the sync-age tooltip and the Health page row — and
+        // both must read the LIVE count rather than caching one, or the two surfaces can
+        // disagree about coverage while sitting inches apart on screen.
+        Equal(2, CountOf(vm, "perTitleCount: _titlePresence?.SubscribedCount ?? 0)"));
         return Task.CompletedTask;
     }
 

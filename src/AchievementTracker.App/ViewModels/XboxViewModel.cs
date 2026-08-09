@@ -312,6 +312,13 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
 
     /// <summary>The RTA status line for the Health page (0.50.4) — the same wording
     /// the sync-age tooltip shows, null when nothing is configured.</summary>
+    /// <summary>The presence channel's Health-page row (0.52.30) — coverage only, no
+    /// cadence: that page answers "is it connected", not "what is it spending".</summary>
+    internal string PresenceHealthLine() => XboxPresenceRtaStatus.HealthLine(
+        configured: _presenceRta is not null,
+        healthy: _presenceRta?.IsHealthy == true,
+        perTitleCount: _titlePresence?.SubscribedCount ?? 0);
+
     internal string? RtaHealthLine() => XboxRtaStatus.Line(
         configured: _settings.XboxLiveRefreshTokenProtected is not null,
         enabled: _settings.XboxRtaEnabled,

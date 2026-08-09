@@ -644,7 +644,8 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         _cache is { } cache
             ? HealthReport.Build(_settings, cache, Xbox.RtaHealthLine(),
                 ListUnresolvedSteamGames().Count,
-                xboxRtaConnected: Xbox.IsRtaConnectedForHealth)
+                xboxRtaConnected: Xbox.IsRtaConnectedForHealth,
+                presenceLine: Xbox.PresenceHealthLine())
             : [new HealthLine("Cache", "not open")];
 
     /// <summary>Manually excludes a game from automatic achievement checks, or re-includes it.</summary>

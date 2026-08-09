@@ -20,9 +20,15 @@ public static class HealthReport
 {
     public const int RecentFailureCount = 5;
 
+    /// <param name="presenceLine">
+    /// The presence push channel's coverage (0.52.30). Optional so nothing that does not
+    /// supply it changes; null omits the row entirely rather than showing a misleading
+    /// "not connected" for a caller that simply never asked.
+    /// </param>
     public static IReadOnlyList<HealthLine> Build(
         AppSettings settings, CacheDb cache, string? rtaLine, int steamProblemGames,
-        ServiceHealthTracker? health = null, bool xboxRtaConnected = false)
+        ServiceHealthTracker? health = null, bool xboxRtaConnected = false,
+        string? presenceLine = null)
     {
         var lines = new List<HealthLine>();
         void Header(string text) => lines.Add(new HealthLine(text, "", true));
@@ -77,6 +83,8 @@ public static class HealthReport
             ? $"{rate.Remaining:N0} calls left this hour"
             : "shown after the app's first Xbox request"));
         lines.Add(new HealthLine("Real-time unlocks", rtaLine ?? "not connected"));
+        if (presenceLine is { Length: > 0 })
+            lines.Add(new HealthLine("Real-time presence", presenceLine));
 
         Header("Backups");
         lines.Add(new HealthLine("Last backup", DataBackup.DescribeLastBackup(
