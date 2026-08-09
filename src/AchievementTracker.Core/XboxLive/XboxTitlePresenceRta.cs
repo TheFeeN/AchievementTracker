@@ -1,4 +1,5 @@
 using System.Text.Json;
+using AchievementTracker.Core.Services;
 
 namespace AchievementTracker.Core.XboxLive;
 
@@ -34,12 +35,16 @@ public sealed class XboxTitlePresenceRta
     private readonly Dictionary<int, string> _bySubscription = [];
     private readonly HashSet<string> _subscribed = new(StringComparer.OrdinalIgnoreCase);
 
+    private readonly DiagnosticLog _diagnostics;
+
     public XboxTitlePresenceRta(RtaConnection connection, string xuid,
-        Func<IReadOnlyList<string>> recentTitleIds)
+        Func<IReadOnlyList<string>> recentTitleIds,
+        DiagnosticLog? diagnostics = null)
     {
         _connection = connection;
         _xuid = xuid;
         _recentTitleIds = recentTitleIds;
+        _diagnostics = diagnostics ?? DiagnosticLog.Current;
     }
 
     /// <summary>A subscribed title started or ended: run one confirm poll now.</summary>
@@ -149,10 +154,16 @@ public sealed class XboxTitlePresenceRta
                 _subscribed.Add(titleId);
             }
         }
-        catch (RtaException)
+        catch (RtaException ex)
         {
             // Declined or unacknowledged: this title stays poll-covered; the next
             // reconnect (or a later active sighting) tries again. Never fatal.
+            // 0.52.31: but no longer SILENT. One entry per title per connect attempt,
+            // which is naturally bounded — a title is only subscribed on connect or on
+            // first being seen active, never on a retry loop.
+            _diagnostics.WriteException("Xbox", "Presence.TitleSubscribe", ex, "Warning",
+                "A per-title presence subscription was declined; that title stays " +
+                "poll-covered and the next reconnect tries again.");
         }
         catch (OperationCanceledException)
         {

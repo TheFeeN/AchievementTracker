@@ -1,4 +1,5 @@
 using System.Globalization;
+using AchievementTracker.Core.Services;
 using AchievementTracker.Core.Xbox;
 
 namespace AchievementTracker.Core.XboxLive;
@@ -53,21 +54,32 @@ public sealed class XboxPresenceRta : IAsyncDisposable
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
     private readonly Func<DateTimeOffset> _utcNow;
     private readonly CancellationTokenSource _cts = new();
+    private readonly DiagnosticLog _diagnostics;
     private volatile bool _subscribed;
     private int _pokePending;
     private int _subscribeRefusals;
     private long _lastRecycleTicks;
+    /// <summary>
+    /// Whether the CURRENT refusal streak has already been reported. Cleared only on a
+    /// successful subscribe, so the log records the TRANSITION into partial coverage once
+    /// — not the 60 s retry that follows it, sixty times an hour, burying every other
+    /// failure on the Health page. The ongoing state is visible on that page's presence
+    /// row; the recycle entries below carry the ongoing cost.
+    /// </summary>
+    private bool _refusalLogged;
 
     public XboxPresenceRta(RtaConnection connection, string xuid,
         TimeSpan? pokeDebounce = null,
         Func<TimeSpan, CancellationToken, Task>? delay = null,
-        Func<DateTimeOffset>? utcNow = null)
+        Func<DateTimeOffset>? utcNow = null,
+        DiagnosticLog? diagnostics = null)
     {
         _connection = connection;
         _xuid = xuid;
         _pokeDebounce = pokeDebounce ?? DefaultPokeDebounce;
         _delay = delay ?? (static (duration, ct) => Task.Delay(duration, ct));
         _utcNow = utcNow ?? (static () => DateTimeOffset.UtcNow);
+        _diagnostics = diagnostics ?? DiagnosticLog.Current;
         _connection.Connected += () => _ = SubscribeLoopAsync();
         _connection.Disconnected += _ =>
         {
@@ -112,6 +124,9 @@ public sealed class XboxPresenceRta : IAsyncDisposable
                     $"https://userpresence.xboxlive.com/users/xuid({_xuid})/richpresence",
                     _cts.Token).ConfigureAwait(false);
                 _subscribeRefusals = 0;
+                // Back to full coverage: re-arm the transition report so the NEXT fall to
+                // partial is recorded too.
+                _refusalLogged = false;
                 _subscribed = true;
                 HealthChanged?.Invoke();
                 // The ack's initial payload is null (probe fact) and RTA replays
@@ -123,8 +138,21 @@ public sealed class XboxPresenceRta : IAsyncDisposable
             {
                 return;
             }
-            catch (RtaException)
+            catch (RtaException ex)
             {
+                // 0.52.31 (owner-found 9 Aug 2026: "Should this failure for the full
+                // connection be showing up in the recent failures list? If so then it is
+                // not"). It was not — this whole channel wrote nothing to diagnostics, so
+                // the Health page's failure list never mentioned it, and neither did
+                // anything else. Reported ONCE per streak; see _refusalLogged.
+                if (!_refusalLogged)
+                {
+                    _refusalLogged = true;
+                    _diagnostics.WriteException("Xbox", "Presence.Subscribe", ex, "Warning",
+                        "The account-wide presence subscription was refused. Microsoft grants " +
+                        "it per connection, so this is expected; per-title push continues to " +
+                        "cover recent games and the socket recycles periodically to retry.");
+                }
                 // A timed-out ack already aborted the socket (the connection's own
                 // rule) and the loop condition ends this task. A REJECTION leaves the
                 // socket up — and acceptance is per-connection, so after the threshold
@@ -140,6 +168,13 @@ public sealed class XboxPresenceRta : IAsyncDisposable
                 {
                     Interlocked.Exchange(ref _lastRecycleTicks, now.UtcTicks);
                     _subscribeRefusals = 0;
+                    // Every recycle mints a fresh nonce — ONE budgeted OpenXBL call. This
+                    // is the entry that makes the channel's ongoing cost visible, and it
+                    // is paced by RecycleMinimumInterval so it cannot flood the list.
+                    _diagnostics.WriteException("Xbox", "Presence.Recycle", ex, "Warning",
+                        "Recycling the presence socket for a fresh nonce after repeated " +
+                        "refusals. Costs one OpenXBL request; paced at " +
+                        $"{RecycleMinimumInterval.TotalMinutes:N0} minutes between recycles.");
                     _connection.Recycle();
                     return; // the fresh socket's Connected starts a new loop
                 }

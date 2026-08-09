@@ -7145,15 +7145,36 @@ internal static partial class Program
                 $"[1,{FakeRtaSocket.SequenceOf(socket.Sent[sentIndex])},3,\"no data associated with this resource\"]");
         }
 
+        // 0.52.31 (owner-found: "Should this failure for the full connection be showing up
+        // in the recent failures list? If so then it is not"). Counted as a DELTA against
+        // the process-isolated log (M-12), so this is robust to whatever else ran first.
+        var log = DiagnosticLog.Current;
+        int CountOp(string operation) =>
+            log.ReadRecentFailures(500).Count(f => f.Operation == operation);
+        var subscribeBefore = CountOp("Presence.Subscribe");
+        var recycleBefore = CountOp("Presence.Recycle");
+
         // Socket 0: refusal #1 retries the SAME socket (free); refusal #2 recycles it.
         var first = await SocketAt(sockets, 0);
         await RefuseNextAsync(first, 0);
         await WaitForConditionAsync(() => holds.Count == 1, "the first retry to park");
         True(!first.AbortCalled);
+
+        // The fall to partial coverage is REPORTED — it used to be silent everywhere.
+        Equal(subscribeBefore + 1, CountOp("Presence.Subscribe"));
+        Equal(recycleBefore, CountOp("Presence.Recycle"));
+
         True(holds.TryDequeue(out var retry1));
         retry1!.TrySetResult();
         await RefuseNextAsync(first, 1);
         await WaitForConditionAsync(() => first.AbortCalled, "the second refusal to recycle");
+
+        // …ONCE per streak. The 60 s retry must NOT file a second report, or a refused
+        // channel would bury every other failure on the Health page at 60 entries an hour.
+        Equal(subscribeBefore + 1, CountOp("Presence.Subscribe"));
+        // The recycle IS reported every time: it is the entry that carries the real cost,
+        // one budgeted OpenXBL nonce, and RecycleMinimumInterval already paces it.
+        Equal(recycleBefore + 1, CountOp("Presence.Recycle"));
 
         // Socket 1: two more refusals INSIDE the pacing window must not recycle.
         var second = await SocketAt(sockets, 1);
