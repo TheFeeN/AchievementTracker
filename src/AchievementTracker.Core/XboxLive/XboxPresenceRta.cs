@@ -1,4 +1,5 @@
 using System.Globalization;
+using AchievementTracker.Core.Xbox;
 
 namespace AchievementTracker.Core.XboxLive;
 
@@ -283,14 +284,35 @@ public static class XboxPresenceRtaStatus
     /// ordinary polls — the expected state whenever Microsoft refuses the account-wide
     /// subscription); genuinely reconnecting (nothing pushing).
     /// </summary>
-    public static string? Line(bool configured, bool healthy, TimeSpan safetyInterval,
+    /// <param name="cadence">
+    /// What the watcher is ACTUALLY doing, not a constant. Until `0.52.28` this method took
+    /// only the safety interval and so claimed "relaxed to 5 min" in every healthy state —
+    /// true while idle, false the whole time a game was running (the `0.52.22` quit
+    /// guarantor) or a transition was settling. On 9 Aug 2026 that line cost the owner about
+    /// forty minutes: he watched a correct 30 s attention window against a tooltip insisting
+    /// on 5 min, and reasonably reported it as a defect. A status line that can disagree
+    /// with the behaviour it describes is worse than no status line.
+    /// </param>
+    public static string? Line(bool configured, bool healthy, XboxPresenceCadence cadence,
         int perTitleCount = 0)
     {
+        ArgumentNullException.ThrowIfNull(cadence);
         if (!configured && perTitleCount <= 0) return null;
         if (configured && healthy)
         {
-            return string.Create(CultureInfo.InvariantCulture,
-                $"Real-time presence: connected — presence poll relaxed to {(int)safetyInterval.TotalMinutes} min");
+            // Seconds deliberately stay seconds here even at a whole minute: "60 s" beside
+            // "5 min" is unmistakable at a glance, where "1 min" beside "5 min" is exactly
+            // the misreading this line exists to stop.
+            var seconds = (long)cadence.Interval.TotalSeconds;
+            return cadence.Reason switch
+            {
+                XboxPresenceCadenceReason.Settling => string.Create(CultureInfo.InvariantCulture,
+                    $"Real-time presence: connected — presence poll every {seconds} s while a change settles"),
+                XboxPresenceCadenceReason.Playing => string.Create(CultureInfo.InvariantCulture,
+                    $"Real-time presence: connected — presence poll every {seconds} s while a game is running"),
+                _ => string.Create(CultureInfo.InvariantCulture,
+                    $"Real-time presence: connected — presence poll relaxed to {XboxPollStatus.FormatInterval(cadence.Interval)} while idle"),
+            };
         }
         if (perTitleCount > 0)
         {

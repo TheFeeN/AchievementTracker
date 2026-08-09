@@ -68,8 +68,12 @@ public static class XboxPollStatus
         int configuredPollSeconds, int activeTitleCount = 1, int minimumPollSeconds = 60) =>
         Math.Max(minimumPollSeconds, configuredPollSeconds) * Math.Max(1, activeTitleCount);
 
-    // Whole minutes read as "5 min"; anything else stays in seconds ("90 s").
-    private static string FormatInterval(TimeSpan interval) =>
+    /// <summary>
+    /// Whole minutes read as "5 min"; anything else stays in seconds ("90 s"). Shared with
+    /// <c>XboxPresenceRtaStatus</c> rather than copied — the CR-22b lesson recorded above is
+    /// exactly what a second copy of this would re-create.
+    /// </summary>
+    public static string FormatInterval(TimeSpan interval) =>
         interval >= TimeSpan.FromMinutes(1) && interval.Ticks % TimeSpan.TicksPerMinute == 0
             ? $"{(long)interval.TotalMinutes} min"
             : $"{(long)interval.TotalSeconds} s";

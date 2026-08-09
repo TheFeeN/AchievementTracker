@@ -26,6 +26,7 @@ public sealed class XboxWatcher : IAsyncDisposable
     private int _isPaused;
     private int _presencePoke;
     private long _attentionUntilTicks;
+    private XboxPresenceCadence _presenceCadence = XboxPresenceCadence.Unknown;
 
     private sealed class WatchedTitle
     {
@@ -65,6 +66,16 @@ public sealed class XboxWatcher : IAsyncDisposable
         // launches, the poll only guards against silent loss. Default: never relaxed.
         _presenceRtaHealthy = presenceRtaHealthy ?? (static () => false);
     }
+
+    /// <summary>
+    /// The presence cadence the loop last actually decided on, and why — published so the
+    /// tooltip can state what is really happening instead of naming a constant. Before
+    /// `0.52.28` the line claimed the 5-minute safety figure in EVERY healthy state, which
+    /// cost the owner about forty minutes on 9 Aug 2026 chasing a 30 s cadence that was
+    /// the attention window behaving correctly. A reference-type record so the interval and
+    /// its reason are read atomically together and cannot be seen torn apart.
+    /// </summary>
+    public XboxPresenceCadence PresenceCadence => Volatile.Read(ref _presenceCadence);
 
     public event Action<XboxPresence>? PresenceChanged;
     public event Action<string, XboxAchievementDef, DateTimeOffset>? AchievementUnlocked;
@@ -163,8 +174,10 @@ public sealed class XboxWatcher : IAsyncDisposable
                 // the base cadence as the quit guarantor, and the post-poke attention
                 // window holds the fast cadence while a transition settles (REST lags
                 // its own push). Any unhealthiness falls through to the old logic.
-                var presenceInterval = _presenceRtaHealthy()
-                    ? (now.UtcTicks < Interlocked.Read(ref _attentionUntilTicks)
+                var healthyPush = _presenceRtaHealthy();
+                var settling = now.UtcTicks < Interlocked.Read(ref _attentionUntilTicks);
+                var presenceInterval = healthyPush
+                    ? (settling
                         ? TimeSpan.FromTicks(Math.Min(
                             _options.RtaPresenceInterval.Ticks, _options.PresenceInterval.Ticks))
                         : activeTitles.Count > 0
@@ -176,6 +189,16 @@ public sealed class XboxWatcher : IAsyncDisposable
                     ? TimeSpan.FromTicks(Math.Min(
                         _options.RtaPresenceInterval.Ticks, _options.PresenceInterval.Ticks))
                     : _options.PresenceInterval;
+                // Publish the decision the loop just made, so the tooltip quotes reality
+                // rather than a constant. Written only on a real change: the ordinary tick
+                // must stay allocation-free.
+                var reason = !healthyPush ? XboxPresenceCadenceReason.Degraded
+                    : settling ? XboxPresenceCadenceReason.Settling
+                    : activeTitles.Count > 0 ? XboxPresenceCadenceReason.Playing
+                    : XboxPresenceCadenceReason.Idle;
+                var cadence = Volatile.Read(ref _presenceCadence);
+                if (cadence.Interval != presenceInterval || cadence.Reason != reason)
+                    Volatile.Write(ref _presenceCadence, new XboxPresenceCadence(presenceInterval, reason));
                 var poked = Interlocked.Exchange(ref _presencePoke, 0) == 1;
                 if (poked || now - lastPresence >= presenceInterval)
                 {

@@ -81,6 +81,36 @@ public sealed record XboxSnapshot(
     DateTimeOffset FetchedAt,
     bool IsComplete = true);
 
+/// <summary>Why the presence poll is running at whatever cadence it currently is.</summary>
+public enum XboxPresenceCadenceReason
+{
+    /// <summary>No decision published yet — the watcher loop has not run a tick.</summary>
+    Unknown,
+
+    /// <summary>Push healthy and nothing playing: the safety poll, the relaxed state.</summary>
+    Idle,
+
+    /// <summary>Push healthy and a game is running: the `0.52.22` quit guarantor.</summary>
+    Playing,
+
+    /// <summary>Inside the post-poke attention window while a transition settles (`0.52.20`).</summary>
+    Settling,
+
+    /// <summary>The account-wide push channel is not healthy: the pre-arc cadence logic.</summary>
+    Degraded,
+}
+
+/// <summary>
+/// The presence cadence the watcher last decided on, with the reason for it. A record so
+/// the pair is published and read atomically — a tooltip that quoted an interval from one
+/// tick beside a reason from another would be exactly the kind of lie this replaced.
+/// </summary>
+public sealed record XboxPresenceCadence(TimeSpan Interval, XboxPresenceCadenceReason Reason)
+{
+    public static readonly XboxPresenceCadence Unknown =
+        new(TimeSpan.Zero, XboxPresenceCadenceReason.Unknown);
+}
+
 public sealed record XboxActiveTitle(string TitleId, string? Name, string? DeviceType);
 
 public sealed record XboxPresence(bool Online, IReadOnlyList<XboxActiveTitle> ActiveTitles)

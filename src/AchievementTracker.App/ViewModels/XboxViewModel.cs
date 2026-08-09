@@ -281,7 +281,8 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         if (XboxPresenceRtaStatus.Line(
                 configured: _presenceRta is not null,
                 healthy: _presenceRta?.IsHealthy == true,
-                _watcherOptions.PresenceSafetyInterval,
+                // The watcher's OWN last decision, never a configured constant (0.52.28).
+                _watcher?.PresenceCadence ?? XboxPresenceCadence.Unknown,
                 perTitleCount: _titlePresence?.SubscribedCount ?? 0) is { } presenceLine)
         {
             tooltip += $"\n{presenceLine}";
