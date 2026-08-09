@@ -99,6 +99,8 @@ internal static partial class Program
             ("RTA subscribe acks correlate by sequence out of order", CheckRtaSubscribeCorrelationAsync),
             ("RTA shutdown aborts the socket instead of cancelling receive", CheckRtaShutdownAbortsSocketAsync),
             ("RTA reconnect backs off with jitter and resets on success", CheckRtaReconnectBackoffAsync),
+            ("A metered RTA route bounds its nonce spend until a connection proves stable",
+                CheckRtaMeteredBackoffNeedsStableUptimeAsync),
             ("RTA auth failures retry transiently and stop when dead", CheckRtaAuthRequiredStopsAsync),
             ("RTA watcher tracks presence-driven subscriptions within the cap", CheckRtaWatcherSubscriptionLifecycleAsync),
             ("An Xbox game line names what is tracking the game", CheckXboxGameLineNamesWhatIsTrackingAsync),
@@ -7339,6 +7341,122 @@ internal static partial class Program
         // Deterministic teardown, as in the correlation check.
         tearingDown = true;
         sockets[3].Deliver(null);
+    }
+
+    private static async Task CheckRtaMeteredBackoffNeedsStableUptimeAsync()
+    {
+        // U-BACKOFF (internal audit 9 Aug 2026, confirmed unanimously and by the Codex
+        // audit). The presence socket mints a METERED OpenXBL nonce on every connect, so a
+        // handshake that dies seconds later must not count as success. Before the fix,
+        // `failures = 0` ran on the bare handshake, ReconnectMaxDelay was unreachable on
+        // exactly the path it was raised to bound, and a connect-then-drop socket spent a
+        // nonce every ~5 s forever.
+        //
+        // This pins the BUDGET property (nonce mints per hour) and the reset RULE in both
+        // directions — not the presence of a constant, which is what let the original
+        // wiring pins pass while the behaviour was gone.
+        var options = RtaConnectionOptions.Default with
+        {
+            ReconnectMaxDelay = TimeSpan.FromMinutes(15),
+            MinimumStableUptime = TimeSpan.FromSeconds(60),
+        };
+
+        // Leg 1 — one virtual hour of connect-then-immediately-drop.
+        var now = TimeSpan.Zero;
+        var delays = new List<TimeSpan>();
+        var mints = 0;
+        var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task Delay(TimeSpan duration, CancellationToken ct)
+        {
+            delays.Add(duration);
+            now += duration;
+            if (now < TimeSpan.FromHours(1)) return Task.CompletedTask;
+            stopped.TrySetResult();
+            throw new OperationCanceledException(); // ends the loop, as a real shutdown would
+        }
+        IRtaSocket DyingFactory()
+        {
+            var fake = new FakeRtaSocket();
+            fake.Deliver(null); // closes the instant the handshake completes
+            return fake;
+        }
+        await using (var connection = new RtaConnection(
+            _ =>
+            {
+                mints++;
+                return Task.FromResult(new RtaConnectTicket(RtaConnection.Endpoint, null));
+            },
+            socketFactory: DyingFactory,
+            options: options,
+            delay: Delay,
+            jitterSample: () => 0.0,
+            monotonic: () => now))
+        {
+            connection.Start();
+            await stopped.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+
+        // The ladder climbs and pins at the ceiling instead of retrying at the base delay.
+        True(delays.Count >= 8);
+        Equal(TimeSpan.FromSeconds(5), delays[0]);
+        Equal(TimeSpan.FromSeconds(10), delays[1]);
+        Equal(TimeSpan.FromSeconds(20), delays[2]);
+        Equal(TimeSpan.FromSeconds(40), delays[3]);
+        Equal(TimeSpan.FromMinutes(15), delays[^1]);
+        // THE BUDGET ASSERTION. Restoring the handshake reset spends ~650 nonces in this
+        // hour against a 150/hour key; the climb plus the 15-minute ceiling costs 11.
+        True(mints <= 12);
+
+        // Leg 2 — the reset must fire for a stable cycle, and ONLY for a stable one.
+        // Two refused connects put the ladder at 20 s, then one cycle is held open past
+        // the threshold and one is dropped immediately.
+        var elapsed = TimeSpan.Zero;
+        var paced = new List<TimeSpan>();
+        var sockets = new List<FakeRtaSocket>();
+        var connects = 0;
+        var settled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task PacedDelay(TimeSpan duration, CancellationToken ct)
+        {
+            paced.Add(duration);
+            elapsed += duration;
+            if (paced.Count < 4) return Task.CompletedTask;
+            settled.TrySetResult();
+            throw new OperationCanceledException();
+        }
+        IRtaSocket PacedFactory()
+        {
+            var fake = new FakeRtaSocket();
+            if (sockets.Count < 2)
+                fake.OnConnect = () => throw new InvalidOperationException("connect refused");
+            sockets.Add(fake);
+            return fake;
+        }
+        await using (var connection = new RtaConnection(
+            _ => Task.FromResult(new RtaConnectTicket(RtaConnection.Endpoint, null)),
+            socketFactory: PacedFactory,
+            options: options,
+            delay: PacedDelay,
+            jitterSample: () => 0.0,
+            monotonic: () => elapsed))
+        {
+            connection.Connected += () =>
+            {
+                connects++;
+                // The first live cycle holds the socket open past MinimumStableUptime;
+                // the second dies at once, exactly like an unacknowledged subscribe.
+                if (connects == 1) elapsed += TimeSpan.FromSeconds(90);
+                sockets[^1].Deliver(null);
+            };
+            connection.Start();
+            await settled.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+
+        Equal(2, connects);
+        Equal(4, paced.Count);
+        Equal(TimeSpan.FromSeconds(5), paced[0]);   // refused connect, ladder at base
+        Equal(TimeSpan.FromSeconds(10), paced[1]);  // refused again, ladder climbs
+        Equal(TimeSpan.FromSeconds(5), paced[2]);   // 90 s of uptime IS success: reset
+        Equal(TimeSpan.FromSeconds(10), paced[3]);  // an instant drop is NOT: keep climbing
     }
 
     private static async Task CheckRtaAuthRequiredStopsAsync()

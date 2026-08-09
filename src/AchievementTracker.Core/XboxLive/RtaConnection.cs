@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Net.WebSockets;
 using System.Text;
@@ -163,6 +164,29 @@ public sealed record RtaConnectionOptions(
     /// resubscribe + reconciliation covers the no-replay gap like any other reconnect.
     /// </summary>
     public TimeSpan? SessionLifetime { get; init; }
+
+    /// <summary>
+    /// How long a cycle must hold the connection open before the reconnect ladder counts
+    /// it a success and resets. Zero (the default) keeps the original rule — a completed
+    /// handshake resets — which is correct for the XSTS achievement socket, where a
+    /// reconnect costs nothing and fast recovery is pure upside.
+    /// <para>
+    /// A NON-ZERO value is for a route where every cycle spends money. The presence socket
+    /// mints a fresh metered OpenXBL nonce per connect, so a socket that handshakes and
+    /// then dies — an unacknowledged subscribe (aborted at <see cref="AckTimeout"/>), a
+    /// keep-alive timeout, or a service-side close — used to reset the ladder every time
+    /// and retry forever at the 5 s base delay. <see cref="ReconnectMaxDelay"/> was then
+    /// unreachable on exactly the path it was raised to bound (audit `U-BACKOFF`,
+    /// 9 Aug 2026). Set this above <see cref="AckTimeout"/> so those two failure modes
+    /// cannot look stable.
+    /// </para>
+    /// <para>
+    /// A subscription REFUSED on a socket that stays open still counts as stable: refusal
+    /// is a per-connection service verdict, and the paced recycler — not transport backoff
+    /// — owns its retry cadence.
+    /// </para>
+    /// </summary>
+    public TimeSpan MinimumStableUptime { get; init; } = TimeSpan.Zero;
 }
 
 /// <summary>
@@ -184,7 +208,16 @@ public sealed class RtaConnection : IAsyncDisposable, IRtaSubscriber
     private readonly RtaConnectionOptions _options;
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
     private readonly Func<double> _jitterSample;
+    private readonly Func<TimeSpan> _monotonic;
     private readonly ConcurrentDictionary<int, TaskCompletionSource<RtaFrame>> _pending = new();
+
+    /// <summary>
+    /// Process-wide monotonic source for <see cref="RtaConnectionOptions.MinimumStableUptime"/>.
+    /// Deliberately NOT a wall clock: a DST shift or an NTP correction must not be able to
+    /// make a 5-second connection look stable (or a stable one look brief), and a check
+    /// must be able to drive uptime without sleeping.
+    /// </summary>
+    private static readonly Stopwatch ProcessUptime = Stopwatch.StartNew();
 
     private CancellationTokenSource? _cts;
     private Task? _loop;
@@ -205,9 +238,10 @@ public sealed class RtaConnection : IAsyncDisposable, IRtaSubscriber
         Func<IRtaSocket>? socketFactory = null,
         RtaConnectionOptions? options = null,
         Func<TimeSpan, CancellationToken, Task>? delay = null,
-        Func<double>? jitterSample = null)
+        Func<double>? jitterSample = null,
+        Func<TimeSpan>? monotonic = null)
         : this(async ct => new RtaConnectTicket(Endpoint, await authHeader(ct).ConfigureAwait(false)),
-            invalidateAuth, socketFactory, options, delay, jitterSample)
+            invalidateAuth, socketFactory, options, delay, jitterSample, monotonic)
     {
     }
 
@@ -223,7 +257,8 @@ public sealed class RtaConnection : IAsyncDisposable, IRtaSubscriber
         Func<IRtaSocket>? socketFactory = null,
         RtaConnectionOptions? options = null,
         Func<TimeSpan, CancellationToken, Task>? delay = null,
-        Func<double>? jitterSample = null)
+        Func<double>? jitterSample = null,
+        Func<TimeSpan>? monotonic = null)
     {
         _connect = connectTicket;
         _invalidateAuth = invalidateAuth;
@@ -233,6 +268,7 @@ public sealed class RtaConnection : IAsyncDisposable, IRtaSubscriber
                 _options.KeepAliveInterval, _options.KeepAliveTimeout));
         _delay = delay ?? (static (duration, ct) => Task.Delay(duration, ct));
         _jitterSample = jitterSample ?? (static () => Random.Shared.NextDouble());
+        _monotonic = monotonic ?? (static () => ProcessUptime.Elapsed);
     }
 
     /// <summary>Raised on every successful (re)connect — resubscribe and reconcile now.</summary>
@@ -377,6 +413,7 @@ public sealed class RtaConnection : IAsyncDisposable, IRtaSubscriber
             IRtaSocket? socket = null;
             var reason = "The real-time connection closed.";
             var rotated = false;
+            TimeSpan? connectedAt = null;
             try
             {
                 var ticket = await _connect(ct).ConfigureAwait(false);
@@ -384,7 +421,12 @@ public sealed class RtaConnection : IAsyncDisposable, IRtaSubscriber
                 await socket.ConnectAsync(ticket.Endpoint, ticket.AuthorizationHeader, ct)
                     .ConfigureAwait(false);
                 _socket = socket;
-                failures = 0;
+                connectedAt = _monotonic();
+                // A completed handshake resets the ladder ONLY where a cycle is free
+                // (MinimumStableUptime = 0, the XSTS achievement socket — unchanged). Where
+                // every cycle mints a metered nonce, success is measured by how long the
+                // connection actually held, below.
+                if (_options.MinimumStableUptime <= TimeSpan.Zero) failures = 0;
                 _isConnected = true;
                 Connected?.Invoke();
                 rotated = await ReceiveUntilClosedOrRotatedAsync(socket, ct).ConfigureAwait(false);
@@ -418,8 +460,20 @@ public sealed class RtaConnection : IAsyncDisposable, IRtaSubscriber
                 FaultPending();
             }
 
+            // Sampled BEFORE the Disconnected handlers so a slow one (0.52.18 routes one
+            // through a blocking Dispatcher.Invoke) cannot inflate the measured uptime.
+            var endedAt = _monotonic();
             if (ct.IsCancellationRequested) return;
             Disconnected?.Invoke(reason);
+            // A cycle that genuinely held the connection open is the success this route
+            // measures. A rotation always qualifies — it ran the full SessionLifetime — so
+            // this deliberately sits ABOVE the rotation continue.
+            if (_options.MinimumStableUptime > TimeSpan.Zero
+                && connectedAt is { } startedAt
+                && endedAt - startedAt >= _options.MinimumStableUptime)
+            {
+                failures = 0;
+            }
             // A planned rotation is not a failure: reconnect immediately, no backoff.
             if (rotated) continue;
             var backoff = ComputeBackoff(failures);

@@ -452,6 +452,13 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
                 // worst case — the 0.52.10 cadence); the polling path owns telling
                 // the owner about a genuinely dead key.
                 ReconnectMaxDelay = TimeSpan.FromMinutes(15),
+                // ...and that ceiling is only reachable if the ladder actually climbs.
+                // A socket that handshakes and then dies (unacked subscribe, keep-alive
+                // timeout, service close) used to reset it every cycle and retry at 5 s
+                // forever — one metered nonce each time (audit `U-BACKOFF`, 9 Aug 2026).
+                // 60 s outlasts both the 30 s ack abort and the ~50 s keep-alive abort,
+                // so neither can pass for a healthy connection.
+                MinimumStableUptime = TimeSpan.FromSeconds(60),
                 // Microsoft ends RTA connections at ~2 h; rotate ahead of it like
                 // their own SDK (banked 8 Aug 2026). Rotation reconnects with no
                 // backoff and re-mints the nonce.
