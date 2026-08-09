@@ -25,7 +25,9 @@ public sealed class XboxWatcher : IAsyncDisposable
     private CancellationTokenSource? _cts;
     private Task? _loop;
     private int _isPaused;
-    private int _presencePoke;
+    /// <summary>Sticky pending confirmation (`U-POKELOST`): set by any poke, cleared
+    /// ONLY after a presence read succeeds. Any number of pokes coalesce into it.</summary>
+    private int _confirmPending;
     private long _attentionUntilTicks;
     private XboxPresenceCadence _presenceCadence = XboxPresenceCadence.Unknown;
 
@@ -95,13 +97,29 @@ public sealed class XboxWatcher : IAsyncDisposable
     /// cadence for the attention window — Microsoft's REST presence lags its own push
     /// on quits, so the first confirm may still see the old state and the follow-ups
     /// are what actually settle it. Safe from any thread; repeated requests coalesce
-    /// until the loop consumes the flag, and the 5 s tick bounds how stale a poke goes.
+    /// into ONE sticky pending confirmation that the loop clears only after a presence
+    /// read SUCCEEDS (`U-POKELOST`: the flag used to be consumed before the request that
+    /// answered it, so a failure in the backoff band lost the only launch cue).
+    /// <para>
+    /// The attention window ANCHORS to the poke that opened it (`U-POKERATE`): a poke
+    /// arriving while the window is open does not slide it — it still gets its own
+    /// immediate confirm via the sticky flag, budget permitting — so a sub-2-minute
+    /// event stream can no longer hold the fast cadence forever. A poke after expiry
+    /// opens a fresh window, because a MATERIAL transition deserves settling coverage.
+    /// </para>
     /// </summary>
     public void RequestPresencePoll()
     {
-        Interlocked.Exchange(ref _attentionUntilTicks,
-            (_utcNow() + _options.PresenceAttentionWindow).UtcTicks);
-        Interlocked.Exchange(ref _presencePoke, 1);
+        var until = Interlocked.Read(ref _attentionUntilTicks);
+        var now = _utcNow();
+        if (now.UtcTicks >= until)
+        {
+            // Single attempt: if another poke won the race, the window just opened —
+            // re-stamping would be the sliding behaviour this exists to remove.
+            Interlocked.CompareExchange(ref _attentionUntilTicks,
+                (now + _options.PresenceAttentionWindow).UtcTicks, until);
+        }
+        Interlocked.Exchange(ref _confirmPending, 1);
     }
 
     /// <summary>
@@ -146,6 +164,11 @@ public sealed class XboxWatcher : IAsyncDisposable
         var finalRefreshes = new Dictionary<string, DateTimeOffset>(StringComparer.OrdinalIgnoreCase);
         var lastPresence = DateTimeOffset.MinValue;
         var backoff = TimeSpan.Zero;
+        // U-POKERATE: the rolling ceiling's ledger — the UTC tick of each of the last N
+        // push-attributable presence reads, as a ring (loop-thread only, no locking).
+        var pushReadTicks = new long[Math.Max(1, _options.PushPresenceReadsPerHour)];
+        var pushReadIndex = 0;
+        var deferralLogged = false;
 
         while (!ct.IsCancellationRequested && !AuthFailed)
         {
@@ -198,12 +221,12 @@ public sealed class XboxWatcher : IAsyncDisposable
                 var settling = now.UtcTicks < Interlocked.Read(ref _attentionUntilTicks);
                 var fastCadence = TimeSpan.FromTicks(Math.Min(
                     _options.RtaPresenceInterval.Ticks, _options.PresenceInterval.Ticks));
-                var presenceInterval =
-                    // A transition settles fast under EITHER layer: REST lags its own push,
-                    // so relaxing straight back after a quit poke would confirm nothing.
-                    settling && pushCovered ? fastCadence
+                // The BASE cadence — what the loop owes with no push influence at all.
+                // Reads at this cadence never touch the push ceiling below: they are the
+                // floor that keeps invariant 4 when the ceiling defers a confirm.
+                var baseInterval =
                     // Nothing playing and something is pushing: the safety poll.
-                    : pushCovered && activeTitles.Count == 0 ? _options.PresenceSafetyInterval
+                    pushCovered && activeTitles.Count == 0 ? _options.PresenceSafetyInterval
                     // A LIVE session under the account-wide channel keeps the quit
                     // guarantor (0.52.22) — unchanged.
                     : accountWidePush && activeTitles.Count > 0 ? _options.PresenceInterval
@@ -214,21 +237,71 @@ public sealed class XboxWatcher : IAsyncDisposable
                         && activeTitles.Keys.All(id => _rtaCovered(id))
                     ? fastCadence
                     : _options.PresenceInterval;
+                // U-POKERATE: push-attributable reads — the immediate poke confirms and
+                // the attention window's fast follow-ups — fit a rolling hourly ceiling.
+                // The slot about to be overwritten holds the Nth-most-recent spend, so
+                // "empty or over an hour old" is exactly "spending now keeps at most N
+                // in any trailing hour".
+                var canSpendPushRead = _options.PushPresenceReadsPerHour > 0
+                    && (pushReadTicks[pushReadIndex] == 0L
+                        || now.UtcTicks - pushReadTicks[pushReadIndex] >= TimeSpan.TicksPerHour);
+                // A transition settles fast under EITHER layer: REST lags its own push,
+                // so relaxing straight back after a quit poke would confirm nothing —
+                // but only while the ceiling has room. A dry budget publishes AND runs
+                // the base cadence, so the tooltip can never quote a cadence the loop
+                // is not actually granting (the 0.52.28 rule).
+                var accelerated = settling && pushCovered && canSpendPushRead;
+                var presenceInterval = accelerated ? fastCadence : baseInterval;
                 // Publish the decision the loop just made, so the tooltip quotes reality
                 // rather than a constant. Written only on a real change: the ordinary tick
                 // must stay allocation-free.
                 var reason = !pushCovered ? XboxPresenceCadenceReason.Degraded
-                    : settling ? XboxPresenceCadenceReason.Settling
+                    : accelerated ? XboxPresenceCadenceReason.Settling
                     : activeTitles.Count > 0 ? XboxPresenceCadenceReason.Playing
                     : XboxPresenceCadenceReason.Idle;
                 var cadence = Volatile.Read(ref _presenceCadence);
                 if (cadence.Interval != presenceInterval || cadence.Reason != reason)
                     Volatile.Write(ref _presenceCadence, new XboxPresenceCadence(presenceInterval, reason));
-                var poked = Interlocked.Exchange(ref _presencePoke, 0) == 1;
-                if (poked || now - lastPresence >= presenceInterval)
+                // The read decision, and whether it spends the ceiling: base-cadence
+                // reads are free; a pending confirm or an attention follow-up running
+                // EARLIER than the base cadence is what the ceiling meters.
+                var confirmPending = Volatile.Read(ref _confirmPending) == 1;
+                var sinceLastPresence = now - lastPresence;
+                var freeRead = sinceLastPresence >= baseInterval;
+                var budgetedRead = !freeRead && canSpendPushRead
+                    && (confirmPending || (accelerated && sinceLastPresence >= presenceInterval));
+                if (confirmPending && !freeRead && !budgetedRead && !deferralLogged)
                 {
-                    lastPresence = now;
+                    // Once per streak: the confirm is DEFERRED, never dropped — the
+                    // sticky flag holds until a read succeeds, and the base poll bounds
+                    // the wait. Logged so a storm's protective state reads as protection
+                    // in diagnostics, not as a stuck channel.
+                    deferralLogged = true;
+                    _diagnostics.WriteNote("Xbox", "Presence.Poke",
+                        "confirm deferred — the push-read ceiling "
+                        + $"({_options.PushPresenceReadsPerHour}/hour) is spent; the pending "
+                        + "confirmation holds until the next permitted read, and the base "
+                        + $"poll answers within {baseInterval.TotalMinutes:N1} min regardless");
+                }
+                if (freeRead || budgetedRead)
+                {
+                    deferralLogged = false;
+                    if (budgetedRead)
+                    {
+                        // Spend at ATTEMPT, not success: a failed request still hit the
+                        // API, and a failing endpoint must drain this ceiling rather
+                        // than bypass it.
+                        pushReadTicks[pushReadIndex] = now.UtcTicks;
+                        pushReadIndex = (pushReadIndex + 1) % pushReadTicks.Length;
+                    }
                     var presence = FilterHiddenSessions(await _source.GetPresenceAsync(_xuid, ct).ConfigureAwait(false));
+                    // U-POKELOST: the stamp and the pending-confirm clear both sit AFTER
+                    // the read succeeded. On a failure the catch below backs off and
+                    // retries with the flag still armed and lastPresence still old, so
+                    // the cue that prompted this read can never be lost to a transient
+                    // error — it used to be consumed before the request that answered it.
+                    lastPresence = now;
+                    Interlocked.Exchange(ref _confirmPending, 0);
                     var reportedIds = presence.ActiveTitles
                         .Select(t => t.TitleId)
                         .ToHashSet(StringComparer.OrdinalIgnoreCase);

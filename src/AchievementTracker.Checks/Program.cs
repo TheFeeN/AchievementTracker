@@ -127,6 +127,12 @@ internal static partial class Program
                 CheckTitleSubscribeBurstIsPacedAsync),
             ("Recent titles hold presence subscriptions; started and ended poke", CheckTitlePresencePushAsync),
             ("A healthy presence channel relaxes the poll and pokes run now", CheckXboxWatcherPresenceSafetyCadenceAsync),
+            ("Push-driven presence reads fit the rolling hourly ceiling and launches survive it",
+                CheckXboxWatcherPushReadCeilingAsync),
+            ("A poked confirm survives its read failing and retries to success",
+                CheckXboxWatcherStickyConfirmSurvivesFailureAsync),
+            ("The attention window anchors to the poke that opened it",
+                CheckXboxWatcherAttentionWindowAnchorsAsync),
             ("Per-title coverage earns the idle relaxation on its own",
                 CheckPerTitleCoverageRelaxesIdlePollAsync),
             ("Presence channel status wording and app wiring are pinned", CheckPresenceRtaStatusAndWiringAsync),
@@ -7012,10 +7018,14 @@ internal static partial class Program
     {
         // The presence channel: subscribes the account-level richpresence resource on
         // connect, turns healthy on the ack, pokes once for initial state, coalesces
-        // event bursts into one debounced poke, answers Resync with a poke, and reads
-        // unhealthy the moment the socket drops.
+        // event bursts into one debounced poke, absorbs Resync inside the 5-minute
+        // suppression window and answers it with a poke outside (U-POKERATE: the
+        // achievement socket has carried this suppression since 0.52.17; this channel
+        // had only the 3 s debounce, so a [4] storm could demand a confirm per window),
+        // and reads unhealthy the moment the socket drops.
         var socket = new FakeRtaSocket();
         var pokes = 0;
+        var nowTicks = DateTimeOffset.UtcNow.UtcTicks;
         var debounceHolds = new System.Collections.Concurrent.ConcurrentQueue<TaskCompletionSource>();
         await using var connection = new RtaConnection(
             _ => Task.FromResult(new RtaConnectTicket(new Uri("wss://example.test/connect"), null)),
@@ -7027,7 +7037,8 @@ internal static partial class Program
                 var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 debounceHolds.Enqueue(hold);
                 return hold.Task;
-            });
+            },
+            utcNow: () => new DateTimeOffset(Volatile.Read(ref nowTicks), TimeSpan.Zero));
         presence.PokeRequested += () => Interlocked.Increment(ref pokes);
         presence.Start();
 
@@ -7054,12 +7065,34 @@ internal static partial class Program
         firstHold!.TrySetResult();
         await WaitForConditionAsync(() => Volatile.Read(ref pokes) == 2, "the debounced poke");
 
-        // A Resync loss signal is answered the same way: one confirm poke.
+        // A Resync just after the subscribe is ABSORBED: the subscribe's own poke
+        // already fetched current state, so the loss signal has nothing to add.
+        socket.Deliver("[4]");
+        await Task.Delay(100);
+        Equal(0, debounceHolds.Count);
+        Equal(2, Volatile.Read(ref pokes));
+
+        // Outside the window the loss signal pokes exactly as before…
+        Interlocked.Add(ref nowTicks, TimeSpan.FromMinutes(6).Ticks);
         socket.Deliver("[4]");
         await WaitForConditionAsync(() => debounceHolds.Count == 1, "the resync debounce");
         True(debounceHolds.TryDequeue(out var resyncHold));
         resyncHold!.TrySetResult();
         await WaitForConditionAsync(() => Volatile.Read(ref pokes) == 3, "the resync poke");
+
+        // …a second [4] right behind it is absorbed by the post-Resync window, and a
+        // MATERIAL event inside that same window still pokes — suppression must never
+        // mute a real transition.
+        socket.Deliver("[4]");
+        await Task.Delay(100);
+        Equal(0, debounceHolds.Count);
+        Equal(3, Volatile.Read(ref pokes));
+        socket.Deliver(
+            """[3,55,{"presenceDetails":[{"device":"PC","titleId":"9","state":"Active","isGame":true}]}]""");
+        await WaitForConditionAsync(() => debounceHolds.Count == 1, "the material debounce");
+        True(debounceHolds.TryDequeue(out var materialHold));
+        materialHold!.TrySetResult();
+        await WaitForConditionAsync(() => Volatile.Read(ref pokes) == 4, "the material poke");
 
         // The socket drops: unhealthy at once — the watcher's next tick restores the
         // normal cadence.
@@ -7167,6 +7200,211 @@ internal static partial class Program
             Equal(TimeSpan.FromSeconds(60), watcher.PresenceCadence.Interval);
             Equal("Real-time presence: connected — 60 s",
                 XboxPresenceRtaStatus.Line(true, true, watcher.PresenceCadence));
+        });
+    }
+
+    private static async Task CheckXboxWatcherPushReadCeilingAsync()
+    {
+        // U-POKERATE (the audit's last remaining HIGH, both passes unanimous): the poke
+        // path had no rate limit of its own — a sustained producer forced one presence
+        // read per 5 s tick (720/hour) and any sub-2-minute stream held the sliding
+        // attention window's 30 s cadence forever (120/hour), starving the rest of the
+        // 150/hour key. Owner contract (9 Aug 2026): push-attributable reads fit a
+        // rolling 30/hour ceiling; a pending confirm is DEFERRED when it is spent,
+        // never dropped. This check drives a storm through XboxWatcherOptions.Default —
+        // the CHK-M7 lesson: a check that supplies its own value cannot notice the
+        // default changing — and asserts the ceiling AND the liveness that survives it,
+        // because a ceiling check without a liveness leg passes when every launch is
+        // lost (`RequestPresencePoll() => {}` — the Codex bypass this pairing exists
+        // to close).
+        var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks",
+            "push-ceiling-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            await WithCacheAsync(async cache =>
+            {
+                var diagnostics = new DiagnosticLog(dir, "checks-push-ceiling");
+                var source = new FakeXboxSource { CurrentPresence = new XboxPresence(true, []) };
+                XboxPresence? lastSeen = null;
+                using var clock = new DeterministicWatcherClock();
+                await using var watcher = new XboxWatcher(source, cache, "account", () => 0,
+                    XboxWatcherOptions.Default, diagnostics,
+                    utcNow: clock.UtcNow, delay: clock.DelayAsync,
+                    presenceRtaHealthy: () => true);
+                watcher.PresenceChanged += p => Volatile.Write(ref lastSeen, p);
+                watcher.Start();
+
+                await clock.WaitParkedAsync();
+                Equal(1, Volatile.Read(ref source.PresenceCalls)); // the free initial read
+
+                // A poke storm: one per 5 s tick for 175 s — enough to fill the default
+                // ring with the base safety poll not yet due (it first falls due at
+                // T=450), so the count isolates the ceiling. Under the old code every
+                // one of these bought a read (the 720/hour pace); now exactly the
+                // default ceiling spends and the rest defer.
+                for (var i = 0; i < 35; i++)
+                {
+                    watcher.RequestPresencePoll();
+                    clock.Advance(TimeSpan.FromSeconds(5));
+                    await clock.PumpAsync();
+                }
+                Equal(1 + XboxWatcherOptions.Default.PushPresenceReadsPerHour,
+                    Volatile.Read(ref source.PresenceCalls));
+
+                // The dry state is HONEST (the 0.52.28 rule): the window is open but the
+                // loop is not granting the fast cadence, so the published reason must not
+                // claim Settling.
+                Equal(XboxPresenceCadenceReason.Idle, watcher.PresenceCadence.Reason);
+                Equal(XboxWatcherOptions.Default.PresenceSafetyInterval,
+                    watcher.PresenceCadence.Interval);
+
+                // …and the deferral is in diagnostics, once — a silent cap reads as a
+                // stuck channel.
+                var events = ReadSharedText(Path.Combine(dir, "events.ndjson"));
+                True(events.Contains("confirm deferred", StringComparison.Ordinal));
+
+                // LIVENESS under a dry ceiling: a launch cue arriving now is answered by
+                // the base safety poll — deferred, never dropped. The ring's last spend
+                // was at T=150, so the safety read falls due at T=450; jump there.
+                source.CurrentPresence = new XboxPresence(true, [
+                    new XboxActiveTitle("launch-title", "Game", "PC")]);
+                watcher.RequestPresencePoll();
+                clock.Advance(TimeSpan.FromSeconds(275));
+                await clock.PumpAsync();
+                var afterLaunch = Volatile.Read(ref source.PresenceCalls);
+                Equal(1 + XboxWatcherOptions.Default.PushPresenceReadsPerHour + 1, afterLaunch);
+                Equal("launch-title", Volatile.Read(ref lastSeen)!.ActiveTitles.Single().TitleId);
+
+                // The successful read cleared the sticky confirm: a quiet tick spends
+                // nothing further.
+                clock.Advance(TimeSpan.FromSeconds(5));
+                await clock.PumpAsync();
+                Equal(afterLaunch, Volatile.Read(ref source.PresenceCalls));
+            });
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { }
+        }
+    }
+
+    private static async Task CheckXboxWatcherStickyConfirmSurvivesFailureAsync()
+    {
+        // U-POKELOST: the poke flag used to be consumed — and the interval clock
+        // stamped — BEFORE the request that answered it, so a transient failure in the
+        // backoff band silently lost the only launch cue until the safety poll. The
+        // confirm is now sticky: cleared only after a read SUCCEEDS, so the retry after
+        // backoff carries it without a fresh poke.
+        await WithCacheAsync(async cache =>
+        {
+            var source = new FakeXboxSource { CurrentPresence = new XboxPresence(true, []) };
+            var options = new XboxWatcherOptions(
+                TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(60),
+                TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(45), TimeSpan.FromSeconds(1))
+            { PresenceSafetyInterval = TimeSpan.FromMinutes(5) };
+            using var clock = new DeterministicWatcherClock();
+            await using var watcher = new XboxWatcher(source, cache, "account", () => 0, options,
+                utcNow: clock.UtcNow, delay: clock.DelayAsync,
+                presenceRtaHealthy: () => true);
+            watcher.Start();
+
+            await clock.WaitParkedAsync();
+            Equal(1, Volatile.Read(ref source.PresenceCalls));
+
+            // The poked confirm FAILS. The attempt is counted (it spent a real call)
+            // and the loop parks in its backoff delay.
+            source.PresenceFailure = new XboxApiException("boom", kind: ApiFailureKind.Service);
+            watcher.RequestPresencePoll();
+            clock.Advance(TimeSpan.FromSeconds(5));
+            await clock.PumpAsync();
+            Equal(2, Volatile.Read(ref source.PresenceCalls));
+
+            // The next iteration retries WITHOUT a new poke — the sticky flag survived
+            // the failure — and succeeds.
+            source.PresenceFailure = null;
+            clock.Advance(TimeSpan.FromSeconds(5));
+            await clock.PumpAsync();
+            Equal(3, Volatile.Read(ref source.PresenceCalls));
+
+            // Success cleared it: the very next tick spends nothing (a still-armed flag
+            // would buy a budgeted read here)…
+            clock.Advance(TimeSpan.FromSeconds(5));
+            await clock.PumpAsync();
+            Equal(3, Volatile.Read(ref source.PresenceCalls));
+
+            // …and once the poke's own attention window has expired, quiet ticks stay
+            // quiet until the safety interval.
+            clock.Advance(TimeSpan.FromSeconds(110));
+            await clock.PumpAsync();
+            Equal(3, Volatile.Read(ref source.PresenceCalls));
+        });
+    }
+
+    private static async Task CheckXboxWatcherAttentionWindowAnchorsAsync()
+    {
+        // U-POKERATE's second mechanism: RequestPresencePoll used to re-stamp the
+        // attention window on EVERY poke, so any stream arriving under two minutes
+        // apart held the 30 s cadence forever — 120 presence calls/hour before any
+        // other Xbox work. The window now anchors to the poke that OPENED it: a poke
+        // inside it still gets its one confirm (each material transition deserves
+        // that) but the window's end does not move.
+        await WithCacheAsync(async cache =>
+        {
+            var source = new FakeXboxSource { CurrentPresence = new XboxPresence(true, []) };
+            var options = new XboxWatcherOptions(
+                TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(60),
+                TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(45), TimeSpan.FromSeconds(1))
+            {
+                PresenceSafetyInterval = TimeSpan.FromMinutes(5),
+                // Ample budget: this check is about the window's shape, not the ceiling
+                // (CheckXboxWatcherPushReadCeilingAsync owns the ceiling and its default).
+                PushPresenceReadsPerHour = 100,
+            };
+            using var clock = new DeterministicWatcherClock();
+            await using var watcher = new XboxWatcher(source, cache, "account", () => 0, options,
+                utcNow: clock.UtcNow, delay: clock.DelayAsync,
+                presenceRtaHealthy: () => true);
+            watcher.Start();
+
+            await clock.WaitParkedAsync();
+            Equal(1, Volatile.Read(ref source.PresenceCalls));
+
+            // T=0: a poke opens the window. Confirm on the next tick, then 30 s
+            // follow-ups while settling.
+            watcher.RequestPresencePoll();
+            clock.Advance(TimeSpan.FromSeconds(5));
+            await clock.PumpAsync();                       // T=5: poked confirm
+            Equal(2, Volatile.Read(ref source.PresenceCalls));
+            clock.Advance(TimeSpan.FromSeconds(30));
+            await clock.PumpAsync();                       // T=35: settling follow-up
+            Equal(3, Volatile.Read(ref source.PresenceCalls));
+            clock.Advance(TimeSpan.FromSeconds(30));
+            await clock.PumpAsync();                       // T=65: settling follow-up
+            Equal(4, Volatile.Read(ref source.PresenceCalls));
+
+            // T=65: a poke INSIDE the window. It buys its own confirm — but must not
+            // slide the window past its anchored T=120 end.
+            watcher.RequestPresencePoll();
+            clock.Advance(TimeSpan.FromSeconds(5));
+            await clock.PumpAsync();                       // T=70: the poked confirm
+            Equal(5, Volatile.Read(ref source.PresenceCalls));
+            clock.Advance(TimeSpan.FromSeconds(30));
+            await clock.PumpAsync();                       // T=100: settling follow-up
+            Equal(6, Volatile.Read(ref source.PresenceCalls));
+
+            // T=130: under the OLD sliding rule the T=65 poke would hold the window
+            // to T=185 and this tick would read (30 s since the last). Anchored, the
+            // window closed at T=120: no read, and the published cadence says so.
+            clock.Advance(TimeSpan.FromSeconds(30));
+            await clock.PumpAsync();
+            Equal(6, Volatile.Read(ref source.PresenceCalls));
+            Equal(XboxPresenceCadenceReason.Idle, watcher.PresenceCadence.Reason);
+            Equal(TimeSpan.FromMinutes(5), watcher.PresenceCadence.Interval);
+
+            // The base safety poll is next, at 5 min after the last read (T=100).
+            clock.Advance(TimeSpan.FromSeconds(275));
+            await clock.PumpAsync();                       // T=405 ≥ T=100+300
+            Equal(7, Volatile.Read(ref source.PresenceCalls));
         });
     }
 
@@ -11505,11 +11743,20 @@ internal sealed class FakeXboxSource : IXboxDataSource
         string xuid, IReadOnlyCollection<string> titleIds, CancellationToken ct = default) =>
         Task.FromResult<IReadOnlyDictionary<string, int>>(new Dictionary<string, int>());
 
+    /// <summary>
+    /// Set to make the next presence fetch fail. Counted BEFORE the throw, matching
+    /// <see cref="AchievementFailure"/>: a failed request still spent a real call, which
+    /// is exactly the accounting the U-POKELOST retry check needs to observe.
+    /// </summary>
+    public Exception? PresenceFailure { get; set; }
+
     public Task<XboxPresence> GetPresenceAsync(string xuid, CancellationToken ct = default)
     {
         LastPresenceLane = XboxRequestLanes.Current;
         Interlocked.Increment(ref PresenceCalls);
-        return Task.FromResult(CurrentPresence);
+        return PresenceFailure is { } failure
+            ? throw failure
+            : Task.FromResult(CurrentPresence);
     }
 
     /// <summary>

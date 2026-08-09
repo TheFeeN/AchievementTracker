@@ -48,6 +48,18 @@ public sealed class XboxPresenceRta : IAsyncDisposable
     /// continue for free in between.</summary>
     public static readonly TimeSpan RecycleMinimumInterval = TimeSpan.FromMinutes(5);
 
+    /// <summary>
+    /// How long after a successful subscribe — or a previous accepted Resync — a [4]
+    /// Resync frame is absorbed without poking. The achievement socket has carried this
+    /// suppression since `0.52.17` (mirroring Microsoft's own SDK); the audit's
+    /// `U-POKERATE` found this channel never copied it, leaving Resync bounded only by
+    /// the 3-second debounce — a `[4]` storm could demand a confirm per debounce window.
+    /// Post-subscribe is covered because the subscribe's own poke just fetched current
+    /// state, so a Resync inside the window has nothing new to say. Material presence
+    /// EVENTS are deliberately not suppressed — they carry real transitions.
+    /// </summary>
+    public static readonly TimeSpan ResyncSuppression = TimeSpan.FromMinutes(5);
+
     private readonly RtaConnection _connection;
     private readonly string _xuid;
     private readonly TimeSpan _pokeDebounce;
@@ -93,7 +105,30 @@ public sealed class XboxPresenceRta : IAsyncDisposable
         // Any MATERIAL pushed change — and any Resync loss signal — is answered the
         // same way: one confirmed snapshot through the ordinary presence path.
         _connection.EventReceived += (_, payload) => OnEventReceived(payload);
-        _connection.ResyncRequested += () => SchedulePoke("service Resync — data may have been lost");
+        _connection.ResyncRequested += OnResyncRequested;
+    }
+
+    /// <summary>Last stamp starting a Resync suppression window: a successful subscribe
+    /// (whose own poke just fetched current state) or a previously accepted Resync.
+    /// Interlocked because Resync dispatches on the receive loop while subscribes run on
+    /// their own task.</summary>
+    private long _resyncSuppressUntilBaseTicks;
+
+    private void OnResyncRequested()
+    {
+        var now = _utcNow();
+        var last = Interlocked.Read(ref _resyncSuppressUntilBaseTicks);
+        if (now.UtcTicks - last < ResyncSuppression.Ticks)
+        {
+            // Absorbed, and the log says so: an invisible suppression is the exact
+            // failure 0.52.31 existed to end.
+            _diagnostics.WriteNote("Xbox", "Presence.Poke",
+                "service Resync absorbed — within "
+                + $"{ResyncSuppression.TotalMinutes:N0} min of the last subscribe or Resync pass");
+            return;
+        }
+        Interlocked.Exchange(ref _resyncSuppressUntilBaseTicks, now.UtcTicks);
+        SchedulePoke("service Resync — data may have been lost");
     }
 
     /// <summary>A presence change was pushed (or possibly lost): run one confirm poll now.</summary>
@@ -131,7 +166,10 @@ public sealed class XboxPresenceRta : IAsyncDisposable
                 _subscribed = true;
                 HealthChanged?.Invoke();
                 // The ack's initial payload is null (probe fact) and RTA replays
-                // nothing, so current state comes from one confirm poll right away.
+                // nothing, so current state comes from one confirm poll right away —
+                // which also starts the Resync suppression window: a [4] arriving just
+                // after this poke has nothing to add to the state it fetched.
+                Interlocked.Exchange(ref _resyncSuppressUntilBaseTicks, _utcNow().UtcTicks);
                 PokeRequested?.Invoke();
                 return;
             }

@@ -179,8 +179,36 @@ public sealed record XboxWatcherOptions(
     /// A material push now opens this attention window of 30 s confirms, which
     /// out-waits the REST lag on transitions while quiet hours stay quiet: a handful
     /// of extra calls per transition, none while nothing changes.
+    /// <para>
+    /// Since the `U-POKERATE` fix the window ANCHORS to the poke that opened it: pokes
+    /// arriving while it is open do not slide it, so a sub-2-minute event stream can no
+    /// longer hold the fast cadence forever (~120 calls/hour, the audit's sustained
+    /// sliding-window rate). A poke after expiry opens a fresh window.
+    /// </para>
     /// </summary>
     public TimeSpan PresenceAttentionWindow { get; init; } = TimeSpan.FromMinutes(2);
+
+    /// <summary>
+    /// Rolling ceiling on PUSH-ATTRIBUTABLE presence reads — every read taken EARLIER
+    /// than the base cadence would have taken it, i.e. the immediate poke confirms and
+    /// the attention window's fast follow-ups. Base-cadence reads (safety poll, the
+    /// active-session quit guarantor) are never counted and never blocked: they are the
+    /// floor that keeps invariant 4 when this ceiling defers a confirm.
+    /// <para>
+    /// The audit's `U-POKERATE` (HIGH, both passes): the poke path had NO rate limit of
+    /// its own — a sustained producer could force one read per 5 s tick (720/hour), and
+    /// any sub-2-minute stream held the sliding attention window's 30 s cadence forever
+    /// (120/hour), before the safety poll, achievement reconciliation, library work or a
+    /// manual Refresh spent a call. Owner contract (9 Aug 2026, chosen from three
+    /// packages): a push is confirmed within ~30 s in ordinary operation — in practice
+    /// the next 5 s tick — this ceiling caps push-driven spend at 30 reads/hour, and the
+    /// remaining ~100/hour of the 150 key stays reserved for everything else. When the
+    /// ceiling is exhausted the pending confirm is DEFERRED, never dropped (the sticky
+    /// flag survives until a read succeeds), so the worst case for a real launch during
+    /// a pathological storm is the base cadence — exactly the pre-push app's bound.
+    /// </para>
+    /// </summary>
+    public int PushPresenceReadsPerHour { get; init; } = 30;
 
     public static XboxWatcherOptions Default { get; } = new(
         TimeSpan.FromSeconds(5),
