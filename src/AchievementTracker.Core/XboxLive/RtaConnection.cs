@@ -220,6 +220,7 @@ public sealed class RtaConnection : IAsyncDisposable, IRtaSubscriber
     private static readonly Stopwatch ProcessUptime = Stopwatch.StartNew();
 
     private CancellationTokenSource? _cts;
+    private volatile CancellationTokenSource? _cycleCts;
     private Task? _loop;
     private volatile IRtaSocket? _socket;
     private volatile bool _isConnected;
@@ -291,6 +292,36 @@ public sealed class RtaConnection : IAsyncDisposable, IRtaSubscriber
     public event Action<string>? AuthRequired;
 
     public bool IsConnected => _isConnected;
+
+    /// <summary>
+    /// Cancels when the CURRENT connection cycle ends — a drop, a rotation, a recycle or
+    /// disposal. <see cref="Connected"/> subscribers do fire-and-forget resubscribe work;
+    /// without this they kept sending against a socket the loop had already torn down and
+    /// got "The real-time connection is not open." back (owner-observed 9 Aug 2026: every
+    /// Settings save produced exactly that pair, from the OUTGOING connection).
+    /// <para>
+    /// Reads as already-cancelled between cycles, so a late handler does no work rather
+    /// than failing noisily — a cancelled task is Canceled, not Faulted, so it also stops
+    /// the fault logger reporting an expected teardown as a failure.
+    /// </para>
+    /// </summary>
+    public CancellationToken CycleToken
+    {
+        get
+        {
+            var cycle = _cycleCts;
+            if (cycle is null) return new CancellationToken(canceled: true);
+            try
+            {
+                return cycle.Token;
+            }
+            catch (ObjectDisposedException)
+            {
+                // Raced the teardown below; the cycle is over either way.
+                return new CancellationToken(canceled: true);
+            }
+        }
+    }
 
     public bool AuthFailed { get; private set; }
 
@@ -428,6 +459,9 @@ public sealed class RtaConnection : IAsyncDisposable, IRtaSubscriber
                 // connection actually held, below.
                 if (_options.MinimumStableUptime <= TimeSpan.Zero) failures = 0;
                 _isConnected = true;
+                // Opened BEFORE the handlers run so every subscribe they start is bound to
+                // THIS cycle and dies with it.
+                _cycleCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 Connected?.Invoke();
                 rotated = await ReceiveUntilClosedOrRotatedAsync(socket, ct).ConfigureAwait(false);
                 if (rotated) reason = "The real-time connection rotated on schedule.";
@@ -456,6 +490,14 @@ public sealed class RtaConnection : IAsyncDisposable, IRtaSubscriber
             {
                 _isConnected = false;
                 _socket = null;
+                // Null it FIRST so anything reading CycleToken from here on gets the
+                // already-cancelled token and never touches the source being disposed.
+                // Cancel-then-dispose is the documented-safe order; the linked source must
+                // be disposed or its registration on `ct` accumulates across reconnects.
+                var cycle = _cycleCts;
+                _cycleCts = null;
+                cycle?.Cancel();
+                cycle?.Dispose();
                 socket?.Dispose();
                 FaultPending();
             }

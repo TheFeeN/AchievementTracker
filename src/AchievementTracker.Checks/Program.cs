@@ -101,6 +101,8 @@ internal static partial class Program
             ("RTA reconnect backs off with jitter and resets on success", CheckRtaReconnectBackoffAsync),
             ("A metered RTA route bounds its nonce spend until a connection proves stable",
                 CheckRtaMeteredBackoffNeedsStableUptimeAsync),
+            ("Resubscribe work is cancelled when its connection cycle ends",
+                CheckRtaCycleTokenEndsWithTheConnectionAsync),
             ("RTA auth failures retry transiently and stop when dead", CheckRtaAuthRequiredStopsAsync),
             ("RTA watcher tracks presence-driven subscriptions within the cap", CheckRtaWatcherSubscriptionLifecycleAsync),
             ("An Xbox game line names what is tracking the game", CheckXboxGameLineNamesWhatIsTrackingAsync),
@@ -7561,6 +7563,57 @@ internal static partial class Program
         return Task.CompletedTask;
     }
 
+    private static async Task CheckRtaCycleTokenEndsWithTheConnectionAsync()
+    {
+        // 0.52.32, owner-observed 9 Aug 2026: EVERY Settings save logged "The real-time
+        // connection is not open." twice — the per-title presence and achievement
+        // resubscribes, still in flight from the outgoing connection's Connected event,
+        // sending into a socket the reconfigure had already torn down. Binding that work
+        // to the connection CYCLE cancels it instead. A cancelled task is Canceled rather
+        // than Faulted, so ObserveRta's OnlyOnFaulted logger correctly stays quiet for an
+        // expected teardown, where before it reported one as a failure.
+        var sockets = new List<FakeRtaSocket>();
+        var tearingDown = false;
+        var captured = new TaskCompletionSource<CancellationToken>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var connection = new RtaConnection(
+            _ => Task.FromResult("XBL3.0 x=U;T"),
+            socketFactory: () =>
+            {
+                var socket = new FakeRtaSocket();
+                lock (sockets) sockets.Add(socket);
+                return socket;
+            },
+            // Once teardown starts the reconnect parks, so no NEW cycle can open and
+            // race the assertions below.
+            delay: (_, ct) => tearingDown ? Task.Delay(Timeout.InfiniteTimeSpan, ct) : Task.CompletedTask,
+            jitterSample: () => 0);
+
+        // Before any cycle exists a late handler must do nothing at all, not attach to
+        // some other cycle's token.
+        True(connection.CycleToken.IsCancellationRequested);
+
+        connection.Connected += () => captured.TrySetResult(connection.CycleToken);
+        connection.Start();
+        var cycleToken = await captured.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        // Inside the cycle, resubscribe work is free to run.
+        True(!cycleToken.IsCancellationRequested);
+        True(!connection.CycleToken.IsCancellationRequested);
+
+        // The socket going away ends the cycle, so anything still in flight stops.
+        tearingDown = true;
+        await WaitForConditionAsync(
+            () => { lock (sockets) return sockets.Count > 0; }, "the first socket");
+        FakeRtaSocket first;
+        lock (sockets) first = sockets[0];
+        first.Deliver(null);
+        await WaitForConditionAsync(
+            () => cycleToken.IsCancellationRequested, "the cycle token to cancel on drop");
+        // …and between cycles it reads cancelled, so a handler that arrives late is inert.
+        True(connection.CycleToken.IsCancellationRequested);
+    }
+
     private static async Task CheckRtaMeteredBackoffNeedsStableUptimeAsync()
     {
         // U-BACKOFF (internal audit 9 Aug 2026, confirmed unanimously and by the Codex
@@ -8567,7 +8620,12 @@ internal static partial class Program
         // watcher's handlers; teardown runs on reconfigure AND dispose; the tooltip line
         // comes from the Core wording table; the toggle gates startup.
         True(xboxVm.Contains("watcher.NotifyPresenceAsync(p)", StringComparison.Ordinal));
-        True(xboxVm.Contains("HandleConnectedAsync()", StringComparison.Ordinal));
+        // 0.52.32: the resubscribe is bound to the connection CYCLE, so a reconfigure
+        // cancels it instead of letting it send against a torn-down socket. Pinning the
+        // token argument, not just the call — passing nothing is the defect.
+        True(xboxVm.Contains("HandleConnectedAsync(conn.CycleToken)", StringComparison.Ordinal));
+        Equal(2, CountOf(xboxVm, "HandleConnectedAsync(conn.CycleToken)"));
+        True(!xboxVm.Contains("HandleConnectedAsync()", StringComparison.Ordinal));
         True(xboxVm.Contains("HandleEventAsync(subId, payload)", StringComparison.Ordinal));
         True(xboxVm.Contains("_rtaWatcher.AchievementUnlocked", StringComparison.Ordinal));
         True(xboxVm.Contains("_rtaWatcher.StateRefreshed", StringComparison.Ordinal));

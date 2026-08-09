@@ -588,7 +588,11 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         _rtaWatcher.CoverageChanged += titleId => RunOnUi(() => OnRtaCoverageChanged(titleId));
 
         var watcher = _rtaWatcher;
-        _rtaConnection.Connected += () => ObserveRta(watcher.HandleConnectedAsync());
+        var conn = _rtaConnection;
+        // 0.52.32: bind the resubscribe to THIS connection cycle. Without the token these
+        // kept sending after a reconfigure had torn the socket down, and every Settings
+        // save logged "The real-time connection is not open." twice.
+        _rtaConnection.Connected += () => ObserveRta(watcher.HandleConnectedAsync(conn.CycleToken));
         _rtaConnection.Disconnected += _ => watcher.HandleDisconnected();
         _rtaConnection.EventReceived += (subId, payload) =>
             ObserveRta(watcher.HandleEventAsync(subId, payload));
@@ -609,7 +613,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
                 .ToList());
         var titlePresence = _titlePresence;
         _titlePresence.PokeRequested += () => _watcher?.RequestPresencePoll();
-        _rtaConnection.Connected += () => ObserveRta(titlePresence.HandleConnectedAsync());
+        _rtaConnection.Connected += () => ObserveRta(titlePresence.HandleConnectedAsync(conn.CycleToken));
         _rtaConnection.Disconnected += _ => titlePresence.HandleDisconnected();
         _rtaConnection.EventReceived += (subId, payload) =>
             titlePresence.HandleEvent(subId, payload);
