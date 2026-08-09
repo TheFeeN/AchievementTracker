@@ -247,6 +247,29 @@ public sealed class XboxPresenceRta : IAsyncDisposable
     }
 }
 
+/// <summary>
+/// Whether the ACCOUNT-WIDE presence push channel may run at all. Extracted from the
+/// view model so the decision itself is testable rather than merely grepped for.
+/// </summary>
+public static class XboxPresenceRtaGate
+{
+    /// <summary>
+    /// The channel needs the real-time toggle, a configured Xbox account and an API
+    /// client — and, since the `U-PAUSE` audit finding (9 Aug 2026), it must ALSO not be
+    /// paused. Every connection cycle mints a metered OpenXBL nonce, and while auto-sync
+    /// is paused the watcher discards every poke that spend buys: in the account-wide
+    /// refused state the owner actually hit, that was ~12 wasted calls/hour, about 120
+    /// across a paused night, on the one lever whose whole purpose is to spend nothing.
+    /// <para>
+    /// Deliberately NOT applied to the achievement socket: it costs no OpenXBL budget,
+    /// and pausing sync was never a request to stop real-time unlocks.
+    /// </para>
+    /// </summary>
+    public static bool ShouldStart(
+        bool realTimeEnabled, bool xboxConfigured, bool hasApiClient, bool autoSyncPaused) =>
+        realTimeEnabled && xboxConfigured && hasApiClient && !autoSyncPaused;
+}
+
 /// <summary>Tooltip wording for the presence push channel (pinned by checks; the
 /// XboxRtaStatus idiom).</summary>
 public static class XboxPresenceRtaStatus

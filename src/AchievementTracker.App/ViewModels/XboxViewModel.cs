@@ -433,9 +433,10 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
     /// </summary>
     private void ConfigurePresenceRta()
     {
-        if (!_settings.XboxRtaEnabled || !_settings.IsXboxConfigured || _client is null) return;
+        if (!XboxPresenceRtaGate.ShouldStart(_settings.XboxRtaEnabled,
+                _settings.IsXboxConfigured, _client is not null, IsAutoSyncPaused)) return;
 
-        var client = _client;
+        var client = _client!;
         _presenceRtaConnection = new RtaConnection(
             async ct =>
             {

@@ -119,6 +119,8 @@ internal static partial class Program
             ("Recent titles hold presence subscriptions; started and ended poke", CheckTitlePresencePushAsync),
             ("A healthy presence channel relaxes the poll and pokes run now", CheckXboxWatcherPresenceSafetyCadenceAsync),
             ("Presence channel status wording and app wiring are pinned", CheckPresenceRtaStatusAndWiringAsync),
+            ("The presence push channel spends nothing while Xbox auto-sync is paused",
+                CheckPresenceRtaPausedSpendsNothingAsync),
             ("Selected-game status lines carry the state only, on every platform", CheckSelectedGameStatusIsStateOnlyAsync),
             ("RTA non-Achieved frames capture verbatim without toasting", CheckRtaWatcherProgressCaptureAsync),
             ("RTA subscribe failures stay fail-soft and retry later", CheckRtaWatcherSubscribeFailSoftAsync),
@@ -7206,8 +7208,11 @@ internal static partial class Program
         var vm = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
             "src", "AchievementTracker.App", "ViewModels", "XboxViewModel.cs"));
         Equal(1, CountOf(vm, "ConfigurePresenceRta();"));
-        Equal(1, CountOf(vm,
-            "if (!_settings.XboxRtaEnabled || !_settings.IsXboxConfigured || _client is null) return;"));
+        // The gate itself is a behavioural check now (see the auto-sync pause check);
+        // this only pins that the view model routes its decision through it, and that
+        // the pause flag is the argument — not a constant someone wired in by mistake.
+        Equal(1, CountOf(vm, "if (!XboxPresenceRtaGate.ShouldStart(_settings.XboxRtaEnabled,"));
+        Equal(1, CountOf(vm, "_settings.IsXboxConfigured, _client is not null, IsAutoSyncPaused)) return;"));
         Equal(1, CountOf(vm, "presenceRtaHealthy: () => _presenceRta?.IsHealthy == true);"));
         Equal(1, CountOf(vm, "SessionLifetime = TimeSpan.FromMinutes(90),"));
         Equal(1, CountOf(vm, "_presenceRta.PokeRequested += () => _watcher?.RequestPresencePoll();"));
@@ -7341,6 +7346,30 @@ internal static partial class Program
         // Deterministic teardown, as in the correlation check.
         tearingDown = true;
         sockets[3].Deliver(null);
+    }
+
+    private static Task CheckPresenceRtaPausedSpendsNothingAsync()
+    {
+        // U-PAUSE (internal audit 9 Aug 2026, confirmed by the Codex audit). Auto-sync
+        // pause is the owner's "stop spending my OpenXBL allowance" lever, but the
+        // account-wide presence channel ignored it: it kept minting a metered nonce every
+        // connection cycle while the paused watcher discarded every poke that bought.
+        // In the account-wide REFUSED state he actually hit on 8 Aug, the 5-minute
+        // recycler makes that ~12 calls/hour — about 120 across a paused night.
+        //
+        // The full truth table, so a later edit cannot quietly drop a term. Each row is
+        // the real production decision, not a value this check supplied to itself.
+        True(XboxPresenceRtaGate.ShouldStart(
+            realTimeEnabled: true, xboxConfigured: true, hasApiClient: true, autoSyncPaused: false));
+        // THE FIX: every prerequisite met, but paused — must not start.
+        True(!XboxPresenceRtaGate.ShouldStart(true, true, true, autoSyncPaused: true));
+        // The pre-existing gates still hold, and each is still individually sufficient.
+        True(!XboxPresenceRtaGate.ShouldStart(false, true, true, false));
+        True(!XboxPresenceRtaGate.ShouldStart(true, false, true, false));
+        True(!XboxPresenceRtaGate.ShouldStart(true, true, false, false));
+        // Pause outranks nothing else being wrong either — no row starts while paused.
+        True(!XboxPresenceRtaGate.ShouldStart(false, false, false, true));
+        return Task.CompletedTask;
     }
 
     private static async Task CheckRtaMeteredBackoffNeedsStableUptimeAsync()
