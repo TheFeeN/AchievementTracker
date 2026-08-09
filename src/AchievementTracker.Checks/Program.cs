@@ -8502,6 +8502,24 @@ internal static partial class Program
         Equal(" (cached 49 min — Refresh to re-check)",
             SnapshotStatusText.TrackingNote(rtaCovered: false, pollSeconds: 0, cachedAge: "49 min"));
         Equal("", SnapshotStatusText.TrackingNote(rtaCovered: false, pollSeconds: 0, cachedAge: null));
+        // U-EMPTYSTATUS: null and empty are DIFFERENT facts. Null is live data (no note
+        // beats noise, above); EMPTY is cached-with-no-stamp — a legacy pre-M-02 row —
+        // which used to render indistinguishable from fresh live data. It now carries
+        // the hint, ageless.
+        Equal(" (cached — Refresh to re-check)",
+            SnapshotStatusText.TrackingNote(rtaCovered: false, pollSeconds: 0, cachedAge: ""));
+        // The ageless form is still recognised as OURS by the ownership classifier, so a
+        // later coverage repaint may replace it (the 0.52.40 rule).
+        True(SnapshotStatusText.IsTrackingNote(" (cached — Refresh to re-check)"));
+        // …and the Xbox caller genuinely FEEDS the distinction: a missing synced-at stamp
+        // becomes "" (never null), so the branch above is reachable from the composition
+        // path. Codex's named bypass for a helper-only check is a caller converting empty
+        // to null — this pin goes red on exactly that edit. (Source pin: the composition
+        // path sits behind the Configure seam gap, recorded 9 Aug 2026.)
+        var cacheAgeVm = File.ReadAllText(Path.Combine(
+            FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels", "XboxViewModel.cs"));
+        Equal(1, CountOf(cacheAgeVm,
+            "cachedAge = syncedAt is { } at ? DescribeAge(DateTimeOffset.UtcNow - at) : \"\";"));
 
         // The cadence comes from the shared helper, so the per-game note and the status bar cannot
         // quote different numbers (the CR-22b defect, which existed for exactly that reason).

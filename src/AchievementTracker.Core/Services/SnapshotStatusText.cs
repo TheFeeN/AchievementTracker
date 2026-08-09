@@ -53,9 +53,19 @@ public static class SnapshotStatusText
     {
         if (rtaCovered) return " Tracking unlocks in real time.";
         if (pollSeconds > 0) return $" Checking for new unlocks every {pollSeconds} s.";
-        return cachedAge is { Length: > 0 }
-            ? $" (cached {cachedAge} — Refresh to re-check)"
-            : "";
+        // `U-EMPTYSTATUS` (audit, both passes, LOW): null and empty are DIFFERENT facts
+        // and used to collapse to the same silence. Null means LIVE data — no note beats
+        // noise. Empty means CACHED WITH NO STAMP: an Xbox title last fetched before the
+        // 17 July M-02 migration has a snapshot but no synced-at, and it rendered
+        // indistinguishable from fresh live data — no cached hint, and no error text
+        // when the Refresh that would heal it failed. The identical PlayStation case
+        // already spoke; now the ageless Xbox row does too.
+        return cachedAge switch
+        {
+            null => "",
+            { Length: 0 } => " (cached — Refresh to re-check)",
+            _ => $" (cached {cachedAge} — Refresh to re-check)",
+        };
     }
 
     /// <summary>
