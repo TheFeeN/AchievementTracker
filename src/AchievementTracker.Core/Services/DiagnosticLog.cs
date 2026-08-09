@@ -104,6 +104,26 @@ public sealed class DiagnosticLog
     }
 
     /// <summary>
+    /// Writes a non-failure diagnostic note. Severity defaults to Info, which
+    /// <see cref="ReadRecentFailures"/> skips ON PURPOSE — a note explains behaviour, and
+    /// the Health page's failure list must stay a list of failures or it stops being worth
+    /// reading (the rule 0.52.31 was built around). Notes live in <c>events.ndjson</c> for
+    /// whoever is diagnosing.
+    /// <para>
+    /// Unlike <see cref="WritePerf"/> this may carry service-side identifiers such as title
+    /// ids and device kinds — they are what the note is FOR. It must still never carry
+    /// credentials or personal data; the shared redaction applies either way.
+    /// </para>
+    /// </summary>
+    public string WriteNote(string platform, string operation, string message,
+        string severity = "Info")
+    {
+        var correlationId = CreateCorrelationId();
+        WriteEvent(correlationId, platform, operation, severity, message, null);
+        return correlationId;
+    }
+
+    /// <summary>
     /// Writes a value-free timing event (M-09 measurement evidence). Callers may put only
     /// durations, counts, and fixed flags in <paramref name="detail"/> — never names,
     /// identifiers, or response values.

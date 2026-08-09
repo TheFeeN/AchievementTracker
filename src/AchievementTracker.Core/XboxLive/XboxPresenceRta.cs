@@ -92,7 +92,7 @@ public sealed class XboxPresenceRta : IAsyncDisposable
         // Any MATERIAL pushed change — and any Resync loss signal — is answered the
         // same way: one confirmed snapshot through the ordinary presence path.
         _connection.EventReceived += (_, payload) => OnEventReceived(payload);
-        _connection.ResyncRequested += SchedulePoke;
+        _connection.ResyncRequested += () => SchedulePoke("service Resync — data may have been lost");
     }
 
     /// <summary>A presence change was pushed (or possibly lost): run one confirm poll now.</summary>
@@ -209,9 +209,20 @@ public sealed class XboxPresenceRta : IAsyncDisposable
     {
         var fingerprint = PresenceFingerprint(payload);
         if (fingerprint is not null && fingerprint == _lastEventFingerprint) return;
+        var previous = _lastEventFingerprint;
         _lastEventFingerprint = fingerprint;
-        SchedulePoke();
+        // 0.52.33: name WHAT changed. Every poke source was invisible, so a cadence that
+        // swung between 30 s and 5 min while idle could only be guessed at — the owner
+        // eventually identified his account going offline/online by watching the tooltip
+        // and going AFK deliberately. The tuples are device/title/state, not personal data,
+        // and they are exactly the evidence needed to decide what "material" should mean.
+        SchedulePoke(fingerprint is null
+            ? $"unreadable payload — failing open; previous was [{Show(previous)}]"
+            : $"presence changed [{Show(previous)}] -> [{Show(fingerprint)}]");
     }
+
+    private static string Show(string? fingerprint) =>
+        fingerprint is null ? "none" : fingerprint.Length == 0 ? "(no games)" : fingerprint;
 
     /// <summary>
     /// The material content of a pushed richpresence event: the sorted
@@ -261,9 +272,15 @@ public sealed class XboxPresenceRta : IAsyncDisposable
         return string.Join(",", parts);
     }
 
-    private void SchedulePoke()
+    private void SchedulePoke(string reason)
     {
-        if (Interlocked.Exchange(ref _pokePending, 1) == 1) return;
+        // Logged BEFORE the coalesce check, so the note records every trigger and says
+        // which ones folded into a pending poke — the push-to-call ratio is the number
+        // that matters for budget, and it was previously unobservable.
+        var coalesced = Interlocked.Exchange(ref _pokePending, 1) == 1;
+        _diagnostics.WriteNote("Xbox", "Presence.Poke",
+            coalesced ? $"{reason} — coalesced into the pending poke" : reason);
+        if (coalesced) return;
         _ = DebouncedPokeAsync();
     }
 

@@ -118,6 +118,7 @@ internal static partial class Program
             ("The presence channel subscribes, coalesces pokes, and reports health", CheckPresenceRtaLifecycleAsync),
             ("Text-only presence re-pushes are suppressed; transitions poke", CheckPresenceRtaEventFingerprintAsync),
             ("A refused presence subscribe recycles the socket, paced", CheckPresenceRtaRefusalRecycleAsync),
+            ("Every presence poke names the change that caused it", CheckPresencePokeNamesItsSourceAsync),
             ("Recent titles hold presence subscriptions; started and ended poke", CheckTitlePresencePushAsync),
             ("A healthy presence channel relaxes the poll and pokes run now", CheckXboxWatcherPresenceSafetyCadenceAsync),
             ("Per-title coverage earns the idle relaxation on its own",
@@ -6777,6 +6778,80 @@ internal static partial class Program
         lock (reasons)
         {
             Equal(1, reasons.Count(r => r.Contains("rotated on schedule")));
+        }
+    }
+
+    private static async Task CheckPresencePokeNamesItsSourceAsync()
+    {
+        // 0.52.33. Poke sources were invisible: only failures were logged, so an idle
+        // cadence swinging between 30 s and 5 min could only be guessed at. The owner
+        // eventually identified his own account going offline/online by going AFK and
+        // watching the tooltip — four hypotheses died on the way. The note must name what
+        // changed, and must stay OUT of the Health page's failure list (Info severity).
+        var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks",
+            "poke-diag-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var diagnostics = new DiagnosticLog(dir, "checks-poke");
+            var socket = new FakeRtaSocket();
+            var holds = new System.Collections.Concurrent.ConcurrentQueue<TaskCompletionSource>();
+            await using (var connection = new RtaConnection(
+                _ => Task.FromResult(new RtaConnectTicket(new Uri("wss://example.test/connect"), null)),
+                socketFactory: () => socket,
+                delay: (_, ct) => Task.Delay(Timeout.InfiniteTimeSpan, ct)))
+            await using (var presence = new XboxPresenceRta(connection, "123456",
+                delay: (_, _) =>
+                {
+                    var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    holds.Enqueue(hold);
+                    return hold.Task;
+                },
+                diagnostics: diagnostics))
+            {
+                presence.Start();
+                await socket.WaitForSentAsync(1);
+                socket.Deliver($"[1,{FakeRtaSocket.SequenceOf(socket.Sent[0])},0,55,null]");
+                await WaitForConditionAsync(() => presence.IsHealthy, "the subscribe ack");
+
+                // A game appears, then the account goes quiet — the owner's actual case.
+                socket.Deliver(
+                    """[3,55,{"presenceDetails":[{"device":"PC","titleId":"111","state":"Active","isGame":true}]}]""");
+                await WaitForConditionAsync(() => holds.Count == 1, "the first debounce");
+                socket.Deliver("""[3,55,{"presenceDetails":[]}]""");
+                await WaitForConditionAsync(
+                    () => File.Exists(Path.Combine(dir, "events.ndjson"))
+                        && File.ReadAllText(Path.Combine(dir, "events.ndjson"))
+                            .Contains("(no games)", StringComparison.Ordinal),
+                    "the games-to-none note");
+            }
+
+            var events = File.ReadAllLines(Path.Combine(dir, "events.ndjson"))
+                .Select(line => JsonSerializer.Deserialize<JsonElement>(line))
+                .Where(e => e.GetProperty("operation").GetString() == "Presence.Poke")
+                .ToList();
+            True(events.Count >= 2);
+
+            // The note names BOTH sides, so "what changed" needs no guesswork.
+            var first = events[0].GetProperty("message").GetString()!;
+            True(first.Contains("presence changed", StringComparison.Ordinal));
+            True(first.Contains("PC|111|Active", StringComparison.Ordinal));
+            var second = events[1].GetProperty("message").GetString()!;
+            True(second.Contains("PC|111|Active", StringComparison.Ordinal)); // the FROM side
+            True(second.Contains("(no games)", StringComparison.Ordinal));    // the TO side
+            // Folding into a pending poke is recorded — the push-to-call ratio is the
+            // number that matters for budget, and it was previously unobservable.
+            True(second.Contains("coalesced", StringComparison.Ordinal));
+
+            // Info, so the Health page's failure list stays a list of FAILURES.
+            foreach (var e in events)
+            {
+                Equal("Info", e.GetProperty("severity").GetString());
+            }
+            True(!diagnostics.ReadRecentFailures(200).Any(f => f.Operation == "Presence.Poke"));
+        }
+        finally
+        {
+            TryDeleteDirectory(dir);
         }
     }
 
