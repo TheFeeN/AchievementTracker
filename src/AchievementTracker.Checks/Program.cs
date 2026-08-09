@@ -103,6 +103,8 @@ internal static partial class Program
                 CheckRtaMeteredBackoffNeedsStableUptimeAsync),
             ("Resubscribe work is cancelled when its connection cycle ends",
                 CheckRtaCycleTokenEndsWithTheConnectionAsync),
+            ("An RTA send checks cancellation before it resolves the socket",
+                CheckRtaSendChecksCancellationFirstAsync),
             ("RTA auth failures retry transiently and stop when dead", CheckRtaAuthRequiredStopsAsync),
             ("RTA watcher tracks presence-driven subscriptions within the cap", CheckRtaWatcherSubscriptionLifecycleAsync),
             ("An Xbox game line names what is tracking the game", CheckXboxGameLineNamesWhatIsTrackingAsync),
@@ -121,6 +123,8 @@ internal static partial class Program
             ("Every presence poke names the change that caused it", CheckPresencePokeNamesItsSourceAsync),
             ("An offline flap with no game involved buys no confirm poll",
                 CheckOfflineFlapWithNoGameDoesNotPokeAsync),
+            ("The per-title subscribe burst is paced, not just capped",
+                CheckTitleSubscribeBurstIsPacedAsync),
             ("Recent titles hold presence subscriptions; started and ended poke", CheckTitlePresencePushAsync),
             ("A healthy presence channel relaxes the poll and pokes run now", CheckXboxWatcherPresenceSafetyCadenceAsync),
             ("Per-title coverage earns the idle relaxation on its own",
@@ -6878,6 +6882,53 @@ internal static partial class Program
         }
     }
 
+    private static async Task CheckTitleSubscribeBurstIsPacedAsync()
+    {
+        // 0.52.36, owner-observed one minute after the presence diagnostics shipped:
+        // Microsoft rejected a per-title subscribe with "(1001) The client has issued too
+        // many concurrent or consecutive operations." MaxSubscribedTitles bounds how MANY
+        // titles are subscribed and says nothing about how FAST. A rejected title is
+        // swallowed fail-soft and silently never gets push coverage until the next
+        // reconnect — so the bootstrap must be paced, not merely capped.
+        var delays = new List<TimeSpan>();
+        var titles = new List<string>();
+        await using var connection = new RtaConnection(
+            _ => Task.FromResult("XBL3.0 x=U;T"),
+            socketFactory: () => new FakeRtaSocket(),
+            delay: (_, _) => Task.CompletedTask,
+            jitterSample: () => 0);
+        // Deliberately never started: with no socket every subscribe fails fast and is
+        // swallowed, so what this measures is the PACING and nothing else.
+        var titlePresence = new XboxTitlePresenceRta(connection, "123456", () => titles,
+            delay: (duration, _) => { delays.Add(duration); return Task.CompletedTask; });
+
+        titles.AddRange(["1", "2", "3", "4"]);
+        await titlePresence.HandleConnectedAsync();
+        // Four titles, three gaps — paced BETWEEN subscribes, never before the first.
+        Equal(3, delays.Count);
+        True(delays.TrueForAll(d => d == XboxTitlePresenceRta.SubscribePacing));
+
+        // A single title must stay instant: a lone bootstrap has no burst to pace.
+        delays.Clear();
+        titles.Clear();
+        titles.Add("solo");
+        await titlePresence.HandleConnectedAsync();
+        Equal(0, delays.Count);
+
+        // And an empty set does nothing at all.
+        delays.Clear();
+        titles.Clear();
+        await titlePresence.HandleConnectedAsync();
+        Equal(0, delays.Count);
+
+        // The gap is a real interval, not zero — a zero here would restore the burst
+        // while leaving every count assertion above green.
+        True(XboxTitlePresenceRta.SubscribePacing > TimeSpan.Zero);
+        // …and the full bootstrap stays well inside a socket lifetime.
+        True(XboxTitlePresenceRta.SubscribePacing * XboxTitlePresenceRta.MaxSubscribedTitles
+            < TimeSpan.FromSeconds(30));
+    }
+
     private static async Task CheckOfflineFlapWithNoGameDoesNotPokeAsync()
     {
         // 0.52.34, owner-diagnosed 9 Aug 2026 by going AFK deliberately: his account going
@@ -7789,6 +7840,56 @@ internal static partial class Program
             () => cycleToken.IsCancellationRequested, "the cycle token to cancel on drop");
         // …and between cycles it reads cancelled, so a handler that arrives late is inert.
         True(connection.CycleToken.IsCancellationRequested);
+    }
+
+    private static async Task CheckRtaSendChecksCancellationFirstAsync()
+    {
+        // 0.52.35, owner-observed on 0.52.34: the cycle-token fix did NOT silence the
+        // "connection is not open" pair, because SendCorrelatedAsync resolved the socket
+        // BEFORE consulting the token — so a cancelled cycle threw RtaException and was
+        // logged as a failure anyway. The cancellation was correct; it just arrived after
+        // the throw. This pins the ORDER, which is the whole defect.
+        await using var connection = new RtaConnection(
+            _ => Task.FromResult("XBL3.0 x=U;T"),
+            socketFactory: () => new FakeRtaSocket(),
+            delay: (_, _) => Task.CompletedTask,
+            jitterSample: () => 0);
+
+        // Never started, so there is no socket either way — the ONLY difference is the
+        // token, which is precisely what the ordering bug hid.
+        var cancelled = "";
+        try
+        {
+            await connection.SubscribeAsync("https://example.test/resource", new CancellationToken(true));
+        }
+        catch (OperationCanceledException)
+        {
+            cancelled = "cancelled";
+        }
+        catch (RtaException)
+        {
+            cancelled = "rta";
+        }
+        // Canceled, not Faulted — so ObserveRta's OnlyOnFaulted logger stays quiet for an
+        // expected teardown instead of reporting it as a failure.
+        Equal("cancelled", cancelled);
+
+        // …and with no cancellation the original contract is untouched: a send with no
+        // socket is still a genuine RtaException, not a silent no-op.
+        var live = "";
+        try
+        {
+            await connection.SubscribeAsync("https://example.test/resource", CancellationToken.None);
+        }
+        catch (OperationCanceledException)
+        {
+            live = "cancelled";
+        }
+        catch (RtaException)
+        {
+            live = "rta";
+        }
+        Equal("rta", live);
     }
 
     private static async Task CheckRtaMeteredBackoffNeedsStableUptimeAsync()

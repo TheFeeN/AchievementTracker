@@ -28,9 +28,26 @@ public sealed class XboxTitlePresenceRta
     /// resubscribe burst on every reconnect, not the service.</summary>
     public const int MaxSubscribedTitles = 20;
 
+    /// <summary>
+    /// Gap between bootstrap subscribes. Owner-observed 9 Aug 2026, one minute after the
+    /// presence diagnostics shipped: Microsoft rejected a per-title subscribe with
+    /// <c>(1001) The client has issued too many concurrent or consecutive operations.</c>
+    /// The count bound above limits how MANY titles are subscribed; it does nothing about
+    /// how FAST, and twenty back-to-back subscribes trip the service's rate limiter. A
+    /// rejected title is swallowed fail-soft and simply never gets push coverage until the
+    /// next reconnect — silently, which is why this went unnoticed until the log named it.
+    /// <para>
+    /// 250 ms puts a full twenty-title bootstrap at ~5 s. Nothing waits on it: the ordinary
+    /// presence poll covers every title meanwhile, and a title that goes active before its
+    /// subscribe lands is picked up by <see cref="NotifyPresenceAsync"/>.
+    /// </para>
+    /// </summary>
+    public static readonly TimeSpan SubscribePacing = TimeSpan.FromMilliseconds(250);
+
     private readonly RtaConnection _connection;
     private readonly string _xuid;
     private readonly Func<IReadOnlyList<string>> _recentTitleIds;
+    private readonly Func<TimeSpan, CancellationToken, Task> _delay;
     private readonly object _gate = new();
     private readonly Dictionary<int, string> _bySubscription = [];
     private readonly HashSet<string> _subscribed = new(StringComparer.OrdinalIgnoreCase);
@@ -39,12 +56,14 @@ public sealed class XboxTitlePresenceRta
 
     public XboxTitlePresenceRta(RtaConnection connection, string xuid,
         Func<IReadOnlyList<string>> recentTitleIds,
-        DiagnosticLog? diagnostics = null)
+        DiagnosticLog? diagnostics = null,
+        Func<TimeSpan, CancellationToken, Task>? delay = null)
     {
         _connection = connection;
         _xuid = xuid;
         _recentTitleIds = recentTitleIds;
         _diagnostics = diagnostics ?? DiagnosticLog.Current;
+        _delay = delay ?? (static (duration, ct) => Task.Delay(duration, ct));
     }
 
     /// <summary>A subscribed title started or ended: run one confirm poll now.</summary>
@@ -72,8 +91,14 @@ public sealed class XboxTitlePresenceRta
             _subscribed.Clear();
             wanted = _recentTitleIds().Take(MaxSubscribedTitles).ToList();
         }
+        var first = true;
         foreach (var titleId in wanted)
         {
+            // Paced, not just bounded — the service rejects a fast run of subscribes with
+            // (1001) "too many concurrent or consecutive operations". No gap before the
+            // first: a single-title bootstrap must stay instant.
+            if (!first) await _delay(SubscribePacing, ct).ConfigureAwait(false);
+            first = false;
             await TrySubscribeAsync(titleId, ct).ConfigureAwait(false);
         }
     }

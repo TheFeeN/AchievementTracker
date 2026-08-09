@@ -408,6 +408,13 @@ public sealed class RtaConnection : IAsyncDisposable, IRtaSubscriber
     private async Task<RtaFrame> SendCorrelatedAsync(
         Func<int, string> buildFrame, CancellationToken ct, bool abortOnTimeout = true)
     {
+        // 0.52.35: cancellation is checked BEFORE the socket. 0.52.32 bound resubscribe
+        // work to its connection cycle, but the throw below fired first — so a cancelled
+        // cycle still surfaced as an RtaException and was logged as a failure, which is
+        // exactly the noise 0.52.32 set out to remove (owner-observed on 0.52.34: the
+        // "connection is not open" pair survived the fix). Order matters more than the
+        // cancellation itself here.
+        ct.ThrowIfCancellationRequested();
         var socket = _socket
             ?? throw new RtaException("The real-time connection is not open.");
         var seq = Interlocked.Increment(ref _sequence);
