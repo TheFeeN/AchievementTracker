@@ -4517,6 +4517,75 @@ internal static partial class Program
         True(control.Contains("image.ApplyPresentation();", StringComparison.Ordinal));
     }
 
+    private static async Task CheckSteamArtAdoptsLateAsync()
+    {
+        // The art auto-heal (owner-approved 9 Aug 2026, after the class hit him a third
+        // time — the Division twice, then ReStory): a brand-new Steam title's schema
+        // ships without icon fields for ~1.5 h (the four-clocks fact), so rows built in
+        // that window rendered blank squares and NOTHING re-attempted them — only a
+        // manual Refresh or a restart healed the pane. Rows now adopt later-arriving
+        // URLs in place: the adopt-late family's fourth member (baseline 0.51.5, name
+        // 0.52.4, group label 0.52.12).
+        static AchievementItemViewModel Row(bool unlocked, string icon, string iconGray) => new(
+            "a", "A", "", false, icon, iconGray, null, unlocked,
+            unlocked ? DateTimeOffset.UtcNow : null, null, null, null, isPinnable: true);
+
+        // A blank locked row adopts both fields, and every icon-derived binding is
+        // NOTIFIED — a silent adopt leaves the UI showing the blank it already painted,
+        // which is the one-line bypass this leg exists to catch.
+        var blank = Row(unlocked: false, "", "");
+        True(blank.DisplayIcon is null);
+        var raised = new List<string>();
+        blank.PropertyChanged += (_, e) => raised.Add(e.PropertyName ?? "");
+        True(blank.AdoptArt("https://img.example/colour.jpg", "https://img.example/grey.jpg"));
+        Equal("https://img.example/grey.jpg", blank.DisplayIcon);
+        Equal("https://img.example/colour.jpg", blank.DisplayIconFallback);
+        True(blank.HasDistinctLockedIcon && !blank.IsIconMuted);
+        True(raised.Contains(nameof(AchievementItemViewModel.DisplayIcon)));
+        True(raised.Contains(nameof(AchievementItemViewModel.DisplayIconFallback)));
+        True(raised.Contains(nameof(AchievementItemViewModel.IsIconMuted)));
+        True(raised.Contains(nameof(AchievementItemViewModel.HasDistinctLockedIcon)));
+
+        // Fill-gap ONLY (the 0.51.5 rule): a later snapshot may complete a row, never
+        // rewrite it — and an unlocked blank row shows its colour icon on adoption.
+        var partial = Row(unlocked: false, "https://img.example/c1.jpg", "");
+        True(partial.AdoptArt("https://img.example/c2.jpg", "https://img.example/g.jpg"));
+        Equal("https://img.example/c1.jpg", partial.IconUrl);
+        Equal("https://img.example/g.jpg", partial.IconGrayUrl);
+        var unlocked = Row(unlocked: true, "", "");
+        True(unlocked.AdoptArt("https://img.example/colour.jpg", ""));
+        Equal("https://img.example/colour.jpg", unlocked.DisplayIcon);
+
+        // Empties are never adopted ("writing empties would look like data") and a
+        // complete row is a silent no-op — no change, no events.
+        var quiet = Row(unlocked: false, "", "");
+        var quietRaised = 0;
+        quiet.PropertyChanged += (_, _) => quietRaised++;
+        True(!quiet.AdoptArt("", ""));
+        True(!quiet.AdoptArt(null, null));
+        Equal(0, quietRaised);
+        True(!Row(unlocked: false, "https://img.example/c.jpg", "https://img.example/g.jpg")
+            .AdoptArt("https://img.example/x.jpg", "https://img.example/y.jpg"));
+
+        // The wiring (source pins — MainViewModel is not constructible in the runner,
+        // the Configure seam gap's Steam sibling; the behaviour above is the real
+        // assertion, these pin the hookup): the 1 s clock gates the probe, a finished
+        // background sync adopts for the open game, the watch list is recomputed at the
+        // single row-build choke point and cleared with the rows it tracks, the probe
+        // fires only for a TRULY artless row (a grey-only gap must not probe forever —
+        // the Division's grey variants lag the colour icons), and the pace is ten
+        // minutes against Valve's ~1.5 h clock.
+        var mainVm = await File.ReadAllTextAsync(Path.Combine(FindRepositoryRoot(),
+            "src", "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
+        Equal(1, CountOf(mainVm, "TickSteamArtHeal();"));
+        Equal(1, CountOf(mainVm, "if (appId == _artHealAppId) TryAdoptSelectedArt();"));
+        Equal(1, CountOf(mainVm, "_artHealRows = Achievements.Where(a =>"));
+        Equal(2, CountOf(mainVm, "_artHealRows = null;"));
+        Equal(1, CountOf(mainVm, "if (!rows.Any(r => r.IconUrl.Length == 0)) return;"));
+        Equal(1, CountOf(mainVm,
+            "private static readonly TimeSpan SteamArtProbeInterval = TimeSpan.FromMinutes(10);"));
+    }
+
     private static async Task CheckMissingArtMemoAsync()
     {
         // 0.52.7 (owner-reported: a brand-new title's 33-row pane took ~a minute —

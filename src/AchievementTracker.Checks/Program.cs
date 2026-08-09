@@ -311,6 +311,7 @@ internal static partial class Program
             ("Hidden-name toggles unmask names only and keep descriptions click-to-reveal", CheckHiddenNameTogglesAsync),
             ("Locked icons mute only where the platform ships no grey art", CheckMutedLockedIconsAsync),
             ("Known-missing art skips its dead requests but never the last rung", CheckMissingArtMemoAsync),
+            ("Rows built before Steam generated their icons adopt them late", CheckSteamArtAdoptsLateAsync),
             ("Milestone unlocks celebrate with a restyled toast only", CheckUnlockCelebrationsAsync),
             ("Closest-to-100% sort ranks in-progress games and bottoms completed", CheckClosestToCompletionSortAsync),
             ("Data backup zips live files safely and prunes to the newest five", CheckDataBackupAsync),

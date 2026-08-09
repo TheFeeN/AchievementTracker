@@ -30,6 +30,12 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     private uint? _runningAppId;
     private uint? _latestSteamStateAppId;
     private IReadOnlyList<PlayerAchievement>? _latestSteamState;
+    // The Steam art auto-heal's state (owner-approved 9 Aug 2026): rows built while
+    // Valve had not yet generated their icon fields, watched until every field fills.
+    private List<AchievementItemViewModel>? _artHealRows;
+    private uint _artHealAppId;
+    private DateTimeOffset _lastArtProbeAt;
+    private bool _artProbeInFlight;
     private readonly System.Windows.Threading.DispatcherTimer _unlockBannerTimer;
     private readonly System.Windows.Threading.DispatcherTimer _refreshClock;
     private int _bannerUnlockCount;
@@ -108,6 +114,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             Psn.UpdateRefreshText();
             TickSessions();
             UpdateHeaderPlayLines();
+            TickSteamArtHeal();
 #if DEBUG
             // The button is useless if it only looks once at startup: a build promoted while
             // he is using the app would not appear until he restarted, which is the very thing
@@ -723,6 +730,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             PersonaName = "";
             Games.Clear();
             Achievements.Clear();
+            _artHealRows = null;
             StatusMessage = "Steam not connected. Xbox can still be used from its tab.";
             return;
         }
@@ -814,6 +822,10 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     private async Task LoadAchievementsAsync(GameItemViewModel? game)
     {
         Achievements.Clear();
+        // The art watch list follows the rows it tracks: cleared with them, recomputed
+        // by AddContentGroupedItems when the new selection's rows build. A sync event
+        // landing in this window must not adopt another game's defs into orphaned rows.
+        _artHealRows = null;
         UnlockedCount = 0;
         TotalCount = 0;
         CompletionPercent = 0;
@@ -992,6 +1004,101 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         ApplyContentGrouping(batchIds.Count > 0);
         foreach (var item in BuildItems(snapshot, batchIds, batches))
             Achievements.Add(item);
+
+        // The art auto-heal's watch list (owner-approved 9 Aug 2026, third occurrence:
+        // the Division twice, then ReStory): rows built while Valve had not generated
+        // the schema's icon fields — the ~1.5 h clock — used to sit blank until a
+        // manual Refresh or a restart. Every row-build passes through here, so this is
+        // the single place the list is computed; for the 99% case it is empty and the
+        // 1 s tick below does nothing. The probe stamp starts NOW because this build's
+        // own live fetch (just completed or imminent) already was the first probe.
+        _artHealRows = Achievements.Where(a =>
+            a.IconUrl.Length == 0 || a.IconGrayUrl.Length == 0).ToList();
+        _artHealAppId = snapshot.AppId;
+        _lastArtProbeAt = DateTimeOffset.Now;
+    }
+
+    /// <summary>How often the art heal re-fetches a truly artless selected game's
+    /// schema. Valve generates icon fields within ~1.5 h of a new title appearing
+    /// (the Division four-clocks fact), so ten minutes notices within one cycle of
+    /// that without meaningful spend — Steam Web API calls are outside the budget
+    /// discipline (owner rule, 27 July 2026), and the probe stops the moment art
+    /// arrives or the game is deselected.</summary>
+    private static readonly TimeSpan SteamArtProbeInterval = TimeSpan.FromMinutes(10);
+
+    /// <summary>
+    /// The 1 s clock's art-heal gate. Probes ONLY while some row lacks its COLOUR icon
+    /// — the blank-square case; a grey-only gap already renders the 0.52.6 greyscaled
+    /// stand-in and upgrades free of charge when other traffic lands — and at most once
+    /// per <see cref="SteamArtProbeInterval"/>, through the ordinary provider path so
+    /// the fetch saves defs exactly like any library check.
+    /// </summary>
+    private void TickSteamArtHeal()
+    {
+        if (_artHealRows is not { Count: > 0 } rows || _artProbeInFlight) return;
+        if (_provider is null || SelectedGame is not { } game || game.AppId != _artHealAppId) return;
+        if (!rows.Any(r => r.IconUrl.Length == 0)) return;
+        var now = DateTimeOffset.Now;
+        if (now - _lastArtProbeAt < SteamArtProbeInterval) return;
+        // Stamped at ATTEMPT (the 0.52.37 idiom): a failing probe must pace, not spin.
+        _lastArtProbeAt = now;
+        _artProbeInFlight = true;
+        _ = ProbeSelectedArtAsync(game.AppId);
+    }
+
+    private async Task ProbeSelectedArtAsync(uint appId)
+    {
+        try
+        {
+            // The ordinary provider path: fetches schema+state live and SAVES the
+            // snapshot, so the cache heals even if the user deselects mid-flight.
+            await _provider!.GetGameAchievementsAsync(appId);
+            RunOnUi(TryAdoptSelectedArt);
+        }
+        catch (SteamApiException ex)
+        {
+            DiagnosticLog.Current.WriteException(
+                "Steam", "Art.Probe", ex, severity: "Warning");
+        }
+        finally
+        {
+            _artProbeInFlight = false;
+        }
+    }
+
+    /// <summary>
+    /// Adopts freshly persisted icon URLs into the open rows, in place — no rebuild,
+    /// no scroll jump, the bindings repaint via <see cref="AchievementItemViewModel
+    /// .AdoptArt"/>'s notifications. Runs after this pane's own probe and after a
+    /// background library sync touches the selected game; reads only the CACHE the
+    /// fetch just saved, so it is free and always safe to call.
+    /// </summary>
+    private void TryAdoptSelectedArt()
+    {
+        if (_artHealRows is not { Count: > 0 } rows || _provider is null) return;
+        if (SelectedGame is not { } game || game.AppId != _artHealAppId) return;
+        if (_provider.GetCachedGameAchievements(game.AppId) is not { } snapshot) return;
+        var defs = snapshot.Defs
+            .GroupBy(d => d.ApiName, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+        var adopted = 0;
+        rows.RemoveAll(row =>
+        {
+            if (defs.TryGetValue(row.ApiName, out var def)
+                && row.AdoptArt(def.IconUrl, def.IconGrayUrl))
+            {
+                adopted++;
+            }
+            // Fully healed rows leave the watch list; a still-gapped row stays for
+            // the next sync or probe.
+            return row.IconUrl.Length > 0 && row.IconGrayUrl.Length > 0;
+        });
+        if (adopted > 0)
+        {
+            DiagnosticLog.Current.WriteNote("Steam", "Art.AdoptLate",
+                $"{adopted} achievement icons adopted late for app {game.AppId} — " +
+                "Steam had not generated them when the rows were built");
+        }
     }
 
     /// <summary>Mirror of PsnViewModel.ApplyContentGrouping.</summary>
@@ -2483,6 +2590,10 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             game.SetCounts(
                 Math.Max(game.AchievementUnlocked ?? 0, unlocked),
                 Math.Max(game.AchievementTotal ?? 0, total));
+        // The background library check just SAVED this game's fresh defs; if it is the
+        // open, art-gapped game, adopt the icons now — free, and instant when Valve's
+        // ~1.5 h icon clock happens to land during an ordinary sync.
+        if (appId == _artHealAppId) TryAdoptSelectedArt();
     }
 
     private void OnSyncProgress(int done, int queued)

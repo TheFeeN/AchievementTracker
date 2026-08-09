@@ -65,8 +65,42 @@ public partial class AchievementItemViewModel : ObservableObject
     public string DisplayName { get; }
     public string Description { get; }
     public bool Hidden { get; }
-    public string IconUrl { get; }
-    public string IconGrayUrl { get; }
+    public string IconUrl { get; private set; }
+    public string IconGrayUrl { get; private set; }
+
+    /// <summary>
+    /// Adopt-late for ART — the fourth member of the family (baseline `0.51.5`, name
+    /// `0.52.4`, group label `0.52.12`): a brand-new Steam title's schema ships without
+    /// icon fields for ~1.5 h (the Division four-clocks fact, re-hit on ReStory
+    /// 9 Aug 2026), so rows built in that window render blank squares and nothing ever
+    /// re-attempted them — only a manual Refresh or a restart healed the pane. A later
+    /// snapshot's non-empty URL fills the gap IN PLACE; the icon bindings repaint via
+    /// the notifications below.
+    /// <para>
+    /// Fill-gap only, both fields independently: a non-empty URL is NEVER overwritten
+    /// (the `0.51.5` rule — this can only ever fill a gap) and an empty incoming value
+    /// is never written over anything ("writing empties would look like data", the
+    /// FillMissingAchievementNames rule). Returns whether anything changed.
+    /// </para>
+    /// </summary>
+    public bool AdoptArt(string? iconUrl, string? iconGrayUrl)
+    {
+        var adoptColour = IconUrl.Length == 0 && iconUrl is { Length: > 0 };
+        var adoptGray = IconGrayUrl.Length == 0 && iconGrayUrl is { Length: > 0 };
+        if (!adoptColour && !adoptGray) return false;
+        if (adoptColour) IconUrl = iconUrl!;
+        if (adoptGray) IconGrayUrl = iconGrayUrl!;
+        // Every icon-derived binding, or the UI keeps the blank it already painted:
+        // DisplayIcon picks the tile, DisplayIconFallback the 0.52.6 stand-in,
+        // HasDistinctLockedIcon/IsIconMuted the grey-art presentation.
+        OnPropertyChanged(nameof(IconUrl));
+        OnPropertyChanged(nameof(IconGrayUrl));
+        OnPropertyChanged(nameof(DisplayIcon));
+        OnPropertyChanged(nameof(DisplayIconFallback));
+        OnPropertyChanged(nameof(HasDistinctLockedIcon));
+        OnPropertyChanged(nameof(IsIconMuted));
+        return true;
+    }
     public double? GlobalPercent { get; }
     [ObservableProperty]
     private double? progressCurrent;
