@@ -56,6 +56,36 @@ public static class XboxPollStatus
         && line.Contains(" active — ", StringComparison.Ordinal);
 
     /// <summary>
+    /// The ownership rule for a coverage-change repaint (audit `U-STATUSBLANK`, both
+    /// passes; LOW after Codex): the repaint used to write unconditionally, so a routine
+    /// socket drop BLANKED whatever was in the status bar — an unlock announcement, a
+    /// sync summary, an error. Returns the line to write, or null to leave the bar alone.
+    /// </summary>
+    /// <remarks>
+    /// The 3 August 2026 rule ("only a line this class produced may be overwritten"),
+    /// extended to the coverage path: a repaint may land only on an empty bar or on a
+    /// line the tracking subsystem itself wrote — the "Xbox: … active" shape above or a
+    /// bare <see cref="Services.SnapshotStatusText.TrackingNote"/> (which
+    /// <see cref="Services.SnapshotStatusText.IsTrackingNote"/> recognises; Codex flagged
+    /// that <see cref="IsTrackingLine"/> alone misses those, so the audit's own suggested
+    /// guard would never have fired). On coverage LOSS (an empty note) an owned line
+    /// falls back to the caller's neutral text rather than blanking — which also closes
+    /// the OLDER stomp this branch carried before the arc — an empty bar stays empty,
+    /// and foreign text survives in both directions.
+    /// </remarks>
+    /// <param name="note">The tracking subsystem's new line; empty means coverage loss.</param>
+    /// <param name="neutral">What replaces an owned line on loss — never written unasked.</param>
+    public static string? CoverageRepaint(string? current, string note, string neutral)
+    {
+        var owned = string.IsNullOrEmpty(current)
+            || IsTrackingLine(current)
+            || Services.SnapshotStatusText.IsTrackingNote(current);
+        if (!owned) return null;
+        if (note.Length > 0) return note;
+        return string.IsNullOrEmpty(current) ? null : neutral;
+    }
+
+    /// <summary>
     /// The real per-title poll cadence: the configured value floored at the watcher's minimum,
     /// then multiplied by the number of active titles the watcher is dividing its budget between.
     /// </summary>

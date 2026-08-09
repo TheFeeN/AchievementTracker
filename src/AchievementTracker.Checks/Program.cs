@@ -155,6 +155,8 @@ internal static partial class Program
             ("RTA-covered titles stretch the safety poll and snap back", CheckXboxWatcherRtaPollReliefAsync),
             ("RTA per-title coverage follows subscribe and disconnect", CheckRtaWatcherIsSubscribedAsync),
             ("Xbox poll status wording matches the pinned table", CheckXboxPollStatusLineAsync),
+            ("A coverage repaint lands only on the tracking subsystem's own line",
+                CheckXboxCoverageRepaintOwnershipAsync),
             ("PSN auth extracts the code and parses tokens", CheckPsnAuthAsync),
             ("PSN basic presence parses current game", CheckPsnPresenceAsync),
             ("PSN account summary parses earned trophy tiers", CheckPsnAccountSummaryAsync),
@@ -9306,6 +9308,81 @@ internal static partial class Program
         True(xboxVm.Contains("_watcherOptions.MinimumAchievementInterval.TotalSeconds",
             StringComparison.Ordinal));
         return Task.CompletedTask;
+    }
+
+    private static async Task CheckXboxCoverageRepaintOwnershipAsync()
+    {
+        // U-STATUSBLANK (audit, both passes; LOW after Codex): the coverage repaint used
+        // to write UNCONDITIONALLY, so a routine socket drop for the selected title
+        // blanked whatever the bar held — an unlock announcement, a summary, an error.
+        // The audit's own suggested guard (IsTrackingLine alone) was rejected as subtly
+        // broken: the bare TrackingNote shapes do not match "Xbox: … active", so the
+        // guard would never have fired for the branch that blanks. The rule is now the
+        // pure CoverageRepaint, challenged here in BOTH directions per Codex's named
+        // bypass: foreign text must survive AND an owned line must still repaint.
+        //
+        // The classifier: all three TrackingNote products, in leading-space and trimmed
+        // forms, and nothing else.
+        True(SnapshotStatusText.IsTrackingNote("Tracking unlocks in real time."));
+        True(SnapshotStatusText.IsTrackingNote(" Tracking unlocks in real time."));
+        True(SnapshotStatusText.IsTrackingNote("Checking for new unlocks every 60 s."));
+        True(SnapshotStatusText.IsTrackingNote(" (cached 49 min — Refresh to re-check)"));
+        True(!SnapshotStatusText.IsTrackingNote(null));
+        True(!SnapshotStatusText.IsTrackingNote(""));
+        True(!SnapshotStatusText.IsTrackingNote("Xbox achievement unlocked: Boom!"));
+        True(!SnapshotStatusText.IsTrackingNote(
+            "Loaded 796 Xbox titles (games you've played on this account)."));
+        True(!SnapshotStatusText.IsTrackingNote("Xbox sync: request failed"));
+
+        // The rule's truth table. GAIN (non-empty note): lands on empty, on our own
+        // shapes, and never on foreign text…
+        const string note = "Tracking unlocks in real time.";
+        const string tracking = "Xbox: Halo active — checking achievements every 60 s.";
+        const string foreign = "Xbox achievement unlocked: Boom!";
+        const string neutral = "Loaded 5 Xbox titles (games you've played on this account).";
+        Equal(note, XboxPollStatus.CoverageRepaint(null, note, neutral));
+        Equal(note, XboxPollStatus.CoverageRepaint("", note, neutral));
+        Equal(note, XboxPollStatus.CoverageRepaint(tracking, note, neutral));
+        Equal(note, XboxPollStatus.CoverageRepaint("Checking for new unlocks every 60 s.", note, neutral));
+        True(XboxPollStatus.CoverageRepaint(foreign, note, neutral) is null);
+        // …LOSS (empty note): an owned line falls back to neutral, never to blank — the
+        // original defect wrote "" here — while foreign text and an empty bar are left alone.
+        Equal(neutral, XboxPollStatus.CoverageRepaint(tracking, "", neutral));
+        Equal(neutral, XboxPollStatus.CoverageRepaint(note, "", neutral));
+        True(XboxPollStatus.CoverageRepaint(foreign, "", neutral) is null);
+        True(XboxPollStatus.CoverageRepaint("", "", neutral) is null);
+        True(XboxPollStatus.CoverageRepaint(null, "", neutral) is null);
+
+        // The wiring, exercised through the REAL view model (the selected-title loss
+        // branch is reachable without Configure; both branches route the same rule, and
+        // the write is guarded — an early return would fail the repaint leg below).
+        await using var vm = new XboxViewModel();
+        vm.SelectedGame = new XboxGameItemViewModel(
+            new XboxGame("title-9", "Game", null, null, 1, 10, 15, 1000));
+
+        // Foreign text SURVIVES the coverage drop (the old code blanked it)…
+        vm.StatusMessage = foreign;
+        vm.OnRtaCoverageChanged("title-9");
+        Equal(foreign, vm.StatusMessage);
+
+        // …an owned tracking note is REPLACED, with the neutral line, not a blank…
+        vm.StatusMessage = "Tracking unlocks in real time.";
+        vm.OnRtaCoverageChanged("title-9");
+        Equal("Loaded 0 Xbox titles (games you've played on this account).", vm.StatusMessage);
+
+        // …an empty bar stays empty, and a foreign title's change touches nothing.
+        vm.StatusMessage = "";
+        vm.OnRtaCoverageChanged("title-9");
+        Equal("", vm.StatusMessage);
+        vm.StatusMessage = "Tracking unlocks in real time.";
+        vm.OnRtaCoverageChanged("some-other-title");
+        Equal("Tracking unlocks in real time.", vm.StatusMessage);
+
+        // Both VM branches route through the rule — the active branch cannot be driven
+        // without the Configure seam, so its routing is pinned at source.
+        var vmSource = File.ReadAllText(Path.Combine(
+            FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels", "XboxViewModel.cs"));
+        Equal(2, CountOf(vmSource, "XboxPollStatus.CoverageRepaint(StatusMessage,"));
     }
 
     private static Task CheckXboxRtaSettingsAsync()

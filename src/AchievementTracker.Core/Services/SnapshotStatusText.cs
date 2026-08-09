@@ -57,4 +57,24 @@ public static class SnapshotStatusText
             ? $" (cached {cachedAge} — Refresh to re-check)"
             : "";
     }
+
+    /// <summary>
+    /// Whether a status-bar line is one of <see cref="TrackingNote"/>'s own products (in
+    /// either the leading-space or trimmed form the two call sites use). The coverage
+    /// repaint's ownership rule (`U-STATUSBLANK`) needs this because
+    /// <c>XboxPollStatus.IsTrackingLine</c> only recognises the "Xbox: … active" shape —
+    /// the bare notes this class writes for a SELECTED, non-running title would read as
+    /// foreign and never be replaceable, which is exactly why the audit's own suggested
+    /// guard was rejected as subtly broken.
+    /// </summary>
+    public static bool IsTrackingNote(string? line)
+    {
+        if (line is null) return false;
+        var trimmed = line.TrimStart();
+        return trimmed == "Tracking unlocks in real time."
+            || (trimmed.StartsWith("Checking for new unlocks every ", StringComparison.Ordinal)
+                && trimmed.EndsWith(" s.", StringComparison.Ordinal))
+            || (trimmed.StartsWith("(cached", StringComparison.Ordinal)
+                && trimmed.EndsWith("— Refresh to re-check)", StringComparison.Ordinal));
+    }
 }

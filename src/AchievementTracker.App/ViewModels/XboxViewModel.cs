@@ -517,16 +517,29 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
     /// Repaints the owner-visible cadence the moment RTA coverage changes, instead of waiting for
     /// the next 60-second presence tick. Owner-reported 29 July 2026: a running game took "a few
     /// minutes" to admit it was tracked in real time, and most of that was this delay.
+    /// <para>
+    /// `U-STATUSBLANK` (audit, both passes): both branches used to write UNCONDITIONALLY, so a
+    /// routine socket drop for the selected, non-running title blanked whatever was in the bar —
+    /// an unlock announcement, a sync summary, an error — and the active branch could stomp them
+    /// too. Every write now routes through <see cref="XboxPollStatus.CoverageRepaint"/>: a
+    /// repaint lands only on an empty bar or the tracking subsystem's own line, an owned line
+    /// falls back to <see cref="NeutralStatusLine"/> on coverage loss instead of blanking, and
+    /// foreign text survives. Internal for the checks (the Configure seam gap — the decision
+    /// itself is pure and pinned in Core; these branches are exercised directly).
+    /// </para>
     /// </summary>
-    private void OnRtaCoverageChanged(string titleId)
+    internal void OnRtaCoverageChanged(string titleId)
     {
+        string? repaint = null;
         if (_activeTitleId is { } active && active.Equals(titleId, StringComparison.OrdinalIgnoreCase)
             && _activeTitleName is { Length: > 0 } name)
         {
-            StatusMessage = XboxPollStatus.Line(name, _settings.XboxPollIntervalSeconds,
-                IsRtaCovering(titleId), _watcherOptions.RtaCoveredAchievementInterval,
-                _activeTitleCount,
-                (int)_watcherOptions.MinimumAchievementInterval.TotalSeconds);
+            repaint = XboxPollStatus.CoverageRepaint(StatusMessage,
+                XboxPollStatus.Line(name, _settings.XboxPollIntervalSeconds,
+                    IsRtaCovering(titleId), _watcherOptions.RtaCoveredAchievementInterval,
+                    _activeTitleCount,
+                    (int)_watcherOptions.MinimumAchievementInterval.TotalSeconds),
+                NeutralStatusLine());
         }
         else if (SelectedGame is { } selected
                  && selected.TitleId.Equals(titleId, StringComparison.OrdinalIgnoreCase))
@@ -536,9 +549,12 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
             // Owner request (8 Aug 2026): the selected game's name and counts are on
             // screen three times already (row, header, pane) — the status line keeps
             // only the state note, on every platform.
-            StatusMessage = SnapshotStatusText.TrackingNote(
-                IsRtaCovering(titleId), PollSecondsFor(titleId), null).TrimStart();
+            repaint = XboxPollStatus.CoverageRepaint(StatusMessage,
+                SnapshotStatusText.TrackingNote(
+                    IsRtaCovering(titleId), PollSecondsFor(titleId), null).TrimStart(),
+                NeutralStatusLine());
         }
+        if (repaint is not null) StatusMessage = repaint;
     }
 
     private bool IsRtaCovering(string titleId) =>
