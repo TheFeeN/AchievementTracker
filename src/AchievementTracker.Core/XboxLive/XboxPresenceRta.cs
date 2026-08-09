@@ -87,6 +87,7 @@ public sealed class XboxPresenceRta : IAsyncDisposable
             // A new socket's event stream starts from unknown state; the resubscribe's
             // own poke re-anchors, so nothing real can be suppressed by a stale print.
             _lastEventFingerprint = null;
+            _lastEventHadGame = false;
             HealthChanged?.Invoke();
         };
         // Any MATERIAL pushed change — and any Resync loss signal — is answered the
@@ -195,6 +196,11 @@ public sealed class XboxPresenceRta : IAsyncDisposable
     // both dispatch from there, sequentially), so no lock is needed.
     private string? _lastEventFingerprint;
 
+    /// <summary>Whether the last fingerprinted payload contained an explicit game. Same
+    /// thread discipline as <see cref="_lastEventFingerprint"/> — receive loop only — and
+    /// cleared with it on disconnect, so a new socket starts from unknown state.</summary>
+    private bool _lastEventHadGame;
+
     /// <summary>
     /// Owner-observed 8 Aug 2026, within the hour of `0.52.18` going live: during
     /// stable play his game re-pushed presence with only cosmetic differences —
@@ -210,7 +216,34 @@ public sealed class XboxPresenceRta : IAsyncDisposable
         var fingerprint = PresenceFingerprint(payload);
         if (fingerprint is not null && fingerprint == _lastEventFingerprint) return;
         var previous = _lastEventFingerprint;
+        var previousHadGame = _lastEventHadGame;
+        var hasGame = fingerprint is not null && HasExplicitGame(payload);
         _lastEventFingerprint = fingerprint;
+        _lastEventHadGame = hasGame;
+        // 0.52.34 (owner-diagnosed 9 Aug 2026 by going AFK deliberately and watching the
+        // tooltip): his account going OFFLINE empties presenceDetails and coming back
+        // repopulates it, and the fingerprint treats empty-vs-non-empty as material on
+        // purpose — that is how a quit is caught. So "went offline" and "quit a game" look
+        // identical to it, and each AFK cycle bought two confirm polls plus two minutes of
+        // 30 s cadence for an event carrying no information.
+        //
+        // They ARE separable, by the one question the fingerprint never asked: was a game
+        // involved? No explicit game before and none after cannot be a launch or a quit. A
+        // real quit always has a game on the BEFORE side and still pokes; a real launch
+        // always puts one on the AFTER side and still pokes.
+        //
+        // ACCEPTED RISK, and it is a narrowing of the fail-open rule, not a free win: a
+        // launch whose row OMITS isGame is no longer instant. Microsoft has always sent the
+        // flag on game rows in every probe (8 Aug), the per-title channel covers recent
+        // titles independently of this path, and the safety poll bounds the rest — so the
+        // worst case is a launch seen within the safety interval instead of seconds, the
+        // same trade the owner already accepted for 0.52.29.
+        if (fingerprint is not null && !hasGame && !previousHadGame)
+        {
+            _diagnostics.WriteNote("Xbox", "Presence.Poke",
+                $"suppressed, no game either side [{Show(previous)}] -> [{Show(fingerprint)}]");
+            return;
+        }
         // 0.52.33: name WHAT changed. Every poke source was invisible, so a cadence that
         // swung between 30 s and 5 min while idle could only be guessed at — the owner
         // eventually identified his account going offline/online by watching the tooltip
@@ -219,6 +252,32 @@ public sealed class XboxPresenceRta : IAsyncDisposable
         SchedulePoke(fingerprint is null
             ? $"unreadable payload — failing open; previous was [{Show(previous)}]"
             : $"presence changed [{Show(previous)}] -> [{Show(fingerprint)}]");
+    }
+
+    /// <summary>
+    /// Whether the payload contains at least one entry Microsoft POSITIVELY marks as a game
+    /// (<c>isGame:true</c>). Deliberately stricter than the fingerprint's rule, which keeps
+    /// entries with a MISSING flag: this answers "was a game involved", and only an explicit
+    /// yes counts. See the materiality gate in <c>OnEventReceived</c> for why.
+    /// </summary>
+    public static bool HasExplicitGame(System.Text.Json.JsonElement payload)
+    {
+        if (payload.ValueKind != System.Text.Json.JsonValueKind.Object) return false;
+        if (!payload.TryGetProperty("presenceDetails", out var details)
+            || details.ValueKind != System.Text.Json.JsonValueKind.Array)
+        {
+            return false;
+        }
+        foreach (var detail in details.EnumerateArray())
+        {
+            if (detail.ValueKind != System.Text.Json.JsonValueKind.Object) continue;
+            if (detail.TryGetProperty("isGame", out var gameEl)
+                && gameEl.ValueKind == System.Text.Json.JsonValueKind.True)
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static string Show(string? fingerprint) =>
@@ -248,6 +307,7 @@ public sealed class XboxPresenceRta : IAsyncDisposable
         }
 
         var parts = new List<string>();
+        // (HasExplicitGame below walks the same shape — keep the two in step.)
         foreach (var detail in details.EnumerateArray())
         {
             if (detail.ValueKind != System.Text.Json.JsonValueKind.Object) return null;

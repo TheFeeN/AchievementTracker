@@ -119,6 +119,8 @@ internal static partial class Program
             ("Text-only presence re-pushes are suppressed; transitions poke", CheckPresenceRtaEventFingerprintAsync),
             ("A refused presence subscribe recycles the socket, paced", CheckPresenceRtaRefusalRecycleAsync),
             ("Every presence poke names the change that caused it", CheckPresencePokeNamesItsSourceAsync),
+            ("An offline flap with no game involved buys no confirm poll",
+                CheckOfflineFlapWithNoGameDoesNotPokeAsync),
             ("Recent titles hold presence subscriptions; started and ended poke", CheckTitlePresencePushAsync),
             ("A healthy presence channel relaxes the poll and pokes run now", CheckXboxWatcherPresenceSafetyCadenceAsync),
             ("Per-title coverage earns the idle relaxation on its own",
@@ -6781,6 +6783,27 @@ internal static partial class Program
         }
     }
 
+    /// <summary>
+    /// Reads a diagnostics file the log may still hold open. Plain File.ReadAllText races
+    /// the writer's handle and throws "being used by another process" — observed while
+    /// building 0.52.34, and a flaky check is worse than no check.
+    /// </summary>
+    private static string ReadSharedText(string path)
+    {
+        if (!File.Exists(path)) return "";
+        try
+        {
+            using var stream = new FileStream(
+                path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream);
+            return reader.ReadToEnd();
+        }
+        catch (IOException)
+        {
+            return "";
+        }
+    }
+
     private static async Task CheckPresencePokeNamesItsSourceAsync()
     {
         // 0.52.33. Poke sources were invisible: only failures were logged, so an idle
@@ -6819,13 +6842,13 @@ internal static partial class Program
                 await WaitForConditionAsync(() => holds.Count == 1, "the first debounce");
                 socket.Deliver("""[3,55,{"presenceDetails":[]}]""");
                 await WaitForConditionAsync(
-                    () => File.Exists(Path.Combine(dir, "events.ndjson"))
-                        && File.ReadAllText(Path.Combine(dir, "events.ndjson"))
-                            .Contains("(no games)", StringComparison.Ordinal),
+                    () => ReadSharedText(Path.Combine(dir, "events.ndjson"))
+                        .Contains("(no games)", StringComparison.Ordinal),
                     "the games-to-none note");
             }
 
-            var events = File.ReadAllLines(Path.Combine(dir, "events.ndjson"))
+            var events = ReadSharedText(Path.Combine(dir, "events.ndjson"))
+                .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 .Select(line => JsonSerializer.Deserialize<JsonElement>(line))
                 .Where(e => e.GetProperty("operation").GetString() == "Presence.Poke")
                 .ToList();
@@ -6853,6 +6876,85 @@ internal static partial class Program
         {
             TryDeleteDirectory(dir);
         }
+    }
+
+    private static async Task CheckOfflineFlapWithNoGameDoesNotPokeAsync()
+    {
+        // 0.52.34, owner-diagnosed 9 Aug 2026 by going AFK deliberately: his account going
+        // OFFLINE empties presenceDetails and returning repopulates it, and the fingerprint
+        // treats empty-vs-non-empty as material BY DESIGN so a quit is never missed. So
+        // "went offline" and "quit a game" were indistinguishable, and each AFK cycle cost
+        // two confirm polls plus two minutes at the 30 s cadence for nothing.
+        //
+        // The gate: no explicit game before AND none after cannot be a launch or a quit.
+        // This pins BOTH directions — the suppression AND that real transitions still poke,
+        // because the second half is what stops the fix becoming a missed launch.
+        var socket = new FakeRtaSocket();
+        var pokes = 0;
+        var holds = new System.Collections.Concurrent.ConcurrentQueue<TaskCompletionSource>();
+        await using var connection = new RtaConnection(
+            _ => Task.FromResult(new RtaConnectTicket(new Uri("wss://example.test/connect"), null)),
+            socketFactory: () => socket,
+            delay: (_, ct) => Task.Delay(Timeout.InfiniteTimeSpan, ct));
+        await using var presence = new XboxPresenceRta(connection, "123456",
+            delay: (_, _) =>
+            {
+                var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                holds.Enqueue(hold);
+                return hold.Task;
+            });
+        presence.PokeRequested += () => Interlocked.Increment(ref pokes);
+        presence.Start();
+
+        await socket.WaitForSentAsync(1);
+        socket.Deliver($"[1,{FakeRtaSocket.SequenceOf(socket.Sent[0])},0,55,null]");
+        await WaitForConditionAsync(() => Volatile.Read(ref pokes) == 1, "the subscribe's own poke");
+
+        // Signed in, nothing playing: a row Microsoft does NOT mark as a game.
+        socket.Deliver(
+            """[3,55,{"presenceDetails":[{"device":"PC","titleId":"999","state":"Active"}]}]""");
+        // Account goes offline — the rows drop out. THE OWNER'S CASE: no game either side.
+        socket.Deliver("""[3,55,{"presenceDetails":[]}]""");
+        // …and comes back. Still no game either side.
+        socket.Deliver(
+            """[3,55,{"presenceDetails":[{"device":"PC","titleId":"999","state":"Active"}]}]""");
+        await Task.Delay(150);
+        Equal(1, Volatile.Read(ref pokes));  // no confirm polls bought
+        Equal(0, holds.Count);               // and no debounce was even started
+
+        // A real LAUNCH still pokes — the half that keeps invariant 4 intact.
+        socket.Deliver(
+            """[3,55,{"presenceDetails":[{"device":"PC","titleId":"111","state":"Active","isGame":true}]}]""");
+        await WaitForConditionAsync(() => holds.Count == 1, "the launch debounce");
+        True(holds.TryDequeue(out var launchHold));
+        launchHold!.TrySetResult();
+        await WaitForConditionAsync(() => Volatile.Read(ref pokes) == 2, "the launch poke");
+
+        // …and so does a real QUIT: the game is on the BEFORE side, so games→none is still
+        // material even though the after side has no game.
+        socket.Deliver("""[3,55,{"presenceDetails":[]}]""");
+        await WaitForConditionAsync(() => holds.Count == 1, "the quit debounce");
+        True(holds.TryDequeue(out var quitHold));
+        quitHold!.TrySetResult();
+        await WaitForConditionAsync(() => Volatile.Read(ref pokes) == 3, "the quit poke");
+
+        // An unreadable payload still fails OPEN — the gate must never swallow that.
+        socket.Deliver("""[3,55,"not-an-object"]""");
+        await WaitForConditionAsync(() => holds.Count == 1, "the fail-open debounce");
+        True(holds.TryDequeue(out var openHold));
+        openHold!.TrySetResult();
+        await WaitForConditionAsync(() => Volatile.Read(ref pokes) == 4, "the fail-open poke");
+
+        // The predicate itself: only an EXPLICIT isGame:true counts as a game.
+        True(XboxPresenceRtaStatus.Line(true, true,
+            new XboxPresenceCadence(TimeSpan.FromMinutes(5), XboxPresenceCadenceReason.Idle)) is not null);
+        True(XboxPresenceRta.HasExplicitGame(JsonSerializer.Deserialize<JsonElement>(
+            """{"presenceDetails":[{"titleId":"1","isGame":true}]}""")));
+        True(!XboxPresenceRta.HasExplicitGame(JsonSerializer.Deserialize<JsonElement>(
+            """{"presenceDetails":[{"titleId":"1"}]}""")));
+        True(!XboxPresenceRta.HasExplicitGame(JsonSerializer.Deserialize<JsonElement>(
+            """{"presenceDetails":[{"titleId":"1","isGame":false}]}""")));
+        True(!XboxPresenceRta.HasExplicitGame(JsonSerializer.Deserialize<JsonElement>("""{}""")));
     }
 
     private static async Task CheckPresenceRtaLifecycleAsync()
