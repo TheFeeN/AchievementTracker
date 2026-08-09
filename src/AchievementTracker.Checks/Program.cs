@@ -88,6 +88,8 @@ internal static partial class Program
             ("Playtime tooltip wording matches the pinned table", CheckPlaytimeTextWordingAsync),
             ("Header play block wording matches the pinned table", CheckHeaderPlaytimeWordingAsync),
             ("Header session line shows only the tracked, active, selected game", CheckHeaderSessionGatingAsync),
+            ("A known tracking suspension freezes the session clock without a quit",
+                CheckSessionSuspensionAsync),
             ("Header play lines are bound in all three panes and ticked", CheckHeaderPlayLinesWiringAsync),
             ("Service game names collapse control characters and stray whitespace", CheckDisplayNameCleanAsync),
             ("Xbox Live device-code flow mints the full XSTS chain", CheckXboxLiveDeviceCodeFlowAsync),
@@ -930,6 +932,22 @@ internal static partial class Program
             "1091500", "Cyberpunk 2077", now.AddMinutes(-60), null,
             TimeSpan.FromMinutes(30), now.AddMinutes(-12), null);
         Equal("Session 42 min", HeaderPlaytime.SessionLineFor(resumed, "1091500", now));
+        // A SUSPENDED session (U-TIMERRUNSON: ActiveSince AND DormantSince both null —
+        // pause, reconfigure, terminal auth) hides through the same active gate.
+        var suspended = active with { ActiveSince = null, DormantSince = null };
+        True(HeaderPlaytime.SessionLineFor(suspended, "1091500", now) is null);
+        // The freshness bound (the Codex refinement for a SILENTLY dead feed): the
+        // heartbeat is ActiveSince, re-stamped by every same-game observation. Older
+        // than the bound hides; just inside stays visible; no bound is unbounded —
+        // Steam's local watcher reports only CHANGES, so silence there is normal.
+        var stale = active with { ActiveSince = now.AddMinutes(-42) };
+        True(HeaderPlaytime.SessionLineFor(stale, "1091500", now,
+            maxSilence: TimeSpan.FromMinutes(16)) is null);
+        var fresh = active with { ActiveSince = now.AddMinutes(-15) };
+        Equal("Session 15 min", HeaderPlaytime.SessionLineFor(fresh, "1091500", now,
+            maxSilence: TimeSpan.FromMinutes(16)));
+        Equal("Session 42 min", HeaderPlaytime.SessionLineFor(stale, "1091500", now,
+            maxSilence: null));
         return Task.CompletedTask;
     }
 
@@ -952,6 +970,31 @@ internal static partial class Program
         Equal(1, CountOf(mainVm, "UpdateHeaderPlayLines();"));
         Equal(1, CountOf(mainVm, "Xbox.UpdateHeaderPlayLines(Sessions.CurrentSession(\"Xbox\"), now);"));
         Equal(1, CountOf(mainVm, "Psn.UpdateHeaderPlayLines(Sessions.CurrentSession(\"PlayStation\"), now);"));
+
+        // U-TIMERRUNSON wiring (source pins — the VM cannot be driven behaviourally until
+        // the Configure injection seam exists; the recorder and helper behaviour above and
+        // in CheckSessionSuspensionAsync are the real assertions, these pin the hookup).
+        // Both suspension hooks route to SuspendTracking with the right platform key…
+        Equal(1, CountOf(mainVm,
+            "Xbox.TrackingSuspended = () => Sessions.SuspendTracking(\"Xbox\", DateTimeOffset.Now);"));
+        Equal(1, CountOf(mainVm,
+            "Psn.TrackingSuspended = () => Sessions.SuspendTracking(\"PlayStation\", DateTimeOffset.Now);"));
+        // …Xbox raises it at BOTH known-suspension sites (the reconfigure tear-down and
+        // the terminal AuthRequired), PlayStation only at the tear-down (its refusals
+        // retry since 0.52.10, so auth there is not a suspension)…
+        var xboxVm = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
+            "src", "AchievementTracker.App", "ViewModels", "XboxViewModel.cs"));
+        Equal(2, CountOf(xboxVm, "TrackingSuspended?.Invoke();"));
+        var psnVm = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
+            "src", "AchievementTracker.App", "ViewModels", "PsnViewModel.cs"));
+        Equal(1, CountOf(psnVm, "TrackingSuspended?.Invoke();"));
+        // …and the freshness bound is cadence-derived per platform: watcher backoff cap
+        // plus a presence interval, never a magic constant — while Steam's line stays
+        // unbounded (its local watcher reports only changes; silence there is normal).
+        Equal(1, CountOf(xboxVm,
+            "maxSilence: _watcherOptions.MaxBackoff + _watcherOptions.PresenceInterval"));
+        Equal(1, CountOf(psnVm, "maxSilence: PsnWatcherOptions.Default.MaxBackoff"));
+        Equal(0, CountOf(mainVm, "maxSilence"));
         return Task.CompletedTask;
     }
 
@@ -3429,6 +3472,69 @@ internal static partial class Program
         // Recap tab (0.51.15/0.51.17); the surface it must exist on moved with it.
         True(xaml.Contains("x:Name=\"RecapCardImage\"", StringComparison.Ordinal));
         True(xaml.Contains("ExportLastSessionButton_Click", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
+    private static Task CheckSessionSuspensionAsync()
+    {
+        // U-TIMERRUNSON (audit MEDIUM, both passes; owner decision 9 Aug 2026: "hide +
+        // suspend the recorder"). Pausing auto-sync mid-session used to leave the header
+        // timer climbing a minute per minute while the app said nothing was playing, and
+        // SessionRecorder banked the blind interval into the eventual recap. A KNOWN
+        // suspension now freezes the clock WITHOUT fabricating a quit — the option the
+        // owner rejected was Observe(null), which composes a recap nobody earned.
+        var recorder = new SessionRecorder();
+        var t0 = new DateTimeOffset(2026, 8, 9, 18, 0, 0, TimeSpan.Zero);
+        var snapshots = new Dictionary<string, SessionSnapshot>(StringComparer.Ordinal)
+        {
+            ["halo"] = new(10, 100, 250),
+        };
+        SessionSnapshot? Lookup(string key) => snapshots.TryGetValue(key, out var s) ? s : null;
+
+        True(recorder.Observe("Xbox", "halo", "Halo", Lookup, t0) is null);
+        True(recorder.Observe("Xbox", "halo", "Halo", Lookup, t0.AddMinutes(5)) is null);
+
+        // Pause at T+10: the clock stops at exactly the witnessed 10 minutes — including
+        // the five UNBANKED minutes since the last observation.
+        recorder.SuspendTracking("Xbox", t0.AddMinutes(10));
+        var held = recorder.CurrentSession("Xbox")!;
+        True(held.ActiveSince is null);
+        True(held.DormantSince is null); // suspended, NOT dormant — no quit was witnessed
+        Equal(TimeSpan.FromMinutes(10), held.ActiveFor(t0.AddMinutes(70)));
+
+        // An hour of blind time later, the sweep must NOT finalise it: no DormantSince
+        // means no resume window is running, so no recap can compose from a pause.
+        var swept = recorder.Tick((_, key) => Lookup(key), t0.AddMinutes(70), TimeSpan.FromMinutes(5));
+        Equal(0, swept.Count);
+        True(recorder.CurrentSession("Xbox") is not null);
+
+        // …and the header line is hidden the whole time, through the active gate.
+        True(HeaderPlaytime.SessionLineFor(
+            recorder.CurrentSession("Xbox"), "halo", t0.AddMinutes(70)) is null);
+
+        // Unpause with the game still running: the next observation revives the clock.
+        // Ten witnessed minutes plus five new ones — the blind hour never existed.
+        True(recorder.Observe("Xbox", "halo", "Halo", Lookup, t0.AddMinutes(70)) is null);
+        Equal(TimeSpan.FromMinutes(15),
+            recorder.CurrentSession("Xbox")!.ActiveFor(t0.AddMinutes(75)));
+
+        // The finished recap's duration reports only witnessed time (zero resume window
+        // finalises immediately, as before 0.51.30).
+        snapshots["halo"] = new(12, 100, 280);
+        var recap = recorder.Observe("Xbox", null, null, Lookup, t0.AddMinutes(80));
+        True(recap is not null);
+        Equal(TimeSpan.FromMinutes(20), recap!.Duration); // 10 witnessed + 10 after resume
+        Equal(2, recap.UnlocksEarned);
+
+        // No-ops hold their shape: no session, and a DORMANT session — whose window was
+        // already running and must keep running (suspension must not resurrect it).
+        recorder.SuspendTracking("Xbox", t0.AddMinutes(90)); // nothing held — no throw
+        True(recorder.Observe("PlayStation", "np1", "Astro", Lookup, t0) is null);
+        True(recorder.Observe("PlayStation", null, null, Lookup,
+            t0.AddMinutes(30), TimeSpan.FromMinutes(20)) is null); // dormant, inside window
+        recorder.SuspendTracking("PlayStation", t0.AddMinutes(31));
+        var dormant = recorder.CurrentSession("PlayStation")!;
+        True(dormant.DormantSince is not null); // still dormant, window still running
         return Task.CompletedTask;
     }
 

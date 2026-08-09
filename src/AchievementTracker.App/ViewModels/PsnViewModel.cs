@@ -987,6 +987,17 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
     /// <summary>MainViewModel's session-recorder hook (0.50.8): (gameKey, name), nulls when idle.</summary>
     internal Action<string?, string?>? ActiveGameObserved { get; set; }
 
+    /// <summary>
+    /// MainViewModel's recorder-suspension hook (`U-TIMERRUNSON`, owner decision
+    /// 9 Aug 2026): raised when this platform KNOWS its tracking stopped — the reconfigure
+    /// tear-down, which is how the auto-sync pause arrives. Deliberately NOT
+    /// <c>ActiveGameObserved(null, null)</c>: that fabricates a quit nobody witnessed.
+    /// No auth call site on purpose — since 0.52.10 PlayStation refusals retry and
+    /// tracking continues; a silent refusal streak is covered by the header line's
+    /// freshness bound instead.
+    /// </summary>
+    internal Action? TrackingSuspended { get; set; }
+
     internal void ClearPresenceForReconfigure()
     {
         _activePresenceTitleId = null;
@@ -995,6 +1006,10 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
         _nowPlayingGate.Reset();
         IsGameRunning = false;
         CurrentlyPlayingText = "";
+        // U-TIMERRUNSON: the watcher is being torn down (every reconfigure, including the
+        // one that applies the auto-sync pause) — stop the session clock with it. A game
+        // still running is revived by the rebuilt watcher's first presence pass.
+        TrackingSuspended?.Invoke();
     }
 
     private PsnGameItemViewModel? FindActivePresenceGame()
@@ -1320,8 +1335,15 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
     public void UpdateHeaderPlayLines(SessionRecorder.Active? session, DateTimeOffset now)
     {
         SelectedGameHoursLine = HeaderPlaytime.TotalLine(SelectedGame?.PlaytimeMinutes);
+        // The freshness bound (`U-TIMERRUNSON`): live sessions re-stamp the heartbeat at
+        // least every PresenceInterval, and a failing watcher retries within MaxBackoff —
+        // silence beyond their sum means the feed died without saying so (a refusal
+        // streak that never recovers, a wedged loop), and the line hides rather than
+        // counting blind. Cadence-derived from this platform's own options.
         SelectedGameSessionLine = HeaderPlaytime.SessionLineFor(
-            session, SelectedGame?.NpCommunicationId, now);
+            session, SelectedGame?.NpCommunicationId, now,
+            maxSilence: PsnWatcherOptions.Default.MaxBackoff
+                + PsnWatcherOptions.Default.PresenceInterval);
     }
 
     private static void RunOnUi(Action action)

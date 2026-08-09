@@ -38,19 +38,33 @@ public static class HeaderPlaytime
     }
 
     /// <summary>
-    /// The session line for a pane's selected game, or null. Three gates, each an owner
-    /// rule: the platform must hold a session, it must be ACTIVE (a dormant session is
-    /// not "currently playing", which is the whole reasoning behind the line hiding),
-    /// and it must be the game the pane is actually showing. The time shown is
+    /// The session line for a pane's selected game, or null. Four gates: the platform must
+    /// hold a session; it must be ACTIVE (a dormant session is not "currently playing" —
+    /// and since `U-TIMERRUNSON` a SUSPENDED one is not either: pause, reconfigure and
+    /// terminal auth null <see cref="SessionRecorder.Active.ActiveSince"/> via
+    /// <see cref="SessionRecorder.SuspendTracking"/>, so a known suspension hides the line
+    /// through this same gate immediately); it must be the game the pane is showing; and
+    /// its heartbeat must be FRESH when the caller supplies a bound. The time shown is
     /// <see cref="SessionRecorder.Active.ActiveFor"/> — dormant gaps excluded, matching
     /// what the recap will eventually report. Key comparison is case-insensitive to
     /// match the platforms' own row matching (Xbox title ids arrive in mixed case).
     /// </summary>
+    /// <param name="maxSilence">
+    /// Freshness bound for a SILENTLY dead feed (audit `U-TIMERRUNSON`, the Codex
+    /// refinement): <c>ActiveSince</c> is re-stamped by every same-game observation, so a
+    /// heartbeat older than this means nothing has confirmed the game in longer than the
+    /// platform's own worst legitimate gap — the line hides rather than counting blind.
+    /// Callers derive it from their watcher's cadence (backoff cap plus a presence
+    /// interval), never a magic constant. Null keeps the line unbounded — Steam's local
+    /// process watcher only reports CHANGES, so silence there is normal and honest.
+    /// </param>
     public static string? SessionLineFor(
-        SessionRecorder.Active? session, string? selectedKey, DateTimeOffset now) =>
-        session is { ActiveSince: not null }
+        SessionRecorder.Active? session, string? selectedKey, DateTimeOffset now,
+        TimeSpan? maxSilence = null) =>
+        session is { ActiveSince: { } heartbeat }
         && selectedKey is not null
         && session.GameKey.Equals(selectedKey, StringComparison.OrdinalIgnoreCase)
+        && (maxSilence is not { } bound || now - heartbeat <= bound)
             ? SessionLine(session.ActiveFor(now))
             : null;
 }

@@ -431,7 +431,16 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         _watcher.AchievementUnlocked += (titleId, def, at) => RunOnUi(() => OnAchievementUnlocked(titleId, def, at));
         _watcher.StateRefreshed += s => RunOnUi(() => OnStateRefreshed(s));
         _watcher.StatusChanged += s => RunOnUi(() => StatusMessage = s);
-        _watcher.AuthRequired += text => RunOnUi(() => ConnectionAlert = text);
+        _watcher.AuthRequired += text => RunOnUi(() =>
+        {
+            ConnectionAlert = text;
+            // U-TIMERRUNSON: AuthRequired is TERMINAL for this watcher (its loop stops
+            // until reconfigured), so tracking is knowingly suspended — the session
+            // clock must stop with it. PlayStation deliberately has no equivalent:
+            // since 0.52.10 its refusals retry and tracking continues, so a silent
+            // refusal streak there is covered by the header's freshness bound instead.
+            TrackingSuspended?.Invoke();
+        });
         _watcher.SetPaused(IsAutoSyncPaused);
         ConfigureRta();
         ConfigurePresenceRta();
@@ -1510,6 +1519,16 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
     internal Action<string?, string?>? ActiveGameObserved { get; set; }
 
     /// <summary>
+    /// MainViewModel's recorder-suspension hook (`U-TIMERRUNSON`, owner decision
+    /// 9 Aug 2026): raised when this platform KNOWS its tracking stopped — a reconfigure
+    /// tear-down (which is how the auto-sync pause arrives) or a terminal auth failure —
+    /// so the recorder stops the session clock without fabricating a quit. Deliberately
+    /// NOT <c>ActiveGameObserved(null, null)</c>: that starts the resume window and
+    /// composes a recap for a quit nobody witnessed.
+    /// </summary>
+    internal Action? TrackingSuspended { get; set; }
+
+    /// <summary>
     /// A title being played moves to the top of the list in-session (owner request,
     /// 25 July 2026): every presence report advances its row's activity timestamp to
     /// now — monotonically, so live sorting re-orders and nothing ever moves backwards.
@@ -1544,6 +1563,13 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         _nowPlayingGate.Reset();
         IsGameRunning = false;
         CurrentlyPlayingText = "";
+        // U-TIMERRUNSON: the watcher is being torn down (every reconfigure, including the
+        // one that applies the auto-sync pause), so the app KNOWS tracking stopped here.
+        // The now-playing fields above were always cleared; the session clock was not, so
+        // the header timer kept climbing while the app said nothing was playing. If the
+        // game is still running, the rebuilt watcher's first presence pass revives the
+        // clock within seconds — only genuinely blind time is excluded.
+        TrackingSuspended?.Invoke();
     }
 
     [SuppressMessage("Design", "CA1031", Justification =
@@ -1772,7 +1798,13 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
     public void UpdateHeaderPlayLines(SessionRecorder.Active? session, DateTimeOffset now)
     {
         SelectedGameHoursLine = HeaderPlaytime.TotalLine(SelectedGame?.PlaytimeMinutes);
-        SelectedGameSessionLine = HeaderPlaytime.SessionLineFor(session, SelectedGame?.TitleId, now);
+        // The freshness bound (`U-TIMERRUNSON`): while a session is live, presence passes
+        // re-stamp the heartbeat at least every PresenceInterval, and a failing feed
+        // retries within MaxBackoff — so silence beyond their sum means the feed died
+        // without ever saying so, and the line hides rather than counting blind.
+        // Cadence-derived, never a magic constant.
+        SelectedGameSessionLine = HeaderPlaytime.SessionLineFor(session, SelectedGame?.TitleId, now,
+            maxSilence: _watcherOptions.MaxBackoff + _watcherOptions.PresenceInterval);
     }
 
     /// <summary>

@@ -159,10 +159,22 @@ public sealed class SessionRecorder
     public static readonly TimeSpan ProvisionalRecapDelay = TimeSpan.FromSeconds(90);
 
     /// <param name="Accumulated">Active time banked from earlier stretches, excluding the current one.</param>
-    /// <param name="ActiveSince">When the current active stretch began, or null while dormant.</param>
+    /// <param name="ActiveSince">When the current active stretch began, or null while dormant
+    /// or suspended. While active it doubles as the HEARTBEAT — every same-game observation
+    /// banks time and re-stamps it, so it is always the last moment the session was known
+    /// alive (which is what the header line's freshness bound reads).</param>
     /// <param name="DormantSince">
     /// The last moment the session was known alive. Null while active. This is the honest end
     /// time if the session is never revived.
+    /// <para>
+    /// A session with BOTH <paramref name="ActiveSince"/> and <paramref name="DormantSince"/>
+    /// null is SUSPENDED (audit `U-TIMERRUNSON`, owner decision 9 Aug 2026): tracking was
+    /// knowingly stopped — auto-sync paused, a reconfigure tear-down, terminal auth — so the
+    /// clock is stopped and the header line hides, but no quit was witnessed, so the resume
+    /// window must not run and <see cref="Tick"/> must not finalise it. The next real
+    /// observation decides the truth: the same game revives the clock, anything else starts
+    /// ordinary dormancy from that moment.
+    /// </para>
     /// </param>
     public sealed record Active(
         string GameKey,
@@ -210,6 +222,39 @@ public sealed class SessionRecorder
     public Active? CurrentSession(string platform)
     {
         lock (_gate) { return _active.TryGetValue(platform, out var held) ? held : null; }
+    }
+
+    /// <summary>
+    /// Marks a platform's ACTIVE session as knowingly blind — auto-sync paused, the watcher
+    /// torn down for a reconfigure, or a terminal auth failure — banking the time actually
+    /// witnessed and stopping the clock (audit `U-TIMERRUNSON`, owner decision 9 Aug 2026:
+    /// "hide + suspend the recorder"). Before this, pausing mid-session left the header
+    /// timer climbing a minute per minute while the app said nothing was playing, and the
+    /// blind interval was later banked into the recap's duration.
+    /// <para>
+    /// Deliberately NOT <c>Observe(null)</c> — that fabricates a quit the app never
+    /// witnessed and starts the resume window (the option the owner rejected). The session
+    /// stays held in the suspended state (see <see cref="Active.DormantSince"/>); a dormant
+    /// session is left alone (its window was already running and continues on the UI
+    /// clock), and no session is a no-op.
+    /// </para>
+    /// </summary>
+    public void SuspendTracking(string platform, DateTimeOffset now)
+    {
+        lock (_gate)
+        {
+            if (_active.TryGetValue(platform, out var held) && held.ActiveSince is not null)
+            {
+                _active[platform] = held with
+                {
+                    // Bank exactly what was witnessed up to this moment; the suspended
+                    // stretch that follows is never added, which is what keeps the
+                    // eventual recap's duration honest.
+                    Accumulated = held.ActiveFor(now),
+                    ActiveSince = null,
+                };
+            }
+        }
     }
 
     /// <summary>

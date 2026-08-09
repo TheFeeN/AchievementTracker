@@ -138,6 +138,13 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         // thread through the VMs' own RunOnUi presence wrapping.
         Xbox.ActiveGameObserved = (key, name) => ObserveSession("Xbox", key, name);
         Psn.ActiveGameObserved = (key, name) => ObserveSession("PlayStation", key, name);
+        // U-TIMERRUNSON (owner decision 9 Aug 2026, "hide + suspend the recorder"): a
+        // KNOWN tracking suspension — pause via reconfigure, Xbox terminal auth — stops
+        // the session clock without fabricating a quit, so the header line hides at once
+        // and the recap excludes the blind interval. Steam has no hook on purpose: its
+        // local process watcher lives and dies with the app itself.
+        Xbox.TrackingSuspended = () => Sessions.SuspendTracking("Xbox", DateTimeOffset.Now);
+        Psn.TrackingSuspended = () => Sessions.SuspendTracking("PlayStation", DateTimeOffset.Now);
     }
 
     /// <summary>
