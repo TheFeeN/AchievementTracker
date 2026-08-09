@@ -69,7 +69,9 @@ public sealed class XboxPresenceRta : IAsyncDisposable
     private readonly DiagnosticLog _diagnostics;
     private volatile bool _subscribed;
     private int _pokePending;
-    private int _subscribeRefusals;
+    // The refusal streak is CYCLE-scoped (a local of SubscribeLoopAsync since U-SUBLOOP,
+    // per Codex: a fresh socket earns a fresh streak) while the recycle stamp below stays
+    // COMPONENT-scoped — it paces the metered nonce spend across every cycle.
     private long _lastRecycleTicks;
     /// <summary>
     /// Whether the CURRENT refusal streak has already been reported. Cleared only on a
@@ -92,7 +94,10 @@ public sealed class XboxPresenceRta : IAsyncDisposable
         _delay = delay ?? (static (duration, ct) => Task.Delay(duration, ct));
         _utcNow = utcNow ?? (static () => DateTimeOffset.UtcNow);
         _diagnostics = diagnostics ?? DiagnosticLog.Current;
-        _connection.Connected += () => _ = SubscribeLoopAsync();
+        // U-SUBLOOP: each loop is bound to the cycle whose Connected started it (the
+        // 0.52.32 token, read here while the new cycle is current), so a loop parked in
+        // the 60 s retry dies with ITS socket instead of waking to join a replacement.
+        _connection.Connected += () => _ = SubscribeLoopAsync(_connection.CycleToken);
         _connection.Disconnected += _ =>
         {
             _subscribed = false;
@@ -150,16 +155,26 @@ public sealed class XboxPresenceRta : IAsyncDisposable
         _cts.Dispose();
     }
 
-    private async Task SubscribeLoopAsync()
+    private async Task SubscribeLoopAsync(CancellationToken cycle)
     {
-        while (_connection.IsConnected && !_cts.IsCancellationRequested)
+        // U-SUBLOOP (audit, both passes; the mechanism was confirmed and the old comment
+        // here — that an ack timeout's abort ends this task via the loop condition — was
+        // WRONG: `IsConnected` is the component's CURRENT state, so a loop parked in the
+        // retry delay woke after a reconnect, saw the REPLACEMENT socket's true, and
+        // joined it — a stale sibling re-subscribing the same resource, able to flip
+        // `_subscribed` and recycle a working socket. The linked token makes the loop's
+        // life exactly its own cycle's: the drop that ends the socket cancels the park.
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cycle, _cts.Token);
+        // Cycle-scoped on Codex's instruction: two refusals must both come from THIS
+        // socket before its recycle is earned; the pace stamp stays component-wide.
+        var refusals = 0;
+        while (_connection.IsConnected && !linked.IsCancellationRequested)
         {
             try
             {
                 await _connection.SubscribeAsync(
                     $"https://userpresence.xboxlive.com/users/xuid({_xuid})/richpresence",
-                    _cts.Token).ConfigureAwait(false);
-                _subscribeRefusals = 0;
+                    linked.Token).ConfigureAwait(false);
                 // Back to full coverage: re-arm the transition report so the NEXT fall to
                 // partial is recorded too.
                 _refusalLogged = false;
@@ -192,21 +207,21 @@ public sealed class XboxPresenceRta : IAsyncDisposable
                         "it per connection, so this is expected; per-title push continues to " +
                         "cover recent games and the socket recycles periodically to retry.");
                 }
-                // A timed-out ack already aborted the socket (the connection's own
-                // rule) and the loop condition ends this task. A REJECTION leaves the
-                // socket up — and acceptance is per-connection, so after the threshold
-                // the socket is RECYCLED for a fresh nonce (paced: each recycle costs
-                // one budgeted call; between recycles the same-socket retry is free).
+                // A timed-out ack aborts the socket, which ends this cycle — and since
+                // U-SUBLOOP that genuinely ends this task: the cycle token cancels the
+                // retry park below. A REJECTION leaves the socket up — and acceptance is
+                // per-connection, so after the threshold the socket is RECYCLED for a
+                // fresh nonce (paced: each recycle costs one budgeted call; between
+                // recycles the same-socket retry is free).
                 _subscribed = false;
                 HealthChanged?.Invoke();
-                _subscribeRefusals++;
+                refusals++;
                 var now = _utcNow();
-                if (_subscribeRefusals >= RefusalRecycleThreshold
+                if (refusals >= RefusalRecycleThreshold
                     && now.UtcTicks - Interlocked.Read(ref _lastRecycleTicks)
                         >= RecycleMinimumInterval.Ticks)
                 {
                     Interlocked.Exchange(ref _lastRecycleTicks, now.UtcTicks);
-                    _subscribeRefusals = 0;
                     // Every recycle mints a fresh nonce — ONE budgeted OpenXBL call. This
                     // is the entry that makes the channel's ongoing cost visible, and it
                     // is paced by RecycleMinimumInterval so it cannot flood the list.
@@ -221,7 +236,9 @@ public sealed class XboxPresenceRta : IAsyncDisposable
 
             try
             {
-                await _delay(SubscribeRetryDelay, _cts.Token).ConfigureAwait(false);
+                // The linked token, never the component's: this park is exactly where a
+                // stale loop used to outlive its socket (U-SUBLOOP).
+                await _delay(SubscribeRetryDelay, linked.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {

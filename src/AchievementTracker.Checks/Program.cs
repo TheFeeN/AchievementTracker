@@ -122,6 +122,7 @@ internal static partial class Program
             ("The presence channel subscribes, coalesces pokes, and reports health", CheckPresenceRtaLifecycleAsync),
             ("Text-only presence re-pushes are suppressed; transitions poke", CheckPresenceRtaEventFingerprintAsync),
             ("A refused presence subscribe recycles the socket, paced", CheckPresenceRtaRefusalRecycleAsync),
+            ("A parked subscribe retry dies with its own socket", CheckPresenceSubscribeLoopCycleBoundAsync),
             ("Every presence poke names the change that caused it", CheckPresencePokeNamesItsSourceAsync),
             ("An offline flap with no game involved buys no confirm poll",
                 CheckOfflineFlapWithNoGameDoesNotPokeAsync),
@@ -7772,6 +7773,95 @@ internal static partial class Program
         await third.WaitForSentAsync(1);
         third.Deliver($"[1,{FakeRtaSocket.SequenceOf(third.Sent[0])},0,55,null]");
         await WaitForConditionAsync(() => presence.IsHealthy, "the fresh socket's acceptance");
+    }
+
+    private static async Task CheckPresenceSubscribeLoopCycleBoundAsync()
+    {
+        // U-SUBLOOP (audit, mechanism confirmed by both passes; LOW after Codex): a
+        // subscribe loop parked in its 60 s retry belonged only to the component CTS, so
+        // a drop-and-reconnect during the park left it alive — it woke, saw the
+        // REPLACEMENT socket's IsConnected, and joined it: a stale sibling re-subscribing
+        // the same resource, able to flip health and recycle a WORKING socket. The loop
+        // is now bound to the connection cycle whose Connected started it (the 0.52.32
+        // token), and its refusal streak is cycle-scoped: a fresh socket earns a fresh
+        // streak (Codex's required shape).
+        var sockets = new List<FakeRtaSocket>();
+        var now = DateTimeOffset.UtcNow;
+        var holds = new System.Collections.Concurrent.ConcurrentQueue<TaskCompletionSource>();
+        await using var connection = new RtaConnection(
+            _ => Task.FromResult(new RtaConnectTicket(new Uri("wss://example.test/connect"), null)),
+            socketFactory: () => { var s = new FakeRtaSocket(); lock (sockets) sockets.Add(s); return s; },
+            delay: (duration, ct) => duration == RtaConnectionOptions.Default.AckTimeout
+                ? Task.Delay(Timeout.InfiniteTimeSpan, ct)
+                : Task.CompletedTask,
+            jitterSample: () => 0);
+        await using var presence = new XboxPresenceRta(connection, "123456",
+            // Unlike the recycle check's seam this one HONOURS the token — cancellation
+            // propagating into the park is the exact behaviour under test.
+            delay: (_, ct) =>
+            {
+                var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                ct.Register(() => hold.TrySetCanceled(ct));
+                holds.Enqueue(hold);
+                return hold.Task;
+            },
+            utcNow: () => now);
+        presence.Start();
+
+        static async Task<FakeRtaSocket> SocketAt(List<FakeRtaSocket> sockets, int index)
+        {
+            for (var i = 0; i < 400; i++)
+            {
+                lock (sockets)
+                {
+                    if (sockets.Count > index) return sockets[index];
+                }
+                await Task.Delay(10);
+            }
+            throw new InvalidOperationException($"Socket {index} never appeared.");
+        }
+        static async Task RefuseNextAsync(FakeRtaSocket socket, int sentIndex)
+        {
+            await socket.WaitForSentAsync(sentIndex + 1);
+            socket.Deliver(
+                $"[1,{FakeRtaSocket.SequenceOf(socket.Sent[sentIndex])},3,\"no data associated with this resource\"]");
+        }
+
+        // Socket 0: one refusal parks the retry…
+        var first = await SocketAt(sockets, 0);
+        await RefuseNextAsync(first, 0);
+        await WaitForConditionAsync(() => holds.Count == 1, "the first retry to park");
+        True(holds.TryDequeue(out var parked));
+
+        // …and the socket DROPPING cancels that park: the loop dies with its cycle
+        // instead of sleeping through the reconnect.
+        first.Deliver(null);
+        await WaitForConditionAsync(() => parked!.Task.IsCanceled, "the park to die with its cycle");
+
+        // Socket 1 (the replacement): its FIRST refusal must not recycle — the streak is
+        // cycle-scoped, so socket 0's refusal cannot count toward socket 1's threshold.
+        // (The pace stamp would allow a recycle here, so a carried streak WOULD abort.)
+        var second = await SocketAt(sockets, 1);
+        await RefuseNextAsync(second, 0);
+        await WaitForConditionAsync(() => holds.Count == 1, "the fresh cycle's retry to park");
+        True(!second.AbortCalled);
+
+        // Released, the SAME cycle's loop retries on its own socket and acceptance
+        // restores health…
+        True(holds.TryDequeue(out var retry));
+        retry!.TrySetResult();
+        await second.WaitForSentAsync(2);
+        second.Deliver($"[1,{FakeRtaSocket.SequenceOf(second.Sent[1])},0,55,null]");
+        await WaitForConditionAsync(() => presence.IsHealthy, "the replacement's acceptance");
+
+        // …and the dead loop cannot be revived to join it: even released by hand, no
+        // third frame reaches the replacement and health holds. (With the park bound to
+        // the component instead of the cycle, the stale loop wakes here, sees the
+        // replacement's IsConnected, and subscribes again — the audit's exact scenario.)
+        parked!.TrySetResult();
+        await Task.Delay(150);
+        Equal(2, second.Sent.Count);
+        True(presence.IsHealthy);
     }
 
     private static async Task CheckTitlePresencePushAsync()
