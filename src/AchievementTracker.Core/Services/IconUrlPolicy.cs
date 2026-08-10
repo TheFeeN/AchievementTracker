@@ -18,6 +18,12 @@ namespace AchievementTracker.Core.Services;
 /// This replaced M-06's original plaintext-http exception for
 /// <c>image.xboxlive.com</c>: every allowed location now goes over https, with no
 /// exceptions.
+/// <para>
+/// A second within-allow-list remap runs after validation: <see cref="SteamIconUrl"/> moves
+/// Steam's retired app-icon path onto the one Valve populates for a new title. Both remaps
+/// target fixed constants that are themselves allow-listed, so neither widens what may be
+/// fetched.
+/// </para>
 /// </remarks>
 public static class IconUrlPolicy
 {
@@ -74,14 +80,17 @@ public static class IconUrlPolicy
         if (!IsAllowedHost(uri.Host)) return null;
 
         var host = MapTlsSibling(uri.Host);
-        if (uri.Scheme == Uri.UriSchemeHttps
+        var validated = uri.Scheme == Uri.UriSchemeHttps
             && uri.IsDefaultPort
-            && string.Equals(host, uri.Host, StringComparison.OrdinalIgnoreCase))
-        {
-            return uri;
-        }
+            && string.Equals(host, uri.Host, StringComparison.OrdinalIgnoreCase)
+            ? uri
+            : new UriBuilder(uri) { Scheme = Uri.UriSchemeHttps, Host = host, Port = -1 }.Uri;
 
-        return new UriBuilder(uri) { Scheme = Uri.UriSchemeHttps, Host = host, Port = -1 }.Uri;
+        // Steam's retired app-icon path is never populated for a brand-new title, so the
+        // location the schema itself hands out 404s indefinitely (0.52.43). Remapping here —
+        // the one boundary every image crosses — covers rows, tiles, the card and the toast,
+        // and re-keys the disk cache, which keys on this returned URI.
+        return SteamIconUrl.Modernize(validated);
     }
 
     private static string MapTlsSibling(string host)

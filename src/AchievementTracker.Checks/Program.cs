@@ -218,6 +218,7 @@ internal static partial class Program
             ("Outbound clients send the version-derived User-Agent", CheckUserAgentPolicyAsync),
             ("Platform HTTP handlers enable certificate revocation checking", CheckCertificateRevocationWiringAsync),
             ("External image locations are validated and decode-bounded", CheckIconUrlPolicyAsync),
+            ("Steam's retired app-icon path is remapped to the populated one", CheckSteamIconModernizationAsync),
             ("External image redirects are revalidated and byte-bounded", CheckSafeImageRedirectsAsync),
             ("Icon disk cache serves validated bytes and evicts oldest first", CheckIconDiskCacheAsync),
             ("Non-square icons decode sharp and centre-crop to square tiles", CheckIconTileDecodeAsync),

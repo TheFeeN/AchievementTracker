@@ -555,6 +555,83 @@ internal static partial class Program
         return Task.CompletedTask;
     }
 
+    private static Task CheckSteamIconModernizationAsync()
+    {
+        // 0.52.43. Steam hands out a retired app-icon path that is NOT populated for a
+        // brand-new title, so the location the schema itself supplies 404s indefinitely.
+        // Live evidence (10 August 2026, the owner's whole library): community_assets
+        // answered 200 on 81/81 games, the legacy path on 80/81 — the failure being the
+        // appid and hash pinned below, still 404 twenty-one hours in. Where both answered,
+        // Content-Length matched on 80/80: one asset, two paths.
+        const string Hash = "f3ac3ff4d3eb7dfe6275a054dd75541598ada0fb.jpg";
+        const string Modern =
+            "https://shared.fastly.steamstatic.com/community_assets/images/apps/3812600/" + Hash;
+
+        // The achievement-schema host, through the REAL boundary every image crosses.
+        Equal(Modern, IconUrlPolicy.TryCreateDisplayUri(
+            "https://steamcdn-a.akamaihd.net/steamcommunity/public/images/apps/3812600/" + Hash)!.AbsoluteUri);
+
+        // The game-tile host — OwnedGame.IconUrl builds this form from img_icon_url, so
+        // library tiles for a new title fail the same way and are fixed by the same remap.
+        Equal("https://shared.fastly.steamstatic.com/community_assets/images/apps/440/abc.jpg",
+            IconUrlPolicy.TryCreateDisplayUri(
+                "https://media.steampowered.com/steamcommunity/public/images/apps/440/abc.jpg")!.AbsoluteUri);
+        Equal("https://shared.fastly.steamstatic.com/community_assets/images/apps/7/d.jpg",
+            IconUrlPolicy.TryCreateDisplayUri(
+                "https://media.steamcommunity.com/steamcommunity/public/images/apps/7/d.jpg")!.AbsoluteUri);
+
+        // The http upgrade composes with the remap rather than being lost to it.
+        Equal("https://shared.fastly.steamstatic.com/community_assets/images/apps/8/e.jpg",
+            IconUrlPolicy.TryCreateDisplayUri(
+                "http://media.steampowered.com/steamcommunity/public/images/apps/8/e.jpg")!.AbsoluteUri);
+
+        // ...and the remap upgrades the scheme ITSELF, not merely by arriving after the
+        // policy's own upgrade. Driven directly, because through the policy this leg would
+        // pass on a remap that preserved plaintext http.
+        Equal("https://shared.fastly.steamstatic.com/community_assets/images/apps/9/f.jpg",
+            SteamIconUrl.Modernize(
+                new Uri("http://media.steampowered.com/steamcommunity/public/images/apps/9/f.jpg")).AbsoluteUri);
+
+        // Idempotent: an already-modern location is returned untouched, never double-prefixed.
+        Equal(Modern, IconUrlPolicy.TryCreateDisplayUri(Modern)!.AbsoluteUri);
+
+        // The remap stays WITHIN the allow-list — the target host is allow-listed on its own,
+        // so this can never widen what may be fetched.
+        True(IconUrlPolicy.TryCreateDisplayUri(Modern) is not null);
+
+        // A legacy location and its modern twin must validate to the SAME URI, because the
+        // icon disk cache keys on exactly this value: one cache entry per asset, not two.
+        Equal(IconUrlPolicy.TryCreateDisplayUri(Modern)!.AbsoluteUri,
+            IconUrlPolicy.TryCreateDisplayUri(
+                "https://steamcdn-a.akamaihd.net/steamcommunity/public/images/apps/3812600/" + Hash)!.AbsoluteUri);
+
+        // NEGATIVE, and the reason the match is narrow: avatars live under the same legacy
+        // prefix but have NO community_assets equivalent, so rewriting them would blank every
+        // avatar to fix achievement icons. Anything that is not .../images/apps/ stays put.
+        foreach (var untouched in new[]
+        {
+            "https://media.steampowered.com/steamcommunity/public/images/avatars/ab/abcdef.jpg",
+            "https://media.steampowered.com/steamcommunity/public/images/items/440/x.png",
+            "https://media.steampowered.com/icon.png",
+        })
+        {
+            Equal(untouched, IconUrlPolicy.TryCreateDisplayUri(untouched)!.AbsoluteUri);
+        }
+
+        // The other platforms are not Steam's business: unchanged, path and query intact.
+        foreach (var foreign in new[]
+        {
+            "https://images-eds-ssl.xboxlive.com/image?url=y",
+            "https://image.api.playstation.com/vulcan/ap/rnd/202010/a.png",
+            "https://cdn.cloudflare.steamstatic.com/steam/apps/400/header.jpg",
+        })
+        {
+            Equal(foreign, IconUrlPolicy.TryCreateDisplayUri(foreign)!.AbsoluteUri);
+        }
+
+        return Task.CompletedTask;
+    }
+
     private static Task CheckIconUrlPolicyAsync()
     {
         // Every live-observed host family passes (18 July 2026 cache inventory).
