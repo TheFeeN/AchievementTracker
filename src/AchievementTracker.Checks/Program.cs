@@ -223,6 +223,11 @@ internal static partial class Program
             ("The Xbox view model dials and subscribes its presence channel for real", CheckXboxViewModelSeamAsync),
             ("The Xbox view model wires its achievement socket's Resync and per-title bootstrap",
                 CheckXboxAchievementSocketWiringAsync),
+            ("The Xbox header session line is keyed by title id, not name", CheckXboxHeaderSessionKeyAsync),
+            ("A live Steam load says nothing; only caveated loads name the game",
+                CheckSteamAchievementsStatusWordingAsync),
+            ("The presence channel's reconnect ladder climbs to its fifteen-minute ceiling",
+                CheckPresenceReconnectCeilingAsync),
             ("External image redirects are revalidated and byte-bounded", CheckSafeImageRedirectsAsync),
             ("Icon disk cache serves validated bytes and evicts oldest first", CheckIconDiskCacheAsync),
             ("Non-square icons decode sharp and centre-crop to square tiles", CheckIconTileDecodeAsync),
@@ -7317,6 +7322,129 @@ internal static partial class Program
         }, ct);
     }
 
+    private static Task CheckPresenceReconnectCeilingAsync() => RunOnDispatcherAsync(async () =>
+    {
+        // CHK-H5, hollow on 9 August and still hollow on 10 August: dropping the presence
+        // channel's 15-minute ReconnectMaxDelay back to the 2-minute default left the suite
+        // green. The ceiling matters because every reconnect attempt MINTS A METERED NONCE —
+        // one OpenXBL call — so a dead key retrying at the 2-minute cap costs ~30 calls/hour
+        // against ~4 at fifteen minutes.
+        //
+        // This watches the ladder actually climb rather than asserting the constant.
+        await WithCacheAsync(async cache =>
+        {
+            var settings = new AppSettings
+            {
+                XboxXuid = "123456",
+                XboxGamertag = "Tester",
+                XboxRtaEnabled = true,
+            };
+            SettingsStore.SetXboxApiKey(settings, "key");
+
+            var handler = new PathRoutedJsonHandler(static path =>
+                path.Contains("/rta", StringComparison.OrdinalIgnoreCase)
+                    ? """{"content":{"nonce":"NONCE-1"},"code":200}"""
+                    : """{"content":{"titles":[]},"code":200}""");
+
+            // Every dial fails, so the ladder never resets — MinimumStableUptime (0.52.26)
+            // requires a connection to HOLD for 60 s before the reset is earned, and none does.
+            var socket = new FakeRtaSocket { OnConnect = () => throw new IOException("refused") };
+            var delays = new System.Collections.Concurrent.ConcurrentQueue<TimeSpan>();
+            const int Samples = 14;
+
+            await using var xbox = new XboxViewModel
+            {
+                // 14 reconnects mint 14 nonces; the production scheduler's 10-request burst
+                // would stall this long before the ladder topped out.
+                ClientFactory = _ => new OpenXblClient(new HttpClient(handler), "key",
+                    new XboxRequestScheduler(burstCapacity: 1000, requestsPerHour: 1_000_000)),
+                PresenceSocketFactory = () => socket,
+                PresenceDelay = (duration, ct) =>
+                {
+                    delays.Enqueue(duration);
+                    // Park once we have enough, so a failing dial cannot spin forever.
+                    return delays.Count >= Samples ? Task.Delay(Timeout.InfiniteTimeSpan, ct) : Task.CompletedTask;
+                },
+                NowPlayingToastPresenter = static (_, _, _, _) => { },
+            };
+            await xbox.InitializeAsync(settings, cache);
+
+            await WaitForConditionAsync(() => delays.Count >= Samples, "the reconnect ladder to climb");
+            var longest = delays.Max();
+
+            // The ceiling is REACHED — nowhere near this under the 2-minute default, whose
+            // ladder tops out at 120 s (150 s once jitter is added).
+            True(longest >= TimeSpan.FromMinutes(10));
+            // …and it is a CEILING, not an unbounded climb. The bound is the 15-minute cap
+            // plus RetryTiming's positive-only jitter, which adds up to 25% — asserting a
+            // flat 15 minutes here fails against correct code, as this check found.
+            True(longest <= TimeSpan.FromMinutes(15) * 1.25);
+        });
+    });
+
+    private static Task CheckSteamAchievementsStatusWordingAsync()
+    {
+        // CHK-M9, hollow on 9 August and still hollow on 10 August: restoring the
+        // name-and-counts prefix the owner explicitly asked to be REMOVED (8 Aug 2026 — "it's
+        // on screen 3 times") left the suite green. The decision now lives in a pinned table.
+        Equal("", SteamAchievementsStatus.Line(
+            isLive: true, definitionCount: 12, "Portal", failureMessage: null));
+
+        // The two lines that DO need a subject keep one — without it they read as statements
+        // about the app rather than about the game.
+        Equal("Portal has no Steam achievements.", SteamAchievementsStatus.Line(
+            isLive: true, definitionCount: 0, "Portal", failureMessage: null));
+        Equal("Portal: showing cached achievements because the network is unreachable",
+            SteamAchievementsStatus.Line(
+                isLive: false, definitionCount: 12, "Portal",
+                failureMessage: "the network is unreachable"));
+
+        // A cached load with no definitions is still a CACHE line: the failure is the more
+        // useful fact, and the ordering must not flip to the emptiness.
+        Equal("Portal: showing cached achievements because it failed", SteamAchievementsStatus.Line(
+            isLive: false, definitionCount: 0, "Portal", failureMessage: "it failed"));
+
+        // The wiring: the view model composes this line through the table, not inline.
+        var vm = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src",
+            "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
+        True(vm.Contains("SteamAchievementsStatus.Line(", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
+    private static async Task CheckXboxHeaderSessionKeyAsync()
+    {
+        // CHK-M6, shown hollow by mutation on 9 August and STILL hollow when re-run on
+        // 10 August: keying the header's session line by the game's NAME instead of its
+        // TITLE ID left the suite green, and the live symptom is that the timer simply never
+        // appears. The pure SessionLineFor was already pinned — what was not pinned is which
+        // key the VIEW MODEL hands it, which is the half that was wrong.
+        await using var xbox = new XboxViewModel();
+        xbox.NowPlayingToastPresenter = static (_, _, _, _) => { };
+        var game = new XboxGameItemViewModel(
+            new XboxGame("t1", "Destiny", null, null, 24, 60, 510, 1500));
+        xbox.Games.Add(game);
+        xbox.SelectedGame = game;
+
+        var now = DateTimeOffset.Now;
+        static SessionRecorder.Active Session(string key, DateTimeOffset heartbeat) =>
+            new(key, "Destiny", heartbeat.AddMinutes(-30), null, TimeSpan.Zero, heartbeat, null);
+
+        // Sessions are keyed by TITLE ID, so a session for "t1" lights the line…
+        xbox.UpdateHeaderPlayLines(Session("t1", now), now);
+        True(xbox.SelectedGameSessionLine is { Length: > 0 });
+
+        // …and one keyed by the NAME does not. Both legs matter: the first fails under the
+        // mutation, the second forbids the "fix" of matching either.
+        xbox.UpdateHeaderPlayLines(Session("Destiny", now), now);
+        True(xbox.SelectedGameSessionLine is null);
+
+        // The freshness bound still applies through this path (U-TIMERRUNSON): a heartbeat
+        // older than the watcher's worst legitimate gap hides the line rather than counting
+        // blind, so a silently dead feed cannot keep a timer running.
+        xbox.UpdateHeaderPlayLines(Session("t1", now.AddHours(-3)), now);
+        True(xbox.SelectedGameSessionLine is null);
+    }
+
     private static Task CheckXboxAchievementSocketWiringAsync() => RunOnDispatcherAsync(async () =>
     {
         // 0.52.46 — CHK-H2 and CHK-H3, the two pins the 0.52.45 seam unblocked but did not
@@ -7481,7 +7609,7 @@ internal static partial class Program
             };
             SettingsStore.SetXboxApiKey(settings, "key");
 
-            var handler = new PathRoutedJsonHandler(static path =>
+            var handler = new LaneRecordingJsonHandler(static path =>
                 path.Contains("/rta", StringComparison.OrdinalIgnoreCase)
                     ? """{"content":{"nonce":"NONCE-1"},"code":200}"""
                     : """{"content":{"titles":[]},"code":200}""");
@@ -7503,6 +7631,12 @@ internal static partial class Program
                 () => socket.ConnectedEndpoint is not null, "the presence socket to be dialled");
             True(socket.ConnectedEndpoint!.ToString()
                 .Contains("NONCE-1", StringComparison.Ordinal));
+
+            // CHK-L10, hollow on 9 August and still hollow on 10 August: collapsing the
+            // background-lane scope so the nonce mint runs INTERACTIVE left the suite green.
+            // The lane is an AsyncLocal, so it flows into the request and the handler can
+            // read what the mint actually ran as — an outcome, not a grep.
+            Equal(XboxRequestLane.Background, handler.LaneFor("/rta"));
 
             // …and it subscribes, in the 0.52.44 order, through the real view model rather
             // than a hand-built component.
@@ -12240,6 +12374,43 @@ internal sealed class FakeRtaSubscriber : IRtaSubscriber
 /// frames through a channel, and models the abort contract (abort surfaces as a null
 /// receive, exactly like the production socket).
 /// </summary>
+/// <summary>
+/// Routes OpenXBL responses by path like <c>PathRoutedJsonHandler</c>, and additionally records
+/// the <see cref="XboxRequestLane"/> each request actually ran in. The lane is an
+/// <c>AsyncLocal</c>, so it flows from the caller's scope into the handler — which makes "the
+/// nonce mint yields to interactive traffic" (CHK-L10) checkable on an outcome instead of by
+/// grepping for the <c>using</c>.
+/// </summary>
+internal sealed class LaneRecordingJsonHandler(Func<string, string> bodyForPath) : HttpMessageHandler
+{
+    private readonly List<(string Path, XboxRequestLane Lane)> _seen = [];
+
+    protected override Task<HttpResponseMessage> SendAsync(
+        HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        var path = request.RequestUri?.AbsolutePath ?? "";
+        lock (_seen) _seen.Add((path, XboxRequestLanes.Current));
+        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(bodyForPath(path), Encoding.UTF8, "application/json"),
+        });
+    }
+
+    /// <summary>The lane the first request whose path contains <paramref name="fragment"/> ran in.</summary>
+    public XboxRequestLane LaneFor(string fragment)
+    {
+        lock (_seen)
+        {
+            foreach (var (path, lane) in _seen)
+            {
+                if (path.Contains(fragment, StringComparison.OrdinalIgnoreCase)) return lane;
+            }
+        }
+
+        throw new InvalidOperationException($"No request whose path contains '{fragment}' was made.");
+    }
+}
+
 internal sealed class FakeRtaSocket : IRtaSocket
 {
     private readonly System.Threading.Channels.Channel<string?> _incoming =

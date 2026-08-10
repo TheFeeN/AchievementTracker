@@ -101,6 +101,14 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
     /// </summary>
     internal Func<DateTimeOffset>? AchievementNow { get; set; }
 
+    /// <summary>
+    /// Test seam: the presence connection's backoff wait. Null means production. This is what
+    /// lets a check WATCH the reconnect ladder climb instead of asserting a constant — the
+    /// difference between pinning <c>ReconnectMaxDelay</c>'s text and proving the channel
+    /// actually backs off to fifteen minutes rather than the two-minute default (<c>CHK-H5</c>).
+    /// </summary>
+    internal Func<TimeSpan, CancellationToken, Task>? PresenceDelay { get; set; }
+
     /// <summary>Raised when the owner clicks an Xbox now-playing toast; MainWindow
     /// activates itself, selects the Xbox tab, and shows the running game.</summary>
     public event Action? NowPlayingViewRequested;
@@ -522,6 +530,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
                     await client.GetRtaConnectUriAsync(ct), AuthorizationHeader: null);
             },
             socketFactory: PresenceSocketFactory,
+            delay: PresenceDelay,
             options: RtaConnectionOptions.Default with
             {
                 // Each reconnect attempt costs one OpenXBL call, so a dead key must

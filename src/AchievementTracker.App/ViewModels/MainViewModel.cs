@@ -908,14 +908,11 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             if (TotalCount == 0)
                 _cache?.UpdateGameCounts(_settings.SteamId64!, game.AppId, 0, 0);
 
-            StatusMessage = !result.IsLive
-                ? $"{game.Name}: showing cached achievements because {result.Failure?.Message}"
-                : snapshot.Defs.Count == 0
-                ? $"{game.Name} has no Steam achievements."
-                // The standard line drops the name/counts entirely (owner request,
-                // 8 Aug 2026 — they are on screen three times); a live Steam load has
-                // no state note to keep, so the bar honestly shows nothing.
-                : "";
+            // Wording lives in Core so it can be checked on outcomes rather than grepped —
+            // the inline form was CHK-M9, and restoring the name-and-counts prefix the owner
+            // asked to be removed left the suite green twice.
+            StatusMessage = SteamAchievementsStatus.Line(
+                result.IsLive, snapshot.Defs.Count, game.Name, result.Failure?.Message);
             DiagnosticLog.Current.WritePerf("Steam", "Achievements.Load", perf.Elapsed,
                 $"{Achievements.Count} rows, live={result.IsLive}");
         }
