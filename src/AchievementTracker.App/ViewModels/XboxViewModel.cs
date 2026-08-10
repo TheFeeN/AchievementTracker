@@ -93,6 +93,14 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
     /// </summary>
     internal Func<string, XboxLiveAuth>? AchievementAuthFactory { get; set; }
 
+    /// <summary>
+    /// Test seam: the achievement RTA watcher's clock. Null means production. A check needs this
+    /// to reach the Resync path at all — a <c>[4]</c> frame within <c>ResyncSuppression</c> of a
+    /// (re)connect is absorbed BY DESIGN, so without a movable clock a Resync check would pass
+    /// against an inert handler and prove nothing (<c>CHK-H2</c>).
+    /// </summary>
+    internal Func<DateTimeOffset>? AchievementNow { get; set; }
+
     /// <summary>Raised when the owner clicks an Xbox now-playing toast; MainWindow
     /// activates itself, selects the Xbox tab, and shows the running game.</summary>
     public event Action? NowPlayingViewRequested;
@@ -651,7 +659,8 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         _rtaConnection = new RtaConnection(
             _rtaAuth.GetAuthHeaderAsync, invalidateAuth: _rtaAuth.InvalidateAuthHeader,
             socketFactory: AchievementSocketFactory);
-        _rtaWatcher = new XboxRtaWatcher(_rtaConnection, _client!, _cache!, _settings.XboxXuid!);
+        _rtaWatcher = new XboxRtaWatcher(_rtaConnection, _client!, _cache!, _settings.XboxXuid!,
+            utcNow: AchievementNow);
 
         // Same funnel as the polling watcher: toasts, history, rows.
         _rtaWatcher.AchievementUnlocked += (titleId, def, at) =>

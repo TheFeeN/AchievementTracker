@@ -221,6 +221,8 @@ internal static partial class Program
             ("Steam's retired app-icon path is remapped to the populated one", CheckSteamIconModernizationAsync),
             ("Presence subscribes devices before richpresence, and only richpresence pokes", CheckPresenceSubscribeOrderAsync),
             ("The Xbox view model dials and subscribes its presence channel for real", CheckXboxViewModelSeamAsync),
+            ("The Xbox view model wires its achievement socket's Resync and per-title bootstrap",
+                CheckXboxAchievementSocketWiringAsync),
             ("External image redirects are revalidated and byte-bounded", CheckSafeImageRedirectsAsync),
             ("Icon disk cache serves validated bytes and evicts oldest first", CheckIconDiskCacheAsync),
             ("Non-square icons decode sharp and centre-crop to square tiles", CheckIconTileDecodeAsync),
@@ -7278,6 +7280,179 @@ internal static partial class Program
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
         return done.Task;
+    }
+
+    /// <summary>
+    /// Acks every subscribe frame a fake socket sends, with a fresh subscription id each time.
+    /// The achievement socket carries two independent subscribers whose frames interleave and
+    /// each await their ack, so hand-acking by index cannot drive it.
+    /// </summary>
+    private static void StartAutoAck(FakeRtaSocket socket, CancellationToken ct, int firstId = 1000)
+    {
+        _ = Task.Run(async () =>
+        {
+            var acked = 0;
+            var id = firstId;
+            while (!ct.IsCancellationRequested)
+            {
+                string[] pending;
+                lock (socket.Sent)
+                {
+                    pending = socket.Sent.Skip(acked).ToArray();
+                    acked = socket.Sent.Count;
+                }
+                foreach (var frame in pending)
+                {
+                    socket.Deliver($"[1,{FakeRtaSocket.SequenceOf(frame)},0,{id++},null]");
+                }
+                try
+                {
+                    await Task.Delay(10, ct);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+            }
+        }, ct);
+    }
+
+    private static Task CheckXboxAchievementSocketWiringAsync() => RunOnDispatcherAsync(async () =>
+    {
+        // 0.52.46 — CHK-H2 and CHK-H3, the two pins the 0.52.45 seam unblocked but did not
+        // prove. Both were shown HOLLOW by mutation on 9 August: replacing the Resync handler
+        // (CHK-H2, all of 0.52.17) or the per-title bootstrap (CHK-H3, all of 0.52.24) with
+        // Task.CompletedTask left the entire suite green, because the view model's wiring of
+        // the ACHIEVEMENT socket was only ever a source pin.
+        //
+        // This drives the real view model onto a fake achievement socket, with the Xbox Live
+        // sign-in scripted through the same chain the auth checks use.
+        await WithCacheAsync(async cache =>
+        {
+            const string Xuid = "12345";   // must match the scripted XSTS xid: the identity guard is real here
+            cache.UpsertXboxGames(Xuid,
+            [
+                new XboxGame("111", "Recent One", null, DateTimeOffset.UtcNow.AddHours(-1), 0, 10, 0, 100),
+                new XboxGame("222", "Recent Two", null, DateTimeOffset.UtcNow.AddHours(-2), 0, 10, 0, 100),
+            ]);
+
+            var settings = new AppSettings
+            {
+                XboxXuid = Xuid,
+                XboxGamertag = "Tester",
+                XboxRtaEnabled = true,
+            };
+            SettingsStore.SetXboxApiKey(settings, "key");
+            SettingsStore.SetXboxLiveRefreshToken(settings, "OLD-REFRESH");
+
+            // One title ACTIVE, so the RTA watcher has something subscribed to reconcile —
+            // its subscription set is presence-driven, and with an empty set a Resync has
+            // nothing to do and would prove nothing.
+            const string Presence = """
+                {"content":[{"state":"Online","devices":[{"type":"PC","titles":[
+                {"id":"111","name":"Recent One","state":"Active","placement":"Full"}]}]}],"code":200}
+                """;
+            var handler = new PathRoutedJsonHandler(path =>
+                path.Contains("rta", StringComparison.OrdinalIgnoreCase)
+                    ? """{"content":{"nonce":"NONCE-1"},"code":200}"""
+                    : path.Contains("presence", StringComparison.OrdinalIgnoreCase)
+                        ? Presence
+                        : path.Contains("achievements", StringComparison.OrdinalIgnoreCase)
+                            ? """{"content":{"achievements":[]},"code":200}"""
+                            : """{"content":{"titles":[]},"code":200}""");
+
+            var notAfter = DateTimeOffset.UtcNow.AddHours(8).ToString("o");
+            var authHandler = new XboxLiveResponseHandler(
+                (HttpStatusCode.OK,
+                    """{"expires_in":3600,"access_token":"FAKE-ACCESS","refresh_token":"NEW-REFRESH"}"""),
+                (HttpStatusCode.OK,
+                    $$$"""{"NotAfter":"{{{notAfter}}}","Token":"FAKE-USER-TOKEN","DisplayClaims":{"xui":[{"uhs":"FAKEUHS"}]}}"""),
+                (HttpStatusCode.OK,
+                    $$$"""{"NotAfter":"{{{notAfter}}}","Token":"FAKE-XSTS","DisplayClaims":{"xui":[{"xid":"12345","uhs":"FAKEUHS"}]}}"""));
+
+            var achievementSocket = new FakeRtaSocket();
+            var presenceSocket = new FakeRtaSocket();
+            using var acks = new CancellationTokenSource();
+            StartAutoAck(achievementSocket, acks.Token);
+            StartAutoAck(presenceSocket, acks.Token, firstId: 5000);
+
+            var now = DateTimeOffset.UtcNow;
+
+            await using var xbox = new XboxViewModel
+            {
+                // A permissive scheduler: the production default drains its 10-request burst
+                // and then refills at 135/hour, so the reconcile under test would sit waiting
+                // ~27 s for a token. The budget has its own checks; this one is about wiring.
+                ClientFactory = _ => new OpenXblClient(new HttpClient(handler), "key",
+                    new XboxRequestScheduler(burstCapacity: 1000, requestsPerHour: 1_000_000)),
+                PresenceSocketFactory = () => presenceSocket,
+                AchievementSocketFactory = () => achievementSocket,
+                AchievementAuthFactory = token =>
+                    new XboxLiveAuth(token, expectedXuid: Xuid, http: new HttpClient(authHandler)),
+                AchievementNow = () => now,
+                NowPlayingToastPresenter = static (_, _, _, _) => { },
+            };
+            await xbox.InitializeAsync(settings, cache);
+
+            // The achievement socket is dialled with a REAL scripted XSTS header — not a
+            // nonce: the two channels authenticate differently and must not be confused.
+            await WaitForConditionAsync(
+                () => achievementSocket.ConnectedEndpoint is not null, "the achievement socket to dial");
+            Equal("XBL3.0 x=FAKEUHS;FAKE-XSTS", achievementSocket.ConnectedAuthorizationHeader);
+
+            // CHK-H3: the PER-TITLE bootstrap actually runs on connect — the recent set from
+            // the cache is subscribed on this socket. An inert bootstrap sends no such frame.
+            await WaitForConditionAsync(
+                () => SentContaining(achievementSocket, "/titles/111") > 0,
+                "the per-title presence bootstrap to subscribe title 111");
+            // 222 is deliberately NOT the active title, and that is what makes this leg bite:
+            // the active one joins live through the presence path anyway, so an inert
+            // bootstrap still subscribes 111. Only a title that can arrive by no other route
+            // can prove the bootstrap ran (verified by injecting the audit's own mutation).
+            await WaitForConditionAsync(
+                () => SentContaining(achievementSocket, "/titles/222") > 0,
+                "the per-title presence bootstrap to subscribe title 222");
+
+            // CHK-H2: a [4] Resync must reach the watcher and reconcile the ACTIVE title.
+            // The active title arrives through the real polling watcher's presence pass, and
+            // HandleResyncAsync only reconciles titles that are BOTH active and subscribed —
+            // so wait for the watcher's own achievements subscription, not merely for some
+            // achievements traffic (the library load produces that too, which would let this
+            // leg pass for the wrong reason).
+            await WaitForConditionAsync(
+                () => SentContaining(achievementSocket, "achievements.xboxlive.com") > 0,
+                "the RTA watcher to subscribe the active title's achievements");
+
+            // Past the suppression window — inside it a [4] is absorbed BY DESIGN, and a
+            // check that ignored this would pass against an inert handler.
+            now += TimeSpan.FromMinutes(6);
+            var before = AchievementRequests(handler);
+            achievementSocket.Deliver("[4]");
+            await WaitForConditionAsync(
+                () => AchievementRequests(handler) > before,
+                "the Resync signal to reconcile the active title");
+
+            acks.Cancel();
+        });
+    });
+
+    private static int SentContaining(FakeRtaSocket socket, string fragment)
+    {
+        lock (socket.Sent)
+        {
+            return socket.Sent.Count(f => f.Contains(fragment, StringComparison.OrdinalIgnoreCase));
+        }
+    }
+
+    private static int AchievementRequests(PathRoutedJsonHandler handler) =>
+        PathsContaining(handler, "achievements");
+
+    private static int PathsContaining(PathRoutedJsonHandler handler, string fragment)
+    {
+        lock (handler.Paths)
+        {
+            return handler.Paths.Count(p => p.Contains(fragment, StringComparison.OrdinalIgnoreCase));
+        }
     }
 
     private static Task CheckXboxViewModelSeamAsync() => RunOnDispatcherAsync(async () =>
