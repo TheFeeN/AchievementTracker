@@ -351,6 +351,29 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     /// </summary>
     public string? CacheLoadWarning { get; private set; }
 
+    /// <summary>
+    /// Test seam (0.52.48): configures the Steam trio — settings, cache, client, provider —
+    /// without the service spin-up production's configure path performs.
+    /// </summary>
+    /// <remarks>
+    /// This view model's <see cref="InitializeAsync"/> loads settings from the REAL
+    /// <see cref="SettingsStore"/> and opens the real cache, so no check can drive it — the
+    /// same wall that kept `CHK-M9` a source pin and `0.52.42`'s Steam checks on pins after
+    /// the Xbox seam (0.52.45) had already fallen. This mirrors exactly the fields
+    /// <c>Configure</c> assigns for the achievement-load path and deliberately skips
+    /// <c>LibrarySyncService</c> and the local watchers: a check must never start background
+    /// sync or watch the machine's live Steam files. The path under test —
+    /// <c>LoadAchievementsAsync</c> → provider → status line — is byte-identical either way.
+    /// </remarks>
+    internal void ConfigureSteamForChecks(AppSettings settings, CacheDb cache, SteamWebApiClient client)
+    {
+        _settings = settings;
+        _cache = cache;
+        _client = client;
+        _provider = new SteamAchievementProvider(client, cache, settings.SteamId64!);
+        IsConfigured = true;
+    }
+
     public async Task InitializeAsync()
     {
         _foregroundLoad.CancelCurrent();
@@ -1758,7 +1781,10 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     /// reselecting; the [ObservableProperty] setters skip PropertyChanged on unchanged
     /// text, so a quiet tick costs three string formats, like the refresh ages.
     /// </summary>
-    private void UpdateHeaderPlayLines()
+    // Internal for the checks (0.52.48, §6 CHK-M6): the cross-platform routing — WHICH
+    // recorder session reaches WHICH platform's header — lives here and nowhere else, so
+    // only a check that calls this can prove a Steam session cannot light the Xbox line.
+    internal void UpdateHeaderPlayLines()
     {
         var now = DateTimeOffset.Now;
         SelectedGameHoursLine = HeaderPlaytime.TotalLine(SelectedGame?.PlaytimeMinutes);

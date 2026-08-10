@@ -228,6 +228,14 @@ internal static partial class Program
                 CheckSteamAchievementsStatusWordingAsync),
             ("The presence channel's reconnect ladder climbs to its fifteen-minute ceiling",
                 CheckPresenceReconnectCeilingAsync),
+            ("Presence never starts at its gates, and unpausing spends exactly one nonce",
+                CheckXboxPresenceGatesAndPauseSpendAsync),
+            ("Header session lines light only for their own platform's key",
+                CheckHeaderSessionLinesArePlatformKeyedAsync),
+            ("The per-title bootstrap bounds, orders, and extends its subscription set",
+                CheckTitlePresenceBootstrapBoundsAndOrderAsync),
+            ("A live Steam load through the view model ends with a silent status bar",
+                CheckSteamLoadStatusIsSilentThroughTheViewModelAsync),
             ("External image redirects are revalidated and byte-bounded", CheckSafeImageRedirectsAsync),
             ("Icon disk cache serves validated bytes and evicts oldest first", CheckIconDiskCacheAsync),
             ("Non-square icons decode sharp and centre-crop to square tiles", CheckIconTileDecodeAsync),
@@ -7292,7 +7300,8 @@ internal static partial class Program
     /// The achievement socket carries two independent subscribers whose frames interleave and
     /// each await their ack, so hand-acking by index cannot drive it.
     /// </summary>
-    private static void StartAutoAck(FakeRtaSocket socket, CancellationToken ct, int firstId = 1000)
+    private static void StartAutoAck(FakeRtaSocket socket, CancellationToken ct, int firstId = 1000,
+        System.Collections.Concurrent.ConcurrentDictionary<string, int>? subscriptions = null)
     {
         _ = Task.Run(async () =>
         {
@@ -7308,6 +7317,17 @@ internal static partial class Program
                 }
                 foreach (var frame in pending)
                 {
+                    // The subscribed resource, so a check can later address THIS
+                    // subscription's events by id (the CHK-H3 ended:{id} leg).
+                    if (subscriptions is not null)
+                    {
+                        using var doc = JsonDocument.Parse(frame);
+                        if (doc.RootElement.GetArrayLength() > 2
+                            && doc.RootElement[2].ValueKind == JsonValueKind.String)
+                        {
+                            subscriptions[doc.RootElement[2].GetString()!] = id;
+                        }
+                    }
                     socket.Deliver($"[1,{FakeRtaSocket.SequenceOf(frame)},0,{id++},null]");
                 }
                 try
@@ -7379,6 +7399,327 @@ internal static partial class Program
             // plus RetryTiming's positive-only jitter, which adds up to 25% — asserting a
             // flat 15 minutes here fails against correct code, as this check found.
             True(longest <= TimeSpan.FromMinutes(15) * 1.25);
+
+            // §6's attempts-per-hour contract, not just the peak: at steady state EVERY
+            // wait sits at the cap, so the worst sustained spend is bounded at four
+            // metered nonces an hour. A ladder that merely TOUCHES 15 minutes once and
+            // falls back would pass the peak assertion and still burn the budget.
+            foreach (var steady in delays.TakeLast(5))
+            {
+                True(steady >= TimeSpan.FromMinutes(15));
+            }
+        });
+
+        // §6's separate post-handshake leg: "max-delay configuration alone does not
+        // protect it." A socket that CONNECTS and then dies at once must not reset the
+        // ladder — that is the presence route's MinimumStableUptime doing its work at
+        // the VM's configured 60 s, and it is a different code path from a refused dial
+        // (which never reaches the reset logic at all). Under the audit's mutation —
+        // the VM restoring the zero default — every one of these delays reads 5 s.
+        await WithCacheAsync(async cache =>
+        {
+            var settings = new AppSettings
+            {
+                XboxXuid = "123456",
+                XboxGamertag = "Tester",
+                XboxRtaEnabled = true,
+            };
+            SettingsStore.SetXboxApiKey(settings, "key");
+
+            var handler = new PathRoutedJsonHandler(static path =>
+                path.Contains("/rta", StringComparison.OrdinalIgnoreCase)
+                    ? """{"content":{"nonce":"NONCE-1"},"code":200}"""
+                    : """{"content":{"titles":[]},"code":200}""");
+            var socket = new FakeRtaSocket();
+            // Handshake completes, then the receive loop reads an immediate close —
+            // wall-clock uptime ~0, far under the configured 60 s threshold.
+            socket.OnConnect = () => socket.Deliver(null);
+            var delays = new System.Collections.Concurrent.ConcurrentQueue<TimeSpan>();
+
+            await using var xbox = new XboxViewModel
+            {
+                ClientFactory = _ => new OpenXblClient(new HttpClient(handler), "key",
+                    new XboxRequestScheduler(burstCapacity: 1000, requestsPerHour: 1_000_000)),
+                PresenceSocketFactory = () => socket,
+                // The connection's one delay hook serves THREE wait classes on a cycle
+                // that actually connects, so the recorder must separate them or the
+                // ladder assertions read garbage: the exact 30 s ack timeout completes
+                // instantly (the 0.52.44 devices subscribe on each doomed cycle fails
+                // fast — an aborted socket is this cycle's fate either way), the
+                // 90-minute rotation parks (completing it would mark the cycle rotated,
+                // which reconnects with NO backoff — a livelock), and only genuine
+                // backoff — jitter-capped at 18.75 min, never exactly 30 s — records.
+                PresenceDelay = (duration, ct) =>
+                {
+                    if (duration == RtaConnectionOptions.Default.AckTimeout) return Task.CompletedTask;
+                    if (duration >= TimeSpan.FromMinutes(80)) return Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                    delays.Enqueue(duration);
+                    return delays.Count >= 4 ? Task.Delay(Timeout.InfiniteTimeSpan, ct) : Task.CompletedTask;
+                },
+                NowPlayingToastPresenter = static (_, _, _, _) => { },
+            };
+            await xbox.InitializeAsync(settings, cache);
+
+            await WaitForConditionAsync(() => delays.Count >= 4, "the post-handshake ladder to climb");
+            var climb = delays.ToArray();
+            // Pre-jitter the ladder reads 5/10/20/40 — each wait at least DOUBLE the
+            // base proves no reset fired, and jitter only ever lengthens a wait.
+            True(climb[1] >= TimeSpan.FromSeconds(10));
+            True(climb[2] >= TimeSpan.FromSeconds(20));
+            True(climb[3] >= TimeSpan.FromSeconds(40));
+        });
+    });
+
+    private static Task CheckXboxPresenceGatesAndPauseSpendAsync() => RunOnDispatcherAsync(async () =>
+    {
+        // §6's CHK-H1 second half ("not invoked at its gates") and §6's U-PAUSE VM leg
+        // ("paused must make zero /rta requests and unpaused must make one — do not
+        // replace this with an if/token pin"). The gate truth table is already pinned
+        // pure (CheckPresenceRtaPausedSpendsNothingAsync); this proves the VIEW MODEL
+        // consults it, on the metered spend itself.
+        await WithCacheAsync(async cache =>
+        {
+            int RtaMints(PathRoutedJsonHandler h)
+            {
+                lock (h.Paths)
+                {
+                    return h.Paths.Count(p => p.Contains("rta", StringComparison.OrdinalIgnoreCase));
+                }
+            }
+
+            static AppSettings Settings(bool paused, bool rtaEnabled = true)
+            {
+                var s = new AppSettings
+                {
+                    XboxXuid = "123456",
+                    XboxGamertag = "Tester",
+                    XboxRtaEnabled = rtaEnabled,
+                    XboxAutoSyncPaused = paused,
+                };
+                SettingsStore.SetXboxApiKey(s, "key");
+                return s;
+            }
+
+            var handler = new PathRoutedJsonHandler(static path =>
+                path.Contains("/rta", StringComparison.OrdinalIgnoreCase)
+                    ? """{"content":{"nonce":"NONCE-1"},"code":200}"""
+                    : """{"content":{"titles":[]},"code":200}""");
+            var socket = new FakeRtaSocket();
+
+            await using (var xbox = new XboxViewModel
+            {
+                ClientFactory = _ => new OpenXblClient(new HttpClient(handler), "key",
+                    new XboxRequestScheduler(burstCapacity: 1000, requestsPerHour: 1_000_000)),
+                PresenceSocketFactory = () => socket,
+                NowPlayingToastPresenter = static (_, _, _, _) => { },
+            })
+            {
+                // PAUSED: everything else is configured and enabled, and the channel must
+                // not start — no dial, and above all no metered nonce. Negative facts need
+                // a settle window; 400 ms is ~80 socket dial turnarounds in this harness.
+                await xbox.InitializeAsync(Settings(paused: true), cache);
+                await Task.Delay(400);
+                True(socket.ConnectedEndpoint is null);
+                Equal(0, RtaMints(handler));
+
+                // UNPAUSED via the real reconfigure path — the settings-save route the
+                // owner actually uses: the channel dials, and the spend is EXACTLY one
+                // nonce for one connection cycle.
+                await xbox.ReconfigureAsync(Settings(paused: false));
+                await WaitForConditionAsync(
+                    () => socket.ConnectedEndpoint is not null, "the unpause to dial the channel");
+                Equal(1, RtaMints(handler));
+            }
+
+            // DISABLED: the real-time toggle off is its own gate, same spend rule.
+            var disabledHandler = new PathRoutedJsonHandler(static path =>
+                path.Contains("/rta", StringComparison.OrdinalIgnoreCase)
+                    ? """{"content":{"nonce":"NONCE-1"},"code":200}"""
+                    : """{"content":{"titles":[]},"code":200}""");
+            var disabledSocket = new FakeRtaSocket();
+            await using (var xbox = new XboxViewModel
+            {
+                ClientFactory = _ => new OpenXblClient(new HttpClient(disabledHandler), "key",
+                    new XboxRequestScheduler(burstCapacity: 1000, requestsPerHour: 1_000_000)),
+                PresenceSocketFactory = () => disabledSocket,
+                NowPlayingToastPresenter = static (_, _, _, _) => { },
+            })
+            {
+                await xbox.InitializeAsync(Settings(paused: false, rtaEnabled: false), cache);
+                await Task.Delay(400);
+                True(disabledSocket.ConnectedEndpoint is null);
+                Equal(0, RtaMints(disabledHandler));
+            }
+        });
+    });
+
+    private static Task CheckHeaderSessionLinesArePlatformKeyedAsync() => RunOnDispatcherAsync(async () =>
+    {
+        // §6's CHK-M6 completion: the Xbox key leg exists (0.52.47); this adds the PSN
+        // twin and — through the REAL MainViewModel routing — the cross-platform
+        // isolation: a session on one platform must never light another platform's
+        // header, because UpdateHeaderPlayLines is the only place that decides which
+        // recorder slot reaches which pane.
+        var now = DateTimeOffset.Now;
+
+        // PSN, keyed by NpCommunicationId — the same three legs as the Xbox check.
+        var psn = new PsnViewModel();
+        var psnGame = new PsnGameItemViewModel(new PsnGame(
+            "NPWR12345_00", "trophy2", "Astro Bot", null, "PS5", now, 40,
+            new PsnTrophyCounts(10, 5, 2, 0), new PsnTrophyCounts(30, 10, 5, 1)));
+        psn.Games.Add(psnGame);
+        psn.SelectedGame = psnGame;
+        static SessionRecorder.Active Session(string key, DateTimeOffset heartbeat) =>
+            new(key, "Astro Bot", heartbeat.AddMinutes(-30), null, TimeSpan.Zero, heartbeat, null);
+        psn.UpdateHeaderPlayLines(Session("NPWR12345_00", now), now);
+        True(psn.SelectedGameSessionLine is { Length: > 0 });
+        psn.UpdateHeaderPlayLines(Session("Astro Bot", now), now);
+        True(psn.SelectedGameSessionLine is null);
+        // The PSN freshness bound (U-TIMERRUNSON's PSN half): a silently dead feed's
+        // stale heartbeat hides the line at this platform's own cadence-derived bound.
+        psn.UpdateHeaderPlayLines(Session("NPWR12345_00", now.AddHours(-3)), now);
+        True(psn.SelectedGameSessionLine is null);
+
+        // Cross-platform, through the real router. Three panes, three selected rows,
+        // ONE platform playing at a time — only its own line may light.
+        var main = new MainViewModel();
+        var steamGame = new GameItemViewModel(new OwnedGame(440, "Portal", 90, null));
+        main.Games.Add(steamGame);
+        main.SelectedGame = steamGame;
+        var xboxGame = new XboxGameItemViewModel(
+            new XboxGame("t1", "Halo", null, null, 10, 50, 100, 1000));
+        main.Xbox.Games.Add(xboxGame);
+        main.Xbox.SelectedGame = xboxGame;
+        main.Psn.Games.Add(psnGame);
+        main.Psn.SelectedGame = psnGame;
+
+        // A Steam session (keyed by app id, the string "440"): Steam lights, the
+        // other two stay dark.
+        main.Sessions.Observe("Steam", "440", "Portal", static _ => null, now);
+        main.UpdateHeaderPlayLines();
+        True(main.SelectedGameSessionLine is { Length: > 0 });
+        True(main.Xbox.SelectedGameSessionLine is null);
+        True(main.Psn.SelectedGameSessionLine is null);
+
+        // An Xbox session joins (keyed by title id): Xbox lights too — and PSN, whose
+        // platform holds no session, must still be dark. Distinct keys per platform is
+        // the point: "440" can never satisfy "t1".
+        main.Sessions.Observe("Xbox", "t1", "Halo", static _ => null, now);
+        main.UpdateHeaderPlayLines();
+        True(main.SelectedGameSessionLine is { Length: > 0 });
+        True(main.Xbox.SelectedGameSessionLine is { Length: > 0 });
+        True(main.Psn.SelectedGameSessionLine is null);
+
+        await main.DisposeAsync();
+        await psn.DisposeAsync();
+    });
+
+    private static async Task CheckTitlePresenceBootstrapBoundsAndOrderAsync()
+    {
+        // §6's CHK-M8 completion: the constant is pinned elsewhere and its mutation
+        // bites, but `Take(int.MaxValue)` — the semantics-preserving bypass §6 names —
+        // leaves the token intact. So: 25 recent titles, EXACTLY 20 subscribes, in the
+        // order given (newest-first from the caller), and a currently ACTIVE 21st title
+        // still joins live — the cap bounds the BOOTSTRAP, not coverage.
+        var socket = new FakeRtaSocket();
+        var subs = new System.Collections.Concurrent.ConcurrentDictionary<string, int>();
+        using var acks = new CancellationTokenSource();
+        StartAutoAck(socket, acks.Token, subscriptions: subs);
+        await using var connection = new RtaConnection(
+            _ => Task.FromResult(new RtaConnectTicket(new Uri("wss://example.test/connect"), null)),
+            socketFactory: () => socket,
+            delay: (_, ct) => Task.Delay(Timeout.InfiniteTimeSpan, ct));
+        var recent = Enumerable.Range(1, 25).Select(i => $"T{i:00}").ToList();
+        var titlePresence = new XboxTitlePresenceRta(connection, "123456",
+            () => recent,
+            delay: (_, _) => Task.CompletedTask);   // pacing has its own check; instant here
+
+        connection.Start();
+        await WaitForConditionAsync(() => connection.IsConnected, "the socket to connect");
+        await titlePresence.HandleConnectedAsync();
+
+        // Exactly the first twenty, in the caller's order — not the last twenty, not
+        // all twenty-five, not a shuffled set.
+        List<string> sentTitles;
+        lock (socket.Sent)
+        {
+            sentTitles = socket.Sent
+                .Where(f => f.Contains("/titles/", StringComparison.Ordinal))
+                .Select(f => f[(f.LastIndexOf("/titles/", StringComparison.Ordinal) + "/titles/".Length)..].TrimEnd('"', ']'))
+                .ToList();
+        }
+        Equal(20, sentTitles.Count);
+        Equal(20, titlePresence.SubscribedCount);
+        for (var i = 0; i < 20; i++) Equal(recent[i], sentTitles[i]);
+
+        // The 21st title going ACTIVE joins live: the bound is on the reconnect burst,
+        // never on which games get push coverage.
+        await titlePresence.NotifyPresenceAsync(new XboxPresence(true,
+            [new XboxActiveTitle("T21", "Game 21", "PC")]));
+        Equal(21, titlePresence.SubscribedCount);
+        acks.Cancel();
+    }
+
+    private static Task CheckSteamLoadStatusIsSilentThroughTheViewModelAsync() => RunOnDispatcherAsync(async () =>
+    {
+        // §6's CHK-M9 completion: the wording table is pinned and its mutation bites,
+        // but the VIEW MODEL hop was a grep — and §6 names the exact bypass: keep the
+        // table call in an inert expression and write the prefix beside it. This drives
+        // a REAL live load through MainViewModel (the 0.52.48 Steam seam) and asserts
+        // the final status on the outcome: silence for a live load, the subject kept
+        // for a caveated one.
+        await WithCacheAsync(async cache =>
+        {
+            const string Schema = """
+                {"game":{"availableGameStats":{"achievements":[
+                  {"name":"A1","displayName":"First","description":"","hidden":0,
+                   "icon":"https://steamcdn-a.akamaihd.net/steamcommunity/public/images/apps/440/a.jpg",
+                   "icongray":"https://steamcdn-a.akamaihd.net/steamcommunity/public/images/apps/440/b.jpg"},
+                  {"name":"A2","displayName":"Second","description":"","hidden":0,
+                   "icon":"https://steamcdn-a.akamaihd.net/steamcommunity/public/images/apps/440/c.jpg",
+                   "icongray":"https://steamcdn-a.akamaihd.net/steamcommunity/public/images/apps/440/d.jpg"}]}}}
+                """;
+            const string Player = """
+                {"playerstats":{"success":true,"achievements":[
+                  {"apiname":"A1","achieved":1,"unlocktime":1700000000},
+                  {"apiname":"A2","achieved":0,"unlocktime":0}]}}
+                """;
+            var failing = false;
+            var handler = new PathRoutedJsonHandler(path =>
+            {
+                if (failing) throw new HttpRequestException("socket reset");
+                return path.Contains("GetSchemaForGame", StringComparison.OrdinalIgnoreCase) ? Schema
+                    : path.Contains("GetPlayerAchievements", StringComparison.OrdinalIgnoreCase) ? Player
+                    : "{}";
+            });
+
+            var settings = new AppSettings { SteamId64 = "76561190000000000" };
+            var main = new MainViewModel();
+            main.ConfigureSteamForChecks(settings, cache,
+                new Core.Steam.SteamWebApiClient(new HttpClient(handler), "key"));
+            var game = new GameItemViewModel(new OwnedGame(440, "Portal", 90, null));
+            main.Games.Add(game);
+
+            // A LIVE load ends SILENT — no name, no counts (the owner's 8 Aug request:
+            // both are already on screen). This is the leg the audit's M9 mutation
+            // reaches: a restored prefix lands here as a non-empty final status.
+            main.SelectedGame = game;
+            await WaitForConditionAsync(
+                () => !main.IsBusy && main.StatusMessage == "" && main.TotalCount == 2,
+                "the live load to finish with a silent status bar");
+
+            // …and the CAVEATED load keeps its subject: same game, service now failing,
+            // cache serving — the note names the game and the reason. Reselecting
+            // through the real selection path, exactly as the owner would.
+            failing = true;
+            main.SelectedGame = null;
+            main.SelectedGame = game;
+            await WaitForConditionAsync(
+                () => !main.IsBusy && main.StatusMessage.StartsWith(
+                    "Portal: showing cached achievements because", StringComparison.Ordinal),
+                "the cached fallback to keep its subject");
+
+            await main.DisposeAsync();
         });
     });
 
@@ -7500,8 +7841,9 @@ internal static partial class Program
 
             var achievementSocket = new FakeRtaSocket();
             var presenceSocket = new FakeRtaSocket();
+            var achievementSubs = new System.Collections.Concurrent.ConcurrentDictionary<string, int>();
             using var acks = new CancellationTokenSource();
-            StartAutoAck(achievementSocket, acks.Token);
+            StartAutoAck(achievementSocket, acks.Token, subscriptions: achievementSubs);
             StartAutoAck(presenceSocket, acks.Token, firstId: 5000);
 
             var now = DateTimeOffset.UtcNow;
@@ -7560,7 +7902,51 @@ internal static partial class Program
                 () => AchievementRequests(handler) > before,
                 "the Resync signal to reconcile the active title");
 
+            // §6 CHK-M8's ordering half, at the VM level: the recent set subscribes
+            // NEWEST-FIRST, because the cap keeps the first N — an ordering flip would
+            // silently push-cover the twenty OLDEST games instead.
+            int SentIndexOf(string fragment)
+            {
+                lock (achievementSocket.Sent)
+                {
+                    return achievementSocket.Sent.FindIndex(
+                        f => f.Contains(fragment, StringComparison.OrdinalIgnoreCase));
+                }
+            }
+            True(SentIndexOf("/titles/111") < SentIndexOf("/titles/222"));
+
+            // §6 CHK-H3's event half: an `ended:{id}` on OUR per-title subscription buys
+            // a confirm poll, addressed by the REAL subscription id the ack assigned.
+            // Honesty note (mutation-verified 10 Aug): this leg proves the id→event→
+            // poke→poll path END TO END, but the watcher's own cadence can also satisfy
+            // the wait — the DISCRIMINATOR for the one-delegate poke hop is the counted
+            // source pin plus the component check's HandleEvent→PokeRequested leg, and
+            // an inert-wrapper mutation here goes red on the pin, not on this wait.
+            var confirmsBefore = PathsContaining(handler, "presence");
+            achievementSocket.Deliver(
+                $"[3,{achievementSubs[$"https://userpresence.xboxlive.com/users/xuid({Xuid})/titles/111"]},\"ended:111\"]");
+            await WaitForConditionAsync(
+                () => PathsContaining(handler, "presence") > confirmsBefore,
+                "the ended push to buy one confirm poll");
+
+            // §6 CHK-H3's teardown half: a dead socket clears the LIVE count, through the
+            // owner's own surface. Acks stop first, and further connects are REFUSED —
+            // without that, the automatic reconnect's own bootstrap clears the sets
+            // before resubscribing and heals the count through a different door, which
+            // let an inert Disconnected wiring pass this leg (mutation-caught 10 Aug).
+            // Refusing the redial models the window that matters: backoff can park a
+            // reconnect for up to fifteen minutes, and for that whole window ONLY the
+            // Disconnected wiring stands between the owner and a stale coverage claim.
             acks.Cancel();
+            presenceSocket.Deliver(null);   // account-wide channel down: coverage is per-title only
+            await WaitForConditionAsync(
+                () => xbox.PresenceHealthLine() == "partial connection — 2 recent games push",
+                "the Health row to fall back to per-title coverage");
+            achievementSocket.OnConnect = () => throw new IOException("refused");
+            achievementSocket.Deliver(null); // per-title's socket down too: nothing pushes
+            await WaitForConditionAsync(
+                () => xbox.PresenceHealthLine() == "not connected",
+                "the dead socket to clear the live count");
         });
     });
 
@@ -7651,12 +8037,42 @@ internal static partial class Program
                 () => xbox.PresenceHealthLine() == "full connection — all titles push",
                 "the Health row to report full coverage");
 
+            // §6 U-TOOLTIP5MIN's VM half + §6 CHK-L10's repaint contract: the ACTUAL
+            // tooltip property carries the presence line the moment health flips —
+            // composed from the real watcher's published cadence and the real channel's
+            // health, not inputs this check supplied. Idle wording is the bare
+            // "connected" (the 0.52.29 rule: no number while resting at the safety
+            // cadence). The Playing/Settling numbers are pinned against the real watcher
+            // in the cadence check; this pins the one hop it cannot see.
+            // In production the main view model's 1 s clock re-invokes UpdateRefreshText
+            // forever; this harness has no clock, so the poll plays that role. The
+            // number asserted is not arbitrary: the richpresence ack's own poke OPENED
+            // the 2-minute attention window, so the watcher's next pass publishes
+            // Settling at 30 s — and the tooltip must quote THAT, the cadence actually
+            // in force (the 0.52.28 contract). A VM hard-coding healthy or the interval
+            // (§6's named U-TOOLTIP5MIN bypass) renders the bare form or a wrong number
+            // here; the bare-Idle composition itself is pinned against the real watcher
+            // in the cadence check, where virtual time can reach it.
+            await WaitForConditionAsync(
+                () =>
+                {
+                    xbox.UpdateRefreshText();
+                    return xbox.LastRefreshToolTip?.Contains(
+                        "Real-time presence: connected — 30 s", StringComparison.Ordinal) == true;
+                },
+                "the tooltip to quote the settling cadence the ack's poke opened");
+
             // …and a socket drop takes it back down, so the row can never claim coverage
-            // the channel does not have.
+            // the channel does not have — and the tooltip repaints AGAIN, without waiting
+            // for a tick (the CHK-L10 half that was never pinned).
             socket.Deliver(null);
             await WaitForConditionAsync(
                 () => xbox.PresenceHealthLine() != "full connection — all titles push",
                 "the Health row to drop with the socket");
+            await WaitForConditionAsync(
+                () => xbox.LastRefreshToolTip?.Contains(
+                    "Real-time presence: reconnecting", StringComparison.Ordinal) == true,
+                "the tooltip to repaint on health loss");
         });
     });
 
@@ -8209,6 +8625,23 @@ internal static partial class Program
         True(debounceHolds.TryDequeue(out var quitHold));
         quitHold!.TrySetResult();
         await WaitForConditionAsync(() => Volatile.Read(ref pokes) == 3, "the transition's poke");
+
+        // CHK-H4's maintainability leg (the audit's §6, moved here deliberately): the
+        // fail-open rule LIVE, in the check named for the fingerprint, so its coverage
+        // stops being accidental to a neighbouring lifecycle check. TWO unreadable
+        // payloads in a row, because that is what tells null from "": a removed
+        // fail-open rule prints unreadable as a stable value, so the SECOND one dedupes
+        // to silence — while null never equals anything and always pokes.
+        socket.Deliver("""[3,55,"unreadable-payload"]""");
+        await WaitForConditionAsync(() => debounceHolds.Count == 1, "the first fail-open debounce");
+        True(debounceHolds.TryDequeue(out var openHold1));
+        openHold1!.TrySetResult();
+        await WaitForConditionAsync(() => Volatile.Read(ref pokes) == 4, "the first fail-open poke");
+        socket.Deliver("""[3,55,"unreadable-payload"]""");
+        await WaitForConditionAsync(() => debounceHolds.Count == 1, "the second fail-open debounce");
+        True(debounceHolds.TryDequeue(out var openHold2));
+        openHold2!.TrySetResult();
+        await WaitForConditionAsync(() => Volatile.Read(ref pokes) == 5, "the second fail-open poke");
     }
 
     private static async Task CheckPresenceRtaRefusalRecycleAsync()
