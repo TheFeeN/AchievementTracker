@@ -220,6 +220,7 @@ internal static partial class Program
             ("External image locations are validated and decode-bounded", CheckIconUrlPolicyAsync),
             ("Steam's retired app-icon path is remapped to the populated one", CheckSteamIconModernizationAsync),
             ("Presence subscribes devices before richpresence, and only richpresence pokes", CheckPresenceSubscribeOrderAsync),
+            ("The Xbox view model dials and subscribes its presence channel for real", CheckXboxViewModelSeamAsync),
             ("External image redirects are revalidated and byte-bounded", CheckSafeImageRedirectsAsync),
             ("Icon disk cache serves validated bytes and evicts oldest first", CheckIconDiskCacheAsync),
             ("Non-square icons decode sharp and centre-crop to square tiles", CheckIconTileDecodeAsync),
@@ -7232,6 +7233,123 @@ internal static partial class Program
             Equal(1, Volatile.Read(ref connects));
         }
     }
+
+    /// <summary>
+    /// Runs a check body on a thread that owns a real WPF <c>Dispatcher</c>, with continuations
+    /// marshalled back to it (0.52.45).
+    /// </summary>
+    /// <remarks>
+    /// The second half of why view-model checks did not exist. A view model constructed in a
+    /// check captures the CREATING thread as its <c>Dispatcher</c>; with no synchronization
+    /// context, the first collection write after an <c>await</c> resumes on a different pool
+    /// thread and <c>CollectionView</c> throws. Real app code never sees this because the UI
+    /// thread's context returns every continuation home. This reproduces those conditions
+    /// rather than working around them, so what the check exercises is what actually ships.
+    /// </remarks>
+    private static Task RunOnDispatcherAsync(Func<Task> body)
+    {
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            var dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+            SynchronizationContext.SetSynchronizationContext(
+                new System.Windows.Threading.DispatcherSynchronizationContext(dispatcher));
+            _ = dispatcher.InvokeAsync(async () =>
+            {
+                try
+                {
+                    await body();
+                    done.TrySetResult();
+                }
+                catch (Exception ex)
+                {
+                    done.TrySetException(ex);
+                }
+                finally
+                {
+                    dispatcher.BeginInvokeShutdown(System.Windows.Threading.DispatcherPriority.Normal);
+                }
+            });
+            System.Windows.Threading.Dispatcher.Run();
+        })
+        {
+            IsBackground = true,
+        };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        return done.Task;
+    }
+
+    private static Task CheckXboxViewModelSeamAsync() => RunOnDispatcherAsync(async () =>
+    {
+        // 0.52.45 — THE INJECTION SEAM, and the first check that could not have been written
+        // before it existed.
+        //
+        // The 8 August audit proved CHK-H1 HOLLOW by mutation: neutralising the presence
+        // channel's Start() left the whole 330-check suite GREEN, because "the view model
+        // dials the presence channel" was never more than a source pin. The cause was
+        // structural — Configure built its own OpenXblClient from the STATIC App.Http, so
+        // there was no seam to drive the view model through, and the same gap blocked real
+        // checks three more times on 9 August.
+        //
+        // This drives the REAL view model end to end: real Configure, real RtaConnection,
+        // real XboxPresenceRta, real OpenXblClient. Only the HTTP handler and the socket
+        // are faked — the two edges of the process.
+        await WithCacheAsync(async cache =>
+        {
+            var settings = new AppSettings
+            {
+                XboxXuid = "123456",
+                XboxGamertag = "Tester",
+                XboxRtaEnabled = true,
+                XboxAutoSyncPaused = false,
+            };
+            SettingsStore.SetXboxApiKey(settings, "key");
+
+            var handler = new PathRoutedJsonHandler(static path =>
+                path.Contains("/rta", StringComparison.OrdinalIgnoreCase)
+                    ? """{"content":{"nonce":"NONCE-1"},"code":200}"""
+                    : """{"content":{"titles":[]},"code":200}""");
+            var socket = new FakeRtaSocket();
+
+            await using var xbox = new XboxViewModel
+            {
+                ClientFactory = _ => new OpenXblClient(new HttpClient(handler), "key"),
+                PresenceSocketFactory = () => socket,
+                NowPlayingToastPresenter = static (_, _, _, _) => { },
+            };
+            await xbox.InitializeAsync(settings, cache);
+
+            // CHK-H1, behavioural at last: the channel is genuinely DIALLED. A nonce was
+            // minted through the real client and carried into the real socket's endpoint —
+            // an inert Start() cannot produce this, which is exactly what the audit's
+            // mutation showed the source pin could not tell.
+            await WaitForConditionAsync(
+                () => socket.ConnectedEndpoint is not null, "the presence socket to be dialled");
+            True(socket.ConnectedEndpoint!.ToString()
+                .Contains("NONCE-1", StringComparison.Ordinal));
+
+            // …and it subscribes, in the 0.52.44 order, through the real view model rather
+            // than a hand-built component.
+            var rich = await AckDevicesAsync(socket, 0);
+            True(socket.Sent[rich].Contains("/richpresence", StringComparison.Ordinal));
+
+            // The OUTCOME the owner can see: the Health page's own row flips to full
+            // coverage only once Microsoft accepts the richpresence subscription.
+            True(xbox.PresenceHealthLine() != "full connection — all titles push");
+            socket.Deliver($"[1,{FakeRtaSocket.SequenceOf(socket.Sent[rich])},0,55,null]");
+            await WaitForConditionAsync(
+                () => xbox.PresenceHealthLine() == "full connection — all titles push",
+                "the Health row to report full coverage");
+
+            // …and a socket drop takes it back down, so the row can never claim coverage
+            // the channel does not have.
+            socket.Deliver(null);
+            await WaitForConditionAsync(
+                () => xbox.PresenceHealthLine() != "full connection — all titles push",
+                "the Health row to drop with the socket");
+        });
+    });
 
     private static async Task CheckPresenceRtaLifecycleAsync()
     {

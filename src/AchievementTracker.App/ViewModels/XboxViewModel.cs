@@ -49,6 +49,50 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
     /// <summary>Test seam: the presence-activity timestamp source (deterministic in checks).</summary>
     internal Func<DateTimeOffset> PresenceNow { get; set; } = static () => DateTimeOffset.UtcNow;
 
+    /// <summary>
+    /// Test seam: how the OpenXBL client is built (0.52.45 — THE INJECTION SEAM).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Until this existed, <c>Configure</c> built its client from the STATIC <c>App.Http</c> and
+    /// <c>App.XboxRequests</c>, so no check could drive this view model at all. The 8 August audit
+    /// recorded the consequence precisely: "the view model actually consults X" was only ever a
+    /// SOURCE PIN for <c>0.52.27</c>, <c>0.52.28</c> and <c>CHK-H1</c>/<c>H2</c>/<c>H3</c>, and an
+    /// injected break that fed a fabricated value left every check green. It then blocked real
+    /// checks three more times on 9 August (<c>0.52.40</c>'s active branch, <c>0.52.38</c>'s
+    /// wiring, <c>0.52.42</c>'s Steam sibling).
+    /// </para>
+    /// <para>
+    /// Production is unchanged: the default is exactly the expression it replaced, including the
+    /// SHARED request bucket rather than a fresh one (CR-22 — this runs again on every settings
+    /// save).
+    /// </para>
+    /// </remarks>
+    internal Func<string, OpenXblClient> ClientFactory { get; set; } =
+        static apiKey => new OpenXblClient(App.Http, apiKey, App.XboxRequests);
+
+    /// <summary>
+    /// Test seam: the socket the ACCOUNT-WIDE presence channel dials. Null means production —
+    /// <see cref="RtaConnection"/>'s own real WebSocket. Supplying one is what lets a check prove
+    /// the channel is genuinely started and subscribed rather than merely mentioned in source
+    /// (<c>CHK-H1</c>).
+    /// </summary>
+    internal Func<IRtaSocket>? PresenceSocketFactory { get; set; }
+
+    /// <summary>
+    /// Test seam: the socket the ACHIEVEMENT channel dials — the one carrying real-time unlocks,
+    /// the Resync signal (<c>CHK-H2</c>) and per-title presence (<c>CHK-H3</c>). Null means
+    /// production.
+    /// </summary>
+    internal Func<IRtaSocket>? AchievementSocketFactory { get; set; }
+
+    /// <summary>
+    /// Test seam: how the Xbox Live sign-in used by the achievement socket is built. Null means
+    /// production (<see cref="XboxLiveAuth"/> over its own default <c>HttpClient</c>); checks pass
+    /// one over a scripted handler so the socket can be reached without a live sign-in.
+    /// </summary>
+    internal Func<string, XboxLiveAuth>? AchievementAuthFactory { get; set; }
+
     /// <summary>Raised when the owner clicks an Xbox now-playing toast; MainWindow
     /// activates itself, selects the Xbox tab, and shows the running game.</summary>
     public event Action? NowPlayingViewRequested;
@@ -399,7 +443,8 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         ConnectionAlert = ""; // a fresh (re)configuration clears the renew prompt
         _degradedRefetchedTitles.Clear(); // the refetch throttle never outlives a (re)configuration
         // CR-22: the shared bucket, never a fresh one — this runs again on every settings save.
-        _client = new OpenXblClient(App.Http, apiKey, App.XboxRequests);
+        // Through the 0.52.45 seam, whose default is exactly that expression.
+        _client = ClientFactory(apiKey);
         Gamertag = _settings.XboxGamertag ?? "";
         Gamerscore = _settings.XboxGamerscore;
         IsConfigured = true;
@@ -468,6 +513,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
                 return new RtaConnectTicket(
                     await client.GetRtaConnectUriAsync(ct), AuthorizationHeader: null);
             },
+            socketFactory: PresenceSocketFactory,
             options: RtaConnectionOptions.Default with
             {
                 // Each reconnect attempt costs one OpenXBL call, so a dead key must
@@ -589,7 +635,9 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
             return;
         }
 
-        _rtaAuth = new XboxLiveAuth(refreshToken, expectedXuid: _settings.XboxXuid);
+        _rtaAuth = AchievementAuthFactory is { } authFactory
+            ? authFactory(refreshToken)
+            : new XboxLiveAuth(refreshToken, expectedXuid: _settings.XboxXuid);
         // Microsoft rotates refresh tokens; the newest one must be the saved one or the next
         // silent resume fails and nags for a reconnect. RTA-2 (0.51.61): this subscriber is
         // invoked SYNCHRONOUSLY from the auth chain — RunOnUi uses Dispatcher.Invoke, which
@@ -601,7 +649,8 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
             ApplyRtaTokenSaveResult(
                 token, XboxRtaTokenPersistence.TryPersistRotatedToken(_settings, token)));
         _rtaConnection = new RtaConnection(
-            _rtaAuth.GetAuthHeaderAsync, invalidateAuth: _rtaAuth.InvalidateAuthHeader);
+            _rtaAuth.GetAuthHeaderAsync, invalidateAuth: _rtaAuth.InvalidateAuthHeader,
+            socketFactory: AchievementSocketFactory);
         _rtaWatcher = new XboxRtaWatcher(_rtaConnection, _client!, _cache!, _settings.XboxXuid!);
 
         // Same funnel as the polling watcher: toasts, history, rows.
