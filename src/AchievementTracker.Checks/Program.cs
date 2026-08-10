@@ -219,6 +219,7 @@ internal static partial class Program
             ("Platform HTTP handlers enable certificate revocation checking", CheckCertificateRevocationWiringAsync),
             ("External image locations are validated and decode-bounded", CheckIconUrlPolicyAsync),
             ("Steam's retired app-icon path is remapped to the populated one", CheckSteamIconModernizationAsync),
+            ("Presence subscribes devices before richpresence, and only richpresence pokes", CheckPresenceSubscribeOrderAsync),
             ("External image redirects are revalidated and byte-bounded", CheckSafeImageRedirectsAsync),
             ("Icon disk cache serves validated bytes and evicts oldest first", CheckIconDiskCacheAsync),
             ("Non-square icons decode sharp and centre-crop to square tiles", CheckIconTileDecodeAsync),
@@ -6953,8 +6954,8 @@ internal static partial class Program
                 diagnostics: diagnostics))
             {
                 presence.Start();
-                await socket.WaitForSentAsync(1);
-                socket.Deliver($"[1,{FakeRtaSocket.SequenceOf(socket.Sent[0])},0,55,null]");
+                var rich = await AckDevicesAsync(socket, 0);
+                socket.Deliver($"[1,{FakeRtaSocket.SequenceOf(socket.Sent[rich])},0,55,null]");
                 await WaitForConditionAsync(() => presence.IsHealthy, "the subscribe ack");
 
                 // A game appears, then the account goes quiet — the owner's actual case.
@@ -7074,8 +7075,8 @@ internal static partial class Program
         presence.PokeRequested += () => Interlocked.Increment(ref pokes);
         presence.Start();
 
-        await socket.WaitForSentAsync(1);
-        socket.Deliver($"[1,{FakeRtaSocket.SequenceOf(socket.Sent[0])},0,55,null]");
+        var rich = await AckDevicesAsync(socket, 0);
+        socket.Deliver($"[1,{FakeRtaSocket.SequenceOf(socket.Sent[rich])},0,55,null]");
         await WaitForConditionAsync(() => Volatile.Read(ref pokes) == 1, "the subscribe's own poke");
 
         // Signed in, nothing playing: a row Microsoft does NOT mark as a game.
@@ -7125,6 +7126,113 @@ internal static partial class Program
         True(!XboxPresenceRta.HasExplicitGame(JsonSerializer.Deserialize<JsonElement>("""{}""")));
     }
 
+    /// <summary>
+    /// Acks the <c>devices</c> subscribe that precedes every richpresence subscribe since
+    /// 0.52.44, and returns the index of the richpresence frame on this socket. Every presence
+    /// check goes through here rather than assuming frame 0 is richpresence.
+    /// </summary>
+    private static async Task<int> AckDevicesAsync(
+        FakeRtaSocket socket, int devicesIndex, int devicesSubscriptionId = 77)
+    {
+        await socket.WaitForSentAsync(devicesIndex + 1);
+        True(socket.Sent[devicesIndex].Contains(
+            "https://userpresence.xboxlive.com/users/xuid(123456)/devices", StringComparison.Ordinal));
+        socket.Deliver(
+            $"[1,{FakeRtaSocket.SequenceOf(socket.Sent[devicesIndex])},0,{devicesSubscriptionId},null]");
+        await socket.WaitForSentAsync(devicesIndex + 2);
+        return devicesIndex + 1;
+    }
+
+    private static async Task CheckPresenceSubscribeOrderAsync()
+    {
+        // 0.52.44, owner-approved 9 Aug 2026. Probe 1 is the ONLY recorded acceptance of the
+        // account-wide richpresence subscription, and it subscribed devices AND richpresence;
+        // production subscribed richpresence alone. Reproducing the probe's order is the last
+        // untested difference between the working case and ours, and it costs no OpenXBL call.
+        //
+        // The experiment is free ONLY if the second subscription cannot buy confirm polls:
+        // devices payloads are a different shape ("Scarlett:true" in the probe), the presence
+        // fingerprint fails on them, and an unreadable payload FAILS OPEN to a poke by design.
+        // So routing by subscription id is what keeps this from becoming a budget leak.
+        var socket = new FakeRtaSocket();
+        var pokes = 0;
+        var holds = new System.Collections.Concurrent.ConcurrentQueue<TaskCompletionSource>();
+        await using (var connection = new RtaConnection(
+            _ => Task.FromResult(new RtaConnectTicket(new Uri("wss://example.test/connect"), null)),
+            socketFactory: () => socket,
+            delay: (_, ct) => Task.Delay(Timeout.InfiniteTimeSpan, ct)))
+        await using (var presence = new XboxPresenceRta(connection, "123456",
+            delay: (_, _) =>
+            {
+                var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                holds.Enqueue(hold);
+                return hold.Task;
+            }))
+        {
+            presence.PokeRequested += () => Interlocked.Increment(ref pokes);
+            presence.Start();
+
+            // ORDER: devices is sent FIRST, and richpresence is not sent until it is acked.
+            await socket.WaitForSentAsync(1);
+            True(socket.Sent[0].Contains("/devices", StringComparison.Ordinal));
+            await Task.Delay(80);
+            Equal(1, socket.Sent.Count);   // richpresence waits on the devices ack
+            var rich = await AckDevicesAsync(socket, 0);
+            True(socket.Sent[rich].Contains("/richpresence", StringComparison.Ordinal));
+
+            // Only the richpresence ack makes the channel healthy — devices is not coverage.
+            True(!presence.IsHealthy);
+            socket.Deliver($"[1,{FakeRtaSocket.SequenceOf(socket.Sent[rich])},0,55,null]");
+            await WaitForConditionAsync(() => presence.IsHealthy, "the richpresence ack");
+            await WaitForConditionAsync(() => Volatile.Read(ref pokes) == 1, "the subscribe's own poke");
+
+            // THE BUDGET LEG: device events must buy NOTHING. Both a probe-shaped payload and
+            // an unreadable one — the latter is the case that would otherwise fail open.
+            socket.Deliver("""[3,77,{"Scarlett":true}]""");
+            socket.Deliver("""[3,77,"not-an-object"]""");
+            await Task.Delay(150);
+            Equal(0, holds.Count);                  // no debounce even started
+            Equal(1, Volatile.Read(ref pokes));     // no confirm poll bought
+
+            // …while richpresence events still poke. Routing must not cost real-time presence.
+            socket.Deliver(
+                """[3,55,{"presenceDetails":[{"device":"PC","titleId":"7","state":"Active","isGame":true}]}]""");
+            await WaitForConditionAsync(() => holds.Count == 1, "the richpresence debounce");
+            True(holds.TryDequeue(out var hold));
+            hold!.TrySetResult();
+            await WaitForConditionAsync(() => Volatile.Read(ref pokes) == 2, "the richpresence poke");
+        }
+
+        // A REFUSED devices subscribe must not stop the richpresence attempt, and must not
+        // count toward the two-strike recycle: the experiment rides along and may never change
+        // the channel's spend or its recovery.
+        var refusedSocket = new FakeRtaSocket();
+        var connects = 0;
+        refusedSocket.OnConnect = () => Interlocked.Increment(ref connects);
+        await using (var connection = new RtaConnection(
+            _ => Task.FromResult(new RtaConnectTicket(new Uri("wss://example.test/connect"), null)),
+            socketFactory: () => refusedSocket,
+            delay: (_, ct) => Task.Delay(Timeout.InfiniteTimeSpan, ct)))
+        await using (var presence = new XboxPresenceRta(connection, "123456",
+            delay: (_, ct) => Task.Delay(Timeout.InfiniteTimeSpan, ct)))
+        {
+            presence.Start();
+            await refusedSocket.WaitForSentAsync(1);
+            True(refusedSocket.Sent[0].Contains("/devices", StringComparison.Ordinal));
+            refusedSocket.Deliver(
+                $"[1,{FakeRtaSocket.SequenceOf(refusedSocket.Sent[0])},3,\"no data associated with this resource\"]");
+
+            // Richpresence is still attempted — the whole point of fail-soft.
+            await refusedSocket.WaitForSentAsync(2);
+            True(refusedSocket.Sent[1].Contains("/richpresence", StringComparison.Ordinal));
+            refusedSocket.Deliver($"[1,{FakeRtaSocket.SequenceOf(refusedSocket.Sent[1])},0,55,null]");
+            await WaitForConditionAsync(() => presence.IsHealthy, "richpresence after a devices refusal");
+
+            // …and the devices refusal bought no recycle: still the one original connection.
+            Equal(1, Volatile.Read(ref connects));
+        }
+    }
+
     private static async Task CheckPresenceRtaLifecycleAsync()
     {
         // The presence channel: subscribes the account-level richpresence resource on
@@ -7153,14 +7261,14 @@ internal static partial class Program
         presence.PokeRequested += () => Interlocked.Increment(ref pokes);
         presence.Start();
 
-        await socket.WaitForSentAsync(1);
-        True(socket.Sent[0].Contains(
+        var rich = await AckDevicesAsync(socket, 0);
+        True(socket.Sent[rich].Contains(
             "https://userpresence.xboxlive.com/users/xuid(123456)/richpresence"));
         True(!presence.IsHealthy);
 
         // The ack (initial payload null — the probe fact): healthy, and one immediate
         // poke fetches current state because RTA replays nothing.
-        socket.Deliver($"[1,{FakeRtaSocket.SequenceOf(socket.Sent[0])},0,55,null]");
+        socket.Deliver($"[1,{FakeRtaSocket.SequenceOf(socket.Sent[rich])},0,55,null]");
         await WaitForConditionAsync(() => presence.IsHealthy, "the subscribe ack");
         await WaitForConditionAsync(() => Volatile.Read(ref pokes) == 1, "the initial poke");
 
@@ -7652,8 +7760,8 @@ internal static partial class Program
             });
         presence.PokeRequested += () => Interlocked.Increment(ref pokes);
         presence.Start();
-        await socket.WaitForSentAsync(1);
-        socket.Deliver($"[1,{FakeRtaSocket.SequenceOf(socket.Sent[0])},0,55,null]");
+        var rich = await AckDevicesAsync(socket, 0);
+        socket.Deliver($"[1,{FakeRtaSocket.SequenceOf(socket.Sent[rich])},0,55,null]");
         await WaitForConditionAsync(() => Volatile.Read(ref pokes) == 1, "the initial poke");
 
         socket.Deliver($"[3,55,{orbit.ReplaceLineEndings("")}]");
@@ -7734,8 +7842,11 @@ internal static partial class Program
         var recycleBefore = CountOp("Presence.Recycle");
 
         // Socket 0: refusal #1 retries the SAME socket (free); refusal #2 recycles it.
+        // Every socket now opens with the 0.52.44 devices subscribe, so richpresence
+        // frames start at index 1 and each free retry advances by one.
         var first = await SocketAt(sockets, 0);
-        await RefuseNextAsync(first, 0);
+        await AckDevicesAsync(first, 0);
+        await RefuseNextAsync(first, 1);
         await WaitForConditionAsync(() => holds.Count == 1, "the first retry to park");
         True(!first.AbortCalled);
 
@@ -7745,7 +7856,7 @@ internal static partial class Program
 
         True(holds.TryDequeue(out var retry1));
         retry1!.TrySetResult();
-        await RefuseNextAsync(first, 1);
+        await RefuseNextAsync(first, 2);
         await WaitForConditionAsync(() => first.AbortCalled, "the second refusal to recycle");
 
         // …ONCE per streak. The 60 s retry must NOT file a second report, or a refused
@@ -7757,11 +7868,12 @@ internal static partial class Program
 
         // Socket 1: two more refusals INSIDE the pacing window must not recycle.
         var second = await SocketAt(sockets, 1);
-        await RefuseNextAsync(second, 0);
+        await AckDevicesAsync(second, 0);
+        await RefuseNextAsync(second, 1);
         await WaitForConditionAsync(() => holds.Count == 1, "the paced retry to park");
         True(holds.TryDequeue(out var retry2));
         retry2!.TrySetResult();
-        await RefuseNextAsync(second, 1);
+        await RefuseNextAsync(second, 2);
         await WaitForConditionAsync(() => holds.Count == 1, "the still-paced retry to park");
         True(!second.AbortCalled);
 
@@ -7769,13 +7881,13 @@ internal static partial class Program
         now += TimeSpan.FromMinutes(6);
         True(holds.TryDequeue(out var retry3));
         retry3!.TrySetResult();
-        await RefuseNextAsync(second, 2);
+        await RefuseNextAsync(second, 3);
         await WaitForConditionAsync(() => second.AbortCalled, "the paced recycle");
 
         // …and the fresh socket's ACCEPTANCE restores health.
         var third = await SocketAt(sockets, 2);
-        await third.WaitForSentAsync(1);
-        third.Deliver($"[1,{FakeRtaSocket.SequenceOf(third.Sent[0])},0,55,null]");
+        var thirdRich = await AckDevicesAsync(third, 0);
+        third.Deliver($"[1,{FakeRtaSocket.SequenceOf(third.Sent[thirdRich])},0,55,null]");
         await WaitForConditionAsync(() => presence.IsHealthy, "the fresh socket's acceptance");
     }
 
@@ -7831,9 +7943,11 @@ internal static partial class Program
                 $"[1,{FakeRtaSocket.SequenceOf(socket.Sent[sentIndex])},3,\"no data associated with this resource\"]");
         }
 
-        // Socket 0: one refusal parks the retry…
+        // Socket 0: one refusal parks the retry…  (each socket opens with the 0.52.44
+        // devices subscribe, so richpresence frames start at index 1.)
         var first = await SocketAt(sockets, 0);
-        await RefuseNextAsync(first, 0);
+        await AckDevicesAsync(first, 0);
+        await RefuseNextAsync(first, 1);
         await WaitForConditionAsync(() => holds.Count == 1, "the first retry to park");
         True(holds.TryDequeue(out var parked));
 
@@ -7846,7 +7960,8 @@ internal static partial class Program
         // cycle-scoped, so socket 0's refusal cannot count toward socket 1's threshold.
         // (The pace stamp would allow a recycle here, so a carried streak WOULD abort.)
         var second = await SocketAt(sockets, 1);
-        await RefuseNextAsync(second, 0);
+        await AckDevicesAsync(second, 0);
+        await RefuseNextAsync(second, 1);
         await WaitForConditionAsync(() => holds.Count == 1, "the fresh cycle's retry to park");
         True(!second.AbortCalled);
 
@@ -7854,17 +7969,19 @@ internal static partial class Program
         // restores health…
         True(holds.TryDequeue(out var retry));
         retry!.TrySetResult();
-        await second.WaitForSentAsync(2);
-        second.Deliver($"[1,{FakeRtaSocket.SequenceOf(second.Sent[1])},0,55,null]");
+        await second.WaitForSentAsync(3);
+        second.Deliver($"[1,{FakeRtaSocket.SequenceOf(second.Sent[2])},0,55,null]");
         await WaitForConditionAsync(() => presence.IsHealthy, "the replacement's acceptance");
 
         // …and the dead loop cannot be revived to join it: even released by hand, no
-        // third frame reaches the replacement and health holds. (With the park bound to
+        // FURTHER frame reaches the replacement and health holds. (With the park bound to
         // the component instead of the cycle, the stale loop wakes here, sees the
         // replacement's IsConnected, and subscribes again — the audit's exact scenario.)
+        // Three frames, not two, since 0.52.44: devices, the refused richpresence, the
+        // accepted retry.
         parked!.TrySetResult();
         await Task.Delay(150);
-        Equal(2, second.Sent.Count);
+        Equal(3, second.Sent.Count);
         True(presence.IsHealthy);
     }
 

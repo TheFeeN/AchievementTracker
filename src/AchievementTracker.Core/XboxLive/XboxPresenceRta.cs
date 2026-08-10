@@ -8,7 +8,13 @@ namespace AchievementTracker.Core.XboxLive;
 /// The Xbox presence push channel (owner go 8 Aug 2026; probe-proven the same evening:
 /// every start/stop on PC and console arrived within seconds over the OpenXBL-nonce
 /// socket, carrying the full multi-device detail set). Owns the nonce-authorized
-/// <see cref="RtaConnection"/> with ONE account-level richpresence subscription.
+/// <see cref="RtaConnection"/> and its account-level subscriptions.
+/// <para>
+/// Since 0.52.44 it subscribes TWO resources per cycle — <c>devices</c> first, then
+/// <c>richpresence</c> — reproducing probe 1, the only recorded acceptance. Only
+/// <c>richpresence</c> is a trigger source; <c>devices</c> events are routed away by
+/// subscription id and never poke.
+/// </para>
 /// <para>
 /// <b>Events are TRIGGERS, never state.</b> The pushed payload is not parsed into app
 /// data — a poke asks the polling watcher for one ordinary OpenXBL presence pass, so
@@ -60,6 +66,23 @@ public sealed class XboxPresenceRta : IAsyncDisposable
     /// </summary>
     public static readonly TimeSpan ResyncSuppression = TimeSpan.FromMinutes(5);
 
+    /// <summary>No richpresence subscription is live (no service id can be negative).</summary>
+    private const int NoSubscription = -1;
+
+    /// <summary>The account-level rich-presence resource — the channel's only trigger source.</summary>
+    internal static string RichPresenceResource(string xuid) =>
+        $"https://userpresence.xboxlive.com/users/xuid({xuid})/richpresence";
+
+    /// <summary>
+    /// The device-presence resource, subscribed FIRST since 0.52.44 (owner-approved 9 Aug 2026).
+    /// Probe 1 is the ONLY recorded acceptance of the account-wide subscription and it subscribed
+    /// <c>devices</c> AND <c>richpresence</c>; production subscribed <c>richpresence</c> alone, so
+    /// the ordering is the last untested difference between the working case and ours. It costs no
+    /// OpenXBL call — one extra frame on a socket that is already open.
+    /// </summary>
+    internal static string DevicesResource(string xuid) =>
+        $"https://userpresence.xboxlive.com/users/xuid({xuid})/devices";
+
     private readonly RtaConnection _connection;
     private readonly string _xuid;
     private readonly TimeSpan _pokeDebounce;
@@ -68,6 +91,13 @@ public sealed class XboxPresenceRta : IAsyncDisposable
     private readonly CancellationTokenSource _cts = new();
     private readonly DiagnosticLog _diagnostics;
     private volatile bool _subscribed;
+    /// <summary>
+    /// The live richpresence subscription id, or <see cref="NoSubscription"/>. Written on the
+    /// subscribe task and read on the receive loop, so it is volatile. A richpresence event
+    /// arriving in the instant between the ack and this assignment is dropped — harmless,
+    /// because the subscribe's own poke fires immediately after and fetches current state.
+    /// </summary>
+    private volatile int _richPresenceSubscriptionId = NoSubscription;
     private int _pokePending;
     // The refusal streak is CYCLE-scoped (a local of SubscribeLoopAsync since U-SUBLOOP,
     // per Codex: a fresh socket earns a fresh streak) while the recycle stamp below stays
@@ -101,6 +131,7 @@ public sealed class XboxPresenceRta : IAsyncDisposable
         _connection.Disconnected += _ =>
         {
             _subscribed = false;
+            _richPresenceSubscriptionId = NoSubscription;
             // A new socket's event stream starts from unknown state; the resubscribe's
             // own poke re-anchors, so nothing real can be suppressed by a stale print.
             _lastEventFingerprint = null;
@@ -109,7 +140,18 @@ public sealed class XboxPresenceRta : IAsyncDisposable
         };
         // Any MATERIAL pushed change — and any Resync loss signal — is answered the
         // same way: one confirmed snapshot through the ordinary presence path.
-        _connection.EventReceived += (_, payload) => OnEventReceived(payload);
+        //
+        // ROUTED BY SUBSCRIPTION ID since 0.52.44, and this is load-bearing rather than
+        // tidiness. This socket now carries a SECOND subscription (devices), whose payload
+        // is a different shape entirely — probe 1 recorded "Scarlett:true". Feeding that to
+        // OnEventReceived would fail the fingerprint, and an unreadable payload FAILS OPEN
+        // to a poke by design, so every device-state flap would have bought an OpenXBL
+        // presence call. Only richpresence events are triggers.
+        _connection.EventReceived += (subscriptionId, payload) =>
+        {
+            if (subscriptionId != _richPresenceSubscriptionId) return;
+            OnEventReceived(payload);
+        };
         _connection.ResyncRequested += OnResyncRequested;
     }
 
@@ -168,13 +210,32 @@ public sealed class XboxPresenceRta : IAsyncDisposable
         // Cycle-scoped on Codex's instruction: two refusals must both come from THIS
         // socket before its recycle is earned; the pace stamp stays component-wide.
         var refusals = 0;
+
+        // THE ORDERING EXPERIMENT (0.52.44). Once per cycle, BEFORE the first richpresence
+        // attempt — not once per retry: a repeat subscribe would spend extra frames and bury
+        // the very signal this exists to read. Its outcome is recorded and then reported
+        // alongside the richpresence verdict below, because the pair is the whole datum.
+        bool devicesAccepted;
+        try
+        {
+            devicesAccepted = await TrySubscribeDevicesAsync(linked.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
         while (_connection.IsConnected && !linked.IsCancellationRequested)
         {
             try
             {
-                await _connection.SubscribeAsync(
-                    $"https://userpresence.xboxlive.com/users/xuid({_xuid})/richpresence",
+                _richPresenceSubscriptionId = await _connection.SubscribeAsync(
+                    RichPresenceResource(_xuid),
                     linked.Token).ConfigureAwait(false);
+                _diagnostics.WriteNote("Xbox", "Presence.Subscribe",
+                    "richpresence ACCEPTED; devices "
+                    + (devicesAccepted ? "accepted" : "refused")
+                    + " first (subscribe-order experiment)");
                 // Back to full coverage: re-arm the transition report so the NEXT fall to
                 // partial is recorded too.
                 _refusalLogged = false;
@@ -206,6 +267,12 @@ public sealed class XboxPresenceRta : IAsyncDisposable
                         "The account-wide presence subscription was refused. Microsoft grants " +
                         "it per connection, so this is expected; per-title push continues to " +
                         "cover recent games and the socket recycles periodically to retry.");
+                    // The other half of the experiment's datum: a refusal is only evidence
+                    // once it is known whether devices was accepted on the same socket.
+                    _diagnostics.WriteNote("Xbox", "Presence.Subscribe",
+                        "richpresence REFUSED; devices "
+                        + (devicesAccepted ? "accepted" : "refused")
+                        + " first (subscribe-order experiment)");
                 }
                 // A timed-out ack aborts the socket, which ends this cycle — and since
                 // U-SUBLOOP that genuinely ends this task: the cycle token cancels the
@@ -214,6 +281,7 @@ public sealed class XboxPresenceRta : IAsyncDisposable
                 // fresh nonce (paced: each recycle costs one budgeted call; between
                 // recycles the same-socket retry is free).
                 _subscribed = false;
+                _richPresenceSubscriptionId = NoSubscription;
                 HealthChanged?.Invoke();
                 refusals++;
                 var now = _utcNow();
@@ -244,6 +312,31 @@ public sealed class XboxPresenceRta : IAsyncDisposable
             {
                 return;
             }
+        }
+    }
+
+    /// <summary>
+    /// Subscribes the device-presence resource, reporting whether Microsoft accepted it.
+    /// <para>
+    /// <b>Deliberately fail-soft, and deliberately outside the refusal accounting.</b> A refused
+    /// devices subscribe must neither prevent the richpresence attempt nor count toward the
+    /// recycle streak: this is an experiment riding along, and it must not be able to change the
+    /// channel's spend or its recovery behaviour. Cancellation still propagates, so a torn-down
+    /// cycle ends the loop rather than pressing on.
+    /// </para>
+    /// </summary>
+    private async Task<bool> TrySubscribeDevicesAsync(CancellationToken ct)
+    {
+        try
+        {
+            await _connection.SubscribeAsync(DevicesResource(_xuid), ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (RtaException)
+        {
+            // Not logged on its own: the pair is the datum, and the richpresence verdict
+            // below carries it. A lone "devices refused" line would be noise.
+            return false;
         }
     }
 
