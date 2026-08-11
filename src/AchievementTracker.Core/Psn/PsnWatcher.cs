@@ -483,6 +483,33 @@ public sealed class PsnWatcher : IAsyncDisposable
             var fresh = states.Where(s => s.Earned && !_fastEarned!.Contains(s.TrophyId)).ToList();
             if (fresh.Count == 0) return;
 
+            // AUDIT ROUND 2, `psn-2`. A newly-earned trophy the cached defs do not know PROVES
+            // the baseline is a strict subset of the live list — post-launch DLC, or Sony adding
+            // trophies — which is the precondition of the whole finding. This lane cannot name
+            // or tier that trophy, and everything below is irreversible: the merged snapshot is
+            // SAVED, `RecordPsnUnlock` marks the trophy recorded, and `RefreshTitleAsync` then
+            // computes `previouslyEarned` FROM THAT CACHE and skips it — so the degraded
+            // announcement was the only one the owner would ever get, permanently, with a
+            // platinum arriving tiered "bronze" because the fabricated def said so.
+            //
+            // The guard sits ABOVE the merge deliberately. Detecting it later cannot help: by
+            // then the save has happened and the ordinary activity path is already blinded. So
+            // nothing is written, nothing is announced, and the lane's baseline is dropped —
+            // `RefreshTitleAsync` fetches the full snapshot for any title whose
+            // lastUpdatedDateTime moved (which this trophy just did), records the unlock and
+            // announces it with its REAL name and tier, then reloads this baseline itself.
+            if (fresh.Exists(s => !_fastDefs!.Any(d => d.TrophyId == s.TrophyId)))
+            {
+                _diagnostics.WriteNote("PlayStation", "Watcher.FastPoll.StaleDefs",
+                    $"{_fastTitleId}: a newly earned trophy is absent from the cached definitions; " +
+                    "deferring to the full refresh so it can be named and tiered correctly.");
+                _fastTitleId = null;
+                _fastDefs = null;
+                _fastStates = null;
+                _fastEarned = null;
+                return;
+            }
+
             // Merge and persist BEFORE raising, the RefreshTitleAsync order. The state
             // write inside SavePsnSnapshot is a monotone upsert and the defs are the
             // cached set verbatim, so the save cannot shrink anything (CR-12).
@@ -498,8 +525,12 @@ public sealed class PsnWatcher : IAsyncDisposable
                 var earnedAt = state.EarnedAt ?? DateTimeOffset.Now;
                 if (!_cache.RecordPsnUnlock(_accountId, _fastTitleId!, state.TrophyId, earnedAt)) continue;
 
-                var def = _fastDefs!.FirstOrDefault(d => d.TrophyId == state.TrophyId)
-                          ?? new PsnTrophyDef(state.TrophyId, "bronze", $"Trophy {state.TrophyId}", "", "", false, null);
+                // No fabricated def. The guard above guarantees a real one exists; this is the
+                // belt-and-braces arm, and it stays SILENT rather than inventing "Trophy 42"
+                // typed "bronze" — announcing a trophy this lane cannot name is exactly the
+                // defect (`psn-2`), and a wrong permanent announcement is worse than none.
+                if (_fastDefs!.FirstOrDefault(d => d.TrophyId == state.TrophyId) is not { } def)
+                    continue;
                 TrophyEarned?.Invoke(_fastTitleId!, def, state);
             }
         }

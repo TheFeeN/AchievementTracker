@@ -380,6 +380,7 @@ internal static partial class Program
             ("A Pinned filter shows only pinned rows on every platform", CheckPinnedFilterAsync),
             ("The state-only trophy poll never touches the definitions endpoint", CheckStateOnlyTrophyPollAsync),
             ("The PlayStation fast lane toasts an unlock between activity polls", CheckPsnFastLaneUnlockAsync),
+            ("The fast lane defers a trophy its cached definitions cannot name", CheckPsnFastLaneUnknownTrophyDefersAsync),
             ("The PlayStation fast lane stays quiet without a match or cached trophies", CheckPsnFastLaneQuietAsync),
             ("A rate-limited fast lane cools down while the normal poll continues", CheckPsnFastLaneRateLimitAsync),
             ("The PlayStation tracking line names the fast checks honestly", CheckPsnTrackingLineAsync),
@@ -6350,6 +6351,120 @@ internal static partial class Program
         FastPollInterval = TimeSpan.FromMilliseconds(1),
         PresenceInterval = TimeSpan.FromMilliseconds(5),
     };
+
+    // AUDIT ROUND 2, `psn-2` — the fast lane used to announce a trophy its cached definitions
+    // did not know as `"Trophy {id}"` typed `"bronze"`, and that wrong announcement was
+    // PERMANENT: the merged snapshot is saved and RecordPsnUnlock marks the trophy recorded, so
+    // RefreshTitleAsync's `previouslyEarned` (computed from that cache) skips it and the dedupe
+    // refuses it. A platinum could arrive named "Trophy 42" and celebrated as a bronze.
+    //
+    // The precondition is a cached def set that is a strict SUBSET of the live trophy list —
+    // post-launch DLC, or Sony adding trophies — which LoadFastBaseline never tests for.
+    private static async Task CheckPsnFastLaneUnknownTrophyDefersAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            var updated = DateTimeOffset.UtcNow.AddHours(-1);
+            cache.UpsertPsnGames("acct", [PsnGameAt(updated, earnedBronze: 1)]);
+            cache.CommitPsnActivityCheckpoint("acct", "NPWR1_00", updated);
+
+            // The cached snapshot knows trophies 1 and 2 ONLY. Trophy 3 exists live — this is
+            // the DLC case, and the state the lane cannot describe.
+            var partialDefs = new List<PsnTrophyDef>
+            {
+                new(1, "bronze", "First", "", "", false, null),
+                new(2, "bronze", "Second", "", "", false, null),
+            };
+            var partialState = new Dictionary<int, PsnTrophyState>
+            {
+                [1] = new(1, true, DateTimeOffset.UtcNow.AddDays(-2), 40, null),
+                [2] = new(2, false, null, 20, null),
+            };
+            cache.SavePsnSnapshot("acct",
+                new PsnSnapshot("NPWR1_00", partialDefs, partialState, DateTimeOffset.UtcNow));
+
+            // A real diagnostics sink, because asserting only that NOTHING was announced is
+            // "absence is not evidence": a version of this guard that clears the baseline and
+            // then FALLS THROUGH produces the same silence — via a NullReferenceException on the
+            // now-null _fastStates, swallowed by the general catch. That mutation passed until
+            // this sink was added. A clean deferral writes its note and records NO failure.
+            var logDir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks",
+                "psn2-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(logDir);
+            var diagnostics = new DiagnosticLog(logDir, "psn2-check",
+                maxEventLogBytes: 256 * 1024, maxEventArchives: 2, maxResponseReports: 2);
+
+            var thirdEarned = 0;
+            var source = new FailOncePsnSource(updated, failuresBeforeSuccess: int.MaxValue);
+            await using var watcher = new PsnWatcher(source, cache, "acct", () => 0,
+                FastLaneOptions(), diagnostics,
+                fastPollTarget: () => ("NPWR1_00", "trophy2"),
+                fetchEarnedStates: (_, _, _) =>
+                {
+                    var earned = Volatile.Read(ref thirdEarned) == 1;
+                    return Task.FromResult<IReadOnlyList<PsnTrophyState>>(
+                    [
+                        new PsnTrophyState(1, true, DateTimeOffset.UtcNow.AddDays(-2), 40, null),
+                        new PsnTrophyState(2, false, null, 20, null),
+                        // The PLATINUM the lane cannot name — the worst case the finding names.
+                        new PsnTrophyState(3, earned, earned ? DateTimeOffset.UtcNow : null, 1, null),
+                    ]);
+                });
+
+            var announced = 0;
+            string? announcedName = null;
+            string? announcedType = null;
+            var polls = 0;
+            watcher.FastPollSucceeded += () => Interlocked.Increment(ref polls);
+            watcher.TrophyEarned += (_, def, _) =>
+            {
+                Interlocked.Increment(ref announced);
+                Volatile.Write(ref announcedName, def.Name);
+                Volatile.Write(ref announcedType, def.Type);
+            };
+            watcher.Start();
+
+            await WaitForConditionAsync(() => Volatile.Read(ref polls) >= 2,
+                "the fast lane to settle on its baseline");
+            Volatile.Write(ref thirdEarned, 1);
+            await WaitForConditionAsync(() => Volatile.Read(ref polls) >= 6,
+                "several polls after the unknown trophy is earned");
+
+            // NOTHING is announced. The old code fired here with Name "Trophy 3", Type "bronze".
+            Equal(0, Volatile.Read(ref announced));
+            Equal(null, Volatile.Read(ref announcedName));
+            Equal(null, Volatile.Read(ref announcedType));
+
+            // …and — the load-bearing half — the unlock is NOT recorded, so the ordinary
+            // activity path can still announce it properly. Recording it here is what made the
+            // degraded toast permanent, by blinding RefreshTitleAsync's previouslyEarned set.
+            True(cache.RecordPsnUnlock("acct", "NPWR1_00", 3, DateTimeOffset.UtcNow));
+
+            await watcher.DisposeAsync();
+
+            // THE POSITIVE SIGNAL. The deferral must be a DECISION, not a crash: its own Info
+            // note present, and nothing logged at Warning or worse from the fast lane.
+            var lines = ReadSharedText(Path.Combine(logDir, "events.ndjson")).Split('\n');
+            var deferrals = 0;
+            var failures = 0;
+            foreach (var line in lines)
+            {
+                if (line.Length == 0) continue;
+                using var doc = JsonDocument.Parse(line);
+                var op = doc.RootElement.TryGetProperty("operation", out var o) ? o.GetString() : null;
+                var severity = doc.RootElement.TryGetProperty("severity", out var s) ? s.GetString() : null;
+                if (op == "Watcher.FastPoll.StaleDefs") deferrals++;
+                // Scoped to the FAST LANE: this harness deliberately fails the activity source
+                // (failuresBeforeSuccess: int.MaxValue) so that only the fast lane can act, and
+                // those failures are logged and expected. A fast-lane warning is not.
+                if (op is not null && op.StartsWith("Watcher.FastPoll", StringComparison.Ordinal)
+                    && severity is "Warning" or "Error" or "Fatal") failures++;
+            }
+            True(deferrals > 0);      // it decided, and said so
+            Equal(0, failures);       // and it did not throw its way to the same silence
+            try { Directory.Delete(logDir, recursive: true); } catch (IOException) { }
+        });
+    }
 
     private static async Task CheckPsnFastLaneUnlockAsync()
     {
