@@ -1789,6 +1789,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     /// </remarks>
     internal void TickSessions()
     {
+        HeartbeatRunningSteamSession(DateTimeOffset.Now);
         var due = Sessions.Tick(
             (platform, key) => SnapshotFor(platform, key), DateTimeOffset.Now,
             TimeSpan.FromMinutes(AppSettings.ClampSessionResumeMinutes(_settings.SessionResumeMinutes)));
@@ -1800,6 +1801,75 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         foreach (var recap in due) ReportRecap(recap);
 
         PersistSessions();
+    }
+
+    /// <summary>How often a running Steam game re-reports itself to the session recorder.</summary>
+    /// <remarks>
+    /// Chosen to match the 30–60 s cadence Xbox and PlayStation already observe at, so this adds
+    /// no write pressure the app did not already have. It is also the WORST-CASE loss if the app
+    /// dies mid-session: everything up to the last heartbeat is banked.
+    /// </remarks>
+    internal static readonly TimeSpan SteamSessionHeartbeat = TimeSpan.FromSeconds(30);
+
+    private DateTimeOffset _lastSteamHeartbeat = DateTimeOffset.MinValue;
+
+    /// <summary>
+    /// Re-reports a still-running Steam game to the recorder on a cadence, so its banked time
+    /// survives an app close (owner-reported 11 August 2026).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>The defect this closes.</b> He restarted the app 21 minutes into a game and the header
+    /// restarted at 4. Every <c>Observe</c> banks <c>Accumulated = ActiveFor(now)</c> and
+    /// re-stamps <c>ActiveSince</c>, which is what makes a restore finalise at the truth — but
+    /// <c>ObserveSession("Steam", …)</c> is reached only from <c>OnRunningGameChanged</c>, and
+    /// <c>UnlockWatcher.RunningGameChanged</c> fires on START and STOP only. So a Steam session
+    /// banked NOTHING for its whole life: <c>Accumulated</c> stayed zero, the persisted row said
+    /// zero, and <c>RestoreSessions</c> — which evaluates <c>ActiveFor</c> AT <c>ActiveSince</c>,
+    /// adding zero by construction — restored zero. Xbox and PlayStation never had this because
+    /// their presence polls re-observe continuously.
+    /// </para>
+    /// <para>
+    /// <b>Why the heartbeat lives HERE and not in <c>SessionRecorder.Tick</c>.</b> Banking from
+    /// the recorder's own timer would look more general and would be wrong: <c>ActiveSince</c>
+    /// doubles as the staleness heartbeat that <c>U-TIMERRUNSON</c>'s freshness bound reads, so
+    /// re-stamping it from a clock would make a SILENTLY DEAD Xbox or PlayStation feed look alive
+    /// for ever. Only the component that actually knows the game is running may say so, and for
+    /// Steam that is the local running-app watcher whose id is held here.
+    /// </para>
+    /// <para>
+    /// <b>Why it is throttled.</b> <c>ObserveSession</c> ends in <c>PersistSessions</c>, a SQLite
+    /// write. On the 1 s clock that would be a database write every second while he plays.
+    /// </para>
+    /// </remarks>
+    /// <summary>Test seam: the running app id the local watcher would have reported.</summary>
+    internal uint? RunningAppIdForChecks
+    {
+        set => _runningAppId = value;
+    }
+
+    // Internal for the checks: the THROTTLE is the half a source pin cannot prove. Asserting the
+    // constant is 30 s says nothing about whether it gates, and an ungated heartbeat would write
+    // to SQLite once a second while he plays — invisible to a suite that only reads the number.
+    internal void HeartbeatRunningSteamSession(DateTimeOffset now)
+    {
+        // No running game, or the recorder holds no Steam session to bank into. The second test
+        // matters: without it the first tick after launch would OPEN a session for a game the
+        // restore path is still deciding about.
+        if (_runningAppId is not { } appId) return;
+        if (!Sessions.Sessions.TryGetValue("Steam", out var session)) return;
+        if (now - _lastSteamHeartbeat < SteamSessionHeartbeat) return;
+
+        var key = appId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        // Only ever re-report the game the session is already about. A mismatch means the
+        // running game changed, and that is OnRunningGameChanged's business, not a heartbeat's.
+        if (!session.GameKey.Equals(key, StringComparison.OrdinalIgnoreCase)) return;
+
+        _lastSteamHeartbeat = now;
+        // Name passed as null: a heartbeat is not new information about the title, and Observe's
+        // late-name rule (`GameName = gameName ?? held.GameName`) keeps whatever is already
+        // there — so this can never overwrite a resolved name with a stale one.
+        ObserveSession("Steam", key, null);
     }
 
     /// <summary>

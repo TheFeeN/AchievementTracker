@@ -398,6 +398,7 @@ internal static partial class Program
             ("The card announces a content group only when this session finished it", CheckRecapCardGroupMilestoneAsync),
             ("A wrong-shaped Steam store body yields no suggestion instead of closing the app", CheckStoreCatalogShapeSafeAsync),
             ("A cached Steam load cannot seal the row or lower its counts", CheckCachedSteamLoadCannotZeroTheRowAsync),
+            ("A Steam session's played time survives an app restart", CheckSteamSessionSurvivesRestartAsync),
             ("The card shows how long a completed game took, and hides when it cannot", CheckRecapCardCompletionSpanAsync),
             ("A completion span is bookended honestly, and a platinum ends its own run", CheckUnlockSpanBookendsAsync),
             ("An interrupted session resumes instead of ending", CheckSessionResumeAsync),
@@ -8183,6 +8184,123 @@ internal static partial class Program
 
             await main.DisposeAsync();
         });
+    });
+
+    // OWNER-REPORTED 11 August 2026: "Session time is not carried over between app restarts…
+    // i have been playing this game for 21 mins according to steam, but the app is only
+    // registering 4 minutes."
+    //
+    // The recorder banks time on EVERY observation (Accumulated = ActiveFor(now), ActiveSince =
+    // now), and that is what lets a restore finalise at the truth. Xbox and PlayStation re-observe
+    // every 30-60 s so their Accumulated is always current. Steam's ObserveSession is reached only
+    // from OnRunningGameChanged, and RunningGameChanged fires on START and STOP only — so a Steam
+    // session banked NOTHING for its whole life and the restore, which evaluates ActiveFor AT
+    // ActiveSince (adding zero by construction), brought back zero.
+    //
+    // This drives the REAL round trip: recorder -> CacheDb.SavePlaySessions -> LoadPlaySessions ->
+    // the restore arithmetic -> revival -> the header line the owner actually reads.
+    private static Task CheckSteamSessionSurvivesRestartAsync() => WithCacheAsync(cache =>
+    {
+        var t0 = new DateTimeOffset(2026, 8, 11, 18, 39, 0, TimeSpan.Zero);
+        var window = TimeSpan.FromMinutes(10);
+        static SessionSnapshot? Snap(string _) => new(13, 50, null);
+
+        // Helper: run the app's own restore arithmetic over what storage gave back.
+        static SessionRecorder.Active Restored(SessionRecorder.Active stored) => stored with
+        {
+            Accumulated = stored.ActiveFor(stored.ActiveSince ?? stored.StartedAt),
+            ActiveSince = null,
+            DormantSince = stored.DormantSince ?? stored.ActiveSince ?? stored.StartedAt,
+        };
+
+        // ── WITH the heartbeat (the fix) ──────────────────────────────────────────────
+        var live = new SessionRecorder();
+        live.Observe("Steam", "440", "ReStory", Snap, t0, window);          // game starts
+        // 21 minutes of play, reported on the heartbeat cadence rather than not at all.
+        for (var minute = 1; minute <= 21; minute++)
+            live.Observe("Steam", "440", null, Snap, t0.AddMinutes(minute), window);
+
+        cache.SavePlaySessions(live.Sessions);
+        var reloaded = cache.LoadPlaySessions();
+        True(reloaded.TryGetValue("Steam", out var stored));
+        // Storage carries the banked time — this is the value that used to be zero.
+        Equal(TimeSpan.FromMinutes(21), stored!.Accumulated);
+
+        var restored = Restored(stored!);
+        Equal(TimeSpan.FromMinutes(21), restored.Accumulated);
+
+        // The app restarts, the game is still running, and the watcher reports it. Revival must
+        // KEEP the banked time and start a new active stretch.
+        var next = new SessionRecorder();
+        next.Restore("Steam", restored);
+        var revivedAt = t0.AddMinutes(22);
+        next.Observe("Steam", "440", "ReStory", Snap, revivedAt, window);
+        True(next.Sessions.TryGetValue("Steam", out var revived));
+        Equal(TimeSpan.FromMinutes(21), revived!.Accumulated);
+
+        // …and THE LINE HE READS, four minutes after the restart: 25 min, not 4.
+        Equal("Session 25 min", HeaderPlaytime.SessionLineFor(
+            revived, "440", revivedAt.AddMinutes(4))!);
+
+        // ── WITHOUT the heartbeat (the defect, reproduced) ────────────────────────────
+        // Identical 21 minutes of play, but reported ONLY at start — which is exactly what
+        // RunningGameChanged does. Everything is lost, and the header restarts from the
+        // revival. This leg is why the one above cannot pass for the wrong reason.
+        var starved = new SessionRecorder();
+        starved.Observe("Steam", "440", "ReStory", Snap, t0, window);
+        cache.SavePlaySessions(starved.Sessions);
+        var starvedStored = cache.LoadPlaySessions()["Steam"];
+        Equal(TimeSpan.Zero, starvedStored.Accumulated);
+        Equal(TimeSpan.Zero, Restored(starvedStored).Accumulated);
+
+        var starvedNext = new SessionRecorder();
+        starvedNext.Restore("Steam", Restored(starvedStored));
+        starvedNext.Observe("Steam", "440", "ReStory", Snap, revivedAt, window);
+        Equal("Session 4 min", HeaderPlaytime.SessionLineFor(
+            starvedNext.Sessions["Steam"], "440", revivedAt.AddMinutes(4))!);   // his screenshot
+
+        // ── THE WIRING, on outcomes rather than a grep ────────────────────────────────
+        // The heartbeat must be THROTTLED: ObserveSession ends in a SQLite write, so an
+        // unthrottled 1 s clock would write to the database every second while he plays.
+        Equal(TimeSpan.FromSeconds(30), MainViewModel.SteamSessionHeartbeat);
+
+        // …and the constant alone proves NOTHING about whether it gates — neutralising the
+        // throttle left the suite green until this leg existed. Drive the real method.
+        var vm = new MainViewModel();
+        vm.Sessions.Observe("Steam", "440", "ReStory", Snap, t0, window);
+        vm.RunningAppIdForChecks = 440;
+
+        // The FIRST beat always fires — the throttle stamp starts at MinValue, so there is no
+        // cadence to wait for yet. Prime it, then measure the gating from a known stamp.
+        vm.HeartbeatRunningSteamSession(t0);
+        var stamped = vm.Sessions.Sessions["Steam"].ActiveSince;
+
+        vm.HeartbeatRunningSteamSession(t0.AddSeconds(5));      // inside the window
+        Equal(stamped, vm.Sessions.Sessions["Steam"].ActiveSince);   // no observation happened
+
+        vm.HeartbeatRunningSteamSession(t0.AddSeconds(31));     // past it
+        True(vm.Sessions.Sessions["Steam"].ActiveSince != stamped);  // it did
+
+        // A heartbeat for a DIFFERENT game than the session holds is not this method's business.
+        var afterBeat = vm.Sessions.Sessions["Steam"].ActiveSince;
+        vm.RunningAppIdForChecks = 570;
+        vm.HeartbeatRunningSteamSession(t0.AddMinutes(5));
+        Equal(afterBeat, vm.Sessions.Sessions["Steam"].ActiveSince);
+
+        // …and with nothing running at all it must not open one.
+        vm.RunningAppIdForChecks = null;
+        vm.HeartbeatRunningSteamSession(t0.AddMinutes(10));
+        Equal(afterBeat, vm.Sessions.Sessions["Steam"].ActiveSince);
+        var source = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src",
+            "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
+        // It runs from the session tick, and BEFORE Tick — banking first means a session that
+        // goes dormant this very tick is banked with its true time rather than the last poll's.
+        var tick = source.IndexOf("internal void TickSessions()", StringComparison.Ordinal);
+        var beat = source.IndexOf("HeartbeatRunningSteamSession(DateTimeOffset.Now);", tick,
+            StringComparison.Ordinal);
+        var sweep = source.IndexOf("Sessions.Tick(", tick, StringComparison.Ordinal);
+        True(tick > 0 && beat > tick && sweep > beat);
+        return Task.CompletedTask;
     });
 
     // AUDIT ROUND 1, verify-phase lead 4 (29 July 2026, still open on 11 August), plus the
