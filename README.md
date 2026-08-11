@@ -231,7 +231,8 @@ the owner's keep-the-runner decision
 work remaining; every Phase 3 package is now fully owner-accepted. (Two later, separate
 application audits exist and are not covered by that sentence: round 1,
 [`docs/AUDIT-2026-07.md`](docs/AUDIT-2026-07.md), whose findings are all fixed as of
-4 August 2026 bar seven low verify-phase leads; and round 2,
+4 August 2026 bar five low verify-phase leads (re-verified 11 August — the long-carried
+count of "seven" was stale; two had been closed by later work); and round 2,
 [`docs/AUDIT-2026-08.md`](docs/AUDIT-2026-08.md), **effectively closed 5 August 2026** — all
 five confirmed highs built and every remaining lead given a verdict.) Root `publish/` is the
 milestone home (empty until the first roll under the 7 August 2026 artifact-first rule), and
