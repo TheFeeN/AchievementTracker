@@ -10,6 +10,7 @@ using AchievementTracker.App.ViewModels;
 using AchievementTracker.Core.Models;
 using AchievementTracker.Core.Psn;
 using AchievementTracker.Core.Services;
+using AchievementTracker.Core.Steam;
 using AchievementTracker.Core.Storage;
 using AchievementTracker.Core.Xbox;
 using AchievementTracker.Core.XboxLive;
@@ -394,6 +395,7 @@ internal static partial class Program
             ("A long game name shrinks to fit the card instead of being cut off", CheckRecapCardNameFitsAsync),
             ("The card announces a platinum only when this session won it", CheckRecapCardPlatinumAsync),
             ("The card announces a content group only when this session finished it", CheckRecapCardGroupMilestoneAsync),
+            ("A wrong-shaped Steam store body yields no suggestion instead of closing the app", CheckStoreCatalogShapeSafeAsync),
             ("The card shows how long a completed game took, and hides when it cannot", CheckRecapCardCompletionSpanAsync),
             ("A completion span is bookended honestly, and a platinum ends its own run", CheckUnlockSpanBookendsAsync),
             ("An interrupted session resumes instead of ending", CheckSessionResumeAsync),
@@ -4262,6 +4264,92 @@ internal static partial class Program
         var renderer = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src",
             "AchievementTracker.App", "SessionCardRenderer.cs"));
         True(renderer.Contains("SafeRemoteImage.CreateMutedSource(colour)", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
+    // AUDIT ROUND 2, `steam-local F1` — the one outstanding finding with a confirmed CRASH
+    // consequence. JsonElement.TryGetProperty is only "try" about the PROPERTY: it throws
+    // InvalidOperationException when the element is not an object, and GetString() throws on a
+    // non-string. Those escaped a catch filter naming only HttpRequestException,
+    // TaskCanceledException and JsonException, reached App.OnDispatcherUnhandledException, and
+    // closed the app — from an OPTIONAL name suggestion on a rename dialog.
+    //
+    // Every leg feeds WELL-FORMED JSON (so JsonException cannot be what saves us) of a shape the
+    // parsers did not expect, and asserts the parser RETURNS rather than throws. A leg that
+    // merely asserted "no crash" would pass on a parser that threw JsonException, so each also
+    // pins the returned value.
+    private static Task CheckStoreCatalogShapeSafeAsync()
+    {
+        const uint appId = 3812600;
+
+        // THE HEADLINE SHAPE: a bare scalar body. Valid JSON; RootElement is not an object, so
+        // the very first navigation used to throw. All three parsers must survive it.
+        foreach (var scalar in new[] { "null", "true", "123", "\"throttled\"", "[]", "[1,2]" })
+        {
+            Equal(null, SteamStoreCatalog.ParseAppNameAndHeader(scalar, appId));
+            Equal(null, SteamStoreCatalog.ParseNameAndDate(scalar, appId));
+            Equal(0, SteamStoreCatalog.ParseDlcIds(scalar, appId).Count);
+        }
+
+        // The app's entry is present but is not an object — the second unguarded hop.
+        foreach (var entry in new[] { "\"nope\"", "42", "null", "[]" })
+        {
+            var body = $"{{\"{appId}\":{entry}}}";
+            Equal(null, SteamStoreCatalog.ParseAppNameAndHeader(body, appId));
+            Equal(null, SteamStoreCatalog.ParseNameAndDate(body, appId));
+            Equal(0, SteamStoreCatalog.ParseDlcIds(body, appId).Count);
+        }
+
+        // `name` present but not a string — GetString() threw here.
+        var numericName = $"{{\"{appId}\":{{\"success\":true,\"data\":{{\"name\":123}}}}}}";
+        Equal(null, SteamStoreCatalog.ParseAppNameAndHeader(numericName, appId));
+        Equal(null, SteamStoreCatalog.ParseNameAndDate(numericName, appId));
+
+        // `release_date` present but a STRING rather than the nested object — the third hop.
+        var flatRelease =
+            $"{{\"{appId}\":{{\"success\":true,\"data\":{{\"name\":\"Portal\",\"release_date\":\"soon\"}}}}}}";
+        var flat = SteamStoreCatalog.ParseNameAndDate(flatRelease, appId);
+        True(flat is { Name: "Portal", Released: null });   // the NAME still survives
+
+        // `header_image` present but not a string.
+        var numericHeader =
+            $"{{\"{appId}\":{{\"success\":true,\"data\":{{\"name\":\"Portal\",\"header_image\":7}}}}}}";
+        var header = SteamStoreCatalog.ParseAppNameAndHeader(numericHeader, appId);
+        True(header is { Name: "Portal", HeaderImageUrl: null });
+
+        // `dlc` present but not an array, and an array holding non-numbers.
+        Equal(0, SteamStoreCatalog.ParseDlcIds(
+            $"{{\"{appId}\":{{\"success\":true,\"data\":{{\"dlc\":\"12,13\"}}}}}}", appId).Count);
+        Equal(1, SteamStoreCatalog.ParseDlcIds(
+            $"{{\"{appId}\":{{\"success\":true,\"data\":{{\"dlc\":[\"x\",null,{{}},77]}}}}}}", appId).Count);
+
+        // THE HEALTHY SHAPE STILL WORKS. Without this the whole check would pass on a parser
+        // that returned null unconditionally — the shape the audit calls a hollow fixture.
+        var healthy =
+            $"{{\"{appId}\":{{\"success\":true,\"data\":{{\"name\":\"Portal 2\"," +
+            "\"header_image\":\"https://cdn.example/h.jpg\"," +
+            "\"release_date\":{\"date\":\"18 Apr, 2011\"},\"dlc\":[7,9]}}}";
+        var ok = SteamStoreCatalog.ParseAppNameAndHeader(healthy, appId);
+        True(ok is { Name: "Portal 2", HeaderImageUrl: "https://cdn.example/h.jpg" });
+        var dated = SteamStoreCatalog.ParseNameAndDate(healthy, appId);
+        True(dated is { Name: "Portal 2" } && dated!.Value.Released is not null);
+        Equal(2, SteamStoreCatalog.ParseDlcIds(healthy, appId).Count);
+        // success:false is still refused, and a non-https header is still dropped.
+        Equal(null, SteamStoreCatalog.ParseAppNameAndHeader(
+            $"{{\"{appId}\":{{\"success\":false,\"data\":{{\"name\":\"Portal 2\"}}}}}}", appId));
+        var insecure = SteamStoreCatalog.ParseAppNameAndHeader(
+            $"{{\"{appId}\":{{\"success\":true,\"data\":{{\"name\":\"P\",\"header_image\":\"http://x/h.jpg\"}}}}}}",
+            appId);
+        True(insecure is { HeaderImageUrl: null });
+
+        // THE BOUNDARY. Both entry points must share one fail-soft predicate, and it must name
+        // the shape exception — a filter listing only the three transport/JSON exceptions is
+        // what let this reach the dispatcher.
+        var catalog = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src",
+            "AchievementTracker.Core", "Steam", "SteamStoreCatalog.cs"));
+        Equal(2, System.Text.RegularExpressions.Regex.Matches(
+            catalog, @"catch \(Exception ex\) when \(IsFailSoft\(ex\)\)").Count);
+        True(catalog.Contains("or InvalidOperationException", StringComparison.Ordinal));
         return Task.CompletedTask;
     }
 

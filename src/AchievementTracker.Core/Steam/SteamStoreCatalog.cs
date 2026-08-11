@@ -37,7 +37,7 @@ public sealed class SteamStoreCatalog(HttpClient http)
             }
             return PickSuggestion(candidates, observedAt);
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
+        catch (Exception ex) when (IsFailSoft(ex))
         {
             return null; // fail-soft: the dialog simply shows no suggestion
         }
@@ -55,24 +55,53 @@ public sealed class SteamStoreCatalog(HttpClient http)
         {
             return ParseAppNameAndHeader(await FetchAsync(appId, ct).ConfigureAwait(false), appId);
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
+        catch (Exception ex) when (IsFailSoft(ex))
         {
             return null; // fail-soft: the caller falls back to the legacy "App {id}" name
         }
     }
+
+    /// <summary>
+    /// What this class treats as "the store did not answer usefully" — never a reason to
+    /// disturb the owner, and never a reason to end the process.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>Audit round 2, `steam-local F1`.</b> Both entry points carried the same filter, and
+    /// it named only the three exceptions the AUTHOR expected: transport, cancellation, and
+    /// malformed JSON. It did not name the exception the parsers actually throw on WELL-FORMED
+    /// JSON of an unexpected SHAPE — <see cref="InvalidOperationException"/> from
+    /// <c>JsonElement</c>. The parsers above are now total for shape, so in principle nothing
+    /// reaches here; this stays as the BACKSTOP, because the cost asymmetry is extreme.
+    /// </para>
+    /// <para>
+    /// <b>What is being traded, stated plainly:</b> catching <c>InvalidOperationException</c>
+    /// this broadly can also swallow a genuine programming error (a disposed object, a
+    /// modified collection) and turn it into a missing suggestion. That is accepted here and
+    /// ONLY here — this is an optional, best-effort name hint on a dialog that works fine
+    /// without it, and the alternative outcome is the application closing while the owner is
+    /// renaming a group. <c>DiagnosticLog</c> is deliberately not written from Core.
+    /// </para>
+    /// <para>
+    /// <see cref="OperationCanceledException"/> is NOT swallowed beyond the
+    /// <see cref="TaskCanceledException"/> the original filter already named, so a cancelled
+    /// lookup keeps behaving exactly as it did.
+    /// </para>
+    /// </remarks>
+    private static bool IsFailSoft(Exception ex) =>
+        ex is HttpRequestException or TaskCanceledException or JsonException
+            or InvalidOperationException or KeyNotFoundException;
 
     /// <summary>The app's display name plus its https header image; null without a name.</summary>
     internal static (string Name, string? HeaderImageUrl)? ParseAppNameAndHeader(string json, uint appId)
     {
         using var doc = JsonDocument.Parse(json);
         if (!TryGetData(doc, appId, out var data) ||
-            !data.TryGetProperty("name", out var nameElement) ||
-            nameElement.GetString() is not { Length: > 0 } rawName)
+            StringOrNull(data, "name") is not { Length: > 0 } rawName)
             return null;
 
         string? header = null;
-        if (data.TryGetProperty("header_image", out var headerElement) &&
-            headerElement.GetString() is { Length: > 0 } url &&
+        if (StringOrNull(data, "header_image") is { Length: > 0 } url &&
             Uri.TryCreate(url, UriKind.Absolute, out var parsed) &&
             parsed.Scheme == Uri.UriSchemeHttps)
         {
@@ -111,15 +140,16 @@ public sealed class SteamStoreCatalog(HttpClient http)
     {
         using var doc = JsonDocument.Parse(json);
         if (!TryGetData(doc, appId, out var data) ||
-            !data.TryGetProperty("name", out var nameElement) ||
-            nameElement.GetString() is not { Length: > 0 } rawName)
+            StringOrNull(data, "name") is not { Length: > 0 } rawName)
             return null;
         var name = DisplayName.Clean(rawName);
 
         DateTimeOffset? released = null;
+        // `release_date` is a nested OBJECT in the healthy shape. StringOrNull's own
+        // ValueKind guard covers the case where Steam sends a bare string or null there —
+        // the second navigation was the other unguarded hop (`steam-local F1`).
         if (data.TryGetProperty("release_date", out var release) &&
-            release.TryGetProperty("date", out var dateElement) &&
-            dateElement.GetString() is { Length: > 0 } dateText &&
+            StringOrNull(release, "date") is { Length: > 0 } dateText &&
             DateTimeOffset.TryParse(
                 dateText, CultureInfo.InvariantCulture,
                 DateTimeStyles.AssumeUniversal, out var parsed))
@@ -152,14 +182,47 @@ public sealed class SteamStoreCatalog(HttpClient http)
         return best;
     }
 
+    /// <summary>
+    /// Navigates to the app's <c>data</c> object, or answers false for ANY other shape.
+    /// </summary>
+    /// <remarks>
+    /// <b>Audit round 2, `steam-local F1` (2026-08-11).</b> Every line here used to assume the
+    /// shape it was about to read. <c>JsonElement.TryGetProperty</c> is only "try" about the
+    /// PROPERTY — it throws <see cref="InvalidOperationException"/> when the element is not an
+    /// object at all. So a body that is valid JSON but not an object — a bare scalar, which is
+    /// the shape Steam is reported to return under throttling, or an array — parsed fine and
+    /// then threw on the very first navigation, PAST a catch filter that named only
+    /// <c>HttpRequestException</c>, <c>TaskCanceledException</c> and <c>JsonException</c>.
+    /// The escape reached <c>App.OnDispatcherUnhandledException</c>, whose deliberate response
+    /// is to log fatal and CLOSE THE APP — from a rename dialog's optional name suggestion.
+    /// </remarks>
     private static bool TryGetData(JsonDocument doc, uint appId, out JsonElement data)
     {
         data = default;
-        return doc.RootElement.TryGetProperty(
+        return doc.RootElement.ValueKind == JsonValueKind.Object &&
+               doc.RootElement.TryGetProperty(
                    appId.ToString(CultureInfo.InvariantCulture), out var entry) &&
+               entry.ValueKind == JsonValueKind.Object &&
                entry.TryGetProperty("success", out var success) &&
                success.ValueKind == JsonValueKind.True &&
                entry.TryGetProperty("data", out data) &&
                data.ValueKind == JsonValueKind.Object;
     }
+
+    /// <summary>
+    /// A string property's value, or null when it is absent OR present with any other type.
+    /// </summary>
+    /// <remarks>
+    /// The second half is the point (`steam-local F1`): <c>GetString()</c> throws
+    /// <see cref="InvalidOperationException"/> on a non-string element, so
+    /// <c>"name": 123</c> — well-formed JSON from a well-formed request — used to escape the
+    /// fail-soft boundary. Absent and wrong-typed are the same answer to this caller: no
+    /// usable value, offer no suggestion.
+    /// </remarks>
+    private static string? StringOrNull(JsonElement owner, string property) =>
+        owner.ValueKind == JsonValueKind.Object &&
+        owner.TryGetProperty(property, out var element) &&
+        element.ValueKind == JsonValueKind.String
+            ? element.GetString()
+            : null;
 }
