@@ -1997,9 +1997,23 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     /// nothing at all. <c>CompletionIsLowerBound</c> is the honest half: only Xbox can
     /// produce it, and only when the title's definitions were last read short.
     /// </remarks>
+    /// <summary>
+    /// The stored account id a cache read for this platform must be keyed by. Null is a real
+    /// answer — the platform is not signed in — and every cache accessor treats it as "no rows".
+    /// </summary>
+    private string? AccountIdFor(string platform) => platform switch
+    {
+        "Steam" => _settings.SteamId64,
+        "Xbox" => _settings.XboxXuid,
+        _ => _settings.PsnAccountId,
+    };
+
     private SessionCardData BuildSessionCard(SessionRecap recap)
     {
         var key = recap.GameKey;
+        // ONE read for both the "first unlock" line and the completion-span chip (0.52.49).
+        // Null only when there is no cache at all; the span's own empty answer is a value.
+        var span = _cache?.GetUnlockSpan(recap.Platform, AccountIdFor(recap.Platform), key ?? "");
         switch (recap.Platform)
         {
             case "Steam":
@@ -2010,7 +2024,11 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                     new SessionCardLifetime(
                         steamRow?.AchievementUnlocked ?? 0, steamRow?.AchievementTotal ?? 0,
                         null, null, steamRow?.PlaytimeMinutes,
-                        _cache?.GetFirstUnlockAt("Steam", _settings.SteamId64, key ?? "")),
+                        span?.FirstAt)
+                    {
+                        LastUnlockAt = span?.LastAt,
+                        UnlockStampsComplete = span?.StampsComplete ?? false,
+                    },
                     // Steam's stored icon is 32x32 — unusable at card scale. The store's
                     // portrait box comes free from the app id (0.51.16).
                     steamRow is not null ? SteamArtwork.LibraryBoxUrl(steamRow.AppId) : null,
@@ -2031,7 +2049,11 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                     new SessionCardLifetime(
                         xboxRow?.AchievementUnlocked ?? 0, xboxRow?.AchievementTotal ?? 0,
                         xboxRow?.ScoreEarned, xboxRow?.ScoreTotal, xboxRow?.PlaytimeMinutes,
-                        _cache?.GetFirstUnlockAt("Xbox", _settings.XboxXuid, key ?? "")),
+                        span?.FirstAt)
+                    {
+                        LastUnlockAt = span?.LastAt,
+                        UnlockStampsComplete = span?.StampsComplete ?? false,
+                    },
                     xboxRow?.IconUrl,
                     // The one platform that can under-report a total, and the whole reason
                     // the ring can be withheld. A row we cannot find claims nothing either way.
@@ -2049,7 +2071,11 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                     new SessionCardLifetime(
                         psnRow?.EarnedTotal ?? 0, psnRow?.DefinedTotal ?? 0,
                         null, null, psnRow?.PlaytimeMinutes,
-                        _cache?.GetFirstUnlockAt("PlayStation", _settings.PsnAccountId, key ?? "")),
+                        span?.FirstAt)
+                    {
+                        LastUnlockAt = span?.LastAt,
+                        UnlockStampsComplete = span?.StampsComplete ?? false,
+                    },
                     psnRow?.IconUrl, CompletionIsLowerBound: false)
                 {
                     PlatformLabel = SessionCardText.PlayStationLabel(psnRow?.Platform),

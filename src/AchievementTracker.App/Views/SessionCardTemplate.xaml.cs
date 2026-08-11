@@ -223,6 +223,14 @@ public sealed partial class SessionCardTemplate : UserControl
         if (SessionCardText.PlaytimeText(data.Lifetime) is { } played)
             AddTile(played.Replace(" played", "", StringComparison.Ordinal), "Play time");
 
+        // Collapsed, not Hidden: a hidden Border still reserves its height and its 18px top
+        // margin, which would leave a gap between the tiles and the first-unlock line on every
+        // card that is not complete — that is to say, on almost all of them.
+        var completionSpan = SessionCardText.CompletionSpanText(data);
+        CompletionSpanLabel.Text = completionSpan ?? "";
+        CompletionSpanChip.Visibility =
+            completionSpan is null ? Visibility.Collapsed : Visibility.Visible;
+
         var firstUnlock = SessionCardText.FirstUnlockText(data.Lifetime);
         FirstUnlockText.Text = firstUnlock ?? "";
         FirstUnlockText.Visibility = firstUnlock is null ? Visibility.Collapsed : Visibility.Visible;

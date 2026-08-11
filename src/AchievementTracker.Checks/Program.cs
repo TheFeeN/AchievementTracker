@@ -394,6 +394,8 @@ internal static partial class Program
             ("A long game name shrinks to fit the card instead of being cut off", CheckRecapCardNameFitsAsync),
             ("The card announces a platinum only when this session won it", CheckRecapCardPlatinumAsync),
             ("The card announces a content group only when this session finished it", CheckRecapCardGroupMilestoneAsync),
+            ("The card shows how long a completed game took, and hides when it cannot", CheckRecapCardCompletionSpanAsync),
+            ("A completion span is bookended honestly, and a platinum ends its own run", CheckUnlockSpanBookendsAsync),
             ("An interrupted session resumes instead of ending", CheckSessionResumeAsync),
             ("A resumed session excludes the time nothing was running", CheckSessionResumeDurationAsync),
             ("A quiet session reports after ninety seconds, and only once", CheckProvisionalRecapAsync),
@@ -4260,6 +4262,262 @@ internal static partial class Program
         var renderer = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src",
             "AchievementTracker.App", "SessionCardRenderer.cs"));
         True(renderer.Contains("SafeRemoteImage.CreateMutedSource(colour)", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
+    // Owner request 7 Aug 2026 ("how long it took to platinum/100% a game… from first
+    // achievement till last achievement"), design settled 8 Aug by click-through. Every leg
+    // below asserts the OUTCOME — the string the chip shows, or its absence — so a mutation
+    // that leaves the tokens in place and neutralises the behaviour still reddens this.
+    private static Task CheckRecapCardCompletionSpanAsync()
+    {
+        var start = new DateTimeOffset(2024, 3, 12, 9, 0, 0, TimeSpan.Zero);
+
+        static SessionCardData Card(
+            string platform, int unlocked, int total,
+            DateTimeOffset? first, DateTimeOffset? last, bool stamped,
+            bool lowerBound = false)
+        {
+            var recap = new SessionRecap(platform, "A Game", DateTimeOffset.UtcNow,
+                DateTimeOffset.UtcNow, 1, null, 90, 100);
+            return new SessionCardData(recap, "player",
+                new SessionCardLifetime(unlocked, total, null, null, null, first)
+                {
+                    LastUnlockAt = last,
+                    UnlockStampsComplete = stamped,
+                },
+                null, lowerBound);
+        }
+
+        // THE THREE FORMAT TIERS (owner's, 8 Aug 2026).
+        Equal("100% in 3 h 12 min", SessionCardText.CompletionSpanText(
+            Card("Steam", 40, 40, start, start.AddHours(3).AddMinutes(12), true)));
+        Equal("100% in 143 days", SessionCardText.CompletionSpanText(
+            Card("Steam", 40, 40, start, start.AddDays(143), true)));
+        Equal("100% in 2 years 3 months", SessionCardText.CompletionSpanText(
+            Card("Steam", 40, 40, start, start.AddYears(2).AddMonths(3), true)));
+        // Tier boundaries, both directions. 23 h 59 stays in the clock tier; 24 h crosses.
+        Equal("100% in 23 h 59 min", SessionCardText.CompletionSpanText(
+            Card("Steam", 40, 40, start, start.AddHours(23).AddMinutes(59), true)));
+        Equal("100% in 1 day", SessionCardText.CompletionSpanText(
+            Card("Steam", 40, 40, start, start.AddHours(24), true)));
+        // A whole year with no extra months does not print "2 years 0 months".
+        Equal("100% in 1 year", SessionCardText.CompletionSpanText(
+            Card("Steam", 40, 40, start, start.AddYears(1), true)));
+        // Under an hour drops the hour entirely, matching the play-time figure's own style.
+        Equal("100% in 40 min", SessionCardText.CompletionSpanText(
+            Card("Steam", 40, 40, start, start.AddMinutes(40), true)));
+        Equal("under a minute", "under a minute");
+        True(SessionCardText.CompletionSpanText(
+            Card("Steam", 40, 40, start, start.AddSeconds(20), true))!.EndsWith(
+                "under a minute", StringComparison.Ordinal));
+
+        // CALENDAR arithmetic, not a 365-day division: a leap-year span and a common-year
+        // span of the same calendar length must both read "1 year", or two identical runs
+        // print in different tiers depending on which year they started in.
+        var leap = new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero);   // 2024 has 366 days
+        Equal("100% in 1 year", SessionCardText.CompletionSpanText(
+            Card("Steam", 40, 40, leap, leap.AddYears(1), true)));
+        var common = new DateTimeOffset(2023, 1, 1, 0, 0, 0, TimeSpan.Zero); // 2023 has 365
+        Equal("100% in 1 year", SessionCardText.CompletionSpanText(
+            Card("Steam", 40, 40, common, common.AddYears(1), true)));
+        // ⚠ THE LEG THAT ACTUALLY DISTINGUISHES THE TWO METHODS, and the pair above does not:
+        // both of those read "1 year" under a 365-day division too. 365 days from 1 Jan of a
+        // LEAP year lands on 31 December — still short of the anniversary — so calendar
+        // arithmetic says "365 days" where dividing says "1 year".
+        Equal("100% in 365 days", SessionCardText.CompletionSpanText(
+            Card("Steam", 40, 40, leap, leap.AddDays(365), true)));
+        // …and the other half of the same rule: crossing into the next CALENDAR year is not
+        // crossing a year. March 2024 to January 2025 is ten months, and a naive
+        // last.Year - first.Year answers "1 year".
+        Equal("100% in 299 days", SessionCardText.CompletionSpanText(
+            Card("Steam", 40, 40, start, start.AddDays(299), true)));
+
+        // NOT COMPLETE ⇒ nothing at all. This is the ordinary case for almost every card.
+        True(SessionCardText.CompletionSpanText(
+            Card("Steam", 39, 40, start, start.AddDays(143), true)) is null);
+        // …and it RETURNS when the game is completed again, with the span extended to the new
+        // last unlock (owner decision: DLC drops it below 100%, the stat hides, then comes back).
+        Equal("100% in 200 days", SessionCardText.CompletionSpanText(
+            Card("Steam", 55, 55, start, start.AddDays(200), true)));
+
+        // THE HONESTY GATE. Xbox 360 rows can be achieved with NO time recorded, and SQL's
+        // MIN/MAX skip those silently — so bookends computed over only the dated rows would
+        // read as fact. Same data, stamps incomplete: the chip must vanish.
+        True(SessionCardText.CompletionSpanText(
+            Card("Xbox", 40, 40, start, start.AddDays(143), false)) is null);
+        // Missing bookends, and bookends that run backwards (a clock we cannot trust).
+        True(SessionCardText.CompletionSpanText(
+            Card("Xbox", 40, 40, start, null, true)) is null);
+        True(SessionCardText.CompletionSpanText(
+            Card("Xbox", 40, 40, null, start.AddDays(1), true)) is null);
+        True(SessionCardText.CompletionSpanText(
+            Card("Xbox", 40, 40, start, start.AddDays(-1), true)) is null);
+        // A LOWER-BOUND total cannot support a 100% claim. The ring is already withheld in
+        // this state; a chip asserting 100% beside a withheld ring is the card contradicting
+        // itself. Identical data with the flag cleared DOES print, so this leg cannot pass by
+        // the span being unavailable.
+        True(SessionCardText.CompletionSpanText(
+            Card("Xbox", 40, 40, start, start.AddDays(143), true, lowerBound: true)) is null);
+        Equal("100% in 143 days", SessionCardText.CompletionSpanText(
+            Card("Xbox", 40, 40, start, start.AddDays(143), true, lowerBound: false)));
+        // A total of zero is not completion.
+        True(SessionCardText.CompletionSpanText(
+            Card("Steam", 0, 0, start, start.AddDays(143), true)) is null);
+
+        // PLAYSTATION — the platinum IS the completion, and the count is not consulted.
+        var psn = Card("PlayStation", 40, 60, start, start.AddDays(143), true) with
+        {
+            PlatinumIconUrl = "https://image.api.playstation.com/trophy/x.png",
+            PlatinumHeld = true,
+        };
+        // 40 of 60 trophies and still complete, because the platinum is held — and it says
+        // "Platinum", not "100%", which would be false about the trophy list.
+        Equal("Platinum in 143 days", SessionCardText.CompletionSpanText(psn));
+        True(SessionCardText.CompletionSpanText(psn with { PlatinumHeld = false }) is null);
+        // A trophy list with NO platinum defined falls back to 100% of its trophies.
+        Equal("100% in 143 days", SessionCardText.CompletionSpanText(
+            Card("PlayStation", 60, 60, start, start.AddDays(143), true)));
+        True(SessionCardText.CompletionSpanText(
+            Card("PlayStation", 40, 60, start, start.AddDays(143), true)) is null);
+
+        // THE SURFACE. Collapsed, not Hidden: a hidden Border keeps its height and its top
+        // margin, leaving a gap on every card that is not complete — which is most of them.
+        var templateCode = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src",
+            "AchievementTracker.App", "Views", "SessionCardTemplate.xaml.cs"));
+        True(templateCode.Contains(
+            "completionSpan is null ? Visibility.Collapsed : Visibility.Visible",
+            StringComparison.Ordinal));
+        // The chip sits in the ALL-TIME block, below the tiles and above the first-unlock
+        // line — it is a standing fact, not session news, so it must not drift up beside the
+        // session headline where PlatinumBanner lives.
+        var xaml = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src",
+            "AchievementTracker.App", "Views", "SessionCardTemplate.xaml"));
+        var tilesAt = xaml.IndexOf("x:Name=\"LifetimeTiles\"", StringComparison.Ordinal);
+        var chipAt = xaml.IndexOf("x:Name=\"CompletionSpanChip\"", StringComparison.Ordinal);
+        var firstUnlockAt = xaml.IndexOf("x:Name=\"FirstUnlockText\"", StringComparison.Ordinal);
+        True(tilesAt > 0 && chipAt > tilesAt && firstUnlockAt > chipAt);
+        return Task.CompletedTask;
+    }
+
+    // The storage half of the completion span. Two properties that cannot be read off the
+    // wording layer: that an UNSTAMPED unlock poisons the whole answer rather than being
+    // skipped, and that a PlayStation platinum ends its own run no matter what is earned
+    // afterwards (owner design, 8 Aug 2026: "later DLC trophies neither move nor hide it").
+    private static Task CheckUnlockSpanBookendsAsync()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks",
+            Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var cache = new CacheDb(Path.Combine(dir, "cache.db"));
+        const string xuid = "xuid-span";
+        var first = new DateTimeOffset(2024, 3, 12, 9, 0, 0, TimeSpan.Zero);
+        var last = first.AddDays(143);
+
+        cache.UpsertXboxGames(xuid, [
+            new XboxGame("t-dated", "All Dated", null, DateTimeOffset.UtcNow, 0, 0, 0, 0),
+            new XboxGame("t-legacy", "Legacy Rows", null, DateTimeOffset.UtcNow, 0, 0, 0, 0)]);
+
+        static XboxAchievementDef Def(string id) =>
+            new(id, "scid", "A" + id, "", "", false, "", 10, null);
+
+        // Every unlock dated ⇒ the real bookends, and the caller may trust them.
+        cache.SaveXboxSnapshot(xuid, new XboxSnapshot("t-dated",
+            [Def("1"), Def("2")],
+            new Dictionary<string, XboxAchievementState>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["1|scid"] = new("1", "scid", "achieved", first, null, null),
+                ["2|scid"] = new("2", "scid", "achieved", last, null, null),
+            },
+            DateTimeOffset.UtcNow));
+        var dated = cache.GetUnlockSpan("Xbox", xuid, "t-dated");
+        True(dated.StampsComplete);
+        Equal(first, dated.FirstAt);
+        Equal(last, dated.LastAt);
+
+        // ONE achieved row with NO date. MIN/MAX still answer — over the dated row alone —
+        // so the bookends look perfectly reasonable and are a guess. The flag is the only
+        // thing standing between that and a printed fact.
+        cache.SaveXboxSnapshot(xuid, new XboxSnapshot("t-legacy",
+            [Def("1"), Def("2")],
+            new Dictionary<string, XboxAchievementState>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["1|scid"] = new("1", "scid", "achieved", first, null, null),
+                ["2|scid"] = new("2", "scid", "achieved", null, null, null),
+            },
+            DateTimeOffset.UtcNow));
+        var legacy = cache.GetUnlockSpan("Xbox", xuid, "t-legacy");
+        True(!legacy.StampsComplete);
+        // The bookends ARE still populated — proving the flag is doing the work, not an
+        // incidentally empty result.
+        Equal(first, legacy.FirstAt);
+
+        // A game with no unlocks at all is fail-closed, not "complete with a zero span".
+        var none = cache.GetUnlockSpan("Xbox", xuid, "t-missing");
+        True(!none.StampsComplete && none.FirstAt is null && none.LastAt is null);
+
+        // PLAYSTATION — the platinum ends the run, and a DLC trophy earned MONTHS later
+        // must not stretch it. The newest trophy here is deliberately the DLC one, so a
+        // plain MAX would answer 300 days and this leg would fail.
+        const string account = "psn-span";
+        const string comm = "NPWR00001";
+        var platinumAt = first.AddDays(143);
+        var dlcAt = first.AddDays(300);
+        cache.SavePsnSnapshot(account, new PsnSnapshot(comm,
+            [
+                new PsnTrophyDef(1, "bronze", "First", "", "", false, null),
+                new PsnTrophyDef(2, "platinum", "Plat", "", "plat.png", false, null),
+                new PsnTrophyDef(3, "gold", "DLC", "", "", false, null, "001"),
+            ],
+            new Dictionary<int, PsnTrophyState>
+            {
+                [1] = new(1, true, first, null, null),
+                [2] = new(2, true, platinumAt, null, null),
+                [3] = new(3, true, dlcAt, null, null),
+            },
+            DateTimeOffset.UtcNow));
+        var psn = cache.GetUnlockSpan("PlayStation", account, comm);
+        True(psn.StampsComplete);
+        Equal(first, psn.FirstAt);
+        Equal(platinumAt, psn.LastAt);       // the platinum, NOT the 300-day DLC trophy
+
+        // A trophy list with no platinum DEFINED keeps the newest trophy as its end.
+        const string commNoPlat = "NPWR00002";
+        cache.SavePsnSnapshot(account, new PsnSnapshot(commNoPlat,
+            [
+                new PsnTrophyDef(1, "bronze", "First", "", "", false, null),
+                new PsnTrophyDef(2, "gold", "Last", "", "", false, null),
+            ],
+            new Dictionary<int, PsnTrophyState>
+            {
+                [1] = new(1, true, first, null, null),
+                [2] = new(2, true, dlcAt, null, null),
+            },
+            DateTimeOffset.UtcNow));
+        var noPlat = cache.GetUnlockSpan("PlayStation", account, commNoPlat);
+        True(noPlat.StampsComplete);
+        Equal(dlcAt, noPlat.LastAt);
+
+        // A platinum DEFINED but not earned leaves the end alone (the wording layer refuses
+        // the card anyway, but the two must not disagree about what the data says).
+        const string commUnearned = "NPWR00003";
+        cache.SavePsnSnapshot(account, new PsnSnapshot(commUnearned,
+            [
+                new PsnTrophyDef(1, "bronze", "First", "", "", false, null),
+                new PsnTrophyDef(2, "platinum", "Plat", "", "plat.png", false, null),
+            ],
+            new Dictionary<int, PsnTrophyState>
+            {
+                [1] = new(1, true, first, null, null),
+                [2] = new(2, false, null, null, null),
+            },
+            DateTimeOffset.UtcNow));
+        var unearned = cache.GetUnlockSpan("PlayStation", account, commUnearned);
+        True(unearned.StampsComplete);       // the UNEARNED platinum is not an unstamped unlock
+        Equal(first, unearned.LastAt);
+
+        CacheDb.CloseAllConnections();
+        try { Directory.Delete(dir, recursive: true); } catch (IOException) { }
         return Task.CompletedTask;
     }
 

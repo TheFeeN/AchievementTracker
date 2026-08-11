@@ -148,6 +148,21 @@
                      Xbox — so the three platforms read the same way (owner request,
                      2 August 2026). -->
                 <StackPanel x:Name="LifetimeTiles" Orientation="Horizontal" />
+
+                <!-- The completion span (0.52.49). Only ever present while the game IS
+                     complete, so it reads as a standing badge rather than session news.
+                     It borrows PlatinumBanner's chip styling on purpose — that shape
+                     already means "milestone" on this card — but carries NO icon: the
+                     platinum image belongs to the platinum, and on PlayStation the tile
+                     row above is already showing it. -->
+                <Border x:Name="CompletionSpanChip" Margin="0,18,0,0" CornerRadius="6"
+                        Padding="14,7" HorizontalAlignment="Left"
+                        Background="{DynamicResource BgItem}"
+                        BorderThickness="1" BorderBrush="{DynamicResource AccentVivid}">
+                    <TextBlock x:Name="CompletionSpanLabel" FontSize="24" FontWeight="SemiBold"
+                               Foreground="{DynamicResource AccentVivid}" />
+                </Border>
+
                 <TextBlock x:Name="FirstUnlockText" FontSize="21" Margin="0,16,0,0"
                            Foreground="{DynamicResource TextMuted}" />
             </StackPanel>

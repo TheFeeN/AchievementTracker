@@ -1214,21 +1214,58 @@ public sealed class CacheDb
     }
 
     /// <summary>
-    /// The earliest dated unlock stored for ONE game — the recap card's "first unlock" line
-    /// (0.51.10). Null when the game has no dated unlock, which is a normal answer: some
-    /// Xbox 360 rows carry no time at all, and a game can be owned and never played.
+    /// The wall-clock bookends of ONE game's unlocks, with the honesty flag the completion-span
+    /// stat needs (0.52.49).
+    /// </summary>
+    /// <param name="FirstAt">Earliest dated unlock, or null when none is dated.</param>
+    /// <param name="LastAt">
+    /// The span's END. On PlayStation this is the PLATINUM's own stamp whenever the game
+    /// defines one and it is earned — never the newest trophy — so DLC earned afterwards
+    /// cannot stretch a finished platinum run (owner design, 8 August 2026). Everywhere else,
+    /// and on a platinum-less trophy list, it is the newest dated unlock.
+    /// </param>
+    /// <param name="StampsComplete">
+    /// True only when EVERY unlocked row carries a usable stamp. False is the fail-closed
+    /// answer and includes the no-unlocks case. Xbox 360 legacy rows can be unlocked with no
+    /// time at all, and one of those makes both bookends a guess — the caller hides rather
+    /// than guesses.
+    /// </param>
+    public sealed record UnlockSpan(
+        DateTimeOffset? FirstAt,
+        DateTimeOffset? LastAt,
+        bool StampsComplete);
+
+    /// <summary>
+    /// Both bookends and the stamp-completeness flag in ONE read per card (0.52.49).
     /// </summary>
     /// <remarks>
+    /// <para>
+    /// <b>This REPLACED <c>GetFirstUnlockAt</c> (0.51.10) rather than joining it.</b> The card
+    /// needs the first unlock for its date line and both bookends for its completion chip; two
+    /// accessors would have opened the database twice for facts one query already has, and —
+    /// the real reason — would have kept two copies of the same row filters, which is the
+    /// drift this codebase has already paid for elsewhere (see <c>XboxPollStatus</c>'s CR-22b
+    /// note). Its "first unlock" behaviour is preserved exactly in <see cref="UnlockSpan.FirstAt"/>.
+    /// </para>
+    /// <para>
     /// Deliberately three targeted queries rather than a filter over <c>UnlockFeedUnion</c>:
-    /// the union touches all three player tables on every call, and this runs per exported
-    /// card for one game on one platform. The date filters match the union's exactly, so the
-    /// card and the history feed can never disagree about what counts as a dated unlock.
+    /// the union touches all three player tables on every call, and this runs per exported card
+    /// for one game on one platform. The date filters match the union's exactly, so the card,
+    /// the chip and the history feed can never disagree about what counts as a dated unlock.
+    /// </para>
+    /// <para>
+    /// <b>The counts are the point.</b> <c>MIN</c>/<c>MAX</c> silently skip NULL stamps, so an
+    /// unstamped legacy row does not spoil the aggregate — it just quietly stops being
+    /// represented in it. Comparing the earned count against the stamped count is what turns
+    /// that silence into a fact the caller can act on.
+    /// </para>
     /// </remarks>
     /// <param name="platform">"Steam", "Xbox", or "PlayStation".</param>
     /// <param name="gameKey">Steam app id, Xbox title id, or PSN npCommunicationId.</param>
-    public DateTimeOffset? GetFirstUnlockAt(string platform, string? accountId, string gameKey)
+    public UnlockSpan GetUnlockSpan(string platform, string? accountId, string gameKey)
     {
-        if (string.IsNullOrEmpty(accountId) || string.IsNullOrEmpty(gameKey)) return null;
+        var empty = new UnlockSpan(null, null, false);
+        if (string.IsNullOrEmpty(accountId) || string.IsNullOrEmpty(gameKey)) return empty;
 
         using var conn = Open();
         using var cmd = conn.CreateCommand();
@@ -1238,34 +1275,99 @@ public sealed class CacheDb
                 // The column is INTEGER; a non-numeric key cannot match a row, so refuse
                 // rather than binding a string SQLite would silently compare as text.
                 if (!uint.TryParse(gameKey, NumberStyles.None, CultureInfo.InvariantCulture, out var appId))
-                    return null;
+                    return empty;
                 cmd.CommandText = """
-                    SELECT MIN(unlock_time) FROM steam_player_achievements_v2
-                    WHERE account_id = $account AND app_id = $id
-                      AND unlocked = 1 AND IFNULL(unlock_time, 0) > 0
+                    SELECT MIN(NULLIF(IFNULL(unlock_time, 0), 0)),
+                           MAX(NULLIF(IFNULL(unlock_time, 0), 0)),
+                           COUNT(*),
+                           SUM(CASE WHEN IFNULL(unlock_time, 0) > 0 THEN 1 ELSE 0 END)
+                    FROM steam_player_achievements_v2
+                    WHERE account_id = $account AND app_id = $id AND unlocked = 1
                     """;
                 cmd.Parameters.AddWithValue("$id", (long)appId);
                 break;
             case "Xbox":
                 cmd.CommandText = """
-                    SELECT MIN(unlock_time) FROM xbox_player_achievements_v2
+                    SELECT MIN(NULLIF(IFNULL(unlock_time, 0), 0)),
+                           MAX(NULLIF(IFNULL(unlock_time, 0), 0)),
+                           COUNT(*),
+                           SUM(CASE WHEN IFNULL(unlock_time, 0) > 0 THEN 1 ELSE 0 END)
+                    FROM xbox_player_achievements_v2
                     WHERE account_id = $account AND title_id = $id
-                      AND LOWER(state) = 'achieved' AND IFNULL(unlock_time, 0) > 0
+                      AND LOWER(state) = 'achieved'
                     """;
                 cmd.Parameters.AddWithValue("$id", gameKey);
                 break;
             default:
                 cmd.CommandText = """
-                    SELECT MIN(earned_at) FROM psn_player_trophies
-                    WHERE account_id = $account AND np_comm_id = $id
-                      AND earned = 1 AND IFNULL(earned_at, 0) > 0
+                    SELECT MIN(NULLIF(IFNULL(earned_at, 0), 0)),
+                           MAX(NULLIF(IFNULL(earned_at, 0), 0)),
+                           COUNT(*),
+                           SUM(CASE WHEN IFNULL(earned_at, 0) > 0 THEN 1 ELSE 0 END)
+                    FROM psn_player_trophies
+                    WHERE account_id = $account AND np_comm_id = $id AND earned = 1
                     """;
                 cmd.Parameters.AddWithValue("$id", gameKey);
                 break;
         }
 
         cmd.Parameters.AddWithValue("$account", accountId);
-        // MIN over no matching rows returns NULL, not 0 — DBNull is the empty answer.
+
+        DateTimeOffset? first, last;
+        long earned, stamped;
+        using (var reader = cmd.ExecuteReader())
+        {
+            // The aggregate always returns exactly one row, even over no matching rows.
+            if (!reader.Read()) return empty;
+            first = Stamp(reader, 0);
+            last = Stamp(reader, 1);
+            earned = reader.IsDBNull(2) ? 0 : reader.GetInt64(2);
+            // SUM over zero rows is NULL, not 0.
+            stamped = reader.IsDBNull(3) ? 0 : reader.GetInt64(3);
+        }
+
+        if (earned <= 0 || stamped != earned) return new UnlockSpan(first, last, false);
+
+        // The platinum overrides the newest trophy as the span's end — see UnlockSpan.LastAt.
+        // A game with no platinum DEFINED keeps the aggregate's MAX (that list completes at
+        // 100% of its trophies); a platinum defined but NOT earned cannot reach here as a
+        // completion at all, so leaving the MAX in place costs nothing.
+        if (platform is not "Steam" and not "Xbox"
+            && GetPsnPlatinumEarnedAt(conn, accountId, gameKey) is { } platinumAt)
+        {
+            last = platinumAt;
+        }
+
+        return new UnlockSpan(first, last, true);
+
+        static DateTimeOffset? Stamp(SqliteDataReader reader, int ordinal) =>
+            !reader.IsDBNull(ordinal) && reader.GetInt64(ordinal) is var unix && unix > 0
+                ? DateTimeOffset.FromUnixTimeSeconds(unix)
+                : null;
+    }
+
+    /// <summary>
+    /// When the game's platinum is earned AND dated, its own stamp. Null covers all three
+    /// other answers — no platinum defined, defined but unearned, earned but undated — because
+    /// every one of them means "do not move the span's end".
+    /// </summary>
+    private static DateTimeOffset? GetPsnPlatinumEarnedAt(
+        SqliteConnection conn, string accountId, string npCommunicationId)
+    {
+        using var cmd = conn.CreateCommand();
+        // MAX rather than LIMIT 1: Sony ships one platinum per set, but GetPsnPlatinum is
+        // already defensive about a duplicate definition row and this must not disagree with it.
+        cmd.CommandText = """
+            SELECT MAX(NULLIF(IFNULL(p.earned_at, 0), 0))
+            FROM psn_trophy_defs d
+            JOIN psn_player_trophies p
+              ON p.account_id = d.account_id AND p.np_comm_id = d.np_comm_id
+             AND p.trophy_id = d.trophy_id
+            WHERE d.account_id = $account AND d.np_comm_id = $comm
+              AND LOWER(d.type) = 'platinum' AND p.earned = 1
+            """;
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$comm", npCommunicationId);
         return cmd.ExecuteScalar() is long unix && unix > 0
             ? DateTimeOffset.FromUnixTimeSeconds(unix)
             : null;

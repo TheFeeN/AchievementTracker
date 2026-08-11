@@ -27,7 +27,29 @@ public sealed record SessionCardLifetime(
     int? ScoreEarned,
     int? ScoreTotal,
     int? PlaytimeMinutes,
-    DateTimeOffset? FirstUnlockAt);
+    DateTimeOffset? FirstUnlockAt)
+{
+    /// <summary>
+    /// The completion span's END — see <c>CacheDb.UnlockSpan.LastAt</c>, which is where the
+    /// PlayStation platinum rule lives. Null when nothing dated is stored.
+    /// </summary>
+    /// <remarks>
+    /// Init-only and optional deliberately, like <see cref="SessionRecap.GameKey"/>: the
+    /// positional shape stays source-compatible with every existing caller.
+    /// </remarks>
+    public DateTimeOffset? LastUnlockAt { get; init; }
+
+    /// <summary>
+    /// True only when EVERY unlocked row for this game carries a usable stamp.
+    /// </summary>
+    /// <remarks>
+    /// <b>The default is false, and that is the safe direction.</b> A caller that does not
+    /// supply this gets no completion span rather than one computed from bookends that may
+    /// have skipped undated rows. Xbox 360 legacy unlocks are the real case — see
+    /// <see cref="SessionCardText.CompletionSpanText"/>.
+    /// </remarks>
+    public bool UnlockStampsComplete { get; init; }
+}
 
 /// <summary>
 /// Everything the exported 1200x675 recap card renders (owner-approved redesign, briefed
@@ -379,6 +401,108 @@ public static class SessionCardText
             ? $"First unlock {at.ToString("d MMMM yyyy", CultureInfo.CurrentCulture)}"
             : null;
     }
+
+    /// <summary>
+    /// "100% in 143 days", "Platinum in 2 years 3 months" — how long the game took from its
+    /// FIRST unlock to the one that completed it. Null hides the chip, which is the answer for
+    /// every game that is not complete (owner request, 7 August 2026; design settled 8 August).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>Wall clock, not play time.</b> His words: *"not via ingame time, but from first
+    /// achievement till last achievement"*. The card already carries play time as its own
+    /// tile; this is the different question of how long the game sat in the collection before
+    /// it was finished.
+    /// </para>
+    /// <para>
+    /// <b>Shown on EVERY card while the game is complete</b>, not only the card for the session
+    /// that completed it — it is an all-time fact recomputed from stored stamps, exactly like
+    /// the lifetime tiles beside it. A DLC pack that drops an Xbox or Steam game below 100%
+    /// therefore HIDES it until the game is completed again, at which point it returns with the
+    /// span extended to the new last unlock. That is the owner's decision, and it falls out of
+    /// computing rather than storing it.
+    /// </para>
+    /// <para>
+    /// <b>Three ways it refuses to answer, and every one of them prints nothing:</b> a game
+    /// that is not complete; a span whose bookends are missing or run backwards; and — the one
+    /// worth naming — a game with an UNSTAMPED unlock. Xbox 360 legacy rows can be achieved
+    /// with no time recorded, and SQL's MIN/MAX skip those silently, so the span would be
+    /// computed across only the rows that happen to be dated and would read as fact. The stat
+    /// hides rather than guesses.
+    /// </para>
+    /// </remarks>
+    public static string? CompletionSpanText(SessionCardData data)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        var lifetime = data.Lifetime;
+        if (!lifetime.UnlockStampsComplete) return null;
+        if (lifetime.FirstUnlockAt is not { } first || lifetime.LastUnlockAt is not { } last)
+            return null;
+        // Bookends that run backwards mean a clock we cannot trust, not a fast completion.
+        if (last < first) return null;
+        if (CompletionLabel(data) is not { } label) return null;
+
+        return $"{label} in {SpanText(first, last)}";
+    }
+
+    /// <summary>
+    /// What this platform CALLS being finished, or null when the game is not finished.
+    /// </summary>
+    /// <remarks>
+    /// PlayStation splits (owner decision, 8 August 2026): a set with a platinum is complete
+    /// when the platinum is HELD — later DLC trophies neither move nor hide it, which is why
+    /// the count is not consulted on that branch — and a set with no platinum defined falls
+    /// back to 100% of its trophies. Xbox and Steam are 100% of the list, and a total that is
+    /// only a LOWER BOUND cannot support the claim at all: the ring is already withheld in that
+    /// state for the same reason, and a chip asserting 100% beside a withheld ring would be the
+    /// card contradicting itself.
+    /// </remarks>
+    private static string? CompletionLabel(SessionCardData data)
+    {
+        if (data.Recap.Platform == "PlayStation" && data.PlatinumIconUrl is { Length: > 0 })
+            return data.PlatinumHeld ? "Platinum" : null;
+        if (data.CompletionIsLowerBound) return null;
+        var lifetime = data.Lifetime;
+        return lifetime.Total > 0 && lifetime.Unlocked >= lifetime.Total ? "100%" : null;
+    }
+
+    /// <summary>
+    /// The owner's three format tiers (8 August 2026): under 24 h reads like the play-time
+    /// figure, under a year is a plain day count, and a year or more is years and months.
+    /// </summary>
+    /// <remarks>
+    /// The year boundary is CALENDAR arithmetic, not a 365-day division — dividing would call
+    /// a leap-year span of 366 days "1 year 0 months" while a common-year 365 read as "365
+    /// days", so two runs of the same real length would print in different tiers.
+    /// </remarks>
+    private static string SpanText(DateTimeOffset first, DateTimeOffset last)
+    {
+        var span = last - first;
+        // A whole game finished inside a minute is a real thing on an idle title, and the
+        // honest phrasing beats "0 min".
+        if (span < TimeSpan.FromMinutes(1)) return "under a minute";
+        if (span < TimeSpan.FromHours(24))
+        {
+            var hours = (int)span.TotalHours;
+            return hours == 0
+                ? string.Create(CultureInfo.InvariantCulture, $"{span.Minutes} min")
+                : string.Create(CultureInfo.InvariantCulture, $"{hours} h {span.Minutes} min");
+        }
+
+        var years = last.Year - first.Year;
+        if (first.AddYears(years) > last) years--;
+        if (years <= 0) return Plural((int)span.TotalDays, "day");
+
+        var anniversary = first.AddYears(years);
+        var months = 0;
+        while (months < 11 && anniversary.AddMonths(months + 1) <= last) months++;
+        return months == 0
+            ? Plural(years, "year")
+            : $"{Plural(years, "year")} {Plural(months, "month")}";
+    }
+
+    private static string Plural(int count, string noun) =>
+        string.Create(CultureInfo.InvariantCulture, $"{count} {noun}{(count == 1 ? "" : "s")}");
 
     /// <summary>
     /// Tidies Sony's platform string for display: "PS4,PS5" becomes "PS4/PS5", and a single
