@@ -926,10 +926,37 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             RecalculateCounts();
             AchievementsView.Refresh();
 
-            // Viewing a game gives us authoritative fresh counts for the list.
-            game.SetCounts(UnlockedCount, TotalCount);
-            if (TotalCount == 0)
-                _cache?.UpdateGameCounts(_settings.SteamId64!, game.AppId, 0, 0);
+            // Viewing a game gives us authoritative fresh counts for the list — but ONLY when
+            // the fetch was LIVE. Audit round 1, verify-phase lead 4 (29 July, still open on
+            // 11 August): the hard zero below was ungated, so opening a never-synced game while
+            // Steam was failing sealed the row as "No achievements" and kept the sync walk away
+            // from it until the game was played again. This is the THIRD appearance of the
+            // class — 0.48.19 fixed it at the sync sink and 0.51.46 fixed the sibling
+            // misclassification one layer up; this caller was never brought across.
+            if (result.IsLive)
+            {
+                game.SetCounts(UnlockedCount, TotalCount);
+                if (TotalCount == 0)
+                    _cache?.UpdateGameCounts(_settings.SteamId64!, game.AppId, 0, 0);
+            }
+            else if (TotalCount > 0)
+            {
+                // The in-memory sibling, found while fixing the write above and NOT part of the
+                // original finding: SetCounts assigns RAW, so a cache fallback rendering fewer
+                // rows than the library row knows about dragged the visible count down with it.
+                // Xbox already refuses this — 0.48.33 / CR-10, "the pane may honestly render a
+                // degraded response's fewer rows, but the library row must never move backwards
+                // because of it". The Steam sibling was never written. Raise-only.
+                game.SetCounts(
+                    Math.Max(UnlockedCount, game.AchievementUnlocked ?? 0),
+                    Math.Max(TotalCount, game.AchievementTotal ?? 0));
+            }
+            // …and an EMPTY cached snapshot touches the row not at all. This arm is load-bearing
+            // and a Math.Max pair would NOT do the job: AchievementTotal is `int?`, where null
+            // means "achievement support unknown" and 0 means "this game HAS none"
+            // (GameItemViewModel.HasNoAchievements). Maxing null against 0 yields 0, so the
+            // tidy-looking version would publish the very claim this candidate exists to stop —
+            // just in memory instead of in storage.
 
             // Wording lives in Core so it can be checked on outcomes rather than grepped —
             // the inline form was CHK-M9, and restoring the name-and-counts prefix the owner

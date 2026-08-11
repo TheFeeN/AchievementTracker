@@ -396,6 +396,7 @@ internal static partial class Program
             ("The card announces a platinum only when this session won it", CheckRecapCardPlatinumAsync),
             ("The card announces a content group only when this session finished it", CheckRecapCardGroupMilestoneAsync),
             ("A wrong-shaped Steam store body yields no suggestion instead of closing the app", CheckStoreCatalogShapeSafeAsync),
+            ("A cached Steam load cannot seal the row or lower its counts", CheckCachedSteamLoadCannotZeroTheRowAsync),
             ("The card shows how long a completed game took, and hides when it cannot", CheckRecapCardCompletionSpanAsync),
             ("A completion span is bookended honestly, and a platinum ends its own run", CheckUnlockSpanBookendsAsync),
             ("An interrupted session resumes instead of ending", CheckSessionResumeAsync),
@@ -8065,6 +8066,129 @@ internal static partial class Program
                     "Portal: showing cached achievements because", StringComparison.Ordinal),
                 "the cached fallback to keep its subject");
 
+            await main.DisposeAsync();
+        });
+    });
+
+    // AUDIT ROUND 1, verify-phase lead 4 (29 July 2026, still open on 11 August), plus the
+    // in-memory sibling found while fixing it. A cache-fallback load whose snapshot is empty
+    // used to (a) write a hard 0/0 to storage, sealing the row as "No achievements" and keeping
+    // the sync walk away until the game was replayed, and (b) drag the VISIBLE row's counts down
+    // with it, because SetCounts assigns raw. Xbox already refuses (b) — 0.48.33 / CR-10.
+    //
+    // Both legs run through the REAL selection path on a real dispatcher, so a source pin cannot
+    // stand in for either.
+    private static Task CheckCachedSteamLoadCannotZeroTheRowAsync() => RunOnDispatcherAsync(async () =>
+    {
+        await WithCacheAsync(async cache =>
+        {
+            const string Account = "76561190000000001";
+            // The service answers NOTHING useful, and the cache holds no snapshot for this game
+            // — so the load falls back to an EMPTY snapshot and TotalCount lands at 0. That is
+            // exactly the state that used to seal the row.
+            var failing = true;
+            const string Schema3 = """
+                {"game":{"availableGameStats":{"achievements":[
+                  {"name":"A1","displayName":"One","description":"","hidden":0,"icon":"","icongray":""},
+                  {"name":"A2","displayName":"Two","description":"","hidden":0,"icon":"","icongray":""},
+                  {"name":"A3","displayName":"Three","description":"","hidden":0,"icon":"","icongray":""}]}}}
+                """;
+            const string Player3 = """
+                {"playerstats":{"success":true,"achievements":[
+                  {"apiname":"A1","achieved":1,"unlocktime":1700000000},
+                  {"apiname":"A2","achieved":0,"unlocktime":0},
+                  {"apiname":"A3","achieved":0,"unlocktime":0}]}}
+                """;
+            var handler = new PathRoutedJsonHandler(path =>
+            {
+                if (failing) throw new HttpRequestException("down");
+                return path.Contains("GetSchemaForGame", StringComparison.OrdinalIgnoreCase) ? Schema3
+                    : path.Contains("GetPlayerAchievements", StringComparison.OrdinalIgnoreCase) ? Player3
+                    : "{}";
+            });
+            var settings = new AppSettings { SteamId64 = Account };
+            var main = new MainViewModel();
+            main.ConfigureSteamForChecks(settings, cache,
+                new Core.Steam.SteamWebApiClient(new HttpClient(handler), "key"));
+
+            // ⚠ REACHABILITY, ESTABLISHED BY BUILDING THIS CHECK AND WORTH MORE THAN THE FIX.
+            // A cache FALLBACK requires a cached snapshot to exist: with nothing cached,
+            // SteamAchievementProvider THROWS ("…and nothing is cached for this game yet") and
+            // MainViewModel's SteamApiException arm handles it — the counts code below is never
+            // reached at all. And a snapshot is only ever persisted when Defs.Count > 0. So
+            // `!IsLive && TotalCount == 0` — the state verify-lead 4 describes — has no
+            // demonstrated route in current source. The storage gate stays as hardening; what
+            // this check pins is the arm that IS reachable.
+            failing = false;
+            var partial = new GameItemViewModel(new OwnedGame(220, "Half-Life 2", 300, null));
+            cache.UpsertOwnedGames(Account, [new OwnedGame(220, "Half-Life 2", 300, null)]);
+            main.Games.Add(partial);
+            main.SelectedGame = partial;
+            await WaitForConditionAsync(() => !main.IsBusy && main.TotalCount == 3,
+                "the live load that seeds the cache");
+            Equal(3, partial.AchievementTotal);
+
+            // The library row now knows better than this pane's snapshot — which is the normal
+            // case, because the background sync walks the whole library while a snapshot is one
+            // game's last successful fetch.
+            partial.SetCounts(12, 50);
+            cache.UpdateGameCounts(Account, 220, 12, 50);
+
+            // Now the service fails. The cached 1-of-3 snapshot serves, and it must NOT drag the
+            // visible row down to 1 / 3. Wait on the status CHANGING rather than on specific
+            // wording — and never on the selection assignment, which completes synchronously and
+            // is true before the load starts (that race made an earlier version of this leg pass
+            // under a mutation that broke it).
+            failing = true;
+            var beforePartial = main.StatusMessage;
+            main.SelectedGame = null;
+            main.SelectedGame = partial;
+            await WaitForConditionAsync(
+                () => !main.IsBusy && main.StatusMessage != beforePartial,
+                "the cached fallback over a smaller snapshot");
+            Equal(50, partial.AchievementTotal);         // raise-only: 3 must not overwrite 50
+            Equal(12, partial.AchievementUnlocked);
+
+            // …and storage was not rewritten downward either.
+            var info = cache.GetGameSyncInfo(Account);
+            True(info.TryGetValue(220, out var row));
+            Equal(50, row.Total);
+
+            await main.DisposeAsync();
+        });
+
+        // The LIVE side is unchanged and still authoritative — including downward. Without this
+        // leg the fix could be "never write counts again", which would break the 0.52.3 rule
+        // that a live load advances the row.
+        await WithCacheAsync(async cache =>
+        {
+            const string Account = "76561190000000002";
+            const string Schema = """
+                {"game":{"availableGameStats":{"achievements":[
+                  {"name":"A1","displayName":"First","description":"","hidden":0,"icon":"","icongray":""}]}}}
+                """;
+            const string Player = """
+                {"playerstats":{"success":true,"achievements":[
+                  {"apiname":"A1","achieved":1,"unlocktime":1700000000}]}}
+                """;
+            var handler = new PathRoutedJsonHandler(path =>
+                path.Contains("GetSchemaForGame", StringComparison.OrdinalIgnoreCase) ? Schema
+                : path.Contains("GetPlayerAchievements", StringComparison.OrdinalIgnoreCase) ? Player
+                : "{}");
+            var settings = new AppSettings { SteamId64 = Account };
+            var main = new MainViewModel();
+            main.ConfigureSteamForChecks(settings, cache,
+                new Core.Steam.SteamWebApiClient(new HttpClient(handler), "key"));
+            cache.UpsertOwnedGames(Account, [new OwnedGame(440, "Portal", 90, null)]);
+            var game = new GameItemViewModel(new OwnedGame(440, "Portal", 90, null));
+            game.SetCounts(9, 9);        // a stale HIGHER figure the live answer must overrule
+            main.Games.Add(game);
+
+            main.SelectedGame = game;
+            await WaitForConditionAsync(() => !main.IsBusy && main.TotalCount == 1,
+                "the live load to finish");
+            Equal(1, game.AchievementTotal);      // live wins, downward included
+            Equal(1, game.AchievementUnlocked);
             await main.DisposeAsync();
         });
     });
