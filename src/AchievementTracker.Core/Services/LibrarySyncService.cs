@@ -63,7 +63,9 @@ public sealed class LibrarySyncService : IAsyncDisposable
         _diagnostics = diagnostics ?? DiagnosticLog.Current;
     }
 
-    /// <summary>appId, unlocked, total (total 0 = game has no achievements).</summary>
+    /// <summary>appId, unlocked, total (total 0 = game has no achievements, or the answer
+    /// was deferred — 0.52.54; the UI consumer Max-clamps, so 0 can never lower a row).
+    /// A schema-corroborated empty player state reports the schema's total.</summary>
     public event Action<uint, int, int>? GameSynced;
 
     /// <summary>The player state already fetched for a background count sync.</summary>
@@ -209,6 +211,7 @@ public sealed class LibrarySyncService : IAsyncDisposable
                     .ConfigureAwait(false);
                 consecutiveFailures = 0;
                 var unlocked = state.Count(a => a.Unlocked);
+                var totalForEvent = state.Count;
                 if (state.Count > 0)
                 {
                     _cache.UpdatePlayerState(_steamId64, appId, state);
@@ -226,11 +229,67 @@ public sealed class LibrarySyncService : IAsyncDisposable
                     // a game that really has achievements relabelled it "No achievements" and kept
                     // the walk away until it was played again. RecordEmptyPlayerStateCheck seals
                     // the row only when nothing stored contradicts the answer.
-                    _cache.RecordEmptyPlayerStateCheck(_steamId64, appId);
+                    //
+                    // Lead 6 (audit 2026-07; owner decision 12 August 2026): that veto has a blind
+                    // spot — "no stats" answers a question about THIS REQUEST (this user's state),
+                    // and the seal records it as a fact about the GAME. A never-opened title has
+                    // neither a stored total nor cached definitions, so nothing can contradict the
+                    // seal and a real game reads "No achievements" until it is next played — for
+                    // an unplayed title, forever. When nothing stored can veto, corroborate with
+                    // the schema first: it is per-GAME and user-independent. Steam calls are
+                    // effectively unlimited here (owner rule, 27 July 2026), and the call is paid
+                    // only on the seal path, never on the contradicted one.
+                    if (_cache.HasAchievementEvidence(_steamId64, appId))
+                    {
+                        // Something stored already says the game has achievements: unchanged
+                        // behaviour — the guard inside keeps the row and stamps the attempt.
+                        _cache.RecordEmptyPlayerStateCheck(_steamId64, appId);
+                    }
+                    else
+                    {
+                        int? schemaTotal;
+                        try
+                        {
+                            schemaTotal = (await _client.GetSchemaForGameAsync(appId, ct)
+                                .ConfigureAwait(false)).Count;
+                        }
+                        catch (SteamApiException ex)
+                        {
+                            // The player call just succeeded, so this is a wobble on the
+                            // corroborating call only. Fail toward RETRY (unknown total, the
+                            // UnknownRetry cadence), never toward sealing — and not toward the
+                            // failure circuit either, because this game's own check did not fail.
+                            schemaTotal = null;
+                            _diagnostics.WriteException(
+                                "Steam", "LibrarySync.SchemaCorroborate", ex, severity: "Warning");
+                        }
+
+                        if (schemaTotal > 0)
+                        {
+                            // The schema says the game HAS achievements this user hasn't touched:
+                            // record the truthful 0-of-N (owner decision: the total only, no
+                            // definitions). A successful check, sealed like any other — ShouldSync
+                            // re-checks when the game is next played, and a later empty answer now
+                            // has a stored total to take the contradicted branch above.
+                            _cache.UpdateGameCounts(_steamId64, appId, 0, schemaTotal.Value);
+                            totalForEvent = schemaTotal.Value;
+                        }
+                        else if (schemaTotal == 0)
+                        {
+                            // The schema agrees the game has no achievements — the seal is
+                            // truthful, and it keeps the walk from re-asking about the ~109
+                            // achievement-less titles every pass (the CR-15 behaviour).
+                            _cache.RecordEmptyPlayerStateCheck(_steamId64, appId);
+                        }
+                        else
+                        {
+                            _cache.MarkSyncAttempt(_steamId64, appId);
+                        }
+                    }
                 }
                 _provisionalUnlocks.Confirm(appId, state);
                 StateRefreshed?.Invoke(appId, state);
-                GameSynced?.Invoke(appId, unlocked, state.Count);
+                GameSynced?.Invoke(appId, unlocked, totalForEvent);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {

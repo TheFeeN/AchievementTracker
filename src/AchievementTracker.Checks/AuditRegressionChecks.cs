@@ -4936,8 +4936,11 @@ internal static partial class Program
             // ...and has since been played again, so the walk legitimately re-checks it.
             cache.UpsertOwnedGames(account, [new OwnedGame(knownGame, "Known Game", 0, null, playedLater)]);
 
-            // Steam answers both with a body carrying no achievements at all.
-            var handler = new SteamFixtureHandler(playerUnlocked: false) { PlayerStatsMissing = true };
+            // Steam answers both with a body carrying no achievements at all, and the schema
+            // agrees for the empty game (0.52.54: a seal with no stored evidence now needs the
+            // schema to corroborate "no achievements" — SchemaEmpty models the ~109 such titles).
+            var handler = new SteamFixtureHandler(playerUnlocked: false)
+            { PlayerStatsMissing = true, SchemaEmpty = true };
             await using var sync = new LibrarySyncService(
                 new SteamWebApiClient(new HttpClient(handler), "key"), cache, account,
                 new LibrarySyncOptions(TimeSpan.Zero, TimeSpan.Zero, 3));
@@ -4956,6 +4959,10 @@ internal static partial class Program
             // re-asking about ~109 achievement-less titles every pass.
             Equal(0, info[emptyGame].Total);
             True(!LibrarySyncPlanner.ShouldSync(info[emptyGame], now));
+
+            // The corroboration is paid ONLY on the seal path: once for the empty game, never
+            // for the known game, whose stored total already contradicts the empty answer.
+            Equal(1, handler.SchemaRequestCount);
         });
     }
 
@@ -5004,6 +5011,9 @@ internal static partial class Program
             // The cached definitions contradict the empty answer: the row must NOT be sealed as
             // "No achievements" (the seal assigns ach_total = 0; the fix leaves it unknown)...
             True(info[appId].Total is null);
+            // ...the stored evidence also short-circuits 0.52.54's schema corroboration — the
+            // veto already knows the answer, so the extra call must not be paid...
+            Equal(0, handler.SchemaRequestCount);
             // ...only the attempt is stamped, so the answer is retried on a schedule rather than
             // every launch...
             True(!LibrarySyncPlanner.ShouldSync(info[appId], now));
@@ -5011,6 +5021,102 @@ internal static partial class Program
             // ach_checked_last_played = last_played keeps ShouldSync false until the game is
             // played again, which for an unplayed title is forever.
             True(LibrarySyncPlanner.ShouldSync(info[appId], now + LibrarySyncPlanner.UnknownRetry));
+        });
+    }
+
+    // Lead 6 (audit 2026-07, verify phase; owner decision 12 August 2026 — record the schema's
+    // total, no definitions): the seal's input conflates "this REQUEST has no stats" — a per-user
+    // answer — with "this GAME has no achievements". Both prior guards (0.48.19's stored total,
+    // 0.48.29's cached definitions) share one blind spot: a NEVER-OPENED title has neither,
+    // because the walk fetches no schema, so nothing stored can ever contradict the seal and a
+    // real game reads "No achievements" until it is next played — for an unplayed title, forever.
+    // The walk now corroborates with the per-game, user-independent schema before sealing.
+    //
+    // Composed deliberately (walk + cache + planner + UI event together), per the audit's lesson
+    // that defects survive being checked one unit at a time.
+    private static async Task CheckSteamSyncSchemaBacksNeverOpenedTitleAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            const string account = "76561198000000001";
+            const uint appId = 42;
+            cache.UpsertOwnedGames(account, [new OwnedGame(appId, "Never Opened", 0, null)]);
+
+            // Steam answers the player call with the no-stats shape; the schema (fixture default)
+            // carries one achievement — the game plainly HAS achievements this user hasn't touched.
+            var handler = new SteamFixtureHandler(playerUnlocked: false) { PlayerStatsMissing = true };
+            await using var sync = new LibrarySyncService(
+                new SteamWebApiClient(new HttpClient(handler), "key"), cache, account,
+                new LibrarySyncOptions(TimeSpan.Zero, TimeSpan.Zero, 3));
+            var events = new List<(uint AppId, int Unlocked, int Total)>();
+            sync.GameSynced += (id, u, t) => { lock (events) events.Add((id, u, t)); };
+            sync.Start([appId]);
+            await WaitUntilAsync(() => !sync.IsRunning);
+
+            var info = cache.GetGameSyncInfo(account);
+            var now = DateTimeOffset.UtcNow;
+
+            // The row records the truthful 0-of-1 — the schema's total, no fabricated progress...
+            Equal(1, info[appId].Total);
+            Equal(0, info[appId].Unlocked);
+            // ...the schema was consulted exactly once...
+            Equal(1, handler.SchemaRequestCount);
+            // ...and the UI event carries the same total — a listener must never be told
+            // "no achievements" about a game the schema just said has them.
+            (uint AppId, int Unlocked, int Total) evt;
+            lock (events) evt = events.Single(e => e.AppId == appId);
+            Equal(0, evt.Unlocked);
+            Equal(1, evt.Total);
+
+            // A successful check seals like any other: the walk does not re-ask an unplayed
+            // title every pass...
+            True(!LibrarySyncPlanner.ShouldSync(info[appId], now));
+            // ...but playing the game re-opens it, exactly as for any synced game.
+            cache.UpsertOwnedGames(account, [new OwnedGame(appId, "Never Opened", 0, null, 1_700_000_000)]);
+            True(LibrarySyncPlanner.ShouldSync(cache.GetGameSyncInfo(account)[appId], now));
+
+            // And the stored total is precisely the evidence the 0.48.19 veto always wanted:
+            // a later empty answer takes the contradicted branch instead of resealing.
+            cache.RecordEmptyPlayerStateCheck(account, appId);
+            Equal(1, cache.GetGameSyncInfo(account)[appId].Total);
+        });
+    }
+
+    // The corroborating call itself failing must fail toward RETRY, never toward sealing: the
+    // total stays unknown (the UnknownRetry cadence applies) and the game is not charged a check
+    // failure — its own player call succeeded; only the corroboration wobbled. Sealing on a
+    // failed corroboration would re-open lead 6 through the error path, the same shape as
+    // treatNoStatsAsEmpty reaching the seal from an HTTP failure.
+    private static async Task CheckSteamSyncSchemaFailureDefersSealAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            const string account = "76561198000000001";
+            const uint appId = 42;
+            cache.UpsertOwnedGames(account, [new OwnedGame(appId, "Never Opened", 0, null)]);
+
+            var handler = new SteamFixtureHandler(playerUnlocked: false)
+            { PlayerStatsMissing = true, SchemaFails = true };
+            await using var sync = new LibrarySyncService(
+                new SteamWebApiClient(new HttpClient(handler), "key"), cache, account,
+                new LibrarySyncOptions(TimeSpan.Zero, TimeSpan.Zero, 3));
+            (int Succeeded, int Failed, int Total)? finished = null;
+            sync.Finished += (s, f, t) => finished = (s, f, t);
+            sync.Start([appId]);
+            await WaitUntilAsync(() => !sync.IsRunning);
+
+            var info = cache.GetGameSyncInfo(account);
+            var now = DateTimeOffset.UtcNow;
+
+            // The schema was attempted, and its failure did not seal the row...
+            Equal(1, handler.SchemaRequestCount);
+            True(info[appId].Total is null);
+            // ...the attempt is stamped, so the walk retries on the schedule, not every launch...
+            True(!LibrarySyncPlanner.ShouldSync(info[appId], now));
+            True(LibrarySyncPlanner.ShouldSync(info[appId], now + LibrarySyncPlanner.UnknownRetry));
+            // ...and the game was NOT queued as a failed check: the pass finished clean, with
+            // no retry list and no circuit participation.
+            Equal((1, 0, 1), finished);
         });
     }
 
@@ -8920,6 +9026,14 @@ internal sealed class SteamFixtureHandler(bool playerUnlocked) : HttpMessageHand
 {
     public int PlayerRequestCount;
 
+    // The schema is the per-game, user-independent record: 0.52.54's corroboration consults it
+    // before sealing a title with no stored evidence, and these three members let checks pin all
+    // sides of that decision — how often it is paid (the count), a game that genuinely has no
+    // achievements (Empty), and the corroborating call itself breaking (Fails).
+    public int SchemaRequestCount;
+    public volatile bool SchemaEmpty;
+    public volatile bool SchemaFails;
+
     // Mutable so a check can flip the API from locked to unlocked mid-run,
     // mirroring Steam's servers accepting a locally detected unlock.
     public volatile bool PlayerUnlocked = playerUnlocked;
@@ -8944,11 +9058,21 @@ internal sealed class SteamFixtureHandler(bool playerUnlocked) : HttpMessageHand
         }
         else if (path.Contains("GetSchemaForGame", StringComparison.OrdinalIgnoreCase))
         {
-            body = """
-                {"game":{"availableGameStats":{"achievements":[
-                  {"name":"one","displayName":"One","description":"","hidden":0,"icon":"","icongray":""}
-                ]}}}
-                """;
+            Interlocked.Increment(ref SchemaRequestCount);
+            if (SchemaFails)
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError)
+                {
+                    Content = new StringContent("", Encoding.UTF8, "text/plain"),
+                });
+            }
+            body = SchemaEmpty
+                ? """{"game":{}}"""
+                : """
+                  {"game":{"availableGameStats":{"achievements":[
+                    {"name":"one","displayName":"One","description":"","hidden":0,"icon":"","icongray":""}
+                  ]}}}
+                  """;
             mediaType = "application/json";
         }
         else if (path.Contains("GetPlayerAchievements", StringComparison.OrdinalIgnoreCase))

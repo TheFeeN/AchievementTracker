@@ -810,32 +810,59 @@ public sealed class CacheDb
     /// exists to prevent, with the contradicting evidence invisible to it. Cached definitions are
     /// therefore the second contradiction signal: if EITHER says the game has achievements, skip
     /// the seal.
+    ///
+    /// 0.52.54 (audit 2026-07 lead 6, owner decision 12 August 2026): both signals share a blind
+    /// spot the veto cannot close from inside this class — a NEVER-OPENED title has neither,
+    /// because the walk fetches no schema, so nothing stored can ever contradict the seal. The
+    /// walk's empty branch in <c>LibrarySyncService</c> therefore corroborates with the per-game
+    /// schema BEFORE calling this on a title with no stored evidence (see
+    /// <see cref="HasAchievementEvidence(string, uint)"/>). This method keeps its own probe as the
+    /// last-line guard regardless: the seal must stay safe for any caller that skips the
+    /// corroboration.
     /// </remarks>
     public void RecordEmptyPlayerStateCheck(string accountId, uint appId)
     {
         using var conn = Open();
 
-        bool contradicted;
-        using (var probe = conn.CreateCommand())
-        {
-            probe.CommandText = """
-                SELECT COALESCE((SELECT ach_total FROM steam_games_v2
-                                 WHERE account_id = $account AND app_id = $id), 0) > 0
-                    OR EXISTS (SELECT 1 FROM steam_achievement_defs_v2
-                               WHERE account_id = $account AND app_id = $id)
-                """;
-            probe.Parameters.AddWithValue("$account", accountId);
-            probe.Parameters.AddWithValue("$id", (long)appId);
-            contradicted = probe.ExecuteScalar() is long l && l != 0;
-        }
-
-        if (contradicted)
+        if (HasAchievementEvidence(conn, accountId, appId))
         {
             MarkSyncAttempt(conn, accountId, appId);
             return;
         }
 
         WriteGameCounts(conn, accountId, appId, 0, 0);
+    }
+
+    /// <summary>
+    /// True when something already stored says this game HAS achievements: a positive
+    /// stored total, or cached definition rows. Either contradicts an empty live answer.
+    /// </summary>
+    /// <remarks>
+    /// The two signals deliberately cover each other's blind spot (0.48.29): a title whose
+    /// per-user stats Steam has not materialised saves N definitions while
+    /// <c>WritePlayerState</c>'s <c>if (total &gt; 0)</c> gate leaves <c>ach_total</c> NULL.
+    /// Exposed for 0.52.54 so the library walk can tell an empty answer it can safely record
+    /// from one that needs schema corroboration before it reaches the seal in
+    /// <see cref="RecordEmptyPlayerStateCheck"/>.
+    /// </remarks>
+    public bool HasAchievementEvidence(string accountId, uint appId)
+    {
+        using var conn = Open();
+        return HasAchievementEvidence(conn, accountId, appId);
+    }
+
+    private static bool HasAchievementEvidence(SqliteConnection conn, string accountId, uint appId)
+    {
+        using var probe = conn.CreateCommand();
+        probe.CommandText = """
+            SELECT COALESCE((SELECT ach_total FROM steam_games_v2
+                             WHERE account_id = $account AND app_id = $id), 0) > 0
+                OR EXISTS (SELECT 1 FROM steam_achievement_defs_v2
+                           WHERE account_id = $account AND app_id = $id)
+            """;
+        probe.Parameters.AddWithValue("$account", accountId);
+        probe.Parameters.AddWithValue("$id", (long)appId);
+        return probe.ExecuteScalar() is long l && l != 0;
     }
 
     /// <summary>Marks a failed/indeterminate achievement check so it is retried on a schedule, not every launch.</summary>

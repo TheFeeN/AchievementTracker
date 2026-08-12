@@ -361,6 +361,8 @@ internal static partial class Program
             ("Steam background sync publishes and persists player state", CheckSteamSyncPublishesStateAsync),
             ("An empty Steam response never erases a known achievement total", CheckSteamSyncEmptyResponseKeepsKnownTotalAsync),
             ("Cached definitions stop an empty Steam response sealing a real game", CheckSteamSyncCachedDefsBlockEmptySealAsync),
+            ("A never-opened title with achievements records the schema's total, not a seal", CheckSteamSyncSchemaBacksNeverOpenedTitleAsync),
+            ("A schema failure defers the no-achievements seal to the retry schedule", CheckSteamSyncSchemaFailureDefersSealAsync),
             ("Platform sync activity separates account and achievement timestamps", CheckSyncActivityTimestampsAsync),
             ("Platform terminology keeps PlayStation trophies distinct", CheckPlatformTerminologyAsync),
             ("Deselecting a game returns every platform pane to its placeholder", CheckDeselectGameAsync),
