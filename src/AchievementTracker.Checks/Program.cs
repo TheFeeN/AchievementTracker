@@ -4107,6 +4107,27 @@ internal static partial class Program
         True(window.Contains(
             "path = UniquePath(System.IO.Path.Combine(folder, name));",
             StringComparison.Ordinal));
+        // 0.52.56 (owner-reported 12 Aug 2026: chip said Buckshot, card said ReStory): the
+        // render is async and the in-flight gate swallows a refresh arriving mid-render, so
+        // the fix has two halves that must BOTH exist — a finished render publishes only if
+        // its card is still the wanted one (the discard guard in ShowRecapCardAsync, variable
+        // `current`), and the completion path re-runs the swallowed refresh when the wanted
+        // card changed mid-flight (the continuation in RefreshShownRecap, variable `latest`;
+        // deliberately NOT on an unchanged card, or a failing render would loop its error
+        // dialog). The distinct variable names make each pin site-unique — the sweep's
+        // alias lesson, applied at authoring time.
+        True(window.Contains(
+            "if (canSave && DataContext is ViewModels.MainViewModel current",
+            StringComparison.Ordinal));
+        True(window.Contains(
+            "&& !ReferenceEquals(current.Stats.LastSessionCard, card))",
+            StringComparison.Ordinal));
+        True(window.Contains(
+            "if (DataContext is ViewModels.MainViewModel latest",
+            StringComparison.Ordinal));
+        True(window.Contains(
+            "&& !ReferenceEquals(latest.Stats.LastSessionCard, card))",
+            StringComparison.Ordinal));
         return Task.CompletedTask;
     }
 

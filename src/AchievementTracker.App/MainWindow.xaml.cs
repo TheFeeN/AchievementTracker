@@ -174,6 +174,13 @@ public partial class MainWindow : Window
     /// <para>
     /// The in-flight flag matters: the render is asynchronous, so without it a tab switch
     /// arriving while the first render is still fetching artwork would start a second one.
+    /// But the flag alone SWALLOWS a refresh that arrives mid-render — owner-reported
+    /// 12 August 2026: a history chip clicked while the previous card's artwork was still
+    /// loading moved the selection and painted nothing, leaving the OLD card on screen,
+    /// and re-clicking the chip no-oped because the selection had already moved. So the
+    /// completion path below re-checks: if the wanted card changed while this render flew,
+    /// the swallowed refresh runs now. An UNCHANGED card must not retry here — a render
+    /// that failed would loop its own error dialog.
     /// </para>
     /// </remarks>
     private void RefreshShownRecap()
@@ -188,8 +195,15 @@ public partial class MainWindow : Window
 
         _recapRenderInFlight = true;
         _ = ShowRecapCardAsync(card, canSave: true)
-            .ContinueWith(_ => _recapRenderInFlight = false,
-                TaskScheduler.FromCurrentSynchronizationContext());
+            .ContinueWith(_ =>
+            {
+                _recapRenderInFlight = false;
+                if (DataContext is ViewModels.MainViewModel latest
+                    && !ReferenceEquals(latest.Stats.LastSessionCard, card))
+                {
+                    RefreshShownRecap();
+                }
+            }, TaskScheduler.FromCurrentSynchronizationContext());
     }
 
     /// <summary>
@@ -208,6 +222,18 @@ public partial class MainWindow : Window
         {
             var art = await SessionCardRenderer.LoadArtAsync(card);
             var platinum = await SessionCardRenderer.LoadPlatinumAsync(card);
+            // Owner-reported (12 August 2026): the wanted card can change while the artwork
+            // above is in flight — a history chip click, or a session ending and replacing
+            // the latest card. A stale render must not publish: painting it would show one
+            // game's card under another's selected chip, and Export/Copy write _shownRecap,
+            // so the file would silently be the wrong game too. Discarding is enough — the
+            // refresh completion path re-runs the swallowed request. Scoped to canSave so a
+            // future sample-card caller (deliberately never the selected card) is untouched.
+            if (canSave && DataContext is ViewModels.MainViewModel current
+                && !ReferenceEquals(current.Stats.LastSessionCard, card))
+            {
+                return;
+            }
             var rendered = SessionCardRenderer.Render(card, art, platinum);
             _shownRecap = (card, rendered);
             RecapCardImage.Source = rendered;
