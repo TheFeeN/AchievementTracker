@@ -4549,7 +4549,18 @@ internal static partial class Program
             root, "src", "AchievementTracker.App", "Views", "NotificationWindow.xaml.cs"));
         True(toast.Contains("HeaderText.Text = celebration;", StringComparison.Ordinal));
         True(toast.Contains("TimeSpan.FromSeconds(7)", StringComparison.Ordinal)); // duration unchanged
-        True(toast.Contains("UnlockSound.Play();", StringComparison.Ordinal));     // same sound path
+        // Sweep 2026-08 P5 (0.52.59): "same sound path" means ShowUnlock's — but the bare
+        // needle also matched the Settings preview toast (ShowTest), so deleting the ping
+        // from the REAL funnel left every platform's unlocks silent, the pin green, and
+        // the obvious manual test fooled too (the preview button still pinged). Slice the
+        // funnel's body, the ShowNowPlaying technique from the now-playing check.
+        var celebrationFunnel = toast.IndexOf(
+            "public static void ShowUnlock", StringComparison.Ordinal);
+        var celebrationFunnelEnd = toast.IndexOf(
+            "public static void", celebrationFunnel + 1, StringComparison.Ordinal);
+        True(celebrationFunnel >= 0 && celebrationFunnelEnd > celebrationFunnel);
+        True(toast[celebrationFunnel..celebrationFunnelEnd].Contains(
+            "UnlockSound.Play();", StringComparison.Ordinal));     // same sound path
     }
 
     private static async Task CheckMutedLockedIconsAsync()
@@ -7828,8 +7839,18 @@ internal static partial class Program
         True(psn.Contains("class PsnViewModel : ObservableObject, IAsyncDisposable", StringComparison.Ordinal));
 
         // MainViewModel's dispose stops both UI timers (the 30 s clock is a field now).
-        True(main.Contains("_refreshClock.Stop();", StringComparison.Ordinal));
-        True(main.Contains("_unlockBannerTimer.Stop();", StringComparison.Ordinal));
+        // Sweep 2026-08 P4 (0.52.59): the banner-timer needle occurs at FOUR sites — the
+        // tick's one-shot self-stop, two ordinary banner-lifecycle restarts, and dispose —
+        // so removing the DISPOSE stop (the literal M-01 finding: timers surviving normal
+        // window shutdown) left three lifecycle occurrences holding the bare pin green.
+        // The refresh-clock stop is unique to dispose; the banner stop is tied to it, and
+        // the bound is load-bearing — with the dispose stop deleted, the forward search
+        // lands on a banner-lifecycle copy two thousand lines away.
+        var disposeClockStop = main.IndexOf("_refreshClock.Stop();", StringComparison.Ordinal);
+        True(disposeClockStop >= 0);
+        var disposeBannerStop = main.IndexOf(
+            "_unlockBannerTimer.Stop();", disposeClockStop, StringComparison.Ordinal);
+        True(disposeBannerStop >= 0 && disposeBannerStop - disposeClockStop < 80);
 
         // The window defers its first close through the bounded shutdown helper.
         True(window.Contains("Closing +=", StringComparison.Ordinal));

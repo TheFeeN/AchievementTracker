@@ -1832,7 +1832,18 @@ internal static partial class Program
         var appRoot = Path.Combine(root, "src", "AchievementTracker.App");
         var notification = File.ReadAllText(
             Path.Combine(appRoot, "Views", "NotificationWindow.xaml.cs"));
-        True(notification.Contains("UnlockSound.Play();", StringComparison.Ordinal));
+        // Sweep 2026-08 P5 (0.52.59): "one hook at the shared notification funnel" — but
+        // the bare needle also matched the Settings preview toast (ShowTest), so deleting
+        // the ping from the REAL funnel left every platform's unlocks silent while the pin
+        // stayed green, and the obvious manual test was fooled too: the Settings preview
+        // button still pinged. Slice the funnel's body and assert the hook inside it.
+        var soundFunnel = notification.IndexOf(
+            "public static void ShowUnlock", StringComparison.Ordinal);
+        var soundFunnelEnd = notification.IndexOf(
+            "public static void", soundFunnel + 1, StringComparison.Ordinal);
+        True(soundFunnel >= 0 && soundFunnelEnd > soundFunnel);
+        True(notification[soundFunnel..soundFunnelEnd].Contains(
+            "UnlockSound.Play();", StringComparison.Ordinal));
         var sound = File.ReadAllText(Path.Combine(appRoot, "UnlockSound.cs"));
         True(sound.Contains("catch (Exception ex)", StringComparison.Ordinal));
         True(sound.Contains("Assets/unlock-ping.wav", StringComparison.Ordinal));
@@ -3504,7 +3515,27 @@ internal static partial class Program
         // Wiring: all three platforms feed the recorder; the card and export exist.
         var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
         var mainVm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"));
-        True(mainVm.Contains("ObserveSession(\"Steam\"", StringComparison.Ordinal));
+        // Sweep 2026-08 P4 (0.52.59): the Steam needle was a loosened PREFIX that any of
+        // what are now THREE call sites satisfied (the sweep counted two; 0.52.53's
+        // heartbeat added a third — census rot, again), so the PRIMARY feed could die
+        // while the defensive early-return branch held the pin green — and the primary's
+        // arguments, the exact call the owner-reported 1 Aug 2026 "App 1353300" name fix
+        // rides on, were not pinned at all. Each site now carries its own pin: the
+        // unresolved-name early return, the primary feed (head and both arguments tied
+        // together at one site), and the 0.52.53 heartbeat (cadence is behaviourally
+        // checked in the recorder checks; this pins the wiring).
+        True(mainVm.Contains("ObserveSession(\"Steam\", null, null);", StringComparison.Ordinal));
+        var steamFeedArg = mainVm.IndexOf(
+            "appId?.ToString(System.Globalization.CultureInfo.InvariantCulture),",
+            StringComparison.Ordinal);
+        True(steamFeedArg >= 0);
+        var steamFeedHead = mainVm.IndexOf(
+            "ObserveSession(\"Steam\",", steamFeedArg - 80, StringComparison.Ordinal);
+        True(steamFeedHead >= 0 && steamFeedHead < steamFeedArg);
+        var steamFeedName = mainVm.IndexOf(
+            "sessionName);", steamFeedArg, StringComparison.Ordinal);
+        True(steamFeedName >= 0 && steamFeedName - steamFeedArg < 100);
+        True(mainVm.Contains("ObserveSession(\"Steam\", key, null);", StringComparison.Ordinal));
         True(mainVm.Contains("ObserveSession(\"Xbox\", key, name)", StringComparison.Ordinal));
         True(mainVm.Contains("ObserveSession(\"PlayStation\", key, name)", StringComparison.Ordinal));
         var xaml = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml"));
@@ -11886,7 +11917,12 @@ internal static partial class Program
         var glowMainVm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"));
         True(glowMainVm.Contains("GetSteamAppsWithUnseenBatches(", StringComparison.Ordinal));
         True(glowMainVm.Contains("MarkSteamContentBatchesSeen(", StringComparison.Ordinal));
-        True(glowMainVm.Contains("row.HasUnseenContentBatch = true", StringComparison.Ordinal));
+        // Sweep 2026-08 P4 (0.52.59): ONE handler sets this flag in TWO platform branches
+        // (Steam and Xbox arms of OnContentBatchCreated), and deleting either left the
+        // other holding a bare Contains green while that platform's LIVE glow silently
+        // died (durable in cache, so it healed at the next library build — the reason
+        // this stayed MED). The claim is both branches: count them.
+        Equal(2, CountOf(glowMainVm, "row.HasUnseenContentBatch = true"));
         var glowXboxVm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "XboxViewModel.cs"));
         True(glowXboxVm.Contains("GetXboxTitlesWithUnseenBatches(", StringComparison.Ordinal));
         True(glowXboxVm.Contains("MarkXboxContentBatchesSeen(", StringComparison.Ordinal));
@@ -13289,8 +13325,19 @@ internal static partial class Program
         // reports its real cadence instead of the library summary.
         var root = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
         var main = File.ReadAllText(Path.Combine(root, "ViewModels", "MainViewModel.cs"));
-        True(main.Contains("if (game is null && !wasBusy && Games.Count > 0)", StringComparison.Ordinal));
-        True(main.Contains("StatusMessage = LoadedSummaryLine();", StringComparison.Ordinal));
+        // Sweep 2026-08 P4 (0.52.59): the Steam body needle also matches LoadLibraryAsync's
+        // post-load repaint, and the guard pin was not tied to the same site — so regressing
+        // the deselect arm's body (e.g. to StatusMessage = "";) left the guard satisfied at
+        // the deselect arm and the body satisfied at the repaint. Steam is the one platform
+        // with no in-process deselect coverage here (constructing MainViewModel drags the
+        // whole unlock centre), so this tie IS the coverage. Same idiom as the Xbox arm
+        // below (P2, 0.52.57).
+        var steamDeselect = main.IndexOf(
+            "if (game is null && !wasBusy && Games.Count > 0)", StringComparison.Ordinal);
+        True(steamDeselect >= 0);
+        var steamNeutral = main.IndexOf(
+            "StatusMessage = LoadedSummaryLine();", steamDeselect, StringComparison.Ordinal);
+        True(steamNeutral >= 0 && steamNeutral - steamDeselect < 100);
         // Sweep 2026-08 P2 (0.52.57): "StatusMessage = NeutralStatusLine();" also matches
         // the game-ended branch of the presence handler (a different concern, 3 Aug 2026),
         // so a text-preserving substitution at the DESELECT arm — an inline library-summary
