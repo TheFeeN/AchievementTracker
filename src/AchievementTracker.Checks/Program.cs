@@ -11032,11 +11032,20 @@ internal static partial class Program
                 activeTitleCount: 1, minimumPollSeconds: 30));
 
         // ...and the view model must feed it the real count and the real floor.
+        // Sweep 2026-08 P2 (0.52.57): the floor needle occurs at THREE sites (the coverage
+        // repaint, NeutralStatusLine, and the presence tick), so regressing the presence
+        // tick's floor to a literal 60 — exactly the desync the comment above names — left
+        // the other two holding the bare pin green. The count needle is unique to the
+        // presence tick, so the floor is now scoped to it: the two arguments are adjacent
+        // in the same call, and the bound keeps the pin from drifting to a later site.
         var xboxVm = File.ReadAllText(Path.Combine(
             FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels", "XboxViewModel.cs"));
-        True(xboxVm.Contains("presence.ActiveTitles.Count,", StringComparison.Ordinal));
-        True(xboxVm.Contains("_watcherOptions.MinimumAchievementInterval.TotalSeconds",
-            StringComparison.Ordinal));
+        var tickCount = xboxVm.IndexOf("presence.ActiveTitles.Count,", StringComparison.Ordinal);
+        True(tickCount >= 0);
+        var tickFloor = xboxVm.IndexOf(
+            "(int)_watcherOptions.MinimumAchievementInterval.TotalSeconds);",
+            tickCount, StringComparison.Ordinal);
+        True(tickFloor >= 0 && tickFloor - tickCount < 120);
         return Task.CompletedTask;
     }
 
@@ -11151,8 +11160,17 @@ internal static partial class Program
         True(xboxVm.Contains("_rtaWatcher.ProgressUpdated", StringComparison.Ordinal)); // RTA V2
         True(xboxVm.Contains("OnRtaProgress(update)", StringComparison.Ordinal));
         True(xboxVm.Contains("_rtaConnection.AuthRequired", StringComparison.Ordinal));
-        True(xboxVm.Contains("XboxRtaStatus.Line", StringComparison.Ordinal));
-        True(xboxVm.Contains("_settings.XboxRtaEnabled", StringComparison.Ordinal));
+        // Sweep 2026-08 P2 (0.52.57): both of these needles were bare and multi-site.
+        // "XboxRtaStatus.Line" matched the tooltip hookup AND the Health page's
+        // RtaHealthLine() — hardcoding the tooltip's line left the Health call holding the
+        // pin green. "_settings.XboxRtaEnabled" matched FIVE sites, three display-only —
+        // deleting the toggle from ConfigureRta's gate started the socket with the owner's
+        // off-switch on while the pin stayed green. Each is now the verbatim meant site:
+        // the tooltip's if-header, and the achievement-RTA startup gate.
+        True(xboxVm.Contains("if (XboxRtaStatus.Line(", StringComparison.Ordinal));
+        True(xboxVm.Contains(
+            "if (refreshToken is null || !_settings.XboxRtaEnabled)",
+            StringComparison.Ordinal));
         // Candidate 5: the poll-relief seam reaches the watcher, and the active-title
         // status line goes through the Core wording table (honest stretched cadence).
         True(xboxVm.Contains("rtaCovered: IsRtaCovering", StringComparison.Ordinal));
@@ -13218,8 +13236,19 @@ internal static partial class Program
         var main = File.ReadAllText(Path.Combine(root, "ViewModels", "MainViewModel.cs"));
         True(main.Contains("if (game is null && !wasBusy && Games.Count > 0)", StringComparison.Ordinal));
         True(main.Contains("StatusMessage = LoadedSummaryLine();", StringComparison.Ordinal));
+        // Sweep 2026-08 P2 (0.52.57): "StatusMessage = NeutralStatusLine();" also matches
+        // the game-ended branch of the presence handler (a different concern, 3 Aug 2026),
+        // so a text-preserving substitution at the DESELECT arm — an inline library-summary
+        // string instead of the cadence-aware NeutralStatusLine() — kept this pin green
+        // while the in-process assertion above cannot tell the two texts apart (its VM has
+        // no running title). The guard is unique in the file; the body is now tied to it.
         var xboxSource = File.ReadAllText(Path.Combine(root, "ViewModels", "XboxViewModel.cs"));
-        True(xboxSource.Contains("StatusMessage = NeutralStatusLine();", StringComparison.Ordinal));
+        var xboxDeselect = xboxSource.IndexOf(
+            "if (game is null && !wasBusy && Games.Count > 0)", StringComparison.Ordinal);
+        True(xboxDeselect >= 0);
+        var xboxNeutral = xboxSource.IndexOf(
+            "StatusMessage = NeutralStatusLine();", xboxDeselect, StringComparison.Ordinal);
+        True(xboxNeutral >= 0 && xboxNeutral - xboxDeselect < 100);
     }
 
     private static async Task CheckDeselectGameAsync()

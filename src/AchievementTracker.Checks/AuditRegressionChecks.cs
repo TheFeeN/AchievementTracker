@@ -1280,12 +1280,37 @@ internal static partial class Program
             True(reconfigure >= 0 && reset > reconfigure && firstAwait > reset);
         }
 
+        // Sweep 2026-08 P2 (0.52.57): each of these four needles occurs TWICE in its file —
+        // ClearPresenceForReconfigure() AND the idle "nothing playing" branch of
+        // OnPresenceChanged null the same fields — so deleting a field's line from the
+        // reconfigure reset left the idle twin holding the bare pin green, while the stale
+        // private field survived an account switch invisibly (the driven assertions above read
+        // only the public IsGameRunning/CurrentlyPlayingText, which the reset sets
+        // independently, and the stale ids/names feed the presence game-matching with no
+        // IsGameRunning guard). Scope each pin INSIDE the reset method: search forward from
+        // its declaration and bound the distance — the fields are the method's first
+        // statements, and the idle twins sit hundreds of lines EARLIER in both files, so a
+        // forward search cannot alias to them.
         var xboxSource = File.ReadAllText(Path.Combine(viewModelRoot, "XboxViewModel.cs"));
-        True(xboxSource.Contains("_activeTitleId = null;", StringComparison.Ordinal));
+        var xboxReset = xboxSource.IndexOf(
+            "internal void ClearPresenceForReconfigure()", StringComparison.Ordinal);
+        True(xboxReset >= 0);
+        var xboxTitleId = xboxSource.IndexOf(
+            "_activeTitleId = null;", xboxReset, StringComparison.Ordinal);
+        True(xboxTitleId >= 0 && xboxTitleId - xboxReset < 200);
         var psnSource = File.ReadAllText(Path.Combine(viewModelRoot, "PsnViewModel.cs"));
-        True(psnSource.Contains("_activePresenceTitleId = null;", StringComparison.Ordinal));
-        True(psnSource.Contains("_activePresenceGameName = null;", StringComparison.Ordinal));
-        True(psnSource.Contains("_activePresencePlatform = null;", StringComparison.Ordinal));
+        var psnReset = psnSource.IndexOf(
+            "internal void ClearPresenceForReconfigure()", StringComparison.Ordinal);
+        True(psnReset >= 0);
+        var psnTitleId = psnSource.IndexOf(
+            "_activePresenceTitleId = null;", psnReset, StringComparison.Ordinal);
+        True(psnTitleId >= 0 && psnTitleId - psnReset < 200);
+        var psnGameName = psnSource.IndexOf(
+            "_activePresenceGameName = null;", psnReset, StringComparison.Ordinal);
+        True(psnGameName >= 0 && psnGameName - psnReset < 250);
+        var psnPlatform = psnSource.IndexOf(
+            "_activePresencePlatform = null;", psnReset, StringComparison.Ordinal);
+        True(psnPlatform >= 0 && psnPlatform - psnReset < 300);
     }
 
     // M-11 Part 1 (Phase 3 Package E, 0.43.1): the PSN activity poll delivers the first
