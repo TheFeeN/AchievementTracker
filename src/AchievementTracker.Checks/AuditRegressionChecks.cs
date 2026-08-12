@@ -725,7 +725,18 @@ internal static partial class Program
         True(toastXaml.Contains("<app:SafeRemoteImage", StringComparison.Ordinal));
         True(toastXaml.Contains("DecodePixelWidth=\"64\"", StringComparison.Ordinal));
         True(toast.Contains("IconImage.Url = unlock.Def.IconUrl", StringComparison.Ordinal));
-        True(safeImage.Contains("App.Images.DownloadAsync", StringComparison.Ordinal));
+        // Sweep 2026-08 P1 (0.52.55): the bare "App.Images.DownloadAsync" needle was satisfied
+        // by EITHER fetch site — rewriting one branch to resolve its URL through WPF directly
+        // kept the pin green off the other, over the shipped IconUrlPolicy hardening this claim
+        // guards. Pin the PRIMARY fetch verbatim (the fallback walk's verbatim pin lives in the
+        // 0.52.7 art checks), count both sites so a third fetch path cannot appear unvetted,
+        // and deny the control the WPF URL-direct property outright — the negative pin the
+        // converters and toast already had and this file did not.
+        True(safeImage.Contains(
+            "bytes = await App.Images.DownloadAsync(Url, cancellation.Token);",
+            StringComparison.Ordinal));
+        Equal(2, CountOf(safeImage, "App.Images.DownloadAsync("));
+        True(!safeImage.Contains("UriSource", StringComparison.Ordinal));
         True(downloader.Contains("AllowAutoRedirect = false", StringComparison.Ordinal));
         True(!converters.Contains("SafeIconConverter", StringComparison.Ordinal));
         True(!converters.Contains("UriSource", StringComparison.Ordinal));
@@ -8435,7 +8446,20 @@ internal static partial class Program
             root, "src", "AchievementTracker.Core", "Psn", "PsnClient.cs"));
 
         True(app.Contains("DiagnosticLog.ConfigureForProcess", StringComparison.Ordinal));
-        True(app.Contains("DiagnosticLog.Current.WriteException", StringComparison.Ordinal));
+        // Sweep 2026-08 P1 (0.52.55): App.xaml.cs holds THREE WriteException sites, and the two
+        // secondary catches (Dispatcher.OpenDiagnostics, Dispatcher.GracefulClose) held the bare
+        // needle green while the PRIMARY write — the only one that persists the ORIGINAL fault
+        // and mints the correlation id — could be replaced by a bare Guid, leaving the crash
+        // dialog quoting a reference that matches nothing in the log. Pin the primary's two
+        // halves (the correlated assignment; the Fatal-severity original-fault argument shape,
+        // which the GracefulClose catch does not share) and the dialog line that quotes it.
+        True(app.Contains(
+            "var correlationId = DiagnosticLog.Current.WriteException(",
+            StringComparison.Ordinal));
+        True(app.Contains(
+            "\"Application\", \"Dispatcher\", args.Exception, severity: \"Fatal\")",
+            StringComparison.Ordinal));
+        True(app.Contains("Diagnostic reference: {correlationId}", StringComparison.Ordinal));
         True(app.Contains("args.Handled = true", StringComparison.Ordinal));
         True(app.Contains("_handlingFatalDispatcherException", StringComparison.Ordinal));
         True(app.Contains("window.Close()", StringComparison.Ordinal));

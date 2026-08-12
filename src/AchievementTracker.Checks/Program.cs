@@ -4099,7 +4099,14 @@ internal static partial class Program
         True(window.Contains("new Microsoft.Win32.SaveFileDialog", StringComparison.Ordinal));
         // An existing file is never overwritten — two sessions of the same game on the same
         // day with the same count generate the same name, and losing the first is silent.
-        True(window.Contains("UniquePath(", StringComparison.Ordinal));
+        // Sweep 2026-08 P1 (0.52.55): the bare "UniquePath(" needle was satisfied by the METHOD
+        // DECLARATION alone — regress the call to a plain Path.Combine and the orphaned private
+        // helper held the pin green (no warning, no -warnaserror catch) while exported recap
+        // PNGs silently overwrote. Pin the CALL verbatim; the declaration cannot exist unused
+        // behind it, because the call will not compile without it.
+        True(window.Contains(
+            "path = UniquePath(System.IO.Path.Combine(folder, name));",
+            StringComparison.Ordinal));
         return Task.CompletedTask;
     }
 
