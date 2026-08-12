@@ -3356,7 +3356,16 @@ internal static partial class Program
         var statsVm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "StatsViewModel.cs"));
         True(statsVm.Contains("_digestWindowSet = true;", StringComparison.Ordinal));
         var xaml = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml"));
-        True(xaml.Contains("Stats.AwayTitle", StringComparison.Ordinal));
+        // Sweep 2026-08 P3 (0.52.58): the bare "Stats.AwayTitle" needle was satisfied by
+        // EITHER of two load-bearing sites, each masking the other — the DataTrigger that
+        // hides the whole card when there is nothing to show (the "first-ever launch shows
+        // nothing" rule this check's own header states) and the card's heading TextBlock.
+        // Each is now pinned by its own distinct attribute form.
+        True(xaml.Contains(
+            "<DataTrigger Binding=\"{Binding Stats.AwayTitle}\" Value=\"\">",
+            StringComparison.Ordinal));
+        True(xaml.Contains(
+            "<TextBlock Text=\"{Binding Stats.AwayTitle}\"", StringComparison.Ordinal));
         return Task.CompletedTask;
     }
 
@@ -4084,13 +4093,30 @@ internal static partial class Program
             StringComparison.Ordinal));
 
         // Auto-open selects the tab; no window appears over a running game.
-        True(window.Contains("PlatformTabs.SelectedItem = RecapTab", StringComparison.Ordinal));
+        // Sweep 2026-08 P3 (0.52.58): the bare tab-select needle was satisfied by the
+        // toast-CLICK handler — the user-initiated path, the opposite of the auto-open
+        // property this comment claims — so gutting the RecapAutoOpen branch stayed green.
+        // Pin the gated statement whole.
+        True(window.Contains(
+            "if (viewModel.RecapAutoOpen) PlatformTabs.SelectedItem = RecapTab;",
+            StringComparison.Ordinal));
 
         // The card can be copied to the clipboard as well as saved (owner request, 2 Aug
         // 2026: "saves having to download multiple .PNGs"), from a right-click on the card
         // itself as well as a button — and it copies the bitmap that is ON SCREEN.
-        True(xaml.Contains("Click=\"CopyRecapCard_Click\"", StringComparison.Ordinal));
-        True(xaml.Contains("<MenuItem Header=\"Copy image\"", StringComparison.Ordinal));
+        // Sweep 2026-08 P3 (0.52.58): an explicitly DUAL-surface claim was pinned by one
+        // bare needle — removing the wiring from either surface was masked by the other,
+        // and the old MenuItem pin proved the item EXISTED, not that it was wired. Pin the
+        // context-menu item whole, and tie the button's Click to its Content within the
+        // one element.
+        True(xaml.Contains(
+            "<MenuItem Header=\"Copy image\" Click=\"CopyRecapCard_Click\" />",
+            StringComparison.Ordinal));
+        var copyButton = xaml.IndexOf("Content=\"Copy image\"", StringComparison.Ordinal);
+        True(copyButton >= 0);
+        var copyClick = xaml.IndexOf(
+            "Click=\"CopyRecapCard_Click\"", copyButton, StringComparison.Ordinal);
+        True(copyClick >= 0 && copyClick - copyButton < 250);
         True(window.Contains("Clipboard.SetImage(shown.Bitmap)", StringComparison.Ordinal));
 
         // A configured screenshot folder saves in one click; without one the dialog stays,
@@ -11424,7 +11450,18 @@ internal static partial class Program
         var appXaml = File.ReadAllText(Path.Combine(appRoot, "App.xaml"));
         True(appXaml.Contains("x:Key=\"ContentGroupStyle\"", StringComparison.Ordinal));
         var mainXaml = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml"));
-        True(mainXaml.Contains("ContentGroupStyle", StringComparison.Ordinal));
+        // Sweep 2026-08 P3 (0.52.58): the bare needle was satisfied by the Steam or Xbox
+        // list's copy while this check's own claim names the PLAYSTATION list. Slice the
+        // PlayStation TabItem and assert inside it. (The all-three-lists count lives in
+        // the Phase 2 launch-boundary check — a correction to the sweep record, which
+        // said nothing guarded the collective.)
+        var psnTabStart = mainXaml.IndexOf(
+            "<TabItem AutomationProperties.Name=\"PlayStation\">", StringComparison.Ordinal);
+        var psnTabEnd = mainXaml.IndexOf(
+            "<TabItem x:Name=\"StatsTab\"", StringComparison.Ordinal);
+        True(psnTabStart >= 0 && psnTabEnd > psnTabStart);
+        True(mainXaml[psnTabStart..psnTabEnd].Contains(
+            "<StaticResource ResourceKey=\"ContentGroupStyle\" />", StringComparison.Ordinal));
     }
 
     // DLC separation Phase 2 (docs/DLC-SEPARATION-PLAN.md): Xbox cert's exactly-
@@ -12943,7 +12980,25 @@ internal static partial class Program
         True(statsHeader.Contains("FontSize=\"14\" FontWeight=\"Bold\"", StringComparison.Ordinal));
         True(!statsHeader.Contains("PlayingGreen", StringComparison.Ordinal));
         var windowCode = File.ReadAllText(Path.Combine(root, "MainWindow.xaml.cs"));
-        True(windowCode.Contains("viewModel.Stats.MarkRecapSeen();", StringComparison.Ordinal));
+        // Sweep 2026-08 P3 (0.52.58): TWO distinct owner behaviours share this needle —
+        // the recap-toast click must mark seen ITSELF (selecting an already-selected tab
+        // raises no SelectionChanged, the 0.51.x lesson) and opening the tab must clear
+        // the dot (the rule this check's comment states). Each was maskable by the other;
+        // both are now scoped to their own site, and the toast bound is load-bearing —
+        // with the toast call deleted, the forward search lands on the tab-open copy
+        // thousands of characters away.
+        var toastHandler = windowCode.IndexOf(
+            "viewModel.RecapViewRequested += () =>", StringComparison.Ordinal);
+        True(toastHandler >= 0);
+        var toastSeen = windowCode.IndexOf(
+            "viewModel.Stats.MarkRecapSeen();", toastHandler, StringComparison.Ordinal);
+        True(toastSeen >= 0 && toastSeen - toastHandler < 900);
+        var tabOpenGuard = windowCode.IndexOf(
+            "if (ReferenceEquals(PlatformTabs.SelectedItem, RecapTab))", StringComparison.Ordinal);
+        True(tabOpenGuard >= 0);
+        var tabOpenSeen = windowCode.IndexOf(
+            "viewModel.Stats.MarkRecapSeen();", tabOpenGuard, StringComparison.Ordinal);
+        True(tabOpenSeen >= 0 && tabOpenSeen - tabOpenGuard < 150);
         return Task.CompletedTask;
     }
 

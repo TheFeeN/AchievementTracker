@@ -2499,8 +2499,20 @@ internal static partial class Program
         True(!body.Contains("UnlockWindowRaise.Raise", StringComparison.Ordinal));
         True(toast.Contains("_openGame?.Invoke();", StringComparison.Ordinal));
         var mainWindow = File.ReadAllText(Path.Combine(root, "MainWindow.xaml.cs"));
-        True(mainWindow.Contains("PlatformTabs.SelectedIndex = platformTabIndex;", StringComparison.Ordinal));
-        True(mainWindow.Contains("Activate();", StringComparison.Ordinal));
+        // Sweep 2026-08 P3 (0.52.58): "Activate();" also appears in the recap-toast and
+        // content-batch-toast handlers, so deleting it from OpenRunningGame — the method
+        // this pin pair describes — left the toast handlers holding the pin green while
+        // the now-playing click restored the window without fronting or focusing it.
+        // Slice the method, the same technique the ShowNowPlaying assertions above use.
+        var openRunning = mainWindow.IndexOf(
+            "private void OpenRunningGame(", StringComparison.Ordinal);
+        True(openRunning >= 0);
+        var openActivate = mainWindow.IndexOf(
+            "Activate();", openRunning, StringComparison.Ordinal);
+        True(openActivate >= 0 && openActivate - openRunning < 500);
+        var openTabSelect = mainWindow.IndexOf(
+            "PlatformTabs.SelectedIndex = platformTabIndex;", openRunning, StringComparison.Ordinal);
+        True(openTabSelect >= 0 && openTabSelect - openRunning < 500);
         var settingsView = File.ReadAllText(Path.Combine(root, "Views", "SettingsPanel.xaml.cs"));
         True(settingsView.Contains("_settings.ShowNowPlayingToast = NowPlayingToastBox.IsChecked == true;", StringComparison.Ordinal));
         var mainVm = File.ReadAllText(Path.Combine(root, "ViewModels", "MainViewModel.cs"));
@@ -7607,7 +7619,17 @@ internal static partial class Program
         True(mainViewModel.Contains("_watcher.ProgressRefreshed +=", StringComparison.Ordinal));
         True(mainViewModel.Contains("item.ProgressCurrent = fresh.Current", StringComparison.Ordinal));
         True(mainViewModel.Contains("item.ProgressTarget = fresh.Target", StringComparison.Ordinal));
-        True(mainWindow.Contains("Command=\"{Binding RefreshGameCommand}\"", StringComparison.Ordinal));
+        // Sweep 2026-08 P3 (0.52.58): the Refresh-button markup is duplicated once per
+        // platform pane, so deleting the STEAM pane's button — this Steam-specific check's
+        // subject — left the pin satisfied by the Xbox or PlayStation copy. Slice the
+        // Steam TabItem (the first tab; it ends where the Xbox tab begins).
+        var steamTabStart = mainWindow.IndexOf(
+            "<TabItem AutomationProperties.Name=\"Steam\">", StringComparison.Ordinal);
+        var steamTabEnd = mainWindow.IndexOf(
+            "<TabItem AutomationProperties.Name=\"Xbox\">", StringComparison.Ordinal);
+        True(steamTabStart >= 0 && steamTabEnd > steamTabStart);
+        True(mainWindow[steamTabStart..steamTabEnd].Contains(
+            "Command=\"{Binding RefreshGameCommand}\"", StringComparison.Ordinal));
         True(watcher.Contains("ProgressFallbackInterval", StringComparison.Ordinal));
         True(watcher.Contains("forceProgressRefresh = true", StringComparison.Ordinal));
 
@@ -7873,12 +7895,29 @@ internal static partial class Program
             "src", "AchievementTracker.App", "MainWindow.xaml"));
         True(xboxVm.Contains("_watcher.AuthRequired +=", StringComparison.Ordinal));
         True(xboxVm.Contains("ConnectionAlert = text", StringComparison.Ordinal));
-        True(mainWindow.Contains("Visibility=\"{Binding HasConnectionAlert", StringComparison.Ordinal));
-        True(mainWindow.Contains("Text=\"{Binding ConnectionAlert}\"", StringComparison.Ordinal));
-        True(mainWindow.Contains("AutomationProperties.Name=\"Open Xbox connection settings\"",
-            StringComparison.Ordinal));
-        True(mainWindow.Contains("Command=\"{Binding DataContext.OpenSettingsCommand", StringComparison.Ordinal));
-        True(mainWindow.Contains("Grid.RowSpan=\"3\"", StringComparison.Ordinal));
+        // Sweep 2026-08 P3 (0.52.58): every MainWindow.xaml needle below had a structurally
+        // identical twin elsewhere — the PlayStation tab carries the same alert banner,
+        // FOUR buttons bind OpenSettingsCommand, and four unrelated grids carry
+        // RowSpan="3" — so a regression confined to the XBOX banner (this check's subject)
+        // kept each pin green off another tab's markup. Slice the Xbox TabItem and assert
+        // inside it; the repair button's Command is additionally tied to the banner's
+        // unique automation name, because the Xbox slice alone still holds the
+        // connect-overlay CTA's copy of the same Command.
+        var xboxTabStart = mainWindow.IndexOf(
+            "<TabItem AutomationProperties.Name=\"Xbox\">", StringComparison.Ordinal);
+        var xboxTabEnd = mainWindow.IndexOf(
+            "<TabItem AutomationProperties.Name=\"PlayStation\">", StringComparison.Ordinal);
+        True(xboxTabStart >= 0 && xboxTabEnd > xboxTabStart);
+        var xboxTab = mainWindow[xboxTabStart..xboxTabEnd];
+        True(xboxTab.Contains("Visibility=\"{Binding HasConnectionAlert", StringComparison.Ordinal));
+        True(xboxTab.Contains("Text=\"{Binding ConnectionAlert}\"", StringComparison.Ordinal));
+        var alertButton = xboxTab.IndexOf(
+            "AutomationProperties.Name=\"Open Xbox connection settings\"", StringComparison.Ordinal);
+        True(alertButton >= 0);
+        var alertCommand = xboxTab.IndexOf(
+            "Command=\"{Binding DataContext.OpenSettingsCommand", alertButton, StringComparison.Ordinal);
+        True(alertCommand >= 0 && alertCommand - alertButton < 200);
+        True(xboxTab.Contains("Grid.RowSpan=\"3\"", StringComparison.Ordinal));
     }
 
     // M-10: server Retry-After values are clamped (a past HTTP date must never
