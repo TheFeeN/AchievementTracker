@@ -3476,11 +3476,25 @@ internal static partial class Program
         var appStartup = File.ReadAllText(Path.Combine(appRoot, "App.xaml.cs"));
         var identity = File.ReadAllText(Path.Combine(appRoot, "TaskbarIdentity.cs"));
         True(appStartup.Contains("TaskbarIdentity.Apply();", StringComparison.Ordinal));
-        True(identity.Contains("SetCurrentProcessExplicitAppUserModelID", StringComparison.Ordinal));
+        // Sweep 2026-08 P7 (0.52.61): the bare needle was also satisfied by the extern
+        // DECLARATION at the bottom of the file, so repointing Apply() at a no-op
+        // delegate — the identity never claimed, Shell grouping back on heuristics —
+        // left the pin green. This pin is the last link of a deliberate chain (the
+        // Apply() call and its before-the-window ordering are asserted around it); pin
+        // the full wiring line so Apply() provably reaches the native call.
+        True(identity.Contains(
+            "public static void Apply() => Apply(SetCurrentProcessExplicitAppUserModelID);",
+            StringComparison.Ordinal));
 
         // Native lookup stays pinned to System32 (CA5392, D-L01 precedent).
-        True(identity.Contains(
-            "[DefaultDllImportSearchPaths(DllImportSearchPath.System32)]", StringComparison.Ordinal));
+        // Sweep 2026-08 P7 (0.52.61): "stays pinned" quantifies over EVERY [DllImport]
+        // in the file, but the bare needle was satisfied by any ONE surviving attribute —
+        // stripping it from a single import reopened the D-L01 planting surface with the
+        // pin green. Count the attributes against the imports instead.
+        var dllImports = CountOf(identity, "[DllImport(");
+        True(dllImports > 0);
+        Equal(dllImports, CountOf(
+            identity, "[DefaultDllImportSearchPaths(DllImportSearchPath.System32)]"));
 
         // The identity string is a taskbar pinning/grouping key — changing it
         // between releases silently breaks the user's pinned entry.
@@ -4185,7 +4199,19 @@ internal static partial class Program
         True(settingsXaml.IndexOf("x:Name=\"SteamShowHiddenNamesBox\"", StringComparison.Ordinal) <
              settingsXaml.IndexOf("x:Name=\"SteamProblemSection\"", StringComparison.Ordinal));
         // PlayStation terminology: the PlayStation checkbox says trophies, never achievements.
-        True(settingsXaml.Contains("Show hidden trophies' names", StringComparison.Ordinal));
+        // Sweep 2026-08 P7 (0.52.61): the bare needle was also satisfied by the checkbox's
+        // AutomationProperties.Name mirror, so retitling the VISIBLE label to
+        // "achievements" — the exact wording drift this pin exists to forbid — left it
+        // green on the a11y string (which, per the recorded accessibility stance, is not
+        // the guarded surface). Slice the PSN checkbox and assert the visible TextBlock.
+        var psnHiddenBox = settingsXaml.IndexOf(
+            "x:Name=\"PsnShowHiddenNamesBox\"", StringComparison.Ordinal);
+        True(psnHiddenBox >= 0);
+        var psnHiddenBoxEnd = settingsXaml.IndexOf(
+            "</CheckBox>", psnHiddenBox, StringComparison.Ordinal);
+        True(psnHiddenBoxEnd > psnHiddenBox);
+        True(settingsXaml[psnHiddenBox..psnHiddenBoxEnd].Contains(
+            "<TextBlock Text=\"Show hidden trophies' names\" />", StringComparison.Ordinal));
 
         foreach (var (file, setting) in new[]
         {
@@ -8546,7 +8572,20 @@ internal static partial class Program
             StringComparison.Ordinal));
         True(app.Contains("Diagnostic reference: {correlationId}", StringComparison.Ordinal));
         True(app.Contains("args.Handled = true", StringComparison.Ordinal));
-        True(app.Contains("_handlingFatalDispatcherException", StringComparison.Ordinal));
+        // Sweep 2026-08 P7 (0.52.61): the re-entrancy guard is only live if BOTH halves
+        // exist — the read that short-circuits a second fatal fault to Shutdown(-1) and
+        // the arming set after it — but the bare needle was satisfied by the field
+        // DECLARATION alone, so either half could be deleted (the set: the guard never
+        // fires; the read: re-entrancy protection gone) with the pin green. Pin the
+        // guard read tied to its immediate shutdown, then the arming set after it.
+        var fatalGuard = app.IndexOf(
+            "if (_handlingFatalDispatcherException)", StringComparison.Ordinal);
+        True(fatalGuard >= 0);
+        var fatalGuardExit = app.IndexOf("Shutdown(-1);", fatalGuard, StringComparison.Ordinal);
+        True(fatalGuardExit >= 0 && fatalGuardExit - fatalGuard < 120);
+        var fatalArm = app.IndexOf(
+            "_handlingFatalDispatcherException = true;", fatalGuard, StringComparison.Ordinal);
+        True(fatalArm >= 0);
         True(app.Contains("window.Close()", StringComparison.Ordinal));
         True(app.Contains("Shutdown(-1)", StringComparison.Ordinal));
         True(app.Contains("must close to protect", StringComparison.Ordinal));
