@@ -419,6 +419,7 @@ internal static partial class Program
             ("A provisional Steam unlock advances the library row", CheckProvisionalUnlockAdvancesRowAsync),
             ("A recap adopts its game's real name late", CheckRecapAdoptsRealNameLateAsync),
             ("A newly tracked game opens once, without stealing the window", CheckAutoOpenTrackedGameAsync),
+            ("Show-only filters and recap auto-open obey their settings", CheckShowOnlyFiltersObeyTheirSettingsAsync),
             ("A blocked settings save retries and is never silent", CheckSettingsSaveRetryAsync),
             ("A stopped game clears the tracking line without stomping real news", CheckTrackingLineClearsAsync),
             ("Kept recaps are the last three plus one per platform", CheckRecapRetentionAsync),
@@ -5310,6 +5311,88 @@ internal static partial class Program
     // window raises. The middle two were UNCATCHABLE until 0.51.64 — every leg ran with the
     // setting at its default ON (the 5 August unfalsifiable-check class); the off/flip legs
     // below now vary it via the SettingsForChecks seam.
+    // Sweep 2026-08 chunk 2 — the four B-class coverage gaps (register item 12, 0.52.65).
+    // B-class means NO check touched the setting at all: nothing even claimed coverage,
+    // so nothing could go hollow — the setting's gate could be deleted outright and the
+    // suite stayed green. The "show only achievement/trophy games" filter was uncovered
+    // on ALL THREE platforms while its HideInactive/ShowHiddenNames siblings each had
+    // coverage, and the recap auto-open gate lives in MainWindow code-behind where no
+    // check looks. Every filter is driven behaviourally in BOTH directions through the
+    // real view predicate; auto-open gets its settings passthrough behaviourally plus a
+    // pin on the one-line code-behind gate (deleting the condition — the "ignore the
+    // setting" break the A-class lesson named — breaks the pinned line).
+    private static Task CheckShowOnlyFiltersObeyTheirSettingsAsync() => RunOnStaAsync(() =>
+    {
+        // Steam: HasAchievements is a KNOWN positive total; zero-count and count-unknown
+        // rows both hide under the filter.
+        var steam = new MainViewModel();
+        var steamHas = new GameItemViewModel(new OwnedGame(440, "Portal", 90, null));
+        steamHas.SetCounts(1, 15);
+        var steamNot = new GameItemViewModel(new OwnedGame(1840, "Soundtrack", 5, null));
+        steamNot.SetCounts(0, 0);
+        steam.Games.Add(steamHas);
+        steam.Games.Add(steamNot);
+        Equal(2, steam.GamesView.Cast<object>().Count());
+        steam.ShowOnlyAchievementGames = true;
+        True(ReferenceEquals(steam.GamesView.Cast<object>().Single(), steamHas));
+        steam.ShowOnlyAchievementGames = false;                    // both directions
+        Equal(2, steam.GamesView.Cast<object>().Count());
+
+        // Xbox: HasNoAchievements is gated on complete definitions, so the hidden row
+        // must be a genuinely empty title, not a degraded read.
+        var xbox = new XboxViewModel();
+        var xboxHas = new XboxGameItemViewModel(
+            new XboxGame("t1", "Halo", null, null, 10, 50, 100, 1000));
+        var xboxNot = new XboxGameItemViewModel(
+            new XboxGame("t2", "Xbox App", null, null, 0, 0, 0, 0));
+        xbox.Games.Add(xboxHas);
+        xbox.Games.Add(xboxNot);
+        Equal(2, xbox.GamesView.Cast<object>().Count());
+        xbox.ShowOnlyAchievementGames = true;
+        True(ReferenceEquals(xbox.GamesView.Cast<object>().Single(), xboxHas));
+        xbox.ShowOnlyAchievementGames = false;
+        Equal(2, xbox.GamesView.Cast<object>().Count());
+
+        // PlayStation.
+        var psn = new PsnViewModel();
+        var psnHas = new PsnGameItemViewModel(new PsnGame(
+            "NPWR12345_00", "trophy2", "Astro Bot", null, "PS5", DateTimeOffset.Now, 40,
+            new PsnTrophyCounts(10, 5, 2, 0), new PsnTrophyCounts(30, 10, 5, 1)));
+        var psnNot = new PsnGameItemViewModel(new PsnGame(
+            "NPWR99999_00", "trophy2", "Media App", null, "PS5", DateTimeOffset.Now, 0,
+            new PsnTrophyCounts(0, 0, 0, 0), new PsnTrophyCounts(0, 0, 0, 0)));
+        psn.Games.Add(psnHas);
+        psn.Games.Add(psnNot);
+        Equal(2, psn.GamesView.Cast<object>().Count());
+        psn.ShowOnlyTrophyGames = true;
+        True(ReferenceEquals(psn.GamesView.Cast<object>().Single(), psnHas));
+        psn.ShowOnlyTrophyGames = false;
+        Equal(2, psn.GamesView.Cast<object>().Count());
+
+        // Settings → view-model wiring: each filter reads its own setting at BOTH the
+        // initialize and the settings-reapply site — the behavioural legs above drive
+        // the property directly, so this is the half they cannot see.
+        var root = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var mainVm = File.ReadAllText(Path.Combine(root, "ViewModels", "MainViewModel.cs"));
+        Equal(2, CountOf(mainVm, "ShowOnlyAchievementGames = _settings.SteamShowOnlyAchievementGames;"));
+        var xboxVm = File.ReadAllText(Path.Combine(root, "ViewModels", "XboxViewModel.cs"));
+        Equal(2, CountOf(xboxVm, "ShowOnlyAchievementGames = settings.XboxShowOnlyAchievementGames;"));
+        var psnVm = File.ReadAllText(Path.Combine(root, "ViewModels", "PsnViewModel.cs"));
+        Equal(2, CountOf(psnVm, "ShowOnlyTrophyGames = settings.PsnShowOnlyTrophyGames;"));
+
+        // Recap auto-open (the fourth B-class gap): the settings passthrough is
+        // behavioural; the gate itself is ONE line of MainWindow code-behind, pinned
+        // whole so "ignore the setting" (deleting the condition) breaks the needle.
+        var recap = new MainViewModel();
+        True(!recap.RecapAutoOpen);
+        recap.SettingsForChecks.RecapAutoOpen = true;
+        True(recap.RecapAutoOpen);
+        var mainWindow = File.ReadAllText(Path.Combine(root, "MainWindow.xaml.cs"));
+        True(mainWindow.Contains(
+            "if (viewModel.RecapAutoOpen) PlatformTabs.SelectedItem = RecapTab;",
+            StringComparison.Ordinal));
+    });
+
     private static Task CheckAutoOpenTrackedGameAsync() => RunOnStaAsync(() =>
     {
         // STA because starting a session drives the real presence path, which reaches WPF
