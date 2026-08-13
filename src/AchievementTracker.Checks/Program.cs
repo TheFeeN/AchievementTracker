@@ -11954,6 +11954,23 @@ internal static partial class Program
                 .Contains("private bool hasUnseenContentBatch;", StringComparison.Ordinal));
         True(File.ReadAllText(Path.Combine(appRoot, "App.xaml"))
             .Contains("Binding HasUnseenContentBatch", StringComparison.Ordinal));
+        // Owner report (13 Aug 2026, 0.52.62): "whenever a game has a new achievement,
+        // the text is slightly blurry." A WPF Effect rasterises its whole subtree, so
+        // the glow's DropShadowEffect on the row's CONTENT border pushed every row
+        // TextBlock through a bitmap pass and cost it ClearType exactly while the row
+        // glowed. Both glow triggers must keep their effects, and both must sit on the
+        // childless underlay that precedes the content border (marked by its
+        // InputBindings) — never on an ancestor of the row's text.
+        var rowXaml = File.ReadAllText(Path.Combine(appRoot, "App.xaml"));
+        var rowTemplate = rowXaml.IndexOf("x:Key=\"GameRowTemplate\"", StringComparison.Ordinal);
+        True(rowTemplate >= 0);
+        var rowTemplateEnd = rowXaml.IndexOf("</DataTemplate>", rowTemplate, StringComparison.Ordinal);
+        True(rowTemplateEnd > rowTemplate);
+        var rowSlice = rowXaml[rowTemplate..rowTemplateEnd];
+        Equal(2, CountOf(rowSlice, "<DropShadowEffect"));
+        var rowContentBorder = rowSlice.IndexOf("<Border.InputBindings>", StringComparison.Ordinal);
+        True(rowContentBorder >= 0);
+        True(rowSlice.LastIndexOf("<DropShadowEffect", StringComparison.Ordinal) < rowContentBorder);
         var glowMainVm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"));
         True(glowMainVm.Contains("GetSteamAppsWithUnseenBatches(", StringComparison.Ordinal));
         True(glowMainVm.Contains("MarkSteamContentBatchesSeen(", StringComparison.Ordinal));
