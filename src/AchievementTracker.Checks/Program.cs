@@ -2663,7 +2663,26 @@ internal static partial class Program
             "src", "AchievementTracker.App", "App.xaml"));
         True(appXaml.Contains("Converter=\"{StaticResource GroupSummaryText}\"", StringComparison.Ordinal));
         True(appXaml.Contains("Converter=\"{StaticResource GroupCompleteVis}\"", StringComparison.Ordinal));
-        True(appXaml.Contains("Path=\"DataContext.GroupCountsVersion\"", StringComparison.Ordinal));
+        // Sweep 2026-08 P6 (0.52.60): "the version binding that forces reconversion" is
+        // one needle over TWO MultiBindings — the header counts text and the completion
+        // ✔ — so deleting it from either converter left the twin holding this pin green
+        // while that header surface silently stopped repainting on unlock state changes.
+        // The claim is each converter version-driven: assert the binding inside each
+        // converter's own MultiBinding body.
+        var summaryBinding = appXaml.IndexOf(
+            "Converter=\"{StaticResource GroupSummaryText}\"", StringComparison.Ordinal);
+        var summaryBindingEnd = appXaml.IndexOf(
+            "</MultiBinding>", summaryBinding, StringComparison.Ordinal);
+        True(summaryBinding >= 0 && summaryBindingEnd > summaryBinding);
+        True(appXaml[summaryBinding..summaryBindingEnd].Contains(
+            "Path=\"DataContext.GroupCountsVersion\"", StringComparison.Ordinal));
+        var completeBinding = appXaml.IndexOf(
+            "Converter=\"{StaticResource GroupCompleteVis}\"", StringComparison.Ordinal);
+        var completeBindingEnd = appXaml.IndexOf(
+            "</MultiBinding>", completeBinding, StringComparison.Ordinal);
+        True(completeBinding >= 0 && completeBindingEnd > completeBinding);
+        True(appXaml[completeBinding..completeBindingEnd].Contains(
+            "Path=\"DataContext.GroupCountsVersion\"", StringComparison.Ordinal));
     }
 
     // Owner request 31 July 2026 (approved queue #2): a backup restores as ONE staged unit
@@ -10998,7 +11017,28 @@ internal static partial class Program
 
         var appXaml = File.ReadAllText(Path.Combine(
             root, "src", "AchievementTracker.App", "App.xaml"));
-        True(appXaml.Contains("AccentProgressNew", StringComparison.Ordinal));
+        // Sweep 2026-08 P6 (0.52.60): "the shared template layers the bright underlay" —
+        // but the bare needle also matched the palette DEFINITION at the top of App.xaml
+        // (the theme half has its own pin below), so repointing the underlay bar's
+        // Foreground to the ordinary accent — both stacked bars one colour, the
+        // owner-requested 26 Jul 2026 gained-since-baseline highlight silently dead —
+        // left this pin green. Anchor the layering itself: the full-fill bar (bound to
+        // ProgressPercent) paints in the bright shade, and the baseline bar painted over
+        // it stays in the normal accent.
+        var underlayValue = appXaml.IndexOf(
+            "Value=\"{Binding ProgressPercent, Mode=OneWay}\"", StringComparison.Ordinal);
+        True(underlayValue >= 0);
+        var underlayShade = appXaml.IndexOf(
+            "Foreground=\"{DynamicResource AccentProgressNew}\"", underlayValue,
+            StringComparison.Ordinal);
+        True(underlayShade >= 0 && underlayShade - underlayValue < 300);
+        var overlayValue = appXaml.IndexOf(
+            "Value=\"{Binding BaselineProgressPercent, Mode=OneWay}\"", underlayShade,
+            StringComparison.Ordinal);
+        True(overlayValue >= 0 && overlayValue - underlayShade < 400);
+        var overlayShade = appXaml.IndexOf(
+            "Foreground=\"{DynamicResource Accent}\"", overlayValue, StringComparison.Ordinal);
+        True(overlayShade >= 0 && overlayShade - overlayValue < 300);
         True(appXaml.Contains("BaselineProgressPercent", StringComparison.Ordinal));
 
         var theme = File.ReadAllText(Path.Combine(
