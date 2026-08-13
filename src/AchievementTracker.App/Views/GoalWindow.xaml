@@ -49,11 +49,20 @@
              palette, the unlock-calendar precedent at popup scale. -->
         <Popup x:Name="DeadlinePopup" PlacementTarget="{Binding ElementName=DeadlineButton}"
                Placement="Bottom" StaysOpen="False" AllowsTransparency="True">
-            <Border Background="{DynamicResource BgPanel}" BorderBrush="{DynamicResource BorderMuted}"
-                    BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,4,10,10">
-                <Border.Effect>
-                    <DropShadowEffect BlurRadius="10" ShadowDepth="2" Opacity="0.5" />
-                </Border.Effect>
+            <Grid Margin="0,4,10,10">
+                <!-- Shadow underlay (the 0.52.62 glow-row precedent): a WPF Effect
+                     rasterises its whole subtree, so a shadow on the content border
+                     cost every TextBlock in the picker its ClearType. It lives on this
+                     childless sibling instead — same panel, same shadow, and the
+                     picker's text never enters a bitmap pass. -->
+                <Border Background="{DynamicResource BgPanel}" BorderBrush="{DynamicResource BorderMuted}"
+                        BorderThickness="1" CornerRadius="8">
+                    <Border.Effect>
+                        <DropShadowEffect BlurRadius="10" ShadowDepth="2" Opacity="0.5" />
+                    </Border.Effect>
+                </Border>
+                <Border Background="{DynamicResource BgPanel}" BorderBrush="{DynamicResource BorderMuted}"
+                        BorderThickness="1" CornerRadius="8" Padding="12">
                 <StackPanel>
                     <DockPanel Margin="2,0,2,8">
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
@@ -126,7 +135,8 @@
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
                 </StackPanel>
-            </Border>
+                </Border>
+            </Grid>
         </Popup>
 
         <TextBlock Text="Goal name" Foreground="{StaticResource TextMuted}"

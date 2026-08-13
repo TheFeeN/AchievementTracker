@@ -13030,6 +13030,20 @@ internal static partial class Program
         True(xaml.Contains("DeadlinePopup", StringComparison.Ordinal));
         True(xaml.Contains("OnPickerDay", StringComparison.Ordinal));
         True(!xaml.Contains("DeadlineBox", StringComparison.Ordinal));
+        // 0.52.63 (the 0.52.62 glow-row defect class): the popup's drop shadow sat on
+        // the border whose subtree is the whole picker, and a WPF Effect rasterises its
+        // subtree — so the picker's text rendered without ClearType. The shadow must
+        // live on the childless underlay BEFORE the popup's content border (the one
+        // carrying the picker's Padding), never on an ancestor of the text.
+        var pickerPopup = xaml.IndexOf("x:Name=\"DeadlinePopup\"", StringComparison.Ordinal);
+        True(pickerPopup >= 0);
+        var pickerPopupEnd = xaml.IndexOf("</Popup>", pickerPopup, StringComparison.Ordinal);
+        True(pickerPopupEnd > pickerPopup);
+        var pickerSlice = xaml[pickerPopup..pickerPopupEnd];
+        Equal(1, CountOf(pickerSlice, "<DropShadowEffect"));
+        var pickerContent = pickerSlice.IndexOf("Padding=\"12\"", StringComparison.Ordinal);
+        True(pickerContent >= 0);
+        True(pickerSlice.IndexOf("<DropShadowEffect", StringComparison.Ordinal) < pickerContent);
         var code = File.ReadAllText(Path.Combine(root, "Views", "GoalWindow.xaml.cs"));
         True(code.Contains("MonthGrid.Build", StringComparison.Ordinal));
         True(!code.Contains("DateTime.TryParse", StringComparison.Ordinal));
