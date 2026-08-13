@@ -6288,6 +6288,26 @@ internal static partial class Program
         Equal(0, AppSettings.ClampSessionResumeMinutes(-3));
         Equal(10, AppSettings.ClampSessionResumeMinutes(99));
         Equal(5, AppSettings.DefaultSessionResumeMinutes);
+
+        // Sweep 2026-08, register item 13 (0.52.66): the clamp's bounds were tested and
+        // the recorder takes the window as a per-call TimeSpan the checks vary — but no
+        // check pinned that MainViewModel actually PASSES the clamped setting at its two
+        // live-read sites (the observe path and the tick sweep). A break hardwiring the
+        // window to a constant was suite-invisible: owner-visible only as the Settings
+        // slider doing nothing. Both sites, each anchored to its own call head — the
+        // window is read LIVE so a Settings change applies to the session in progress.
+        var sessionVm = File.ReadAllText(Path.Combine(
+            FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
+        const string resumeWindow =
+            "TimeSpan.FromMinutes(AppSettings.ClampSessionResumeMinutes(_settings.SessionResumeMinutes)));";
+        var observeHead = sessionVm.IndexOf("var recap = Sessions.Observe(", StringComparison.Ordinal);
+        True(observeHead >= 0);
+        var observeWindow = sessionVm.IndexOf(resumeWindow, observeHead, StringComparison.Ordinal);
+        True(observeWindow >= 0 && observeWindow - observeHead < 400);
+        var tickHead = sessionVm.IndexOf("var due = Sessions.Tick(", StringComparison.Ordinal);
+        True(tickHead >= 0);
+        var tickWindow = sessionVm.IndexOf(resumeWindow, tickHead, StringComparison.Ordinal);
+        True(tickWindow >= 0 && tickWindow - tickHead < 400);
         return Task.CompletedTask;
     }
 
@@ -11272,6 +11292,28 @@ internal static partial class Program
         True(XboxPollStatus.CoverageRepaint(foreign, "", neutral) is null);
         True(XboxPollStatus.CoverageRepaint("", "", neutral) is null);
         True(XboxPollStatus.CoverageRepaint(null, "", neutral) is null);
+
+        // Sweep 2026-08, register item 14 (0.52.66): the CR-12 partial note must SURVIVE
+        // a coverage repaint — it is the owner's ONLY trace that a response could not be
+        // read in full and nothing was pruned (the freshness stamp is withheld for the
+        // same reason, so the climbing cached age has no other explanation). Production
+        // composes it as "{TrackingNote}{PartialNote}".TrimStart(), which matches NONE
+        // of the classifier's three exact shapes — the repaint reads it as foreign and
+        // leaves it alone in both directions. Pinned so a future "tidy-up" that extends
+        // ownership to these lines — stomping the CR-12 trace with cadence chatter on a
+        // gain, or replacing it with the neutral loaded-count line on a routine socket
+        // drop — goes red here.
+        True(SnapshotStatusText.PartialNote(isComplete: true).Length == 0);
+        var partialLive = (SnapshotStatusText.TrackingNote(true, 0, null)
+            + SnapshotStatusText.PartialNote(isComplete: false)).TrimStart();
+        var partialCached = (SnapshotStatusText.TrackingNote(false, 0, "49 min")
+            + SnapshotStatusText.PartialNote(isComplete: false)).TrimStart();
+        True(!SnapshotStatusText.IsTrackingNote(partialLive));
+        True(!SnapshotStatusText.IsTrackingNote(partialCached));
+        True(XboxPollStatus.CoverageRepaint(partialLive, note, neutral) is null);
+        True(XboxPollStatus.CoverageRepaint(partialCached, note, neutral) is null);
+        True(XboxPollStatus.CoverageRepaint(partialLive, "", neutral) is null);
+        True(XboxPollStatus.CoverageRepaint(partialCached, "", neutral) is null);
 
         // The wiring, exercised through the REAL view model (the selected-title loss
         // branch is reachable without Configure; both branches route the same rule, and
