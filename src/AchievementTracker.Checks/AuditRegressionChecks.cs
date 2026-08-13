@@ -1877,6 +1877,38 @@ internal static partial class Program
                 .GetAchievementsAsync("acct", "42", expectedTotal: 3);
             Equal(1, snap.Defs.Count);
             Equal(1, snap.PlayerState.Values.Count(s => s.Unlocked));
+
+            // Sweep register item 15 (0.52.67) — the openxbl-1 residual, composed at
+            // last. Codex (9 Aug 2026): the leg above proves the short modern snapshot
+            // is returned but "never composes that result with SaveXboxSnapshot, so it
+            // cannot detect the prune or freshness stamp". Composed here on a real
+            // cache: the short IsComplete result DOES prune the stored list down to
+            // itself — and the harm is bounded by exactly two things, both pinned,
+            // because if either regresses the prune becomes PERMANENT: ach_total keeps
+            // the high-water mark, and NeedsRefetch therefore re-fetches the title.
+            True(snap.IsComplete); // the property that authorises the prune
+            await WithCacheAsync(cache =>
+            {
+                cache.UpsertXboxGames("acct",
+                    [new XboxGame("42", "Legacy", null, null, 0, 0, 0, 0)]);
+                cache.SaveXboxSnapshot("acct", new XboxSnapshot(
+                    "42",
+                    [.. new[] { "10", "11", "12" }.Select(i =>
+                        new XboxAchievementDef(i, "scid-1", $"Ach {i}", "", "", false, "", 100, null))],
+                    new Dictionary<string, XboxAchievementState>(StringComparer.OrdinalIgnoreCase),
+                    DateTimeOffset.UtcNow));
+                Equal(3, cache.GetXboxGames("acct").Single(g => g.TitleId == "42").AchTotal);
+
+                cache.SaveXboxSnapshot("acct", snap);      // the residual's composition
+                var pruned = cache.TryLoadXboxSnapshot("acct", "42");
+                True(pruned is not null);
+                Equal(1, pruned!.Defs.Count);              // the prune is REAL — the residual
+                var row = cache.GetXboxGames("acct").Single(g => g.TitleId == "42");
+                Equal(3, row.AchTotal);                    // ...but the high-water mark held
+                True(XboxAchievementTotal.NeedsRefetch(
+                    pruned.Defs.Count, row.AchTotal, pruned.IsComplete)); // recovery guaranteed
+                return Task.CompletedTask;
+            });
         }
 
         // (e) The warm memo is the behaviour this fix copies, and it must keep working: once a
