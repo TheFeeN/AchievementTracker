@@ -8862,6 +8862,28 @@ internal static partial class Program
         var settings = await File.ReadAllTextAsync(Path.Combine(root,
             "src", "AchievementTracker.App", "Views", "SettingsPanel.xaml.cs"));
         True(settings.Contains("using var psnClient", StringComparison.Ordinal));
+
+        // Sweep 2026-08 side finding, register item 16 (0.52.68): "no check pins PSN
+        // client disposal on the SHUTDOWN path specifically." The legs above prove the
+        // client disposes correctly and the view model owns a `_client?.Dispose()` —
+        // but nothing held MainViewModel's dispose to actually REACHING
+        // Psn.DisposeAsync(), so dropping that one line orphaned the authenticator's
+        // SemaphoreSlim on every ordinary close with the whole suite green. Sliced to
+        // the dispose body, with the drain-then-checkpoint order pinned: PSN disposes
+        // after Xbox and BEFORE the WAL checkpoint (a cache user disposed after the
+        // checkpoint could strand writes in the sidecar).
+        var mainVm = await File.ReadAllTextAsync(Path.Combine(root,
+            "src", "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
+        var disposeHead = mainVm.IndexOf(
+            "public async ValueTask DisposeAsync()", StringComparison.Ordinal);
+        True(disposeHead >= 0);
+        var disposeCheckpoint = mainVm.IndexOf(
+            "CacheDb.CloseAllConnections();", disposeHead, StringComparison.Ordinal);
+        True(disposeCheckpoint > disposeHead);
+        var disposeBody = mainVm[disposeHead..disposeCheckpoint];
+        var xboxDispose = disposeBody.IndexOf("await Xbox.DisposeAsync();", StringComparison.Ordinal);
+        var psnDispose = disposeBody.IndexOf("await Psn.DisposeAsync();", StringComparison.Ordinal);
+        True(xboxDispose >= 0 && psnDispose > xboxDispose);
     }
 }
 
