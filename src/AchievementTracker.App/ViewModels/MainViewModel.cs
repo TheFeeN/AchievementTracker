@@ -914,7 +914,16 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             if (!result.IsLive && result.Failure is { } failure)
                 DiagnosticLog.Current.WriteException(
                     "Steam", "Achievements.Load.CacheFallback", failure, severity: "Warning");
-            if (result.IsLive) MarkSteamAchievementsRefreshed();
+            if (result.IsLive)
+            {
+                MarkSteamAchievementsRefreshed();
+                // 0.52.64: this live read is exactly the evidence a pending local unlock
+                // is waiting for. Without this, clicking away and back re-fetched fresh
+                // state and STILL rebuilt the row as "Unlocked — syncing to Steam…" —
+                // the owner's own test gesture, 13 Aug 2026 — because only the watcher
+                // poll and the background walk retired markers.
+                _provisionalSteamUnlocks.Confirm(game.AppId, snapshot.PlayerState.Values);
+            }
             if (SelectedGame?.AppId != game.AppId) return; // user moved on while we were loading
 
             Achievements.Clear(); // replace the cached paint with the live result

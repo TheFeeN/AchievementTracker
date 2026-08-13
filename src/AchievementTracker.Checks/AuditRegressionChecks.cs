@@ -5544,6 +5544,122 @@ internal static partial class Program
         });
     }
 
+    // Owner report (13 Aug 2026, 0.52.64): an idle game's unlock was detected locally at
+    // 16:54 and the row still read "Unlocked — syncing to Steam…" half an hour later. A
+    // locally detected unlock's confirmation had NO owner once its game quit — the
+    // interval poll dies with the game, the background walk waits for the next
+    // account/library sync, and Steam's server itself lags its client for idle games
+    // (per-title stat-upload rate limiting). The watcher now owns it: while any
+    // NON-running app holds a pending marker, it re-asks Steam for that app on an
+    // escalating per-app cadence until the answer arrives. Leg 2 pins that the cadence
+    // GATES and escalates (the 11 Aug lesson: asserting a constant's value is not
+    // asserting it gates); leg 1 pins the healing itself. The pane-load half — the
+    // owner's own click-away-click-back test gesture — is source-pinned at the end.
+    private static async Task CheckSteamPendingConfirmSweepAsync()
+    {
+        // Leg 1 — a pending marker for a quit game heals on the sweep's first pass once
+        // Steam's API serves the unlock, and the confirm repaints through StateRefreshed.
+        await WithCacheAsync(async cache =>
+        {
+            const string account = "76561198000000001";
+            const uint appId = 42;
+            cache.UpsertOwnedGames(account, [new OwnedGame(appId, "Game", 0, null)]);
+
+            var pending = new SteamProvisionalUnlocks();
+            pending.Mark(appId, "one", DateTimeOffset.UtcNow);
+
+            var handler = new SteamFixtureHandler(playerUnlocked: true);
+            var provider = new SteamAchievementProvider(
+                new SteamWebApiClient(new HttpClient(handler), "key"), cache, account);
+            using var clock = new DeterministicWatcherClock();
+            await using var watcher = new UnlockWatcher(
+                provider, () => 3600, account, pending,
+                runningAppId: () => null,
+                utcNow: clock.UtcNow, delay: clock.DelayAsync);
+
+            var refreshed = new TaskCompletionSource<uint>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            watcher.StateRefreshed += (id, _, provenance) =>
+            {
+                if (provenance == DataProvenance.Live) refreshed.TrySetResult(id);
+            };
+            watcher.Start();
+            await clock.WaitParkedAsync(); // first iteration: no game running, sweep fires
+
+            Equal(appId, await refreshed.Task.WaitAsync(TimeSpan.FromSeconds(2)));
+            True(!pending.IsPending(appId, "one")); // the marker retired
+            Equal(1, Volatile.Read(ref handler.PlayerRequestCount));
+        });
+
+        // Leg 2 — while Steam still answers locked, re-asks are GATED by the escalating
+        // cadence: immediate on first sight, then +1 min, then +2 min. A tick landing
+        // inside the window buys nothing; the marker retires the first due sweep after
+        // the API catches up.
+        await WithCacheAsync(async cache =>
+        {
+            const string account = "76561198000000001";
+            const uint appId = 42;
+            cache.UpsertOwnedGames(account, [new OwnedGame(appId, "Game", 0, null)]);
+
+            var pending = new SteamProvisionalUnlocks();
+            pending.Mark(appId, "one", DateTimeOffset.UtcNow);
+
+            var handler = new SteamFixtureHandler(playerUnlocked: false);
+            var provider = new SteamAchievementProvider(
+                new SteamWebApiClient(new HttpClient(handler), "key"), cache, account);
+            using var clock = new DeterministicWatcherClock();
+            await using var watcher = new UnlockWatcher(
+                provider, () => 3600, account, pending,
+                runningAppId: () => null,
+                utcNow: clock.UtcNow, delay: clock.DelayAsync);
+
+            watcher.Start();
+            await clock.WaitParkedAsync();                    // attempt 1, immediate
+            Equal(1, Volatile.Read(ref handler.PlayerRequestCount));
+            True(pending.IsPending(appId, "one"));            // API still stale — marker stays
+
+            clock.Advance(TimeSpan.FromSeconds(10));          // inside the 1-minute window
+            await clock.PumpAsync();
+            Equal(1, Volatile.Read(ref handler.PlayerRequestCount)); // gated: no spend
+
+            clock.Advance(TimeSpan.FromSeconds(51));          // past the 1-minute mark
+            await clock.PumpAsync();
+            Equal(2, Volatile.Read(ref handler.PlayerRequestCount)); // attempt 2
+
+            clock.Advance(TimeSpan.FromSeconds(61));          // inside the DOUBLED window
+            await clock.PumpAsync();
+            Equal(2, Volatile.Read(ref handler.PlayerRequestCount)); // still gated
+
+            clock.Advance(TimeSpan.FromSeconds(60));          // past the 2-minute mark
+            await clock.PumpAsync();
+            Equal(3, Volatile.Read(ref handler.PlayerRequestCount)); // attempt 3
+
+            // Steam finally accepts the client's upload: the next due sweep confirms.
+            handler.PlayerUnlocked = true;
+            clock.Advance(TimeSpan.FromMinutes(4).Add(TimeSpan.FromSeconds(1)));
+            await clock.PumpAsync();
+            True(!pending.IsPending(appId, "one"));
+        });
+
+        // The pane-load half: opening (or re-opening) the game's pane does a live
+        // player-state read, which is confirmation evidence too. Without this wiring the
+        // owner's own test gesture — click another game, click back — re-fetched live
+        // state and STILL rebuilt "syncing to Steam…" from the surviving marker. The
+        // confirm must sit inside the load's IsLive gate: cached fallbacks are not
+        // evidence.
+        var mainVm = File.ReadAllText(Path.Combine(
+            FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
+        var loadFetch = mainVm.IndexOf(
+            "var result = await _provider.GetGameAchievementsAsync(game.AppId", StringComparison.Ordinal);
+        True(loadFetch >= 0);
+        var loadConfirm = mainVm.IndexOf(
+            "_provisionalSteamUnlocks.Confirm(game.AppId, snapshot.PlayerState.Values);",
+            StringComparison.Ordinal);
+        True(loadConfirm >= 0 && loadConfirm > loadFetch && loadConfirm - loadFetch < 1200);
+        var loadLiveGate = mainVm.LastIndexOf("if (result.IsLive)", loadConfirm, StringComparison.Ordinal);
+        True(loadLiveGate >= 0 && loadLiveGate > loadFetch);
+    }
+
     // CR-14 (audit 2026-07 finding #1): the Steam unlock watcher used to stop on ANY non-transient
     // failure, which included the provider's DELIBERATELY SOFT incomplete-snapshot signal
     // ("the last complete cache was preserved"). Because that `return` sits inside the watcher's

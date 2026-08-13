@@ -25,6 +25,15 @@ public sealed record UnlockWatcherOptions(
         // one-second tick this watches for ~10 s, which covers a mid-write or
         // briefly-locked file without waiting for the next unlock to expose it.
         10);
+
+    /// <summary>
+    /// Pending-confirm sweep cadence (0.52.64): the first re-ask for a pending app is
+    /// immediate on first sight, then delays double from this value to the cap. Steam's
+    /// own server lags its client for idle games (per-title stat-upload rate limiting),
+    /// so the cap keeps a long lag cheap (~6 calls/hour/app) without ever giving up.
+    /// </summary>
+    public TimeSpan ConfirmSweepInitialDelay { get; init; } = TimeSpan.FromMinutes(1);
+    public TimeSpan ConfirmSweepMaxDelay { get; init; } = TimeSpan.FromMinutes(10);
 }
 
 /// <summary>
@@ -157,6 +166,11 @@ public sealed class UnlockWatcher : IAsyncDisposable
         var forcePoll = false;
         var forceProgressRefresh = false;
         var backoff = TimeSpan.Zero;
+
+        // Pending-confirm sweep bookkeeping (0.52.64). App-level, NOT per-game session
+        // state: it deliberately survives the running game changing, because its whole
+        // job begins when the game that minted a provisional marker has quit.
+        var confirmSweep = new Dictionary<uint, (DateTimeOffset NextAttempt, TimeSpan Delay)>();
 
         // Local trigger bookkeeping (reset per game session).
         var lastCacheWrite = DateTime.MinValue;
@@ -393,6 +407,52 @@ public sealed class UnlockWatcher : IAsyncDisposable
                             }
                         }
                     }
+                }
+
+                // --- Pending-confirm sweep (0.52.64) ---
+                // A locally detected unlock's API confirmation had NO owner once its game
+                // stopped running: the interval poll above dies with the game, the
+                // background walk only starts after the next account/library sync, and
+                // Steam's own server can lag its client badly for idle games (their stat
+                // uploads are rate-limited per title) — so "Unlocked — syncing to Steam…"
+                // sat on the row indefinitely (owner-reported 13 Aug 2026, 30+ minutes).
+                // While any OTHER app holds a pending marker, re-ask Steam for that app on
+                // an escalating per-app cadence (immediate, then doubling to the cap)
+                // until the confirmation arrives. Confirm-only by design: durable history
+                // already owns announcements, so this path must never toast.
+                if (confirmSweep.Count > 0)
+                {
+                    // Markers can retire through other evidence (the pane's live load,
+                    // the background walk) — drop their bookkeeping so a later unlock
+                    // in the same game starts a fresh cadence.
+                    var tracked = new List<uint>(confirmSweep.Keys);
+                    foreach (var app in tracked)
+                    {
+                        if (!_provisionalUnlocks.HasPending(app)) confirmSweep.Remove(app);
+                    }
+                }
+                foreach (var pendingApp in _provisionalUnlocks.PendingAppIds())
+                {
+                    if (pendingApp == appId) continue; // the interval poll owns the running game
+                    var sweepNow = _utcNow();
+                    if (confirmSweep.TryGetValue(pendingApp, out var attempt) &&
+                        sweepNow < attempt.NextAttempt)
+                    {
+                        continue;
+                    }
+                    // Schedule BEFORE fetching, so a throwing fetch still escalates the
+                    // cadence instead of retrying every tick through the catch below.
+                    var nextDelay = attempt.Delay == TimeSpan.Zero
+                        ? _options.ConfirmSweepInitialDelay
+                        : TimeSpan.FromTicks(Math.Min(
+                            attempt.Delay.Ticks * 2, _options.ConfirmSweepMaxDelay.Ticks));
+                    confirmSweep[pendingApp] = (sweepNow + nextDelay, nextDelay);
+
+                    var pendingState = await _provider.GetPlayerStateAsync(pendingApp, ct)
+                        .ConfigureAwait(false);
+                    _provider.Cache.UpdatePlayerState(_steamId64, pendingApp, pendingState);
+                    _provisionalUnlocks.Confirm(pendingApp, pendingState);
+                    StateRefreshed?.Invoke(pendingApp, pendingState, DataProvenance.Live);
                 }
 
                 backoff = TimeSpan.Zero;

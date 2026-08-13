@@ -306,6 +306,7 @@ internal static partial class Program
             ("Steam sync retries scattered failures and completes", CheckSteamSyncRetriesScatteredFailuresAsync),
             ("Steam sync reports games it couldn't check after exhausting retries", CheckSteamSyncReportsExhaustedRetriesAsync),
             ("Steam watcher labels a cached fallback snapshot as not live", CheckSteamWatcherCachedFallbackNotLiveAsync),
+            ("A quit game's pending unlock confirm is swept on a gated cadence", CheckSteamPendingConfirmSweepAsync),
             ("An incomplete Steam snapshot never stops the unlock watcher", CheckSteamWatcherSurvivesIncompleteSnapshotAsync),
             ("Steam watcher labels a live snapshot as live", CheckSteamWatcherLiveSnapshotIsLiveAsync),
             ("Steam local activity refreshes every tracked counter and persists it", CheckSteamLocalProgressRefreshAsync),

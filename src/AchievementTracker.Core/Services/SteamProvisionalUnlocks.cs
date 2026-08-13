@@ -73,6 +73,18 @@ public sealed class SteamProvisionalUnlocks
         }
     }
 
+    /// <summary>App ids still holding unconfirmed local unlocks (0.52.64's sweep source).</summary>
+    public IReadOnlyList<uint> PendingAppIds()
+    {
+        lock (_gate) return [.. _pending.Keys];
+    }
+
+    /// <summary>Whether any local unlock for this app still awaits API confirmation.</summary>
+    public bool HasPending(uint appId)
+    {
+        lock (_gate) return _pending.ContainsKey(appId);
+    }
+
     public void Clear()
     {
         lock (_gate) _pending.Clear();
