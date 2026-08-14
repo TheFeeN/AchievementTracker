@@ -286,10 +286,11 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
                 $"Install code: {result.InstallationId}\n" +
                 $"Recent error events included: {result.IncludedEventCount}\n" +
                 $"Response-shape summaries included: {result.IncludedResponseShapeCount}\n\n" +
-                "Send the text file to whoever gave you the app, and say what you were doing when " +
-                "it happened. Quoting the fault code helps them spot when several people have hit " +
-                "the same problem. The report excludes credentials, raw service " +
-                "responses, account/game values, and Windows user or machine identity.\n\n" +
+                // Deliberately short (owner wording, 14 August 2026). The codes are in the file
+                // name and the report itself, so asking anyone to quote them is redundant, and
+                // the privacy summary lives in the report and the README rather than here.
+                "Please send this file to TheFeeN_, along with a brief description of what you " +
+                "were doing and what you saw.\n\n" +
                 "Open the diagnostics folder now?",
                 "Achievement Tracker — bug report ready",
                 MessageBoxButton.YesNo,

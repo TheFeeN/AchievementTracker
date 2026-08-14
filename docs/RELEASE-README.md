@@ -224,20 +224,18 @@ Try these first — most problems are one of them:
 If it's something else, send a bug report. It takes one click:
 
 1. Open **Settings** → scroll to the bottom → **Create bug report**
-2. A box appears with a **fault code** (something like `K7Q-4MP`) and confirms
-   the file was written. Say yes to open the folder, and the file will be there —
-   `bug-report-K7Q4MP-A3F9T2-20260814-171500.txt`
-3. Send that file to whoever gave you the app, and **paste the fault code in your
-   message** along with what you were doing when it happened.
+2. A box confirms the file was written. Say yes to open the folder, and the file
+   will be there — `bug-report-8AY-GP6-Y8SGZK-20260814-163256.txt`
+3. **Send that file to TheFeeN_**, along with a brief description of what you
+   were doing and what you saw.
 
-**The fault code is the useful part.** It identifies the *failure itself*, not
-your copy of the app — so if two people hit the same crash, both reports carry
-the same code, and whoever is fixing it can immediately see it's one problem
-rather than two. It stays the same across app versions too, so a bug that comes
-back is recognisable. If the code says "none", nothing actually errored — that's
-still worth reporting, it just means your description matters more.
+That's all you need to do — everything useful is inside the file, so there is
+nothing to copy out or type up.
 
-The other code in the filename is an **install code**: a random identifier for
+For the curious, the codes in the filename are: a **fault code** identifying the
+*failure itself* (so if two people hit the same crash, both reports carry the
+same code, and it's recognisable as one problem rather than two — it also stays
+the same across app versions), and an **install code**: a random identifier for
 your copy of the app, so several reports from you can be recognised as yours. It
 is generated randomly on your machine and says nothing about who you are — not
 your name, your account, or your hardware.
