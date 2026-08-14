@@ -1,0 +1,89 @@
+Achievement Tracker
+Copyright (c) 2026 TheFeeN_. All rights reserved.
+
+
+1. WHAT YOU MAY DO
+
+If TheFeeN_ has given you a copy of Achievement Tracker, you may install and
+use it on computers you own or control, for your own personal, non-commercial
+use, for as long as you like. You may keep backups of your own copy.
+
+That permission is given to you personally. It is not a transfer of ownership
+and it does not make this software open source.
+
+
+2. WHAT YOU MAY NOT DO
+
+Without prior written permission from TheFeeN_, you may not:
+
+  - redistribute, publish, upload, share, or otherwise give this software to
+    anyone else, in whole or in part, including on any website, file-sharing
+    service, app store, or public repository;
+  - sell, rent, lease, or sublicense it, or use it for any commercial purpose;
+  - modify it, or create derivative works from it, for distribution to others;
+  - remove or alter this licence, the copyright notice, or the third-party
+    notices that accompany the software.
+
+If a friend wants a copy, please point them to TheFeeN_ rather than passing
+the file on yourself. This is deliberate: see section 5.
+
+
+3. NO WARRANTY
+
+THIS SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT.
+
+It is a personal hobby project, not a commercial product. It may contain
+defects, it may stop working when a platform changes something, and it is not
+guaranteed to be accurate, available, or fit for any purpose.
+
+
+4. NO LIABILITY
+
+IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT, OR OTHERWISE, ARISING FROM,
+OUT OF, OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+This includes, without limitation, any loss of data, any inaccuracy in the
+achievement, trophy, or playtime figures it displays, and anything that happens
+to a gaming account you connect to it.
+
+
+5. THIRD-PARTY SERVICES, AND WHY THIS MATTERS TO YOU
+
+Achievement Tracker reads data from Steam, Xbox, and PlayStation using
+credentials you supply yourself. Some of that access uses interfaces those
+platforms do not publish for third-party use.
+
+You are responsible for your own use of your own accounts, and for complying
+with the terms of service of any platform you connect. Automated access may
+breach those terms. In practice the realistic consequence is a temporary rate
+limit, but the risk sits with the account holder — you — and not with the
+author. Please read the "Honest caveats" section of the README before you
+connect an account.
+
+This is the main reason redistribution is not permitted: the author cannot warn
+people he has never given a copy to.
+
+
+6. THIRD-PARTY COMPONENTS
+
+This software includes open-source components licensed by their own authors
+under their own terms, which are unaffected by this licence. Their licences and
+required notices are reproduced in THIRD-PARTY-NOTICES.md, distributed with
+this software.
+
+
+7. TRADEMARKS AND AFFILIATION
+
+Achievement Tracker is an independent personal project. It is not affiliated
+with, endorsed, sponsored, or approved by Valve Corporation, Microsoft
+Corporation, Sony Interactive Entertainment, or OpenXBL.
+
+Steam is a trademark of Valve Corporation. Xbox is a trademark of Microsoft
+Corporation. PlayStation is a trademark of Sony Interactive Entertainment Inc.
+All trademarks, service marks, trade names, product names, logos, and game
+artwork are the property of their respective owners and are used here only to
+identify the platforms and games the software displays.
