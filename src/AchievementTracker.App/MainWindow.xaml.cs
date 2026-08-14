@@ -154,6 +154,42 @@ public partial class MainWindow : Window
         RefreshShownRecap();
     }
 
+    /// <summary>Opens the recap archive (register item 22): the strip row swaps for the
+    /// game picker + day list; the card area below is untouched.</summary>
+    private void RecapArchiveOpen_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is ViewModels.MainViewModel vm) vm.Stats.OpenArchive();
+    }
+
+    private void RecapArchiveBack_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is ViewModels.MainViewModel vm) vm.Stats.CloseArchive();
+    }
+
+    /// <summary>Expands or collapses one day's merged card of sessions.</summary>
+    private void RecapArchiveDay_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: ViewModels.RecapArchiveDayViewModel day })
+            day.IsExpanded = !day.IsExpanded;
+    }
+
+    /// <summary>
+    /// Picking an archived session — the same latest-wins render contract as the strip
+    /// chips (0.52.56): only a CHANGED card clears the shown bitmap and re-renders.
+    /// </summary>
+    private void RecapArchiveSession_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not ViewModels.MainViewModel vm ||
+            sender is not FrameworkElement { Tag: string identity })
+        {
+            return;
+        }
+
+        if (!vm.Stats.SelectArchiveSession(identity)) return;
+        _shownRecap = null;
+        RefreshShownRecap();
+    }
+
     /// <summary>The card currently drawn on the Recap tab, and the data behind it.</summary>
     /// <remarks>
     /// The Export button writes THIS bitmap. Keeping the displayed image and the saved file

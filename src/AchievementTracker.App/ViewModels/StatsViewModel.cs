@@ -68,6 +68,66 @@ public sealed partial class RecapHistoryItemViewModel : ObservableObject
     private bool isSelected;
 }
 
+/// <summary>One game in the recap archive's picker (register item 22, placement chosen
+/// 14 Aug 2026: the Archive button by the strip).</summary>
+public sealed record RecapArchiveGameViewModel(
+    string GameId, string Label, DateTimeOffset NewestEndedAt);
+
+/// <summary>
+/// One merged day of a game's sessions (owner design 13 Aug 2026: per-day cards that
+/// EXPAND to individual sessions). The newest day arrives expanded.
+/// </summary>
+public sealed partial class RecapArchiveDayViewModel : ObservableObject
+{
+    public RecapArchiveDayViewModel(
+        string dateLabel, string summary, IReadOnlyList<RecapArchiveSessionViewModel> sessions)
+    {
+        DateLabel = dateLabel;
+        Summary = summary;
+        Sessions = sessions;
+    }
+
+    public string DateLabel { get; }
+    public string Summary { get; }
+    public IReadOnlyList<RecapArchiveSessionViewModel> Sessions { get; }
+
+    /// <summary>The whole header line, glyph included, so the button re-reads on toggle.</summary>
+    public string Header => $"{(IsExpanded ? "▾" : "▸")}  {DateLabel} — {Summary}";
+
+    [ObservableProperty]
+    private bool isExpanded;
+
+    partial void OnIsExpandedChanged(bool value) => OnPropertyChanged(nameof(Header));
+}
+
+/// <summary>One archived session; selecting it shows its card in the usual card area.</summary>
+public sealed partial class RecapArchiveSessionViewModel : ObservableObject
+{
+    public RecapArchiveSessionViewModel(SessionCardData card, bool seen)
+    {
+        ArgumentNullException.ThrowIfNull(card);
+        Card = card;
+        Identity = RecapIdentity.For(card.Recap);
+        Unseen = !seen;
+    }
+
+    public SessionCardData Card { get; }
+
+    public string Identity { get; }
+
+    public string TimeLabel =>
+        $"{Card.Recap.StartedAt.LocalDateTime:HH\\:mm}–{Card.Recap.EndedAt.LocalDateTime:HH\\:mm}";
+
+    public string Summary =>
+        $"{Card.Recap.UnlocksEarned} unlock{(Card.Recap.UnlocksEarned == 1 ? "" : "s")}";
+
+    [ObservableProperty]
+    private bool unseen;
+
+    [ObservableProperty]
+    private bool isSelected;
+}
+
 /// <summary>One hunting-goal card (the v12 pair); wraps the evaluated Core card.</summary>
 public sealed record GoalCardViewModel(GoalCard Card)
 {
@@ -298,6 +358,130 @@ public sealed partial class StatsViewModel : ObservableObject
         }
 
         RefreshUnseenRecap();
+    }
+
+    // ── The recap archive (register item 22; owner design 13 Aug 2026, placement
+    //    chosen 14 Aug: the Archive button by the strip). The tab's card area is
+    //    shared: selecting an archived session routes through LastSessionCard exactly
+    //    like a strip chip, so Export/Copy write what is on screen, always. ──
+
+    /// <summary>Whether the archive drill-down has replaced the strip row.</summary>
+    [ObservableProperty]
+    private bool isArchiveOpen;
+
+    /// <summary>Whether any session is stored at all — gates the Archive button.</summary>
+    [ObservableProperty]
+    private bool hasArchive;
+
+    public ObservableCollection<RecapArchiveGameViewModel> ArchiveGames { get; } = [];
+
+    [ObservableProperty]
+    private RecapArchiveGameViewModel? selectedArchiveGame;
+
+    public ObservableCollection<RecapArchiveDayViewModel> ArchiveDays { get; } = [];
+
+    /// <summary>
+    /// Supplies EVERY stored session, decorated and card-built, newest first — set by
+    /// MainViewModel, which owns the cache and the decoration pipeline. Loaded fresh on
+    /// each open so the archive always reflects the latest store.
+    /// </summary>
+    internal Func<IReadOnlyList<(SessionCardData Card, bool Seen)>>? ArchiveLoader { get; set; }
+
+    private List<(SessionCardData Card, bool Seen)> _archiveEntries = [];
+
+    public void OpenArchive()
+    {
+        if (ArchiveLoader is not { } load) return;
+        _archiveEntries = [.. load().OrderByDescending(e => e.Card.Recap.EndedAt)];
+        ArchiveGames.Clear();
+        foreach (var game in _archiveEntries
+            .GroupBy(e => RecapIdentity.GameOf(e.Card.Recap), StringComparer.Ordinal)
+            .Select(g => new RecapArchiveGameViewModel(
+                g.Key,
+                // The newest session carries the freshest decorated name.
+                $"{g.First().Card.Recap.GameName} ({g.First().Card.Recap.Platform})",
+                g.First().Card.Recap.EndedAt))
+            .OrderByDescending(g => g.NewestEndedAt))
+        {
+            ArchiveGames.Add(game);
+        }
+
+        IsArchiveOpen = true;
+        // Open on the game whose card is showing, where it exists; else the most recent.
+        var shownGame = SelectedRecap is { } shown ? RecapIdentity.GameOf(shown.Card.Recap) : null;
+        SelectedArchiveGame =
+            ArchiveGames.FirstOrDefault(g => string.Equals(g.GameId, shownGame, StringComparison.Ordinal))
+            ?? ArchiveGames.FirstOrDefault();
+    }
+
+    public void CloseArchive() => IsArchiveOpen = false;
+
+    partial void OnSelectedArchiveGameChanged(RecapArchiveGameViewModel? value) =>
+        RebuildArchiveDays();
+
+    private void RebuildArchiveDays()
+    {
+        ArchiveDays.Clear();
+        if (SelectedArchiveGame is not { } game) return;
+        var sessions = _archiveEntries
+            .Where(e => string.Equals(
+                RecapIdentity.GameOf(e.Card.Recap), game.GameId, StringComparison.Ordinal))
+            .ToList();
+        var newestDay = true;
+        foreach (var day in sessions.GroupBy(e => e.Card.Recap.EndedAt.LocalDateTime.Date))
+        {
+            var rows = day.Select(e => new RecapArchiveSessionViewModel(e.Card, e.Seen)).ToList();
+            var unlocks = day.Sum(e => e.Card.Recap.UnlocksEarned);
+            ArchiveDays.Add(new RecapArchiveDayViewModel(
+                day.Key.ToString("ddd d MMM yyyy", System.Globalization.CultureInfo.CurrentCulture),
+                $"{rows.Count} session{(rows.Count == 1 ? "" : "s")} · "
+                + $"{unlocks} unlock{(unlocks == 1 ? "" : "s")}",
+                rows)
+            { IsExpanded = newestDay });
+            newestDay = false;
+        }
+    }
+
+    /// <summary>
+    /// Shows an archived session's card. Returns true when the shown card actually
+    /// changed — the caller's cue to re-render, the 0.52.56 latest-wins contract.
+    /// Selecting also marks the session seen, in the store and on any strip chip
+    /// holding the same session, so the dots stay honest.
+    /// </summary>
+    public bool SelectArchiveSession(string identity)
+    {
+        var target = ArchiveDays.SelectMany(d => d.Sessions)
+            .FirstOrDefault(s => string.Equals(s.Identity, identity, StringComparison.Ordinal));
+        if (target is null) return false;
+
+        foreach (var day in ArchiveDays)
+            foreach (var session in day.Sessions)
+                session.IsSelected = ReferenceEquals(session, target);
+        if (target.Unseen)
+        {
+            target.Unseen = false;
+            _cache?.MarkRecapSeen(identity);
+            if (RecapHistory.FirstOrDefault(e =>
+                    string.Equals(e.Identity, identity, StringComparison.Ordinal)) is { } chip)
+                chip.Unseen = false;
+            RefreshUnseenRecap();
+        }
+
+        var changed = LastSessionCard is not { } showing
+            || !string.Equals(RecapIdentity.For(showing.Recap), identity, StringComparison.Ordinal);
+        if (!changed) return false;
+        LastSessionCard = target.Card;
+        // The strip highlight follows when this session is also a chip; otherwise the
+        // strip keeps its selection and the card simply shows the archived session.
+        if (RecapHistory.FirstOrDefault(e =>
+                string.Equals(e.Identity, identity, StringComparison.Ordinal)) is { } strip)
+        {
+            SelectedRecap = strip;
+            foreach (var entry in RecapHistory)
+                entry.IsSelected = ReferenceEquals(entry, strip);
+        }
+
+        return true;
     }
 
     partial void OnShowStreaksChanged(bool value)

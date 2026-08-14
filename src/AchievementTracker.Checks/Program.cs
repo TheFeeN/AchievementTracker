@@ -444,6 +444,7 @@ internal static partial class Program
             ("The PlayStation tracking line drops the name only while its game is selected", CheckPsnTrackingLineDropsSelectedNameAsync),
             ("A v15 cache carries its recaps into v16's per-session archive", CheckV16MigrationAsync),
             ("A locally detected unlock's caveat survives a restart until Steam confirms", CheckProvisionalCaveatSurvivesRestartAsync),
+            ("The recap archive merges days, expands to sessions, and shares the card area", CheckRecapArchiveViewAsync),
         };
 
         foreach (var check in checks)
@@ -6435,15 +6436,20 @@ internal static partial class Program
         True(afterSpree.Any(e => e.Recap.GameName == "Forza"));
         True(afterSpree.Any(e => e.Recap.GameName == "Halo"));
 
-        // Wiring: the Recap tab's strip goes through the picker VIEW, not raw storage —
-        // the hop the storage legs above cannot see, pinned to the method's own body.
+        // Wiring: the Recap tab's strip goes through the picker VIEW while the archive
+        // loader serves the FULL store — the hops the storage legs above cannot see,
+        // pinned to the method's own body.
         var mainVm = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
             "src", "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
         var historyAt = mainVm.IndexOf("private void RefreshRecapHistory()", StringComparison.Ordinal);
         True(historyAt >= 0);
         var viewAt = mainVm.IndexOf(
-            "RecapPicker.View(cache.LoadRecaps())", historyAt, StringComparison.Ordinal);
-        True(viewAt >= 0 && viewAt - historyAt < 1200);
+            "RecapPicker.View(stored).Select(Decorate)", historyAt, StringComparison.Ordinal);
+        True(viewAt >= 0 && viewAt - historyAt < 2000);
+        var loaderAt = mainVm.IndexOf(
+            "Stats.ArchiveLoader = () => [.. cache.LoadRecaps().Select(Decorate)];",
+            historyAt, StringComparison.Ordinal);
+        True(loaderAt >= 0 && loaderAt - historyAt < 2000);
         return Task.CompletedTask;
     }
 
@@ -8289,6 +8295,91 @@ internal static partial class Program
             TryDeleteDirectory(dir);
         }
     }
+
+    // Register item 22's VIEW half (owner design 13 Aug 2026; placement chosen 14 Aug by
+    // click-through — the Archive button by the strip): every stored session, per game,
+    // merged into per-day cards that expand to individual sessions; the newest day
+    // arrives open; selecting a session shows its card through the SAME LastSessionCard
+    // the strip uses (so Export/Copy always write what is on screen) and marks it seen.
+    //
+    // Deliberate breaks, one at a time: group days by SESSION rather than calendar date
+    // (the merge disappears — the 12th's summary leg); drop the seen-marking in
+    // SelectArchiveSession; skip setting LastSessionCard (the render-cue leg); drop the
+    // code-behind's shown-bitmap reset (the source pin at the tail).
+    private static Task CheckRecapArchiveViewAsync() => RunOnStaAsync(() =>
+    {
+        var t0 = new DateTimeOffset(2026, 8, 12, 19, 0, 0, TimeSpan.Zero);
+        static (SessionCardData Card, bool Seen) Entry(
+            string platform, string key, string name, DateTimeOffset started,
+            DateTimeOffset ended, int unlocks, bool seen = false) => (
+            new SessionCardData(
+                new SessionRecap(platform, name, started, ended, unlocks, null, 10, 20)
+                {
+                    Duration = ended - started,
+                    GameKey = key,
+                },
+                null, new SessionCardLifetime(1, 10, null, null, null, null), null, false),
+            seen);
+
+        var stats = new StatsViewModel();
+        stats.ArchiveLoader = () =>
+        [
+            // Idle Slayer: two sessions on the 12th, one on the 13th.
+            Entry("Steam", "1353300", "Idle Slayer", t0, t0.AddHours(1), 2),
+            Entry("Steam", "1353300", "Idle Slayer", t0.AddHours(2), t0.AddHours(3), 3, seen: true),
+            Entry("Steam", "1353300", "Idle Slayer", t0.AddDays(1), t0.AddDays(1).AddHours(1), 1),
+            // Destiny: one session on its own day.
+            Entry("Xbox", "t1", "Destiny", t0.AddDays(-1), t0.AddDays(-1).AddHours(2), 4, seen: true),
+        ];
+        stats.OpenArchive();
+        True(stats.IsArchiveOpen);
+
+        // Games newest-first, labelled with platform.
+        Equal(2, stats.ArchiveGames.Count);
+        Equal("Idle Slayer (Steam)", stats.ArchiveGames[0].Label);
+        True(ReferenceEquals(stats.SelectedArchiveGame, stats.ArchiveGames[0]));
+
+        // Day merge: the 13th (newest, EXPANDED) above the 12th (collapsed, merged).
+        Equal(2, stats.ArchiveDays.Count);
+        True(stats.ArchiveDays[0].IsExpanded);
+        True(!stats.ArchiveDays[1].IsExpanded);
+        Equal("2 sessions · 5 unlocks", stats.ArchiveDays[1].Summary);
+        Equal(1, stats.ArchiveDays[0].Sessions.Count);
+        Equal(2, stats.ArchiveDays[1].Sessions.Count);
+
+        // Selecting a session: the card swaps (true = the re-render cue), the row marks
+        // seen, and re-selecting the shown session is a no-op.
+        var session = stats.ArchiveDays[1].Sessions[1];   // the unseen 19:00 session
+        True(session.Unseen);
+        True(stats.SelectArchiveSession(session.Identity));
+        True(!session.Unseen);
+        True(session.IsSelected);
+        True(ReferenceEquals(stats.LastSessionCard, session.Card));
+        True(!stats.SelectArchiveSession(session.Identity));
+
+        // Switching game rebuilds the day list.
+        stats.SelectedArchiveGame = stats.ArchiveGames[1];
+        Equal(1, stats.ArchiveDays.Count);
+        Equal("1 session · 4 unlocks", stats.ArchiveDays[0].Summary);
+
+        stats.CloseArchive();
+        True(!stats.IsArchiveOpen);
+
+        // Wiring: the archive session click carries the 0.52.56 latest-wins contract —
+        // a CHANGED card clears the shown bitmap and re-renders — pinned to the
+        // handler's own body.
+        var mainWindow = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
+            "src", "AchievementTracker.App", "MainWindow.xaml.cs"));
+        var handlerAt = mainWindow.IndexOf(
+            "private void RecapArchiveSession_Click", StringComparison.Ordinal);
+        True(handlerAt >= 0);
+        var selectAt = mainWindow.IndexOf(
+            "if (!vm.Stats.SelectArchiveSession(identity)) return;", handlerAt,
+            StringComparison.Ordinal);
+        True(selectAt >= 0 && selectAt - handlerAt < 700);
+        var resetAt = mainWindow.IndexOf("_shownRecap = null;", selectAt, StringComparison.Ordinal);
+        True(resetAt >= 0 && resetAt - selectAt < 200);
+    });
 
     private static async Task CheckPresenceConnectFailuresAreLoggedAsync()
     {
