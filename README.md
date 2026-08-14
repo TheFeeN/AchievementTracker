@@ -85,19 +85,18 @@ decrypt them, and each credential is sent only to its corresponding service.
 - `src/AchievementTracker.App` — WPF desktop UI (.NET 10).
 - `src/AchievementTracker.Checks` — offline fixture checks for all platforms.
 
-Current source is **v0.52.77** (14 August 2026); the latest owner-confirmed milestone is
-**v0.52.0 (6 August 2026)**, which consolidated twenty-one owner-confirmed features — among them
-the recap toast and recap history, the PlayStation near-real-time trophy lane (15 s while
-playing), the 90-second provisional recap, and the debug-only update button. Seventy-seven
-candidates `0.52.1`–`0.52.77` have followed, the most recent arc bringing real-time presence
-diagnostics, a settling window that stands down as soon as Xbox confirms a change, status lines
-that stop repeating the game you already have selected, per-session recap storage with a
-two-pane archive of every session you have played, and a locally detected Steam unlock that
-keeps its "syncing" note across a restart. **Seven are owner-confirmed and riding to the next
-milestone** (`0.52.1`, `0.52.2`, `0.52.12`, `0.52.13`, `0.52.14`, `0.52.43`, `0.52.44`).
-Since 12 August 2026, `publish-test/` is refreshed **only on the owner's explicit signal** (it
-holds `0.52.59`); everyday testing runs on the Debug build and the staged-build update button,
-and root `publish/` holds the confirmed build cut at each milestone roll.
+Current source is **v0.53.1** (14 August 2026); the latest owner-confirmed milestone is
+**v0.53.0 (14 August 2026)**, which consolidated twenty-four owner-confirmed features into
+thirteen committed entries — the headline being Xbox real-time presence push (launches AND
+quits within seconds, budget-honest, with the tooltip naming which layer is working), alongside
+play time in the game header, fault-coded bug reports, and a set of honesty fixes. The roll
+also made the app distributable: `publish/` holds the milestone artifact beside the
+friend-facing README, licence and third-party notices, and a `friends-0.53.0` folder + zip is
+ready to hand out. The what's-new dialog shows owner-approved per-milestone notes on the first
+launch of an update. **One confirmation is riding to the next milestone** (`0.52.78`, the
+what's-new dialog itself, confirmed on its first appearance).
+`publish-test/` is refreshed **only on the owner's explicit signal** (it holds `0.52.59`);
+everyday testing runs on the Debug build and the staged-build update button.
 
 The previous milestone was **v0.51.0
 (1 August 2026)**: **achievement flags** — right-click any achievement or trophy to mark it
