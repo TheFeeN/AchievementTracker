@@ -225,7 +225,7 @@ If it's something else, send a bug report. It takes one click:
 
 1. Open **Settings** → scroll to the bottom → **Create bug report**
 2. A box confirms the file was written. Say yes to open the folder, and the file
-   will be there — `bug-report-8AY-GP6-Y8SGZK-20260814-163256.txt`
+   will be there — `bug-report-8AYGP6-Y8SGZK-20260814-163256.txt`
 3. **Send that file to TheFeeN_**, along with a brief description of what you
    were doing and what you saw.
 

@@ -41,11 +41,12 @@ internal static partial class Program
         True(mine is not null);
         Equal(mine!, theirs!);
 
-        // Shape: six base-32 characters, grouped, from an alphabet with no I/L/O/U so a code
-        // survives being read aloud or retyped into a chat message.
-        Equal(7, mine!.Length);
-        Equal('-', mine[3]);
-        True(mine.All(c => c == '-' || "0123456789ABCDEFGHJKMNPQRSTVWXYZ".Contains(c, StringComparison.Ordinal)));
+        // Shape: six base-32 characters, UNBROKEN, from an alphabet with no I/L/O/U. The
+        // separator this once carried was dropped on 14 August 2026 — nobody quotes the code,
+        // so its only reader is the report's file name, where a hyphen made the name read as
+        // four chunks instead of three fields.
+        Equal(6, mine!.Length);
+        True(mine.All(c => "0123456789ABCDEFGHJKMNPQRSTVWXYZ".Contains(c, StringComparison.Ordinal)));
 
         // An async state machine's ordinal moves when unrelated methods are added to the same
         // type. Same fault, so the same code.

@@ -46,7 +46,7 @@ public static class FaultSignature
         @"\[[^\]]*\]", RegexOptions.CultureInvariant);
 
     /// <summary>
-    /// The fault code for one failure, formatted <c>ABC-DEF</c>, or null when there is no
+    /// The fault code for one failure, six characters, or null when there is no
     /// exception to identify — a report about something merely behaving oddly has no fault,
     /// and inventing one would group unrelated reports together.
     /// </summary>
@@ -101,19 +101,28 @@ public static class FaultSignature
         return frames;
     }
 
-    /// <summary>Six base-32 characters of the hash, grouped for reading: <c>ABC-DEF</c>.</summary>
+    /// <summary>
+    /// Six base-32 characters of the hash, unbroken: <c>ABCDEF</c>.
+    /// </summary>
+    /// <remarks>
+    /// This was originally grouped as <c>ABC-DEF</c>, on the reasoning that a code read aloud
+    /// or retyped is easier in short chunks. That reasoning died with the instruction to quote
+    /// the code (owner, 14 August 2026) — nobody types it, because it is in the report's FILE
+    /// NAME. There the separator actively hurt: <c>bug-report-8AY-GP6-Y8SGZK-…</c> reads as
+    /// four ambiguous chunks rather than three clean fields. Changed while no build had
+    /// reached anyone, so no already-issued code is rendered two ways.
+    /// </remarks>
     private static string Encode(byte[] hash)
     {
         // 30 bits is ~1.07 billion codes — far beyond collision range for a personal app,
-        // while staying short enough to type into a chat message.
+        // while staying short enough to read at a glance in a file name.
         var bits = ((uint)hash[0] << 22) | ((uint)hash[1] << 14) | ((uint)hash[2] << 6) | ((uint)hash[3] >> 2);
-        var code = new char[7];
+        var code = new char[6];
         for (var i = 0; i < 6; i++)
         {
             var shift = 25 - (i * 5);
-            code[i < 3 ? i : i + 1] = Alphabet[(int)((bits >> shift) & 0x1F)];
+            code[i] = Alphabet[(int)((bits >> shift) & 0x1F)];
         }
-        code[3] = '-';
         return new string(code);
     }
 
