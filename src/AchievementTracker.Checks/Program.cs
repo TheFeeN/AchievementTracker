@@ -439,6 +439,7 @@ internal static partial class Program
             ("A presence channel that cannot connect is visible in diagnostics", CheckPresenceConnectFailuresAreLoggedAsync),
             ("The failure list cannot eat a concurrent diagnostic write", CheckFailureListReaderNeverBlocksWriterAsync),
             ("A confirmed transition ends the settling window early; a stale one keeps it", CheckXboxWatcherSettleStopsOnFlipAsync),
+            ("The refusal recycler backs off 5-10-15-30 and resets on acceptance", CheckPresenceRecycleBackoffLadderAsync),
         };
 
         foreach (var check in checks)
@@ -10190,7 +10191,7 @@ internal static partial class Program
         // channel would bury every other failure on the Health page at 60 entries an hour.
         Equal(subscribeBefore + 1, CountOp("Presence.Subscribe"));
         // The recycle IS reported every time: it is the entry that carries the real cost,
-        // one budgeted OpenXBL nonce, and RecycleMinimumInterval already paces it.
+        // one budgeted OpenXBL nonce, and the RecycleBackoff ladder paces it.
         Equal(recycleBefore + 1, CountOp("Presence.Recycle"));
 
         // Socket 1: two more refusals INSIDE the pacing window must not recycle.
@@ -10204,8 +10205,10 @@ internal static partial class Program
         await WaitForConditionAsync(() => holds.Count == 1, "the still-paced retry to park");
         True(!second.AbortCalled);
 
-        // The pacing window passing lets the next refusal recycle…
-        now += TimeSpan.FromMinutes(6);
+        // The pacing window passing lets the next refusal recycle. Since 0.52.72 the
+        // spacing is the RecycleBackoff ladder's second rung (10 min — this is recycle
+        // #2 of the drought), so the advance clears that rather than the old fixed 5.
+        now += TimeSpan.FromMinutes(11);
         True(holds.TryDequeue(out var retry3));
         retry3!.TrySetResult();
         await RefuseNextAsync(second, 3);
@@ -10216,6 +10219,107 @@ internal static partial class Program
         var thirdRich = await AckDevicesAsync(third, 0);
         third.Deliver($"[1,{FakeRtaSocket.SequenceOf(third.Sent[thirdRich])},0,55,null]");
         await WaitForConditionAsync(() => presence.IsHealthy, "the fresh socket's acceptance");
+    }
+
+    // Register item 19 (owner numbers, approved 9 Aug 2026): the refusal recycler used
+    // to retry the refused account-wide subscription forever at a fixed 5-minute pace —
+    // ~12 metered OpenXBL nonce calls/hour for as long as a drought lasted. Consecutive
+    // recycles with no intervening acceptance now escalate 5→10→15→30 minutes (capped),
+    // and an ACCEPTED subscribe resets the ladder so a fresh drought's first retries
+    // stay quick. Since 0.52.44 acceptance is the normal case, so the ladder is
+    // insurance for a service-side regression, not a running cost.
+    //
+    // Deliberate breaks, one at a time: pace every recycle at the fixed base interval
+    // (the second socket recycles at +6 min, inside the 10-minute rung); drop the
+    // acceptance reset (the post-acceptance drought waits 15 minutes instead of 5).
+    private static async Task CheckPresenceRecycleBackoffLadderAsync()
+    {
+        var sockets = new List<FakeRtaSocket>();
+        var now = DateTimeOffset.UtcNow;
+        var holds = new System.Collections.Concurrent.ConcurrentQueue<TaskCompletionSource>();
+        await using var connection = new RtaConnection(
+            _ => Task.FromResult(new RtaConnectTicket(new Uri("wss://example.test/connect"), null)),
+            socketFactory: () => { var s = new FakeRtaSocket(); lock (sockets) sockets.Add(s); return s; },
+            delay: (duration, ct) => duration == RtaConnectionOptions.Default.AckTimeout
+                ? Task.Delay(Timeout.InfiniteTimeSpan, ct)
+                : Task.CompletedTask,
+            jitterSample: () => 0);
+        await using var presence = new XboxPresenceRta(connection, "123456",
+            delay: (_, _) =>
+            {
+                var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                holds.Enqueue(hold);
+                return hold.Task;
+            },
+            utcNow: () => now);
+        presence.Start();
+
+        static async Task<FakeRtaSocket> SocketAt(List<FakeRtaSocket> sockets, int index)
+        {
+            for (var i = 0; i < 400; i++)
+            {
+                lock (sockets)
+                {
+                    if (sockets.Count > index) return sockets[index];
+                }
+                await Task.Delay(10);
+            }
+            throw new InvalidOperationException($"Socket {index} never appeared.");
+        }
+        static async Task RefuseNextAsync(FakeRtaSocket socket, int sentIndex)
+        {
+            await socket.WaitForSentAsync(sentIndex + 1);
+            socket.Deliver(
+                $"[1,{FakeRtaSocket.SequenceOf(socket.Sent[sentIndex])},3,\"no data associated with this resource\"]");
+        }
+        static async Task RefuseToRecycleThresholdAsync(
+            FakeRtaSocket socket, System.Collections.Concurrent.ConcurrentQueue<TaskCompletionSource> holds)
+        {
+            // Two refusals on one socket: the first parks the free retry, the release
+            // buys the second, which reaches the recycle threshold.
+            await AckDevicesAsync(socket, 0);
+            await RefuseNextAsync(socket, 1);
+            await WaitForConditionAsync(() => holds.Count == 1, "the free retry to park");
+            True(holds.TryDequeue(out var retry));
+            retry!.TrySetResult();
+            await RefuseNextAsync(socket, 2);
+        }
+
+        // Socket 0: the drought begins — the first recycle is immediate (the pace stamp
+        // is ancient) and moves the ladder to its 10-minute rung.
+        var first = await SocketAt(sockets, 0);
+        await RefuseToRecycleThresholdAsync(first, holds);
+        await WaitForConditionAsync(() => first.AbortCalled, "the first recycle");
+
+        // Socket 1: +6 minutes is PAST the old fixed 5-minute pace but INSIDE the
+        // ladder's 10-minute rung — the threshold refusal must NOT recycle.
+        var second = await SocketAt(sockets, 1);
+        now += TimeSpan.FromMinutes(6);
+        await RefuseToRecycleThresholdAsync(second, holds);
+        await WaitForConditionAsync(() => holds.Count == 1, "the paced retry to park");
+        True(!second.AbortCalled);
+
+        // …and +5 more (11 total ≥ 10) lets the next refusal recycle, moving the
+        // ladder to its 15-minute rung.
+        now += TimeSpan.FromMinutes(5);
+        True(holds.TryDequeue(out var pacedRetry));
+        pacedRetry!.TrySetResult();
+        await RefuseNextAsync(second, 3);
+        await WaitForConditionAsync(() => second.AbortCalled, "the 10-minute-rung recycle");
+
+        // Socket 2: ACCEPTANCE ends the drought and resets the ladder.
+        var third = await SocketAt(sockets, 2);
+        var thirdRich = await AckDevicesAsync(third, 0);
+        third.Deliver($"[1,{FakeRtaSocket.SequenceOf(third.Sent[thirdRich])},0,55,null]");
+        await WaitForConditionAsync(() => presence.IsHealthy, "the acceptance");
+        third.Deliver(null); // the healthy socket drops; a NEW drought begins
+
+        // Socket 3: +6 minutes satisfies the RESET ladder's 5-minute rung — without the
+        // reset this would sit inside the 15-minute rung and never recycle here.
+        var fourth = await SocketAt(sockets, 3);
+        now += TimeSpan.FromMinutes(6);
+        await RefuseToRecycleThresholdAsync(fourth, holds);
+        await WaitForConditionAsync(() => fourth.AbortCalled, "the reset ladder's quick recycle");
     }
 
     private static async Task CheckPresenceSubscribeLoopCycleBoundAsync()

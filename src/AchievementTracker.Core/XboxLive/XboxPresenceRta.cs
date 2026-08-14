@@ -48,11 +48,24 @@ public sealed class XboxPresenceRta : IAsyncDisposable
     /// </summary>
     public const int RefusalRecycleThreshold = 2;
 
-    /// <summary>Minimum spacing between refusal-driven recycles — each costs one
-    /// budgeted OpenXBL nonce call, so a stubborn refusal streak is bounded at
-    /// ~12 calls/hour worst case (the safety-poll scale) while same-socket retries
-    /// continue for free in between.</summary>
-    public static readonly TimeSpan RecycleMinimumInterval = TimeSpan.FromMinutes(5);
+    /// <summary>
+    /// Progressive spacing between refusal-driven recycles (owner numbers, approved
+    /// 9 Aug 2026; register item 19): each recycle costs one budgeted OpenXBL nonce
+    /// call, and the previous fixed 5-minute pace ran ~12 calls/hour for as long as a
+    /// refusal drought lasted (~288/day). Consecutive recycles with no intervening
+    /// acceptance now escalate through this ladder and hold at its cap (~2 calls/hour),
+    /// while the first retries of a fresh drought stay quick. An ACCEPTED subscribe
+    /// resets the ladder — and since 0.52.44 acceptance is the normal case ("first
+    /// time every time", owner-confirmed 13 Aug), so it rarely engages at all.
+    /// Same-socket retries remain free between recycles either way.
+    /// </summary>
+    public static readonly IReadOnlyList<TimeSpan> RecycleBackoff =
+    [
+        TimeSpan.FromMinutes(5),
+        TimeSpan.FromMinutes(10),
+        TimeSpan.FromMinutes(15),
+        TimeSpan.FromMinutes(30),
+    ];
 
     /// <summary>
     /// How long after a successful subscribe — or a previous accepted Resync — a [4]
@@ -103,6 +116,10 @@ public sealed class XboxPresenceRta : IAsyncDisposable
     // per Codex: a fresh socket earns a fresh streak) while the recycle stamp below stays
     // COMPONENT-scoped — it paces the metered nonce spend across every cycle.
     private long _lastRecycleTicks;
+    /// <summary>Consecutive refusal-driven recycles with no intervening acceptance —
+    /// the (clamped) index into <see cref="RecycleBackoff"/> for the NEXT recycle's
+    /// required spacing. Component-scoped like the pace stamp it modulates.</summary>
+    private int _recycleStreak;
     /// <summary>
     /// Whether the CURRENT refusal streak has already been reported. Cleared only on a
     /// successful subscribe, so the log records the TRANSITION into partial coverage once
@@ -295,9 +312,12 @@ public sealed class XboxPresenceRta : IAsyncDisposable
                     + (devicesAccepted ? "accepted" : "refused")
                     + " first (subscribe-order experiment)");
                 // Back to full coverage: re-arm the transition reports so the NEXT fall
-                // to partial — and the next connect-failure stretch — are recorded too.
+                // to partial — and the next connect-failure stretch — are recorded too,
+                // and reset the recycle ladder (register item 19): an acceptance ends
+                // the drought, so the next drought's first recycle is quick again.
                 _refusalLogged = false;
                 _connectFailureLogged = false;
+                Interlocked.Exchange(ref _recycleStreak, 0);
                 _subscribed = true;
                 HealthChanged?.Invoke();
                 // The ack's initial payload is null (probe fact) and RTA replays
@@ -360,18 +380,23 @@ public sealed class XboxPresenceRta : IAsyncDisposable
                 HealthChanged?.Invoke();
                 refusals++;
                 var now = _utcNow();
+                var spacing = RecycleBackoff[Math.Min(
+                    Volatile.Read(ref _recycleStreak), RecycleBackoff.Count - 1)];
                 if (refusals >= RefusalRecycleThreshold
                     && now.UtcTicks - Interlocked.Read(ref _lastRecycleTicks)
-                        >= RecycleMinimumInterval.Ticks)
+                        >= spacing.Ticks)
                 {
                     Interlocked.Exchange(ref _lastRecycleTicks, now.UtcTicks);
+                    var streak = Interlocked.Increment(ref _recycleStreak);
+                    var next = RecycleBackoff[Math.Min(streak, RecycleBackoff.Count - 1)];
                     // Every recycle mints a fresh nonce — ONE budgeted OpenXBL call. This
-                    // is the entry that makes the channel's ongoing cost visible, and it
-                    // is paced by RecycleMinimumInterval so it cannot flood the list.
+                    // is the entry that makes the channel's ongoing cost visible, and the
+                    // ladder paces it so a sustained drought cannot flood the list.
                     _diagnostics.WriteException("Xbox", "Presence.Recycle", ex, "Warning",
                         "Recycling the presence socket for a fresh nonce after repeated " +
-                        "refusals. Costs one OpenXBL request; paced at " +
-                        $"{RecycleMinimumInterval.TotalMinutes:N0} minutes between recycles.");
+                        "refusals. Costs one OpenXBL request; the next recycle is paced at " +
+                        $"{next.TotalMinutes:N0} minutes (the 5→10→15→30 " +
+                        "ladder, reset by an accepted subscribe).");
                     _connection.Recycle();
                     return; // the fresh socket's Connected starts a new loop
                 }
