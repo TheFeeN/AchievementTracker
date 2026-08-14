@@ -112,6 +112,28 @@ public sealed class XboxPresenceRta : IAsyncDisposable
     /// </summary>
     private bool _refusalLogged;
 
+    /// <summary>
+    /// The <c>_refusalLogged</c> idiom one level down (register item 17): whether the
+    /// CURRENT connection-level failure stretch has been reported. A failed nonce mint,
+    /// a failed handshake, and a socket dying before the subscribe completed all share
+    /// this gate; it clears the moment the service ANSWERS a subscribe either way,
+    /// because an answer proves the connection level works. Before this, a stretch of
+    /// "not connecting" — the exact state the tooltip and Health row show — was
+    /// entirely invisible in diagnostics, which is what made the 10 August acceptance
+    /// question unanswerable from the log.
+    /// </summary>
+    private volatile bool _connectFailureLogged;
+
+    /// <summary>Whether the current cycle's socket ever opened (Connected fired).</summary>
+    private volatile bool _cycleConnected;
+
+    /// <summary>Whether the current cycle's richpresence subscribe has been accounted
+    /// for — a service verdict (accepted or refused) OR a connection-level failure the
+    /// catch already routed to <see cref="LogConnectFailure"/>. The Disconnected
+    /// handler logs a pre-subscribe drop only when this is still false, i.e. the cycle
+    /// died before the subscribe attempt got anywhere at all.</summary>
+    private volatile bool _cycleHadSubscribeOutcome;
+
     public XboxPresenceRta(RtaConnection connection, string xuid,
         TimeSpan? pokeDebounce = null,
         Func<TimeSpan, CancellationToken, Task>? delay = null,
@@ -124,12 +146,31 @@ public sealed class XboxPresenceRta : IAsyncDisposable
         _delay = delay ?? (static (duration, ct) => Task.Delay(duration, ct));
         _utcNow = utcNow ?? (static () => DateTimeOffset.UtcNow);
         _diagnostics = diagnostics ?? DiagnosticLog.Current;
+        // Register item 17: the connect stages the log used to be blind to.
+        _connection.ConnectCycleFailed += (stage, ex) => LogConnectFailure(
+            stage == RtaConnectStage.Ticket
+                ? "its connect nonce could not be minted"
+                : "the WebSocket handshake failed", ex);
         // U-SUBLOOP: each loop is bound to the cycle whose Connected started it (the
         // 0.52.32 token, read here while the new cycle is current), so a loop parked in
         // the 60 s retry dies with ITS socket instead of waking to join a replacement.
-        _connection.Connected += () => _ = SubscribeLoopAsync(_connection.CycleToken);
-        _connection.Disconnected += _ =>
+        _connection.Connected += () =>
         {
+            _cycleConnected = true;
+            _cycleHadSubscribeOutcome = false;
+            _ = SubscribeLoopAsync(_connection.CycleToken);
+        };
+        _connection.Disconnected += reason =>
+        {
+            // Item 17's third state: the socket OPENED and then died before the service
+            // ever answered the subscribe — invisible to both the refusal logging (no
+            // verdict) and the connect-stage event (the socket did open).
+            if (_cycleConnected && !_cycleHadSubscribeOutcome)
+            {
+                LogConnectFailure("the socket dropped before the subscribe completed",
+                    new RtaException(reason));
+            }
+            _cycleConnected = false;
             _subscribed = false;
             _richPresenceSubscriptionId = NoSubscription;
             // A new socket's event stream starts from unknown state; the resubscribe's
@@ -176,6 +217,22 @@ public sealed class XboxPresenceRta : IAsyncDisposable
         }
         Interlocked.Exchange(ref _resyncSuppressUntilBaseTicks, now.UtcTicks);
         SchedulePoke("service Resync — data may have been lost");
+    }
+
+    /// <summary>
+    /// One entry per connection-level failure stretch (register item 17), Warning so it
+    /// reaches the Health page's failure list — the surface the owner reads. The gate is
+    /// <see cref="_connectFailureLogged"/>; it re-arms when a subscribe gets a service
+    /// answer, so recovery is visible from the subscribe entries that follow.
+    /// </summary>
+    private void LogConnectFailure(string what, Exception ex)
+    {
+        if (_connectFailureLogged) return;
+        _connectFailureLogged = true;
+        _diagnostics.WriteException("Xbox", "Presence.Connect", ex, "Warning",
+            $"The presence push channel is not connecting — {what}. Reported once per " +
+            "stretch; the reconnect ladder keeps retrying, and the polling path still " +
+            "covers presence meanwhile.");
     }
 
     /// <summary>A presence change was pushed (or possibly lost): run one confirm poll now.</summary>
@@ -232,13 +289,15 @@ public sealed class XboxPresenceRta : IAsyncDisposable
                 _richPresenceSubscriptionId = await _connection.SubscribeAsync(
                     RichPresenceResource(_xuid),
                     linked.Token).ConfigureAwait(false);
+                _cycleHadSubscribeOutcome = true;
                 _diagnostics.WriteNote("Xbox", "Presence.Subscribe",
                     "richpresence ACCEPTED; devices "
                     + (devicesAccepted ? "accepted" : "refused")
                     + " first (subscribe-order experiment)");
-                // Back to full coverage: re-arm the transition report so the NEXT fall to
-                // partial is recorded too.
+                // Back to full coverage: re-arm the transition reports so the NEXT fall
+                // to partial — and the next connect-failure stretch — are recorded too.
                 _refusalLogged = false;
+                _connectFailureLogged = false;
                 _subscribed = true;
                 HealthChanged?.Invoke();
                 // The ack's initial payload is null (probe fact) and RTA replays
@@ -255,25 +314,41 @@ public sealed class XboxPresenceRta : IAsyncDisposable
             }
             catch (RtaException ex)
             {
-                // 0.52.31 (owner-found 9 Aug 2026: "Should this failure for the full
-                // connection be showing up in the recent failures list? If so then it is
-                // not"). It was not — this whole channel wrote nothing to diagnostics, so
-                // the Health page's failure list never mentioned it, and neither did
-                // anything else. Reported ONCE per streak; see _refusalLogged.
-                if (!_refusalLogged)
+                if (ex.StatusCode is null)
                 {
-                    _refusalLogged = true;
-                    _diagnostics.WriteException("Xbox", "Presence.Subscribe", ex, "Warning",
-                        "The account-wide presence subscription was refused. Microsoft grants " +
-                        "it per connection, so this is expected; per-title push continues to " +
-                        "cover recent games and the socket recycles periodically to retry.");
-                    // The other half of the experiment's datum: a refusal is only evidence
-                    // once it is known whether devices was accepted on the same socket.
-                    _diagnostics.WriteNote("Xbox", "Presence.Subscribe",
-                        "richpresence REFUSED; devices "
-                        + (devicesAccepted ? "accepted" : "refused")
-                        + " first (subscribe-order experiment)");
+                    // No status code means NO service verdict: the socket died, stopped
+                    // answering, or was already closed under the subscribe — a
+                    // connection-level failure (register item 17), not a refusal. The
+                    // old code logged this with the refusal wording, which mislabelled
+                    // an ack timeout as a Microsoft authorization decision.
+                    LogConnectFailure("the socket dropped before the subscribe completed", ex);
                 }
+                else
+                {
+                    // The service ANSWERED — the connection level provably works, so a
+                    // logged connect-failure stretch has ended and may report again.
+                    _connectFailureLogged = false;
+                    // 0.52.31 (owner-found 9 Aug 2026: "Should this failure for the full
+                    // connection be showing up in the recent failures list? If so then it is
+                    // not"). It was not — this whole channel wrote nothing to diagnostics, so
+                    // the Health page's failure list never mentioned it, and neither did
+                    // anything else. Reported ONCE per streak; see _refusalLogged.
+                    if (!_refusalLogged)
+                    {
+                        _refusalLogged = true;
+                        _diagnostics.WriteException("Xbox", "Presence.Subscribe", ex, "Warning",
+                            "The account-wide presence subscription was refused. Microsoft grants " +
+                            "it per connection, so this is expected; per-title push continues to " +
+                            "cover recent games and the socket recycles periodically to retry.");
+                        // The other half of the experiment's datum: a refusal is only evidence
+                        // once it is known whether devices was accepted on the same socket.
+                        _diagnostics.WriteNote("Xbox", "Presence.Subscribe",
+                            "richpresence REFUSED; devices "
+                            + (devicesAccepted ? "accepted" : "refused")
+                            + " first (subscribe-order experiment)");
+                    }
+                }
+                _cycleHadSubscribeOutcome = true;
                 // A timed-out ack aborts the socket, which ends this cycle — and since
                 // U-SUBLOOP that genuinely ends this task: the cycle token cancels the
                 // retry park below. A REJECTION leaves the socket up — and acceptance is

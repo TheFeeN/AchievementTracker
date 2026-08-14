@@ -436,6 +436,8 @@ internal static partial class Program
             ("An unlocked Steam row sheds its pin at load and at the live moment", CheckAutoUnpinSteamAsync),
             ("An unlocked Xbox row sheds its pin at load and at the live moment", CheckAutoUnpinXboxAsync),
             ("An earned PlayStation trophy sheds its pin at load and at the live moment", CheckAutoUnpinPsnAsync),
+            ("A presence channel that cannot connect is visible in diagnostics", CheckPresenceConnectFailuresAreLoggedAsync),
+            ("The failure list cannot eat a concurrent diagnostic write", CheckFailureListReaderNeverBlocksWriterAsync),
         };
 
         foreach (var check in checks)
@@ -7921,6 +7923,171 @@ internal static partial class Program
         catch (IOException)
         {
             return "";
+        }
+    }
+
+    // Register item 17 (owner request 10 Aug 2026): the Presence.* family recorded a
+    // refused SUBSCRIPTION and a recycle, and nothing at all about a socket that fails
+    // to CONNECT — a nonce mint that fails, a handshake that fails, a drop before the
+    // subscribe completes. That is the state the owner actually watches (tooltip and
+    // Health row), so a stretch of "not connecting" was entirely invisible in the log —
+    // which is exactly what made the 10 August acceptance question unanswerable from
+    // diagnostics. Each state must land in the Health page's FAILURE list (Warning),
+    // once per stretch, re-arming when the service answers a subscribe.
+    //
+    // Deliberate breaks, one at a time: drop the Ticket-stage filter wrap in
+    // RtaConnection.RunAsync (leg 1); drop the Handshake-stage wrap (leg 2); drop the
+    // Disconnected handler's pre-subscribe drop log in XboxPresenceRta (leg 3's first
+    // entry); drop the once-per-stretch gate in LogConnectFailure (the Equal counts
+    // over-count); drop the accepted-path re-arm (leg 3's second entry never logs).
+    // Found 14 Aug 2026 by the Presence.Connect check flaking ~1 run in 3: WriteEvent
+    // appends fail-soft and SWALLOWS a sharing violation, and ReadRecentFailures read
+    // with File.ReadLines' default FileShare.Read — so a Health-page read in progress
+    // could DENY the writer and permanently lose a genuine failure entry. The failure
+    // list eating the very failures it exists to show. The reader now opens
+    // FileShare.ReadWrite | Delete (the ReadSharedText rule, applied to production).
+    //
+    // On a CORRECT build this is deterministic — a share-tolerant reader cannot make
+    // the writer fail, so all entries always land. Deliberate break: revert
+    // ReadRecentFailures to File.ReadLines — with 200 writes against a hot read loop
+    // the loss reproduces reliably.
+    private static async Task CheckFailureListReaderNeverBlocksWriterAsync()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks",
+            "diag-share-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var log = new DiagnosticLog(dir, "checks-share");
+            log.WriteException("Xbox", "Seed", new InvalidOperationException("seed"), "Warning");
+            using var reads = new CancellationTokenSource();
+            var reader = Task.Run(() =>
+            {
+                while (!reads.IsCancellationRequested)
+                    _ = log.ReadRecentFailures(50);
+            });
+            for (var i = 0; i < 200; i++)
+                log.WriteException("Xbox", $"Op{i}", new InvalidOperationException("x"), "Warning");
+            reads.Cancel();
+            await reader;
+            Equal(201, log.ReadRecentFailures(500).Count);
+        }
+        finally
+        {
+            TryDeleteDirectory(dir);
+        }
+    }
+
+    private static async Task CheckPresenceConnectFailuresAreLoggedAsync()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks",
+            "presence-connect-diag-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            // Leg 1 — the metered nonce mint fails: ONE Presence.Connect entry however
+            // many cycles the reconnect ladder runs.
+            var mintDiag = new DiagnosticLog(Path.Combine(dir, "mint"), "checks-p17");
+            var mintAttempts = 0;
+            var mintBackoffs = 0;
+            Func<CancellationToken, Task<RtaConnectTicket>> failingTicket = _ =>
+            {
+                Interlocked.Increment(ref mintAttempts);
+                throw new XboxApiException("OpenXBL refused the nonce mint");
+            };
+            await using (var connection = new RtaConnection(failingTicket,
+                socketFactory: static () => new FakeRtaSocket(),
+                delay: (_, ct) => Interlocked.Increment(ref mintBackoffs) <= 2
+                    ? Task.CompletedTask
+                    : Task.Delay(Timeout.InfiniteTimeSpan, ct),
+                jitterSample: static () => 0.0))
+            await using (new XboxPresenceRta(connection, "123456", diagnostics: mintDiag))
+            {
+                connection.Start();
+                await WaitForConditionAsync(() => Volatile.Read(ref mintAttempts) >= 3,
+                    "three mint attempts");
+                // Attempt 1's entry is written synchronously inside its cycle, so by the
+                // third attempt a broken once-per-stretch gate shows as 2+ entries here.
+                Equal(1, mintDiag.ReadRecentFailures(20)
+                    .Count(f => f.Operation == "Presence.Connect"));
+            }
+
+            // Leg 2 — the WebSocket handshake fails: same shape, distinct stage.
+            var handshakeDiag = new DiagnosticLog(Path.Combine(dir, "handshake"), "checks-p17");
+            var connectAttempts = 0;
+            var handshakeBackoffs = 0;
+            var refusingSocket = new FakeRtaSocket();
+            refusingSocket.OnConnect = () =>
+            {
+                Interlocked.Increment(ref connectAttempts);
+                throw new IOException("TLS handshake reset");
+            };
+            await using (var connection = new RtaConnection(
+                static _ => Task.FromResult(new RtaConnectTicket(new Uri("wss://example.test/connect"), null)),
+                socketFactory: () => refusingSocket,
+                delay: (_, ct) => Interlocked.Increment(ref handshakeBackoffs) <= 2
+                    ? Task.CompletedTask
+                    : Task.Delay(Timeout.InfiniteTimeSpan, ct),
+                jitterSample: static () => 0.0))
+            await using (new XboxPresenceRta(connection, "123456", diagnostics: handshakeDiag))
+            {
+                connection.Start();
+                await WaitForConditionAsync(() => Volatile.Read(ref connectAttempts) >= 3,
+                    "three handshake attempts");
+                Equal(1, handshakeDiag.ReadRecentFailures(20)
+                    .Count(f => f.Operation == "Presence.Connect"));
+            }
+
+            // Leg 3 — the socket OPENS and dies before any subscribe ack, then a full
+            // accept re-arms the gate, then a second pre-subscribe drop reports again.
+            var dropDiag = new DiagnosticLog(Path.Combine(dir, "drop"), "checks-p17");
+            var socket = new FakeRtaSocket();
+            var dropBackoffs = 0;
+            await using (var connection = new RtaConnection(
+                static _ => Task.FromResult(new RtaConnectTicket(new Uri("wss://example.test/connect"), null)),
+                socketFactory: () => socket,
+                delay: (duration, ct) =>
+                {
+                    // Parked ack timers die with their cycle; two completed backoffs
+                    // let three real cycles run, then the loop parks for teardown.
+                    if (duration == RtaConnectionOptions.Default.AckTimeout)
+                        return Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                    return Interlocked.Increment(ref dropBackoffs) <= 2
+                        ? Task.CompletedTask
+                        : Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                },
+                jitterSample: static () => 0.0))
+            await using (var presence = new XboxPresenceRta(connection, "123456",
+                diagnostics: dropDiag))
+            {
+                presence.Start();
+
+                // Cycle 1: the devices subscribe goes out and the socket dies before
+                // ANY ack — the pre-subscribe drop, invisible before this candidate.
+                await socket.WaitForSentAsync(1);
+                socket.Deliver(null);
+                await WaitForConditionAsync(
+                    () => dropDiag.ReadRecentFailures(20).Count(f => f.Operation == "Presence.Connect") == 1,
+                    "the pre-subscribe drop entry");
+
+                // Cycle 2: a full accept — the service answered, so the stretch gate
+                // re-arms and the healthy socket's later drop is NOT a connect failure.
+                var rich = await AckDevicesAsync(socket, 1);
+                socket.Deliver($"[1,{FakeRtaSocket.SequenceOf(socket.Sent[rich])},0,55,null]");
+                await WaitForConditionAsync(() => presence.IsHealthy, "the richpresence ack");
+                socket.Deliver(null);
+
+                // Cycle 3: a NEW stretch of the same shape — reported again, exactly once.
+                await socket.WaitForSentAsync(4);
+                socket.Deliver(null);
+                await WaitForConditionAsync(
+                    () => dropDiag.ReadRecentFailures(20).Count(f => f.Operation == "Presence.Connect") == 2,
+                    "the second stretch's entry");
+                Equal(2, dropDiag.ReadRecentFailures(20)
+                    .Count(f => f.Operation == "Presence.Connect"));
+            }
+        }
+        finally
+        {
+            TryDeleteDirectory(dir);
         }
     }
 

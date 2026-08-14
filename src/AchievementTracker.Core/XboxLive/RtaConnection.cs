@@ -128,6 +128,17 @@ public sealed class ClientWebSocketRtaSocket : IRtaSocket
 /// </summary>
 public sealed record RtaConnectTicket(Uri Endpoint, string? AuthorizationHeader);
 
+/// <summary>The stage a connect cycle failed in before the socket opened.</summary>
+public enum RtaConnectStage
+{
+    /// <summary>The connect ticket could not be produced — the presence route's metered
+    /// OpenXBL nonce mint, or the XSTS route's auth-header mint.</summary>
+    Ticket,
+
+    /// <summary>The WebSocket handshake to the endpoint failed.</summary>
+    Handshake,
+}
+
 public sealed record RtaConnectionOptions(
     TimeSpan ReconnectBaseDelay,
     TimeSpan ReconnectMaxDelay,
@@ -277,6 +288,16 @@ public sealed class RtaConnection : IAsyncDisposable, IRtaSubscriber
 
     /// <summary>Raised when a connection attempt fails or an open connection drops.</summary>
     public event Action<string>? Disconnected;
+
+    /// <summary>
+    /// Raised when a connect cycle fails BEFORE the socket opens, with the stage that
+    /// failed — the ticket mint or the WebSocket handshake (register item 17: these
+    /// states were invisible in diagnostics while being exactly what the presence
+    /// tooltip and Health row surface). Raised from an exception filter, so the
+    /// existing failure flow — auth stop, invalidate, backoff — is unchanged; teardown
+    /// cancellations are not reported.
+    /// </summary>
+    public event Action<RtaConnectStage, Exception>? ConnectCycleFailed;
 
     /// <summary>Raised per event frame with the subscription id and its detached payload.</summary>
     public event Action<int, JsonElement>? EventReceived;
@@ -454,10 +475,25 @@ public sealed class RtaConnection : IAsyncDisposable, IRtaSubscriber
             TimeSpan? connectedAt = null;
             try
             {
-                var ticket = await _connect(ct).ConfigureAwait(false);
+                RtaConnectTicket ticket;
+                try
+                {
+                    ticket = await _connect(ct).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ReportConnectFailure(RtaConnectStage.Ticket, ex, ct))
+                {
+                    throw; // unreachable — the filter never handles
+                }
                 socket = _socketFactory();
-                await socket.ConnectAsync(ticket.Endpoint, ticket.AuthorizationHeader, ct)
-                    .ConfigureAwait(false);
+                try
+                {
+                    await socket.ConnectAsync(ticket.Endpoint, ticket.AuthorizationHeader, ct)
+                        .ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ReportConnectFailure(RtaConnectStage.Handshake, ex, ct))
+                {
+                    throw; // unreachable — the filter never handles
+                }
                 _socket = socket;
                 connectedAt = _monotonic();
                 // A completed handshake resets the ladder ONLY where a cycle is free
@@ -612,6 +648,19 @@ public sealed class RtaConnection : IAsyncDisposable, IRtaSubscriber
             default:
                 break; // unknown frame types are tolerated — protocol drift must not kill the loop
         }
+    }
+
+    /// <summary>
+    /// Exception-filter body for the two pre-open stages: raises
+    /// <see cref="ConnectCycleFailed"/> and returns false, so the exception continues to
+    /// the cycle's ordinary catches untouched. A cancellation during teardown is the
+    /// loop ending, not a connect failure, and stays silent.
+    /// </summary>
+    private bool ReportConnectFailure(RtaConnectStage stage, Exception ex, CancellationToken ct)
+    {
+        if (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            ConnectCycleFailed?.Invoke(stage, ex);
+        return false;
     }
 
     private void FaultPending()

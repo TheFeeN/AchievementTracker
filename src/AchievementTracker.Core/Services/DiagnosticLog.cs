@@ -368,7 +368,17 @@ public sealed class DiagnosticLog
             var path = Path.Combine(DirectoryPath, "events.ndjson");
             if (!File.Exists(path)) return [];
             var failures = new List<RecentFailure>();
-            foreach (var line in File.ReadLines(path))
+            // FileShare.ReadWrite | Delete, never the File.ReadLines default share: the
+            // writer appends fail-soft and SWALLOWS a sharing violation, so a reader
+            // holding plain FileShare.Read could make WriteEvent silently DROP a genuine
+            // entry — the failure list eating the very failures it exists to show
+            // (found 14 Aug 2026: the new Presence.Connect check flaked ~1 run in 3,
+            // and the missing entries turned out to be lost at WRITE time to this
+            // reader's own poll). A torn tail line is already tolerated per-line below.
+            using var stream = new FileStream(
+                path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var lineReader = new StreamReader(stream);
+            while (lineReader.ReadLine() is { } line)
             {
                 try
                 {
