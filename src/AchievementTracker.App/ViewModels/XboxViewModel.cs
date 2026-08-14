@@ -601,7 +601,9 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
                 XboxPollStatus.Line(name, _settings.XboxPollIntervalSeconds,
                     IsRtaCovering(titleId), _watcherOptions.RtaCoveredAchievementInterval,
                     _activeTitleCount,
-                    (int)_watcherOptions.MinimumAchievementInterval.TotalSeconds),
+                    (int)_watcherOptions.MinimumAchievementInterval.TotalSeconds,
+                    runningIsSelected: SelectedGame?.TitleId.Equals(
+                        titleId, StringComparison.OrdinalIgnoreCase) == true),
                 NeutralStatusLine());
         }
         else if (SelectedGame is { } selected
@@ -1566,7 +1568,9 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
             StatusMessage = XboxPollStatus.Line(name, _settings.XboxPollIntervalSeconds,
                 IsRtaCovering(titleId), _watcherOptions.RtaCoveredAchievementInterval,
                 presence.ActiveTitles.Count,
-                (int)_watcherOptions.MinimumAchievementInterval.TotalSeconds);
+                (int)_watcherOptions.MinimumAchievementInterval.TotalSeconds,
+                runningIsSelected: SelectedGame?.TitleId.Equals(
+                    titleId, StringComparison.OrdinalIgnoreCase) == true);
             // Click-to-view toast on the first detection of a play session (owner
             // request, 25 July 2026). Primary title only, matching the banner.
             if (_nowPlayingGate.ShouldToast(titleId))

@@ -440,6 +440,7 @@ internal static partial class Program
             ("The failure list cannot eat a concurrent diagnostic write", CheckFailureListReaderNeverBlocksWriterAsync),
             ("A confirmed transition ends the settling window early; a stale one keeps it", CheckXboxWatcherSettleStopsOnFlipAsync),
             ("The refusal recycler backs off 5-10-15-30 and resets on acceptance", CheckPresenceRecycleBackoffLadderAsync),
+            ("The tracking line drops the running game's name only while it is selected", CheckTrackingLineDropsSelectedNameAsync),
         };
 
         foreach (var check in checks)
@@ -6082,6 +6083,48 @@ internal static partial class Program
     // Deliberate breaks, one at a time: drop either platform's idle assignment; drop the
     // IsTrackingLine guard so idle stomps a real message; make IsTrackingLine always false
     // (nothing ever clears) or always true (it eats everything).
+    // Register item 20's VIEW-MODEL hop (owner report 9 Aug 2026: "the name is on screen
+    // three times again"; option confirmed 13 Aug — drop the name only when running ==
+    // selected). The wording table pins what Core composes; this is the half it cannot
+    // see: WHICH flag the view model passes, from WHICH comparison. Selection is
+    // compared by TITLE ID, so a name collision cannot trigger the drop.
+    //
+    // Deliberate breaks, one at a time: hardwire runningIsSelected: false at the
+    // presence-tick call site (leg 2 keeps the name); compare by NAME instead of id
+    // (survives here only if the fixture names differ — they do, so it reds leg 2);
+    // ignore the flag inside XboxPollStatus.Line (the wording table reds first).
+    private static Task CheckTrackingLineDropsSelectedNameAsync() => RunOnStaAsync(() =>
+    {
+        var vm = new XboxViewModel();
+        vm.NowPlayingToastPresenter = static (_, _, _, _) => { };
+        var destiny = new XboxGameItemViewModel(
+            new XboxGame("t1", "Destiny", null, null, 24, 60, 510, 1500));
+        var halo = new XboxGameItemViewModel(
+            new XboxGame("t2", "Halo", null, null, 10, 50, 100, 1000));
+        vm.Games.Add(destiny);
+        vm.Games.Add(halo);
+
+        // Nothing selected: the line names the running title — it is the only place
+        // the name appears.
+        vm.OnPresenceChanged(new XboxPresence(true, [new XboxActiveTitle("t1", "Destiny", "PC")]));
+        True(vm.StatusMessage.Contains("Destiny", StringComparison.Ordinal));
+        True(XboxPollStatus.IsTrackingLine(vm.StatusMessage));
+
+        // The RUNNING title selected: the name drops, the state stays, and the line is
+        // still recognised as ours (the stale-line clearing must keep working).
+        vm.SelectedGame = destiny;
+        vm.OnPresenceChanged(new XboxPresence(true, [new XboxActiveTitle("t1", "Destiny", "PC")]));
+        True(!vm.StatusMessage.Contains("Destiny", StringComparison.Ordinal));
+        True(vm.StatusMessage.Contains(" active — ", StringComparison.Ordinal));
+        True(XboxPollStatus.IsTrackingLine(vm.StatusMessage));
+
+        // A DIFFERENT game selected: the running title's name returns — this line is
+        // where he sees what is actually running.
+        vm.SelectedGame = halo;
+        vm.OnPresenceChanged(new XboxPresence(true, [new XboxActiveTitle("t1", "Destiny", "PC")]));
+        True(vm.StatusMessage.Contains("Destiny", StringComparison.Ordinal));
+    });
+
     private static async Task CheckTrackingLineClearsAsync()
     {
         // Every line the composers can produce must be recognised by their own predicate,
@@ -6091,6 +6134,12 @@ internal static partial class Program
             XboxPollStatus.Line("Destiny", 60, rtaCovered: false, TimeSpan.FromMinutes(5)),
             XboxPollStatus.Line("Destiny", 60, rtaCovered: true, TimeSpan.FromMinutes(5)),
             XboxPollStatus.Line("Halo", 60, rtaCovered: true, TimeSpan.FromMinutes(5), 2, 60),
+            // Item 20's two new shapes: the nameless selected-game form and the
+            // em-dash form for a title carrying its own colon.
+            XboxPollStatus.Line("Destiny", 60, rtaCovered: true, TimeSpan.FromMinutes(5),
+                runningIsSelected: true),
+            XboxPollStatus.Line("Halo: Campaign Evolved", 60, rtaCovered: true,
+                TimeSpan.FromMinutes(5)),
         })
         {
             True(XboxPollStatus.IsTrackingLine(line));
@@ -11863,6 +11912,21 @@ internal static partial class Program
         Equal("Xbox: Halo active — real-time unlocks connected; safety poll every 90 s.",
             XboxPollStatus.Line("Halo", 0, rtaCovered: true, TimeSpan.FromSeconds(90)));
 
+        // Item 20 (owner option confirmed 13 Aug 2026): the running title being the
+        // SELECTED one drops the name — it is already on the pane header and the
+        // tracking banner — keeping only the state, in both cadence forms.
+        Equal("Xbox: active — checking achievements every 60 s.",
+            XboxPollStatus.Line("Halo", 0, rtaCovered: false, TimeSpan.FromMinutes(5),
+                runningIsSelected: true));
+        Equal("Xbox: active — real-time unlocks connected; safety poll every 5 min.",
+            XboxPollStatus.Line("Halo", 0, rtaCovered: true, TimeSpan.FromMinutes(5),
+                runningIsSelected: true));
+        // …and a title carrying its own colon no longer renders two of them: the
+        // em-dash prefix carries that case (his Halo: Campaign Evolved sighting).
+        Equal("Xbox — Halo: Campaign Evolved active — real-time unlocks connected; safety poll every 5 min.",
+            XboxPollStatus.Line("Halo: Campaign Evolved", 0, rtaCovered: true,
+                TimeSpan.FromMinutes(5)));
+
         // A configured cadence at or above the covered floor means relief adds
         // nothing — the normal wording with the configured value is the truth.
         Equal("Xbox: Halo active — checking achievements every 600 s.",
@@ -11901,8 +11965,10 @@ internal static partial class Program
             FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels", "XboxViewModel.cs"));
         var tickCount = xboxVm.IndexOf("presence.ActiveTitles.Count,", StringComparison.Ordinal);
         True(tickCount >= 0);
+        // Since item 20 the floor is no longer the call's last argument (the
+        // runningIsSelected flag follows it), so the needle ends in a comma.
         var tickFloor = xboxVm.IndexOf(
-            "(int)_watcherOptions.MinimumAchievementInterval.TotalSeconds);",
+            "(int)_watcherOptions.MinimumAchievementInterval.TotalSeconds,",
             tickCount, StringComparison.Ordinal);
         True(tickFloor >= 0 && tickFloor - tickCount < 120);
         return Task.CompletedTask;

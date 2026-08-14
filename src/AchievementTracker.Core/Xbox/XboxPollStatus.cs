@@ -21,20 +21,33 @@ public static class XboxPollStatus
     /// here; it happens to equal the default, so it was duplication rather than a live error — but
     /// it would have desynchronised silently the moment that option changed.
     /// </param>
+    /// <param name="runningIsSelected">
+    /// Register item 20 (owner option confirmed 13 Aug 2026): when the RUNNING title is
+    /// also the SELECTED one, its name is already on screen twice more (pane header and
+    /// tracking banner), so the line keeps only the state. The name stays whenever they
+    /// differ — then this line is the only place the running title is visible.
+    /// </param>
     public static string Line(string gameName, int configuredPollSeconds,
         bool rtaCovered, TimeSpan rtaCoveredInterval,
-        int activeTitleCount = 1, int minimumPollSeconds = 60)
+        int activeTitleCount = 1, int minimumPollSeconds = 60,
+        bool runningIsSelected = false)
     {
         var pollSeconds = EffectivePollSeconds(
             configuredPollSeconds, activeTitleCount, minimumPollSeconds);
+        // A title carrying its own colon ("Halo: Campaign Evolved") beside the "Xbox:"
+        // prefix rendered two colons in one line (the second half of item 20); the
+        // em-dash prefix carries that case. IsTrackingLine recognises both.
+        var subject = runningIsSelected ? "" : gameName + " ";
+        var prefix = subject.Contains(':') ? "Xbox — " : "Xbox: ";
         if (!rtaCovered || rtaCoveredInterval <= TimeSpan.FromSeconds(pollSeconds))
         {
-            // Pre-candidate-5 wording, byte-identical: a configured cadence at or above
-            // the covered floor means relief adds nothing, so the honest line is the poll.
-            return $"Xbox: {gameName} active — checking achievements every {pollSeconds} s.";
+            // Pre-candidate-5 wording, byte-identical in the named colon-less case: a
+            // configured cadence at or above the covered floor means relief adds
+            // nothing, so the honest line is the poll.
+            return $"{prefix}{subject}active — checking achievements every {pollSeconds} s.";
         }
 
-        return "Xbox: " + gameName + " active — real-time unlocks connected; " +
+        return prefix + subject + "active — real-time unlocks connected; " +
                $"safety poll every {FormatInterval(rtaCoveredInterval)}.";
     }
 
@@ -52,7 +65,10 @@ public static class XboxPollStatus
     /// </remarks>
     public static bool IsTrackingLine(string? line) =>
         line is not null
-        && line.StartsWith("Xbox: ", StringComparison.Ordinal)
+        && (line.StartsWith("Xbox: ", StringComparison.Ordinal)
+            // The colon-bearing-title form (item 20): "Xbox — Halo: Campaign Evolved
+            // active — …" avoids the double colon the ordinary prefix would render.
+            || line.StartsWith("Xbox — ", StringComparison.Ordinal))
         && line.Contains(" active — ", StringComparison.Ordinal);
 
     /// <summary>
