@@ -1356,79 +1356,125 @@
                             </ItemsControl>
                         </DockPanel>
 
-                        <!-- The archive drill-down (register item 22; owner design 13 Aug
-                             2026: per-day merged cards expanding to individual sessions,
-                             behind a game picker; the card area below is shared with the
-                             strip, so Export/Copy always write what is on screen). -->
+                        <!-- The archive drill-down (register item 22; owner rework 14 Aug
+                             2026, his pick from rendered mocks: TWO PANES — games left,
+                             sessions right under flat muted date headings — with a
+                             platform filter on top, "All" default. Rows are chrome-free
+                             text with an accent bar for selection; the card area below is
+                             shared with the strip, so Export/Copy always write what is on
+                             screen. The platform combo binds STRINGS, so the 0.52.76
+                             raw-record combo face cannot recur. -->
                         <StackPanel Margin="0,0,0,10"
                                     Visibility="{Binding Stats.IsArchiveOpen, Converter={StaticResource BoolToVis}}">
-                            <DockPanel LastChildFill="False" Margin="0,0,0,8">
+                            <StackPanel.Resources>
+                                <!-- A chrome-free clickable row: transparent until hovered,
+                                     accent-barred when its item is selected (stock button
+                                     chrome on this palette was the owner's complaint). -->
+                                <Style x:Key="ArchiveRow" TargetType="Button">
+                                    <Setter Property="Background" Value="Transparent" />
+                                    <Setter Property="BorderThickness" Value="0" />
+                                    <Setter Property="HorizontalAlignment" Value="Stretch" />
+                                    <Setter Property="HorizontalContentAlignment" Value="Left" />
+                                    <Setter Property="Cursor" Value="Hand" />
+                                    <Setter Property="Template">
+                                        <Setter.Value>
+                                            <ControlTemplate TargetType="Button">
+                                                <Border x:Name="RowChrome" Background="{TemplateBinding Background}"
+                                                        BorderBrush="Transparent" BorderThickness="3,0,0,0"
+                                                        CornerRadius="3" Padding="8,4">
+                                                    <ContentPresenter />
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="RowChrome" Property="Background"
+                                                                Value="{DynamicResource BgPanel}" />
+                                                    </Trigger>
+                                                    <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                                        <Setter TargetName="RowChrome" Property="BorderBrush"
+                                                                Value="{DynamicResource Accent}" />
+                                                        <Setter TargetName="RowChrome" Property="Background"
+                                                                Value="{DynamicResource BgPanel}" />
+                                                    </DataTrigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Setter.Value>
+                                    </Setter>
+                                </Style>
+                            </StackPanel.Resources>
+                            <DockPanel LastChildFill="False" Margin="0,0,0,10">
                                 <Button DockPanel.Dock="Left" Content="◀ Back" Padding="10,4"
                                         Style="{StaticResource ActionButton}"
                                         Click="RecapArchiveBack_Click"
                                         ToolTip="Back to the recent-recaps strip" />
-                                <TextBlock DockPanel.Dock="Left" Text="Game:" Margin="12,0,6,0"
-                                           VerticalAlignment="Center" FontSize="12"
-                                           Foreground="{StaticResource TextPrimary}" />
-                                <ComboBox DockPanel.Dock="Left" MinWidth="260" VerticalAlignment="Center"
-                                          ItemsSource="{Binding Stats.ArchiveGames}"
-                                          SelectedItem="{Binding Stats.SelectedArchiveGame}"
-                                          DisplayMemberPath="Label"
-                                          AutomationProperties.Name="Archive game picker" />
+                                <ComboBox DockPanel.Dock="Left" MinWidth="130" Margin="12,0,0,0"
+                                          VerticalAlignment="Center"
+                                          ItemsSource="{Binding Stats.ArchivePlatforms}"
+                                          SelectedItem="{Binding Stats.SelectedArchivePlatform}"
+                                          AutomationProperties.Name="Archive platform filter" />
                             </DockPanel>
-                            <ItemsControl ItemsSource="{Binding Stats.ArchiveDays}">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <StackPanel Margin="0,0,0,4">
-                                            <Button HorizontalAlignment="Left" Padding="10,4"
-                                                    Style="{StaticResource ActionButton}"
-                                                    Tag="{Binding}"
-                                                    Click="RecapArchiveDay_Click"
-                                                    Content="{Binding Header}" FontSize="12"
-                                                    ToolTip="Show or hide this day's sessions" />
-                                            <ItemsControl ItemsSource="{Binding Sessions}" Margin="20,4,0,0"
-                                                          Visibility="{Binding IsExpanded, Converter={StaticResource BoolToVis}}">
-                                                <ItemsControl.ItemsPanel>
-                                                    <ItemsPanelTemplate>
-                                                        <WrapPanel Orientation="Horizontal" />
-                                                    </ItemsPanelTemplate>
-                                                </ItemsControl.ItemsPanel>
-                                                <ItemsControl.ItemTemplate>
-                                                    <DataTemplate>
-                                                        <Button Margin="0,0,8,4" Padding="10,4"
-                                                                Tag="{Binding Identity}"
-                                                                Click="RecapArchiveSession_Click"
-                                                                AutomationProperties.Name="{Binding TimeLabel}"
-                                                                ToolTip="Show this session's card">
-                                                            <Button.Style>
-                                                                <Style TargetType="Button" BasedOn="{StaticResource ActionButton}">
-                                                                    <Style.Triggers>
-                                                                        <DataTrigger Binding="{Binding IsSelected}" Value="True">
-                                                                            <Setter Property="BorderBrush"
-                                                                                    Value="{DynamicResource Accent}" />
-                                                                        </DataTrigger>
-                                                                    </Style.Triggers>
-                                                                </Style>
-                                                            </Button.Style>
-                                                            <StackPanel Orientation="Horizontal">
-                                                                <Ellipse Width="7" Height="7" Margin="0,0,7,0"
-                                                                         VerticalAlignment="Center"
-                                                                         Fill="{DynamicResource Accent}"
-                                                                         ToolTip="You have not opened this recap yet"
-                                                                         Visibility="{Binding Unseen, Converter={StaticResource BoolToVis}}" />
-                                                                <TextBlock Text="{Binding TimeLabel}" FontSize="12"
-                                                                           Foreground="{StaticResource TextPrimary}" />
-                                                                <TextBlock Text="{Binding Summary}" FontSize="12" Margin="8,0,0,0"
-                                                                           Foreground="{StaticResource TextMuted}" />
-                                                            </StackPanel>
-                                                        </Button>
-                                                    </DataTemplate>
-                                                </ItemsControl.ItemTemplate>
-                                            </ItemsControl>
-                                        </StackPanel>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="210" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" BorderBrush="{DynamicResource BgPanel}"
+                                        BorderThickness="0,0,1,0" Padding="0,0,10,0">
+                                    <ItemsControl ItemsSource="{Binding Stats.ArchiveGames}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Button Style="{StaticResource ArchiveRow}"
+                                                        Tag="{Binding}"
+                                                        Click="RecapArchiveGame_Click"
+                                                        AutomationProperties.Name="{Binding Name}"
+                                                        ToolTip="Show this game's sessions">
+                                                    <StackPanel>
+                                                        <TextBlock Text="{Binding Name}" FontSize="12"
+                                                                   TextTrimming="CharacterEllipsis"
+                                                                   Foreground="{StaticResource TextPrimary}" />
+                                                        <TextBlock Text="{Binding Platform}" FontSize="10"
+                                                                   Foreground="{StaticResource TextMuted}" />
+                                                    </StackPanel>
+                                                </Button>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </Border>
+                                <ItemsControl Grid.Column="1" Margin="12,0,0,0"
+                                              ItemsSource="{Binding Stats.ArchiveDays}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <StackPanel Margin="0,0,0,8">
+                                                <TextBlock Text="{Binding DateLabel}" FontSize="10"
+                                                           FontWeight="SemiBold" Margin="8,0,0,3"
+                                                           Foreground="{StaticResource TextMuted}" />
+                                                <ItemsControl ItemsSource="{Binding Sessions}">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <Button Style="{StaticResource ArchiveRow}"
+                                                                    Tag="{Binding Identity}"
+                                                                    Click="RecapArchiveSession_Click"
+                                                                    AutomationProperties.Name="{Binding TimeLabel}"
+                                                                    ToolTip="Show this session's card">
+                                                                <StackPanel Orientation="Horizontal">
+                                                                    <Ellipse Width="7" Height="7" Margin="0,0,7,0"
+                                                                             VerticalAlignment="Center"
+                                                                             Fill="{DynamicResource Accent}"
+                                                                             ToolTip="You have not opened this recap yet"
+                                                                             Visibility="{Binding Unseen, Converter={StaticResource BoolToVis}}" />
+                                                                    <TextBlock Text="{Binding TimeLabel}" FontSize="12"
+                                                                               Foreground="{StaticResource TextPrimary}" />
+                                                                    <TextBlock Text="{Binding Summary}" FontSize="12" Margin="10,0,0,0"
+                                                                               Foreground="{StaticResource TextMuted}" />
+                                                                </StackPanel>
+                                                            </Button>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </Grid>
                         </StackPanel>
 
                         <!-- The card is shown INLINE (owner decision, 2 Aug 2026: "not be a

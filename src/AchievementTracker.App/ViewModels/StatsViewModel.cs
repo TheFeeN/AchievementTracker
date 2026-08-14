@@ -68,37 +68,42 @@ public sealed partial class RecapHistoryItemViewModel : ObservableObject
     private bool isSelected;
 }
 
-/// <summary>One game in the recap archive's picker (register item 22, placement chosen
-/// 14 Aug 2026: the Archive button by the strip).</summary>
-public sealed record RecapArchiveGameViewModel(
-    string GameId, string Label, DateTimeOffset NewestEndedAt);
-
 /// <summary>
-/// One merged day of a game's sessions (owner design 13 Aug 2026: per-day cards that
-/// EXPAND to individual sessions). The newest day arrives expanded.
+/// One game in the recap archive's left pane (register item 22; owner rework 14 Aug 2026
+/// — his pick from rendered mocks: two-pane, games left, platform filter on top). Name
+/// and platform render as separate lines; IsSelected drives the accent bar.
 /// </summary>
-public sealed partial class RecapArchiveDayViewModel : ObservableObject
+public sealed partial class RecapArchiveGameViewModel : ObservableObject
 {
-    public RecapArchiveDayViewModel(
-        string dateLabel, string summary, IReadOnlyList<RecapArchiveSessionViewModel> sessions)
+    public RecapArchiveGameViewModel(string gameId, string name, string platform,
+        DateTimeOffset newestEndedAt)
     {
-        DateLabel = dateLabel;
-        Summary = summary;
-        Sessions = sessions;
+        GameId = gameId;
+        Name = name;
+        Platform = platform;
+        NewestEndedAt = newestEndedAt;
     }
 
-    public string DateLabel { get; }
-    public string Summary { get; }
-    public IReadOnlyList<RecapArchiveSessionViewModel> Sessions { get; }
-
-    /// <summary>The whole header line, glyph included, so the button re-reads on toggle.</summary>
-    public string Header => $"{(IsExpanded ? "▾" : "▸")}  {DateLabel} — {Summary}";
+    public string GameId { get; }
+    public string Name { get; }
+    public string Platform { get; }
+    public DateTimeOffset NewestEndedAt { get; }
 
     [ObservableProperty]
-    private bool isExpanded;
+    private bool isSelected;
 
-    partial void OnIsExpandedChanged(bool value) => OnPropertyChanged(nameof(Header));
+    /// <summary>Whatever falls back to ToString (the 0.52.76 combo-face lesson) shows
+    /// the name, never the record printout.</summary>
+    public override string ToString() => Name;
 }
+
+/// <summary>
+/// One calendar day of a game's sessions. Flat since the 14 Aug 2026 rework — the owner's
+/// live pick of the two-pane mock supersedes the 13 Aug expand/collapse presentation: the
+/// date is a plain muted heading and every session is already visible beneath it.
+/// </summary>
+public sealed record RecapArchiveDayViewModel(
+    string DateLabel, IReadOnlyList<RecapArchiveSessionViewModel> Sessions);
 
 /// <summary>One archived session; selecting it shows its card in the usual card area.</summary>
 public sealed partial class RecapArchiveSessionViewModel : ObservableObject
@@ -373,6 +378,16 @@ public sealed partial class StatsViewModel : ObservableObject
     [ObservableProperty]
     private bool hasArchive;
 
+    /// <summary>The platform filter over the game pane; "All" is the owner's chosen
+    /// default (14 Aug 2026).</summary>
+    public IReadOnlyList<string> ArchivePlatforms { get; } =
+        ["All", "Steam", "Xbox", "PlayStation"];
+
+    [ObservableProperty]
+    private string selectedArchivePlatform = "All";
+
+    partial void OnSelectedArchivePlatformChanged(string value) => RebuildArchiveGames();
+
     public ObservableCollection<RecapArchiveGameViewModel> ArchiveGames { get; } = [];
 
     [ObservableProperty]
@@ -393,19 +408,8 @@ public sealed partial class StatsViewModel : ObservableObject
     {
         if (ArchiveLoader is not { } load) return;
         _archiveEntries = [.. load().OrderByDescending(e => e.Card.Recap.EndedAt)];
-        ArchiveGames.Clear();
-        foreach (var game in _archiveEntries
-            .GroupBy(e => RecapIdentity.GameOf(e.Card.Recap), StringComparer.Ordinal)
-            .Select(g => new RecapArchiveGameViewModel(
-                g.Key,
-                // The newest session carries the freshest decorated name.
-                $"{g.First().Card.Recap.GameName} ({g.First().Card.Recap.Platform})",
-                g.First().Card.Recap.EndedAt))
-            .OrderByDescending(g => g.NewestEndedAt))
-        {
-            ArchiveGames.Add(game);
-        }
-
+        SelectedArchivePlatform = "All";
+        RebuildArchiveGames();
         IsArchiveOpen = true;
         // Open on the game whose card is showing, where it exists; else the most recent.
         var shownGame = SelectedRecap is { } shown ? RecapIdentity.GameOf(shown.Card.Recap) : null;
@@ -414,10 +418,39 @@ public sealed partial class StatsViewModel : ObservableObject
             ?? ArchiveGames.FirstOrDefault();
     }
 
+    private void RebuildArchiveGames()
+    {
+        var previous = SelectedArchiveGame?.GameId;
+        ArchiveGames.Clear();
+        foreach (var game in _archiveEntries
+            .Where(e => SelectedArchivePlatform == "All"
+                || string.Equals(e.Card.Recap.Platform, SelectedArchivePlatform, StringComparison.Ordinal))
+            .GroupBy(e => RecapIdentity.GameOf(e.Card.Recap), StringComparer.Ordinal)
+            .Select(g => new RecapArchiveGameViewModel(
+                g.Key,
+                // The newest session carries the freshest decorated name.
+                g.First().Card.Recap.GameName,
+                g.First().Card.Recap.Platform,
+                g.First().Card.Recap.EndedAt))
+            .OrderByDescending(g => g.NewestEndedAt))
+        {
+            ArchiveGames.Add(game);
+        }
+
+        // Keep the chosen game where the filter still shows it; else the newest.
+        SelectedArchiveGame =
+            ArchiveGames.FirstOrDefault(g => string.Equals(g.GameId, previous, StringComparison.Ordinal))
+            ?? ArchiveGames.FirstOrDefault();
+    }
+
     public void CloseArchive() => IsArchiveOpen = false;
 
-    partial void OnSelectedArchiveGameChanged(RecapArchiveGameViewModel? value) =>
+    partial void OnSelectedArchiveGameChanged(RecapArchiveGameViewModel? value)
+    {
+        foreach (var game in ArchiveGames)
+            game.IsSelected = ReferenceEquals(game, value);
         RebuildArchiveDays();
+    }
 
     private void RebuildArchiveDays()
     {
@@ -427,18 +460,12 @@ public sealed partial class StatsViewModel : ObservableObject
             .Where(e => string.Equals(
                 RecapIdentity.GameOf(e.Card.Recap), game.GameId, StringComparison.Ordinal))
             .ToList();
-        var newestDay = true;
         foreach (var day in sessions.GroupBy(e => e.Card.Recap.EndedAt.LocalDateTime.Date))
         {
-            var rows = day.Select(e => new RecapArchiveSessionViewModel(e.Card, e.Seen)).ToList();
-            var unlocks = day.Sum(e => e.Card.Recap.UnlocksEarned);
             ArchiveDays.Add(new RecapArchiveDayViewModel(
-                day.Key.ToString("ddd d MMM yyyy", System.Globalization.CultureInfo.CurrentCulture),
-                $"{rows.Count} session{(rows.Count == 1 ? "" : "s")} · "
-                + $"{unlocks} unlock{(unlocks == 1 ? "" : "s")}",
-                rows)
-            { IsExpanded = newestDay });
-            newestDay = false;
+                day.Key.ToString("ddd d MMM yyyy", System.Globalization.CultureInfo.CurrentCulture)
+                    .ToUpperInvariant(),
+                [.. day.Select(e => new RecapArchiveSessionViewModel(e.Card, e.Seen))]));
         }
     }
 

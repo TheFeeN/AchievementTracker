@@ -166,11 +166,14 @@ public partial class MainWindow : Window
         if (DataContext is ViewModels.MainViewModel vm) vm.Stats.CloseArchive();
     }
 
-    /// <summary>Expands or collapses one day's merged card of sessions.</summary>
-    private void RecapArchiveDay_Click(object sender, RoutedEventArgs e)
+    /// <summary>Picking a game in the archive's left pane (the 14 Aug 2026 rework).</summary>
+    private void RecapArchiveGame_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement { Tag: ViewModels.RecapArchiveDayViewModel day })
-            day.IsExpanded = !day.IsExpanded;
+        if (DataContext is ViewModels.MainViewModel vm &&
+            sender is FrameworkElement { Tag: ViewModels.RecapArchiveGameViewModel game })
+        {
+            vm.Stats.SelectedArchiveGame = game;
+        }
     }
 
     /// <summary>

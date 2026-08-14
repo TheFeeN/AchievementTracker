@@ -444,7 +444,7 @@ internal static partial class Program
             ("The PlayStation tracking line drops the name only while its game is selected", CheckPsnTrackingLineDropsSelectedNameAsync),
             ("A v15 cache carries its recaps into v16's per-session archive", CheckV16MigrationAsync),
             ("A locally detected unlock's caveat survives a restart until Steam confirms", CheckProvisionalCaveatSurvivesRestartAsync),
-            ("The recap archive merges days, expands to sessions, and shares the card area", CheckRecapArchiveViewAsync),
+            ("The recap archive is two-pane with a platform filter and shares the card area", CheckRecapArchiveViewAsync),
         };
 
         foreach (var check in checks)
@@ -8296,14 +8296,16 @@ internal static partial class Program
         }
     }
 
-    // Register item 22's VIEW half (owner design 13 Aug 2026; placement chosen 14 Aug by
-    // click-through — the Archive button by the strip): every stored session, per game,
-    // merged into per-day cards that expand to individual sessions; the newest day
-    // arrives open; selecting a session shows its card through the SAME LastSessionCard
-    // the strip uses (so Export/Copy always write what is on screen) and marks it seen.
+    // Register item 22's VIEW half, in its 14 Aug 2026 REWORKED shape (the owner rejected
+    // the first fold-out UI live and picked the two-pane mock plus a platform filter):
+    // games in a left pane filtered by All/Steam/Xbox/PlayStation ("All" default),
+    // sessions flat under calendar-day headings, and selecting a session shows its card
+    // through the SAME LastSessionCard the strip uses (so Export/Copy always write what
+    // is on screen) and marks it seen.
     //
-    // Deliberate breaks, one at a time: group days by SESSION rather than calendar date
-    // (the merge disappears — the 12th's summary leg); drop the seen-marking in
+    // Deliberate breaks, one at a time: ignore the platform filter in
+    // RebuildArchiveGames (the Steam leg shows both games); group days by SESSION rather
+    // than calendar date (the day-merge leg); drop the seen-marking in
     // SelectArchiveSession; skip setting LastSessionCard (the render-cue leg); drop the
     // code-behind's shown-bitmap reset (the source pin at the tail).
     private static Task CheckRecapArchiveViewAsync() => RunOnStaAsync(() =>
@@ -8334,18 +8336,23 @@ internal static partial class Program
         stats.OpenArchive();
         True(stats.IsArchiveOpen);
 
-        // Games newest-first, labelled with platform.
+        // "All" is the default; games newest-first with the platform carried separately,
+        // and the selected game wears its accent flag.
+        Equal("All", stats.SelectedArchivePlatform);
         Equal(2, stats.ArchiveGames.Count);
-        Equal("Idle Slayer (Steam)", stats.ArchiveGames[0].Label);
+        Equal("Idle Slayer", stats.ArchiveGames[0].Name);
+        Equal("Steam", stats.ArchiveGames[0].Platform);
         True(ReferenceEquals(stats.SelectedArchiveGame, stats.ArchiveGames[0]));
+        True(stats.ArchiveGames[0].IsSelected);
+        True(!stats.ArchiveGames[1].IsSelected);
 
-        // Day merge: the 13th (newest, EXPANDED) above the 12th (collapsed, merged).
+        // Day merge, flat: the 13th above the 12th, every session already visible.
         Equal(2, stats.ArchiveDays.Count);
-        True(stats.ArchiveDays[0].IsExpanded);
-        True(!stats.ArchiveDays[1].IsExpanded);
-        Equal("2 sessions · 5 unlocks", stats.ArchiveDays[1].Summary);
         Equal(1, stats.ArchiveDays[0].Sessions.Count);
         Equal(2, stats.ArchiveDays[1].Sessions.Count);
+        // Newest-first inside the day too: 21:00's 3 unlocks above 19:00's 2.
+        Equal("3 unlocks", stats.ArchiveDays[1].Sessions[0].Summary);
+        Equal("2 unlocks", stats.ArchiveDays[1].Sessions[1].Summary);
 
         // Selecting a session: the card swaps (true = the re-render cue), the row marks
         // seen, and re-selecting the shown session is a no-op.
@@ -8357,10 +8364,20 @@ internal static partial class Program
         True(ReferenceEquals(stats.LastSessionCard, session.Card));
         True(!stats.SelectArchiveSession(session.Identity));
 
-        // Switching game rebuilds the day list.
-        stats.SelectedArchiveGame = stats.ArchiveGames[1];
+        // The platform filter narrows the pane and keeps a valid selection: Xbox shows
+        // only Destiny (auto-selected, days rebuilt); Steam shows only Idle Slayer;
+        // All restores both.
+        stats.SelectedArchivePlatform = "Xbox";
+        Equal(1, stats.ArchiveGames.Count);
+        Equal("Destiny", stats.ArchiveGames[0].Name);
+        True(ReferenceEquals(stats.SelectedArchiveGame, stats.ArchiveGames[0]));
         Equal(1, stats.ArchiveDays.Count);
-        Equal("1 session · 4 unlocks", stats.ArchiveDays[0].Summary);
+        Equal("4 unlocks", stats.ArchiveDays[0].Sessions[0].Summary);
+        stats.SelectedArchivePlatform = "Steam";
+        Equal(1, stats.ArchiveGames.Count);
+        Equal("Idle Slayer", stats.ArchiveGames[0].Name);
+        stats.SelectedArchivePlatform = "All";
+        Equal(2, stats.ArchiveGames.Count);
 
         stats.CloseArchive();
         True(!stats.IsArchiveOpen);
