@@ -248,7 +248,11 @@ public sealed class PsnWatcher : IAsyncDisposable
                 var now = DateTimeOffset.UtcNow;
                 // Presence on its own faster cadence (owner-chosen 30 s): game-start
                 // detection must not wait for the heavier trophy-activity interval.
-                if (now - lastPresencePoll >= _options.PresenceInterval)
+                // Failures stretch the next look (psn-3); a success snaps it back.
+                if (now - lastPresencePoll >= PresenceRetryDelay(
+                        _options.PresenceInterval,
+                        Volatile.Read(ref _presenceFailureStreak),
+                        _lastPresenceRetryAfter))
                 {
                     lastPresencePoll = now;
                     await PollPresenceAsync(ct).ConfigureAwait(false);
@@ -384,12 +388,44 @@ public sealed class PsnWatcher : IAsyncDisposable
         }
     }
 
+    // Audit 2026-08 `psn-3` (fixed 14 August 2026): the presence lane was the ONE lane with
+    // no failure pacing at all — every non-auth failure logged, wrote the raw message to the
+    // status line, and the 30 s cadence hammered on regardless, with RetryAfter discarded.
+    // The trigger the finding hypothesised (an "appear offline" 403 loop) was REFUTED by the
+    // owner's own PS5 test, so this is insurance in the `0.52.72` recycler-ladder spirit:
+    // consecutive failures stretch the next look (doubling, capped), a service-stated
+    // RetryAfter floors it, and the failure list and status line get ONE entry per stretch
+    // rather than one per 30 s. A success resets everything.
+    private int _presenceFailureStreak;
+
+    /// <summary>
+    /// When the NEXT presence look is allowed, as a delay from the last: the base cadence
+    /// doubled per consecutive failure (capped at five minutes, or the base when the owner
+    /// chose something slower), floored by whatever RetryAfter the service stated.
+    /// </summary>
+    public static TimeSpan PresenceRetryDelay(
+        TimeSpan baseInterval, int failureStreak, TimeSpan? retryAfter)
+    {
+        var capped = TimeSpan.FromTicks(Math.Max(
+            baseInterval.Ticks,
+            Math.Min(
+                TimeSpan.FromMinutes(5).Ticks,
+                baseInterval.Ticks << Math.Min(Math.Max(failureStreak, 0), 10))));
+        return retryAfter is { } stated && stated > capped ? stated : capped;
+    }
+
     private async Task PollPresenceAsync(CancellationToken ct)
     {
         try
         {
             var presence = await _source.GetPresenceAsync(_accountId, ct).ConfigureAwait(false);
             NoteAuthenticatedSuccess();
+            if (Interlocked.Exchange(ref _presenceFailureStreak, 0) > 0)
+            {
+                _diagnostics.WriteNote(
+                    "PlayStation", "Watcher.Presence", "Presence lane recovered.");
+            }
+            _lastPresenceRetryAfter = null;
             PresenceChanged?.Invoke(presence);
         }
         catch (PsnApiException ex) when (ex.Unauthorized)
@@ -398,12 +434,20 @@ public sealed class PsnWatcher : IAsyncDisposable
         }
         catch (Exception ex)
         {
-            // Presence/privacy failure must not stop trophy activity polling.
-            _diagnostics.WriteException(
-                "PlayStation", "Watcher.Presence", ex, severity: "Warning");
-            StatusChanged?.Invoke($"PSN presence: {ex.Message}");
+            // Presence/privacy failure must not stop trophy activity polling — and a
+            // STRETCH of failures is one event, not one per cadence tick.
+            var streak = Interlocked.Increment(ref _presenceFailureStreak);
+            _lastPresenceRetryAfter = (ex as PsnApiException)?.RetryAfter;
+            if (streak == 1)
+            {
+                _diagnostics.WriteException(
+                    "PlayStation", "Watcher.Presence", ex, severity: "Warning");
+                StatusChanged?.Invoke($"PSN presence: {ex.Message}");
+            }
         }
     }
+
+    private TimeSpan? _lastPresenceRetryAfter;
 
     private async Task<bool> RefreshTitleAsync(PsnGame title, bool notifyNewUnlocks, CancellationToken ct)
     {

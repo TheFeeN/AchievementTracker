@@ -183,6 +183,7 @@ internal static partial class Program
             ("PSN failed detail fetch retains checkpoint and retries", CheckPsnFailedCheckpointRetryAsync),
             ("PSN pending checkpoint survives watcher restart", CheckPsnPendingCheckpointRestartAsync),
             ("The PSN fast lane cannot brand a complete title partial", CheckPsnFastLaneKeepsDefsCompleteAsync),
+            ("PSN presence failures back off, dedupe, and honor RetryAfter", CheckPsnPresenceBackoffAsync),
             ("PSN cancellation does not consume a pending checkpoint", CheckPsnCancelledCheckpointRestartAsync),
             ("Xbox cache is isolated by XUID", CheckAccountScopedCacheAsync),
             ("Watcher suppresses historical unlocks and detects new ones", CheckWatcherBaselineAsync),
@@ -1187,6 +1188,78 @@ internal static partial class Program
         True(!minutes.ContainsKey("NPWR_EQD"));
         True(!minutes.ContainsKey("NPWR_SOLO"));
         return Task.CompletedTask;
+    }
+
+    // Audit 2026-08 `psn-3` (Tier 4 item 29, fixed 14 August 2026): the presence lane was
+    // the one lane with NO failure pacing — every non-auth failure logged, wrote the raw
+    // message to the status line, and the 30 s cadence hammered on with RetryAfter
+    // discarded. The hypothesised trigger was refuted by the owner's own PS5 test, so this
+    // is insurance in the 0.52.72 spirit: doubling backoff capped at five minutes, a
+    // service-stated RetryAfter as the floor, one diagnostic and one status line per
+    // STRETCH, and a success resetting everything.
+    //
+    // Deliberate breaks, one at a time: the backoff rule returns the base always; the
+    // streak increment dropped (the dedupe dies and the backoff never engages); the
+    // reset-on-success dropped (one blip degrades the lane for the rest of the run).
+    private static async Task CheckPsnPresenceBackoffAsync()
+    {
+        // The rule, both directions: a healthy lane keeps the owner's cadence; failures
+        // double it; the cap holds; a slower-than-cap owner cadence is never shortened;
+        // a service-stated RetryAfter floors whatever the ladder says.
+        var base30 = TimeSpan.FromSeconds(30);
+        Equal(base30, PsnWatcher.PresenceRetryDelay(base30, 0, null));
+        Equal(TimeSpan.FromSeconds(60), PsnWatcher.PresenceRetryDelay(base30, 1, null));
+        Equal(TimeSpan.FromSeconds(120), PsnWatcher.PresenceRetryDelay(base30, 2, null));
+        Equal(TimeSpan.FromMinutes(5), PsnWatcher.PresenceRetryDelay(base30, 4, null));
+        Equal(TimeSpan.FromMinutes(5), PsnWatcher.PresenceRetryDelay(base30, 30, null));
+        var slow = TimeSpan.FromMinutes(10);
+        Equal(slow, PsnWatcher.PresenceRetryDelay(slow, 3, null));
+        Equal(TimeSpan.FromMinutes(7),
+            PsnWatcher.PresenceRetryDelay(base30, 1, TimeSpan.FromMinutes(7)));
+        Equal(TimeSpan.FromSeconds(60),
+            PsnWatcher.PresenceRetryDelay(base30, 1, TimeSpan.FromSeconds(5)));
+
+        // The dedupe, through the real watcher: a failing presence source produces exactly
+        // ONE status line and one Warning for the whole stretch, and a recovery re-arms it.
+        await WithCacheAsync(async cache =>
+        {
+            var source = new FlakyPresencePsnSource();
+            await using var watcher = new PsnWatcher(
+                source, cache, "acct", () => 0, FastLaneOptions());
+            var statusLines = 0;
+            watcher.StatusChanged += _ => Interlocked.Increment(ref statusLines);
+            watcher.Start();
+
+            await WaitForConditionAsync(
+                () => Volatile.Read(ref source.PresenceCalls) >= 2,
+                "the presence lane to fail at least twice");
+            Equal(1, Volatile.Read(ref statusLines));
+
+            source.FailPresence = false;
+            await WaitForConditionAsync(
+                () => Volatile.Read(ref source.PresenceSuccesses) >= 1,
+                "the presence lane to recover");
+            source.FailPresence = true;
+            await WaitForConditionAsync(
+                () => Volatile.Read(ref statusLines) >= 2,
+                "a fresh stretch to announce once more");
+        });
+
+        // Wiring: the cadence line consults the rule with the live streak, sliced to the
+        // run loop; the streak increments in the failure catch and resets on success.
+        var watcherSrc = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
+            "src", "AchievementTracker.Core", "Psn", "PsnWatcher.cs"));
+        True(watcherSrc.Contains(
+            "PresenceRetryDelay(\n                        _options.PresenceInterval,",
+            StringComparison.Ordinal) ||
+            watcherSrc.Contains(
+            "PresenceRetryDelay(\r\n                        _options.PresenceInterval,",
+            StringComparison.Ordinal));
+        True(watcherSrc.Contains(
+            "var streak = Interlocked.Increment(ref _presenceFailureStreak);",
+            StringComparison.Ordinal));
+        True(watcherSrc.Contains(
+            "Interlocked.Exchange(ref _presenceFailureStreak, 0)", StringComparison.Ordinal));
     }
 
     // Audit 2026-08 `psn-1` (Tier 4 item 24, fixed 14 August 2026): the 15 s fast lane
@@ -15378,6 +15451,45 @@ internal sealed class FakePsnSource : AchievementTracker.Core.Psn.IPsnDataSource
         return Task.FromResult(new AchievementTracker.Core.Psn.PsnSnapshot(
             npCommunicationId, defs, state, DateTimeOffset.UtcNow));
     }
+}
+
+/// <summary>A source whose PRESENCE lane fails on demand while everything else is benign —
+/// the psn-3 backoff/dedupe check's harness.</summary>
+internal sealed class FlakyPresencePsnSource : AchievementTracker.Core.Psn.IPsnDataSource
+{
+    public volatile bool FailPresence = true;
+    public int PresenceCalls;
+    public int PresenceSuccesses;
+
+    public Task<AchievementTracker.Core.Psn.PsnAccount> GetAccountAsync(CancellationToken ct = default) =>
+        Task.FromResult(new AchievementTracker.Core.Psn.PsnAccount("acct", "Player"));
+
+    public Task<AchievementTracker.Core.Psn.PsnPresence> GetPresenceAsync(
+        string accountId, CancellationToken ct = default)
+    {
+        Interlocked.Increment(ref PresenceCalls);
+        if (FailPresence)
+        {
+            throw new AchievementTracker.Core.Psn.PsnApiException("presence briefly unavailable");
+        }
+        Interlocked.Increment(ref PresenceSuccesses);
+        return Task.FromResult(new AchievementTracker.Core.Psn.PsnPresence(
+            false, null, null, null, null));
+    }
+
+    public Task<IReadOnlyList<AchievementTracker.Core.Psn.PsnGame>> GetTrophyTitlesAsync(
+        int maxTitles = int.MaxValue, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<AchievementTracker.Core.Psn.PsnGame>>([]);
+
+    public Task<IReadOnlyList<AchievementTracker.Core.Psn.PsnPlayedTitle>> GetPlayedTitlesAsync(
+        CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<AchievementTracker.Core.Psn.PsnPlayedTitle>>([]);
+
+    public Task<AchievementTracker.Core.Psn.PsnSnapshot> GetTrophiesAsync(
+        string npCommunicationId, string npServiceName, CancellationToken ct = default) =>
+        Task.FromResult(new AchievementTracker.Core.Psn.PsnSnapshot(
+            npCommunicationId, [], new Dictionary<int, AchievementTracker.Core.Psn.PsnTrophyState>(),
+            DateTimeOffset.UtcNow));
 }
 
 internal sealed class FakeXboxSource : IXboxDataSource
