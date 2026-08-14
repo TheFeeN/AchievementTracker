@@ -441,6 +441,7 @@ internal static partial class Program
             ("A confirmed transition ends the settling window early; a stale one keeps it", CheckXboxWatcherSettleStopsOnFlipAsync),
             ("The refusal recycler backs off 5-10-15-30 and resets on acceptance", CheckPresenceRecycleBackoffLadderAsync),
             ("The tracking line drops the running game's name only while it is selected", CheckTrackingLineDropsSelectedNameAsync),
+            ("The PlayStation tracking line drops the name only while its game is selected", CheckPsnTrackingLineDropsSelectedNameAsync),
         };
 
         foreach (var check in checks)
@@ -6125,6 +6126,54 @@ internal static partial class Program
         True(vm.StatusMessage.Contains("Destiny", StringComparison.Ordinal));
     });
 
+    // The PlayStation twin's VIEW-MODEL hop (owner order 14 Aug 2026, mirroring
+    // CheckTrackingLineDropsSelectedNameAsync): the wording table pins what Core
+    // composes; this pins WHICH flag the view model passes, from WHICH comparison —
+    // the running row resolves through FindActivePresenceGame (NPWR id, then
+    // normalised name; presence title ids are CUSA/PPSA and never match NPWR ids)
+    // and compares to the selection by NpCommunicationId.
+    //
+    // Deliberate breaks, one at a time: hardwire runningIsSelected: false at the
+    // presence-tick call site (leg 2 keeps the name); ignore the flag inside
+    // PsnPollStatus.Line (the wording table reds first); neuter the colon branch
+    // (the wording table's em-dash row reds).
+    private static Task CheckPsnTrackingLineDropsSelectedNameAsync() => RunOnStaAsync(() =>
+    {
+        var vm = new PsnViewModel();
+        vm.NowPlayingToastPresenter = static (_, _, _, _) => { };
+        var astro = new PsnGameItemViewModel(new PsnGame(
+            "NPWR11111_00", "trophy2", "Astro Bot", null, "PS5", DateTimeOffset.Now, 40,
+            new PsnTrophyCounts(10, 5, 2, 0), new PsnTrophyCounts(30, 10, 5, 1)));
+        var returnal = new PsnGameItemViewModel(new PsnGame(
+            "NPWR22222_00", "trophy2", "Returnal", null, "PS5", DateTimeOffset.Now, 20,
+            new PsnTrophyCounts(1, 0, 0, 0), new PsnTrophyCounts(20, 10, 5, 1)));
+        vm.Games.Add(astro);
+        vm.Games.Add(returnal);
+
+        // The production-typical shape: a console title id that matches no NPWR id,
+        // resolved by name.
+        var playing = new PsnPresence(true, "PS5", "PPSA01111", "Astro Bot", null);
+
+        // Nothing selected: the line names the running title — it is the only place
+        // the name appears.
+        vm.OnPresenceChanged(playing);
+        True(vm.StatusMessage.Contains("Astro Bot", StringComparison.Ordinal));
+        True(PsnPollStatus.IsTrackingLine(vm.StatusMessage));
+
+        // The RUNNING title selected: the name drops, the state stays, and the line
+        // is still recognised as ours (stale-line clearing must keep working).
+        vm.SelectedGame = astro;
+        vm.OnPresenceChanged(playing);
+        True(!vm.StatusMessage.Contains("Astro Bot", StringComparison.Ordinal));
+        True(vm.StatusMessage.Contains(" active — ", StringComparison.Ordinal));
+        True(PsnPollStatus.IsTrackingLine(vm.StatusMessage));
+
+        // A DIFFERENT game selected: the running title's name returns.
+        vm.SelectedGame = returnal;
+        vm.OnPresenceChanged(playing);
+        True(vm.StatusMessage.Contains("Astro Bot", StringComparison.Ordinal));
+    });
+
     private static async Task CheckTrackingLineClearsAsync()
     {
         // Every line the composers can produce must be recognised by their own predicate,
@@ -6149,6 +6198,12 @@ internal static partial class Program
         {
             PsnPollStatus.Line("Returnal", 60, fastCovered: false, TimeSpan.FromSeconds(15)),
             PsnPollStatus.Line("Returnal", 60, fastCovered: true, TimeSpan.FromSeconds(15)),
+            // The 0.52.74 twin shapes: nameless selected-game form and the em-dash
+            // form for a title carrying its own colon.
+            PsnPollStatus.Line("Returnal", 60, fastCovered: true, TimeSpan.FromSeconds(15),
+                runningIsSelected: true),
+            PsnPollStatus.Line("Ratchet & Clank: Rift Apart", 60, fastCovered: true,
+                TimeSpan.FromSeconds(15)),
         })
         {
             True(PsnPollStatus.IsTrackingLine(line));
@@ -7354,6 +7409,18 @@ internal static partial class Program
             PsnPollStatus.Line("Destiny", 30, false, TimeSpan.FromSeconds(15))); // minimum holds
         Equal("PlayStation: Destiny active — checking trophies every 15 s while you play.",
             PsnPollStatus.Line("Destiny", 60, true, TimeSpan.FromSeconds(15)));
+
+        // The 0.52.74 twin of item 20: the running title being the SELECTED one drops
+        // the name in both cadence forms, and a colon-bearing title takes the em-dash
+        // prefix instead of rendering two colons.
+        Equal("PlayStation: active — checking trophies every 60 s.",
+            PsnPollStatus.Line("Destiny", 60, false, TimeSpan.FromSeconds(15),
+                runningIsSelected: true));
+        Equal("PlayStation: active — checking trophies every 15 s while you play.",
+            PsnPollStatus.Line("Destiny", 60, true, TimeSpan.FromSeconds(15),
+                runningIsSelected: true));
+        Equal("PlayStation — Ratchet & Clank: Rift Apart active — checking trophies every 15 s while you play.",
+            PsnPollStatus.Line("Ratchet & Clank: Rift Apart", 60, true, TimeSpan.FromSeconds(15)));
 
         // Wiring: the VM composes through Core on BOTH paths (presence tick and the
         // coverage-changed repaint) and no longer owns an inline copy of the wording.

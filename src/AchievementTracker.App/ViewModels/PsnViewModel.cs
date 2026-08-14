@@ -948,7 +948,10 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
             CurrentlyPlayingText = $"Now playing: {presence.GameName}{platform}";
             StatusMessage = PsnPollStatus.Line(presence.GameName!,
                 _settings.PsnPollIntervalSeconds, _fastCovered,
-                PsnWatcherOptions.Default.FastPollInterval);
+                PsnWatcherOptions.Default.FastPollInterval,
+                runningIsSelected: SelectedGame is { } sel && row is not null
+                    && sel.NpCommunicationId.Equals(
+                        row.NpCommunicationId, StringComparison.OrdinalIgnoreCase));
             // Click-to-view toast on the first detection of a play session (owner
             // request, 25 July 2026).
             if (_nowPlayingGate.ShouldToast(presence.TitleId ?? presence.GameName))
@@ -1003,7 +1006,11 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
         {
             StatusMessage = PsnPollStatus.Line(name,
                 _settings.PsnPollIntervalSeconds, covered,
-                PsnWatcherOptions.Default.FastPollInterval);
+                PsnWatcherOptions.Default.FastPollInterval,
+                runningIsSelected: SelectedGame is { } sel
+                    && FindActivePresenceGame() is { } running
+                    && sel.NpCommunicationId.Equals(
+                        running.NpCommunicationId, StringComparison.OrdinalIgnoreCase));
         }
     }
 

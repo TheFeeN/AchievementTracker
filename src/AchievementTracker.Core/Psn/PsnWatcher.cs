@@ -50,17 +50,29 @@ public sealed record PsnWatcherOptions(
 /// </summary>
 public static class PsnPollStatus
 {
+    /// <param name="runningIsSelected">
+    /// The PlayStation twin of register item 20 (owner order 14 Aug 2026, mirroring the
+    /// Xbox rule of 0.52.73): when the RUNNING title is also the SELECTED one, its name
+    /// is already on screen twice more (pane header and tracking banner), so the line
+    /// keeps only the state. The name stays whenever they differ — then this line is
+    /// the only place the running title is visible.
+    /// </param>
     public static string Line(string gameName, int configuredPollSeconds,
-        bool fastCovered, TimeSpan fastInterval, int minimumPollSeconds = 60)
+        bool fastCovered, TimeSpan fastInterval, int minimumPollSeconds = 60,
+        bool runningIsSelected = false)
     {
+        // A title carrying its own colon beside the "PlayStation:" prefix rendered two
+        // colons in one line; the em-dash prefix carries that case (the 0.52.73 rule).
+        var subject = runningIsSelected ? "" : gameName + " ";
+        var prefix = subject.Contains(':') ? "PlayStation — " : "PlayStation: ";
         if (!fastCovered)
         {
-            // Pre-fast-lane wording, byte-identical to the line the VM composed inline.
-            return $"PlayStation: {gameName} active — checking trophies every " +
+            // Pre-fast-lane wording, byte-identical in the named colon-less case.
+            return $"{prefix}{subject}active — checking trophies every " +
                    $"{Math.Max(minimumPollSeconds, configuredPollSeconds)} s.";
         }
 
-        return $"PlayStation: {gameName} active — checking trophies every " +
+        return $"{prefix}{subject}active — checking trophies every " +
                $"{(int)fastInterval.TotalSeconds} s while you play.";
     }
 
@@ -71,7 +83,9 @@ public static class PsnPollStatus
     /// </summary>
     public static bool IsTrackingLine(string? line) =>
         line is not null
-        && line.StartsWith("PlayStation: ", StringComparison.Ordinal)
+        && (line.StartsWith("PlayStation: ", StringComparison.Ordinal)
+            // The colon-bearing-title form (the 0.52.73 rule, PlayStation twin).
+            || line.StartsWith("PlayStation — ", StringComparison.Ordinal))
         && line.Contains(" active — ", StringComparison.Ordinal);
 }
 
