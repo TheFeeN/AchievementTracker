@@ -110,6 +110,38 @@ public partial class App : Application
         window.Show();
     }
 
+    /// <summary>
+    /// What the fatal dialog says (audit 2026-08 `storage-3`, fixed 14 August 2026). A
+    /// <see cref="Core.Storage.CacheDatabaseException"/>'s message is composed FOR THE OWNER
+    /// — the forward-version refusal literally tells him to install a newer build and that
+    /// the cache was not touched — and the generic "serious interface error" sentence used
+    /// to swallow it. The audit priced that LOW because a newer-than-current cache was
+    /// unreachable; the v16 bump (`0.52.75`) made it REAL: any pre-v16 exe opening the live
+    /// cache lands exactly here, and the README's updating section promises the app "will
+    /// refuse to open it and say so plainly". Walks the inner chain because the dispatcher
+    /// may deliver the refusal wrapped in view-model plumbing.
+    /// </summary>
+    internal static (string Text, string Title) FatalDialogContent(
+        Exception exception, string correlationId)
+    {
+        for (var ex = exception; ex is not null; ex = ex.InnerException)
+        {
+            if (ex is Core.Storage.CacheDatabaseException cache)
+            {
+                return (
+                    $"{cache.Message}\n\nDiagnostic reference: {correlationId}\n\n" +
+                    "Open the diagnostics folder before closing?",
+                    "Achievement Tracker — cannot open its local data");
+            }
+        }
+
+        return (
+            "A serious interface error occurred. Achievement Tracker must close to protect " +
+            $"its local state.\n\nDiagnostic reference: {correlationId}\n\n" +
+            "Open the diagnostics folder before closing?",
+            "Achievement Tracker — closing after an error");
+    }
+
     [SuppressMessage("Design", "CA1031", Justification =
         "The fatal dispatcher path must survive any secondary dialog, shell, or close failure.")]
     private void OnDispatcherUnhandledException(
@@ -132,13 +164,9 @@ public partial class App : Application
 
         try
         {
+            var (text, title) = FatalDialogContent(args.Exception, correlationId);
             var open = MessageBox.Show(
-                "A serious interface error occurred. Achievement Tracker must close to protect " +
-                $"its local state.\n\nDiagnostic reference: {correlationId}\n\n" +
-                "Open the diagnostics folder before closing?",
-                "Achievement Tracker — closing after an error",
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Error);
+                text, title, MessageBoxButton.YesNo, MessageBoxImage.Error);
             if (open == MessageBoxResult.Yes) DiagnosticFolder.Open();
         }
         catch (Exception ex)

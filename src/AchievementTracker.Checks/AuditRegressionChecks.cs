@@ -8850,6 +8850,57 @@ internal static partial class Program
     // regress to writing legacy raw-response files.
     [SuppressMessage("Reliability", "CA2007", Justification =
         "The console check runner has no synchronization context to preserve.")]
+    // Audit 2026-08 `storage-3` (Tier 4 item 30, fixed 14 August 2026). The finding was
+    // priced LOW because the headline scenario — the forward-version refusal, whose message
+    // literally tells the owner "Install a newer Achievement Tracker build; the cache was
+    // not changed or reset" — needed a cache newer than the build, unreachable then. The
+    // v16 bump made it REAL: any pre-v16 exe opening the live cache throws exactly that,
+    // and the generic fatal dialog ("A serious interface error occurred") swallowed the one
+    // message written for the moment. The README's updating section promises the refusal
+    // "says so plainly", so this check keeps that promise honest.
+    //
+    // Deliberate breaks, one at a time: the inner-chain walk removed (a wrapped refusal
+    // falls to the generic text); the handler's call to FatalDialogContent bypassed.
+    private static Task CheckFatalDialogNamesCacheRefusalAsync()
+    {
+        // The refusal's own words reach the dialog — bare, and wrapped the way dispatcher
+        // plumbing delivers it.
+        var refusal = new CacheDatabaseException(
+            "The local cache schema is version 99, but this build supports only version 16. " +
+            "Install a newer Achievement Tracker build; the cache was not changed or reset.");
+        var (text, title) = App.App.FatalDialogContent(refusal, "ref-1234");
+        True(text.Contains("Install a newer Achievement Tracker build", StringComparison.Ordinal));
+        True(text.Contains("ref-1234", StringComparison.Ordinal));
+        True(!text.Contains("serious interface error", StringComparison.Ordinal));
+        Equal("Achievement Tracker — cannot open its local data", title);
+
+        var wrapped = new InvalidOperationException(
+            "outer", new System.Reflection.TargetInvocationException(refusal));
+        (text, title) = App.App.FatalDialogContent(wrapped, "ref-5678");
+        True(text.Contains("Install a newer Achievement Tracker build", StringComparison.Ordinal));
+        Equal("Achievement Tracker — cannot open its local data", title);
+
+        // Anything else keeps the generic sentence and the generic title.
+        (text, title) = App.App.FatalDialogContent(
+            new InvalidOperationException("some UI fault"), "ref-9999");
+        True(text.Contains("serious interface error", StringComparison.Ordinal));
+        True(!text.Contains("Install a newer", StringComparison.Ordinal));
+        Equal("Achievement Tracker — closing after an error", title);
+
+        // Wiring: the fatal handler composes its dialog through this rule — sliced to the
+        // handler's body so the pin cannot be satisfied elsewhere.
+        var appSrc = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
+            "src", "AchievementTracker.App", "App.xaml.cs"));
+        var handlerAt = appSrc.IndexOf(
+            "private void OnDispatcherUnhandledException(", StringComparison.Ordinal);
+        True(handlerAt >= 0);
+        var composeAt = appSrc.IndexOf(
+            "FatalDialogContent(args.Exception, correlationId);", handlerAt,
+            StringComparison.Ordinal);
+        True(composeAt >= 0 && composeAt - handlerAt < 1200);
+        return Task.CompletedTask;
+    }
+
     private static async Task CheckDiagnosticAppWiringAsync()
     {
         var root = FindRepositoryRoot();

@@ -64,6 +64,7 @@ internal static partial class Program
             ("View model batch writes hop off the dispatcher", CheckViewModelWritesHopOffDispatcherAsync),
             ("Malformed response diagnostics retain shape without values", CheckResponseShapeDiagnosticsAsync),
             ("Application diagnostics open locally and dispatcher faults close", CheckDiagnosticAppWiringAsync),
+            ("A cache refusal shows its own message, not the generic fatal text", CheckFatalDialogNamesCacheRefusalAsync),
             ("Settings bug reports are bounded, redacted, and source-linked", CheckBugReportGeneratorAsync),
             ("The same failure produces the same fault code from any machine", CheckFaultSignatureGroupsTheSameFailureAsync),
             ("PSN client and authenticator dispose idempotently", CheckPsnDisposalAsync),
