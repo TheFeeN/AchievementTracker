@@ -181,6 +181,7 @@ internal static partial class Program
             ("A recovered PlayStation sign-in withdraws the renewal prompt", CheckPsnAuthRecoveryClearsPromptAsync),
             ("PSN failed detail fetch retains checkpoint and retries", CheckPsnFailedCheckpointRetryAsync),
             ("PSN pending checkpoint survives watcher restart", CheckPsnPendingCheckpointRestartAsync),
+            ("The PSN fast lane cannot brand a complete title partial", CheckPsnFastLaneKeepsDefsCompleteAsync),
             ("PSN cancellation does not consume a pending checkpoint", CheckPsnCancelledCheckpointRestartAsync),
             ("Xbox cache is isolated by XUID", CheckAccountScopedCacheAsync),
             ("Watcher suppresses historical unlocks and detects new ones", CheckWatcherBaselineAsync),
@@ -1184,6 +1185,73 @@ internal static partial class Program
         True(!minutes.ContainsKey("NPWR_EQR"));
         True(!minutes.ContainsKey("NPWR_EQD"));
         True(!minutes.ContainsKey("NPWR_SOLO"));
+        return Task.CompletedTask;
+    }
+
+    // Audit 2026-08 `psn-1` (Tier 4 item 24, fixed 14 August 2026): the 15 s fast lane
+    // saves the CACHED defs verbatim as an IsComplete:false snapshot every poll, and
+    // SavePsnSnapshot's touch used to assign `defs_complete = $complete` UNCONDITIONALLY —
+    // stomping 0 onto the very title being played, so the pane branded the freshest trophy
+    // list "(partial)" and the incomplete-refetch schedule adopted a healthy title. An
+    // incomplete save can only ADD defs (the defs DELETE runs solely on the complete
+    // branch), so completeness may be raised by a complete fetch and must otherwise KEEP
+    // its stored value. CR-12's freshness rule is unchanged: an incomplete save still
+    // never advances state_synced.
+    //
+    // Deliberate breaks, one at a time: the unconditional assignment restored (the audit's
+    // defect verbatim); the CASE hardwired to 1 (fabricating completeness for a title
+    // never fully fetched).
+    private static Task CheckPsnFastLaneKeepsDefsCompleteAsync()
+    {
+        WithCache(cache =>
+        {
+            static PsnGame Game(string id) => new(
+                id, "trophy2", $"Game {id}", null, "PS5",
+                DateTimeOffset.FromUnixTimeSeconds(1_000_000), 10,
+                new PsnTrophyCounts(1, 0, 0, 0), new PsnTrophyCounts(2, 0, 0, 0));
+            static List<PsnTrophyDef> Defs() =>
+            [
+                new(1, "bronze", "First", "", "", false, null),
+                new(2, "gold", "Second", "", "", false, null),
+            ];
+
+            cache.UpsertPsnGames("acct", [Game("NPWR1_00"), Game("NPWR2_00")]);
+
+            // A COMPLETE fetch: the stored set is whole and stamped.
+            cache.SavePsnSnapshot("acct", new PsnSnapshot("NPWR1_00", Defs(),
+                new Dictionary<int, PsnTrophyState>
+                {
+                    [1] = new(1, true, DateTimeOffset.FromUnixTimeSeconds(1_700_000_000), 40, null),
+                    [2] = new(2, false, null, 5, null),
+                },
+                DateTimeOffset.UtcNow, IsComplete: true));
+            True(cache.TryLoadPsnSnapshot("acct", "NPWR1_00")!.IsComplete);
+            var stampedAt = cache.GetPsnLastSynced("acct", "NPWR1_00");
+            True(stampedAt is not null);
+
+            // The fast lane's save while playing: same defs verbatim, a fresh earn,
+            // IsComplete:false. The earn must land; the title must NOT be branded
+            // partial (the defect); the freshness stamp must NOT advance (CR-12).
+            cache.SavePsnSnapshot("acct", new PsnSnapshot("NPWR1_00", Defs(),
+                new Dictionary<int, PsnTrophyState>
+                {
+                    [1] = new(1, true, DateTimeOffset.FromUnixTimeSeconds(1_700_000_000), 40, null),
+                    [2] = new(2, true, DateTimeOffset.UtcNow, 5, null),
+                },
+                DateTimeOffset.UtcNow, IsComplete: false));
+            var after = cache.TryLoadPsnSnapshot("acct", "NPWR1_00")!;
+            True(after.IsComplete);
+            True(after.PlayerState[2].Earned);
+            Equal(stampedAt!.Value, cache.GetPsnLastSynced("acct", "NPWR1_00")!.Value);
+
+            // A title that has NEVER seen a complete fetch stays honestly incomplete —
+            // the fix must not fabricate completeness, only stop destroying it.
+            cache.SavePsnSnapshot("acct", new PsnSnapshot("NPWR2_00",
+                [new PsnTrophyDef(1, "bronze", "Only", "", "", false, null)],
+                new Dictionary<int, PsnTrophyState>(),
+                DateTimeOffset.UtcNow, IsComplete: false));
+            True(!cache.TryLoadPsnSnapshot("acct", "NPWR2_00")!.IsComplete);
+        });
         return Task.CompletedTask;
     }
 

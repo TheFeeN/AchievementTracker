@@ -2647,10 +2647,17 @@ public sealed class CacheDb
             // as fresh would leave him with no trace at all. Same rule the RTA promotion already
             // follows (a socket frame is not a service fetch) and the same shape Steam uses to
             // withhold ach_checked_last_played.
+            // Audit 2026-08 `psn-1` (fixed 14 August 2026): defs_complete used to take
+            // $complete UNCONDITIONALLY, so the 15 s fast lane — which saves the cached
+            // defs verbatim as an IsComplete:false snapshot — stomped 0 onto the very
+            // title being played, branding the freshest list "(partial)". An incomplete
+            // save only ever ADDS defs (the DELETE above runs solely on the complete
+            // branch), so it cannot make a complete stored set incomplete: the column
+            // may be raised by a complete fetch and must otherwise KEEP its value.
             touch.CommandText = """
                 UPDATE psn_games
                 SET state_synced = CASE WHEN $complete = 1 THEN $now ELSE state_synced END,
-                    defs_complete = $complete
+                    defs_complete = CASE WHEN $complete = 1 THEN 1 ELSE COALESCE(defs_complete, 0) END
                 WHERE account_id = $account AND np_comm_id = $id
                 """;
             touch.Parameters.AddWithValue("$complete", snapshot.IsComplete ? 1 : 0);
