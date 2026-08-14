@@ -281,6 +281,20 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
         HasServiceOutage = ServiceOutageText.Length > 0;
     }
 
+    /// <summary>
+    /// Test seam (0.52.69, the MainViewModel.ConfigureSteamForChecks pattern): configures
+    /// the trophy-load trio — settings, cache, client — without Configure's watcher
+    /// spin-up, so a check can drive the real LoadTrophiesAsync path against a scripted
+    /// client with no background polling.
+    /// </summary>
+    internal void ConfigurePsnForChecks(AppSettings settings, CacheDb cache, PsnClient client)
+    {
+        _settings = settings;
+        _cache = cache;
+        _client = client;
+        IsConfigured = true;
+    }
+
     public async Task InitializeAsync(AppSettings settings, CacheDb cache)
     {
         _settings = settings;
@@ -825,6 +839,15 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
             snapshot.PlayerState.TryGetValue(def.TrophyId, out var state);
             var earned = state?.Earned ?? false;
 
+            // Auto-unpin, retroactive half (owner design 13 Aug 2026): an already-earned
+            // pinned trophy is unpinned durably at load, not hidden by the filter.
+            var isPinned = pins.Contains(def.TrophyId);
+            if (isPinned && earned)
+            {
+                _cache?.SetPsnPinned(accountId, snapshot.NpCommunicationId, def.TrophyId, false);
+                isPinned = false;
+            }
+
             var item = new AchievementItemViewModel(
                 def.TrophyId.ToString(), def.Name, def.Detail, def.Hidden,
                 def.IconUrl, def.IconUrl, state?.RarityPercent,
@@ -835,7 +858,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
                 GameName = gameName,
                 StateKey = $"psn:{def.TrophyId}",
                 TrophyTier = def.Type,
-                IsPinned = pins.Contains(def.TrophyId),
+                IsPinned = isPinned,
                 ShowHiddenName = _settings.PsnShowHiddenNames,
                 ContentGroupName = grouped ? PsnTrophyGrouping.Label(def.GroupId, groups) : "",
                 ContentGroupRank = grouped ? PsnTrophyGrouping.Rank(def.GroupId) : 0,
@@ -1236,7 +1259,8 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
     partial void OnEarnedTrophiesChanged(PsnTrophyCounts? value) =>
         OnPropertyChanged(nameof(AccountSummaryText));
 
-    private void OnStateRefreshed(PsnSnapshot snapshot)
+    // Internal for checks (the XboxViewModel.OnStateRefreshed precedent).
+    internal void OnStateRefreshed(PsnSnapshot snapshot)
     {
         MarkAchievementsRefreshed();
         var earned = snapshot.PlayerState.Values.Count(s => s.Earned);
@@ -1270,6 +1294,13 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
             {
                 item.Unlocked = true;
                 item.UnlockTime = fresh.EarnedAt ?? item.UnlockTime;
+                if (item.IsPinned)
+                {
+                    // Auto-unpin, immediate half (owner design 13 Aug 2026).
+                    item.IsPinned = false;
+                    if (_settings.PsnAccountId is { } pinAccount)
+                        _cache?.SetPsnPinned(pinAccount, snapshot.NpCommunicationId, trophyId, false);
+                }
                 changed = true;
             }
         }

@@ -432,6 +432,10 @@ internal static partial class Program
             ("A platform outage trips after two consecutive failures and clears on recovery", CheckServiceHealthTrackerAsync),
             ("The outage wording names what broke, what still works, and this side's network", CheckServiceOutageWordingAsync),
             ("Every platform client records outcomes at its HTTP boundary for the outage dot", CheckServiceOutageClientRecordingAsync),
+            ("An unlock retires its stored pin in every record funnel", CheckUnlockRetiresStoredPinAsync),
+            ("An unlocked Steam row sheds its pin at load and at the live moment", CheckAutoUnpinSteamAsync),
+            ("An unlocked Xbox row sheds its pin at load and at the live moment", CheckAutoUnpinXboxAsync),
+            ("An earned PlayStation trophy sheds its pin at load and at the live moment", CheckAutoUnpinPsnAsync),
         };
 
         foreach (var check in checks)
@@ -5391,6 +5395,311 @@ internal static partial class Program
         True(mainWindow.Contains(
             "if (viewModel.RecapAutoOpen) PlatformTabs.SelectedItem = RecapTab;",
             StringComparison.Ordinal));
+    });
+
+    // Owner request 8 Aug 2026, design settled 13 Aug by click-through: "if an
+    // achievement/trophy has been unlocked then it no longer needs to be pinned."
+    // The unlock CLEARS the stored pin (durable, not filter-hiding) — and every unlock
+    // funnel does it, so the pin dies wherever the unlock is first seen. Scoped: the
+    // same key under another account, and the same account's other pins, survive.
+    //
+    // Deliberate breaks, one at a time: drop the DELETE from RecordUnlock (leg 1);
+    // drop it from RecordLocalSteamUnlock (leg 2); force COLLATE BINARY on
+    // RecordXboxUnlock's delete (leg 3 — the pin's SCID casing differs from the
+    // recorder's, exactly how the RTA and snapshot sources disagree; the schema's
+    // column-level NOCASE is what makes the delete land, so merely dropping an
+    // explicit collate from the statement is a break that does not break — proven
+    // 14 Aug 2026); drop the delete from RecordPsnUnlock (leg 4).
+    private static Task CheckUnlockRetiresStoredPinAsync()
+    {
+        WithCache(cache =>
+        {
+            var when = DateTimeOffset.UtcNow.AddMinutes(-5);
+
+            // Steam, the API-confirmed funnel.
+            cache.SetPinned("steam-a", 42, "boss", true);
+            cache.SetPinned("steam-a", 42, "other", true);
+            cache.SetPinned("steam-b", 42, "boss", true);
+            True(cache.RecordUnlock("steam-a", 42, "boss", when));
+            True(!cache.GetPins("steam-a", 42).Contains("boss"));
+            True(cache.GetPins("steam-a", 42).Contains("other"));
+            True(cache.GetPins("steam-b", 42).Contains("boss"));
+
+            // A pin set AFTER the unlock was recorded still clears on the next (ignored)
+            // record — the unconditional-delete property the retroactive story leans on.
+            cache.SetPinned("steam-a", 42, "boss", true);
+            True(!cache.RecordUnlock("steam-a", 42, "boss", when));
+            True(!cache.GetPins("steam-a", 42).Contains("boss"));
+
+            // Steam, the local-detection funnel (inside its own transaction).
+            cache.SetPinned("steam-a", 42, "local", true);
+            True(cache.RecordLocalSteamUnlock("steam-a", 42, "local", when));
+            True(!cache.GetPins("steam-a", 42).Contains("local"));
+
+            // Xbox — the pin's SCID casing deliberately differs from the recorder's.
+            cache.SetXboxPinned("xuid-a", "title", "SCID-X:7", true);
+            cache.SetXboxPinned("xuid-a", "title", "SCID-X:8", true);
+            cache.SetXboxPinned("xuid-b", "title", "SCID-X:7", true);
+            True(cache.RecordXboxUnlock("xuid-a", "title", "7", "scid-x", when));
+            True(!cache.GetXboxPins("xuid-a", "title").Contains("SCID-X:7"));
+            True(cache.GetXboxPins("xuid-a", "title").Contains("SCID-X:8"));
+            True(cache.GetXboxPins("xuid-b", "title").Contains("SCID-X:7"));
+
+            // PlayStation.
+            cache.SetPsnPinned("psn-a", "NPWR1_00", 3, true);
+            cache.SetPsnPinned("psn-a", "NPWR1_00", 4, true);
+            cache.SetPsnPinned("psn-b", "NPWR1_00", 3, true);
+            True(cache.RecordPsnUnlock("psn-a", "NPWR1_00", 3, when));
+            True(!cache.GetPsnPins("psn-a", "NPWR1_00").Contains(3));
+            True(cache.GetPsnPins("psn-a", "NPWR1_00").Contains(4));
+            True(cache.GetPsnPins("psn-b", "NPWR1_00").Contains(3));
+        });
+        return Task.CompletedTask;
+    }
+
+    // The view-model halves of auto-unpin (owner design 13 Aug 2026), Steam: the
+    // RETROACTIVE half — an already-unlocked pinned row is unpinned durably when the
+    // pane builds it — driven through the REAL load path (the 0.52.48 seam), and the
+    // IMMEDIATE half through BOTH live routes: a provisional local unlock, and the
+    // API poll upgrading a visible row. The locked row's pin must survive each leg
+    // it is not the subject of.
+    //
+    // Deliberate breaks, one at a time: drop the BuildItems tidy (retroactive leg);
+    // drop the OnProvisionalUnlock clear (the row keeps its pin beside its own
+    // "unlocked" state until the next full load); drop the
+    // ApplySteamStateToVisibleList clear (same symptom on the poll route).
+    private static Task CheckAutoUnpinSteamAsync() => RunOnDispatcherAsync(async () =>
+    {
+        await WithCacheAsync(async cache =>
+        {
+            const string Schema = """
+                {"game":{"availableGameStats":{"achievements":[
+                  {"name":"A1","displayName":"First","description":"","hidden":0,
+                   "icon":"https://steamcdn-a.akamaihd.net/steamcommunity/public/images/apps/440/a.jpg",
+                   "icongray":"https://steamcdn-a.akamaihd.net/steamcommunity/public/images/apps/440/b.jpg"},
+                  {"name":"A2","displayName":"Second","description":"","hidden":0,
+                   "icon":"https://steamcdn-a.akamaihd.net/steamcommunity/public/images/apps/440/c.jpg",
+                   "icongray":"https://steamcdn-a.akamaihd.net/steamcommunity/public/images/apps/440/d.jpg"},
+                  {"name":"A3","displayName":"Third","description":"","hidden":0,
+                   "icon":"https://steamcdn-a.akamaihd.net/steamcommunity/public/images/apps/440/e.jpg",
+                   "icongray":"https://steamcdn-a.akamaihd.net/steamcommunity/public/images/apps/440/f.jpg"}]}}}
+                """;
+            const string Player = """
+                {"playerstats":{"success":true,"achievements":[
+                  {"apiname":"A1","achieved":1,"unlocktime":1700000000},
+                  {"apiname":"A2","achieved":0,"unlocktime":0},
+                  {"apiname":"A3","achieved":0,"unlocktime":0}]}}
+                """;
+            var handler = new PathRoutedJsonHandler(path =>
+                path.Contains("GetSchemaForGame", StringComparison.OrdinalIgnoreCase) ? Schema
+                : path.Contains("GetPlayerAchievements", StringComparison.OrdinalIgnoreCase) ? Player
+                : "{}");
+
+            var settings = new AppSettings { SteamId64 = "76561190000000000" };
+            var main = new MainViewModel();
+            main.UnlockToastPresenter = static (_, _, _) => { };
+            main.ConfigureSteamForChecks(settings, cache,
+                new Core.Steam.SteamWebApiClient(new HttpClient(handler), "key"));
+            var game = new GameItemViewModel(new OwnedGame(440, "Portal", 90, null));
+            main.Games.Add(game);
+
+            // All three rows pinned before the pane opens; A1 is already unlocked on Steam.
+            cache.SetPinned(settings.SteamId64!, 440, "A1", true);
+            cache.SetPinned(settings.SteamId64!, 440, "A2", true);
+            cache.SetPinned(settings.SteamId64!, 440, "A3", true);
+
+            main.SelectedGame = game;
+            await WaitForConditionAsync(() => !main.IsBusy && main.TotalCount == 3,
+                "the live load to finish");
+
+            var a1 = main.Achievements.Single(a => a.ApiName == "A1");
+            var a2 = main.Achievements.Single(a => a.ApiName == "A2");
+            var a3 = main.Achievements.Single(a => a.ApiName == "A3");
+            True(!a1.IsPinned);
+            True(a2.IsPinned);
+            True(a3.IsPinned);
+            True(!cache.GetPins(settings.SteamId64!, 440).Contains("A1"));
+            True(cache.GetPins(settings.SteamId64!, 440).Contains("A2"));
+
+            // Immediate, route 1: a provisional local unlock lands on the visible pinned row.
+            main.OnProvisionalUnlock(new UnlockedAchievement(440,
+                new AchievementDef("A2", "Second", "", false, "", ""),
+                DateTimeOffset.Now.AddHours(-1)));
+            True(a2.Unlocked);
+            True(!a2.IsPinned);
+            True(!cache.GetPins(settings.SteamId64!, 440).Contains("A2"));
+
+            // Immediate, route 2: the API poll upgrades the visible row.
+            main.OnStateRefreshed(440,
+                [new PlayerAchievement("A3", true, DateTimeOffset.UtcNow)],
+                Core.Providers.DataProvenance.Live);
+            True(a3.Unlocked);
+            True(!a3.IsPinned);
+            True(!cache.GetPins(settings.SteamId64!, 440).Contains("A3"));
+
+            await main.DisposeAsync();
+        });
+    });
+
+    // As above, Xbox: the retroactive half through the REAL pane load (scripted OpenXBL
+    // client via the 0.52.45 ClientFactory seam; auto-sync paused so the only request
+    // is the selection's own), then the immediate half through BOTH live routes:
+    // OnStateRefreshed — the path every snapshot-carrying refresh takes to upgrade an
+    // open row in place — and OnAchievementUnlocked, the RTA/poll push funnel whose
+    // CR-09(b) row heal carries no snapshot at all.
+    //
+    // Deliberate breaks, one at a time: drop the BuildItems tidy (retroactive leg);
+    // drop the OnStateRefreshed clear; drop the MarkOpenAchievementUnlocked clear
+    // (the pushed row keeps its pin beside its own live unlock).
+    private static Task CheckAutoUnpinXboxAsync() => RunOnDispatcherAsync(async () =>
+    {
+        await WithCacheAsync(async cache =>
+        {
+            const string xuid = "998877";
+            const string Achv = """
+                {"content":{"achievements":[
+                  {"id":"1","serviceConfigId":"scid","name":"Done","progressState":"Achieved",
+                   "progression":{"timeUnlocked":"2024-01-01T10:00:00Z"},"isSecret":false,
+                   "description":"d","lockedDescription":"l","rewards":[{"type":"Gamerscore","value":"10"}]},
+                  {"id":"2","serviceConfigId":"scid","name":"Pending","progressState":"NotStarted",
+                   "progression":{"timeUnlocked":"0001-01-01T00:00:00Z"},"isSecret":false,
+                   "description":"d","lockedDescription":"l","rewards":[{"type":"Gamerscore","value":"10"}]},
+                  {"id":"3","serviceConfigId":"scid","name":"Pushed","progressState":"NotStarted",
+                   "progression":{"timeUnlocked":"0001-01-01T00:00:00Z"},"isSecret":false,
+                   "description":"d","lockedDescription":"l","rewards":[{"type":"Gamerscore","value":"10"}]}
+                ]},"code":200}
+                """;
+            // The /x360/ route is tested FIRST (the 5 Aug 2026 fixture-ordering rule).
+            var handler = new PathRoutedJsonHandler(path =>
+                path.Contains("/x360/", StringComparison.OrdinalIgnoreCase)
+                    ? """{"content":{"achievements":[]},"code":200}"""
+                    : path.Contains("achievements", StringComparison.OrdinalIgnoreCase) ? Achv
+                    : """{"content":{"titles":[]},"code":200}""");
+
+            var settings = new AppSettings { XboxXuid = xuid, XboxAutoSyncPaused = true };
+            SettingsStore.SetXboxApiKey(settings, "key");
+
+            // All three rows pinned before the pane opens; scid:1 is already unlocked.
+            cache.SetXboxPinned(xuid, "t1", "scid:1", true);
+            cache.SetXboxPinned(xuid, "t1", "scid:2", true);
+            cache.SetXboxPinned(xuid, "t1", "scid:3", true);
+
+            await using var xbox = new XboxViewModel
+            {
+                ClientFactory = _ => new OpenXblClient(new HttpClient(handler), "key",
+                    new XboxRequestScheduler(burstCapacity: 1000, requestsPerHour: 1_000_000)),
+                NowPlayingToastPresenter = static (_, _, _, _) => { },
+            };
+            await xbox.InitializeAsync(settings, cache);
+            var game = new XboxGameItemViewModel(new XboxGame("t1", "Halo", null, null, 1, 3, 10, 30));
+            xbox.Games.Add(game);
+            xbox.SelectedGame = game;
+            await WaitForConditionAsync(() => xbox.Achievements.Count == 3, "the pane load");
+
+            var done = xbox.Achievements.Single(a => a.StateKey == "scid:1");
+            var pending = xbox.Achievements.Single(a => a.StateKey == "scid:2");
+            var pushed = xbox.Achievements.Single(a => a.StateKey == "scid:3");
+            True(done.Unlocked);
+            True(!done.IsPinned);
+            True(pending.IsPinned);
+            True(pushed.IsPinned);
+            True(!cache.GetXboxPins(xuid, "t1").Contains("scid:1"));
+            True(cache.GetXboxPins(xuid, "t1").Contains("scid:2"));
+
+            // Immediate, route 1: a refresh snapshot upgrades the open pinned row.
+            xbox.OnStateRefreshed(new XboxSnapshot("t1",
+                [
+                    new XboxAchievementDef("1", "scid", "Done", "d", "l", false, "", 10, null),
+                    new XboxAchievementDef("2", "scid", "Pending", "d", "l", false, "", 10, null),
+                ],
+                new Dictionary<string, XboxAchievementState>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["scid:1"] = new("1", "scid", "achieved", DateTimeOffset.UtcNow, null, null),
+                    ["scid:2"] = new("2", "scid", "achieved", DateTimeOffset.UtcNow, null, null),
+                },
+                DateTimeOffset.UtcNow));
+            True(pending.Unlocked);
+            True(!pending.IsPinned);
+            True(!cache.GetXboxPins(xuid, "t1").Contains("scid:2"));
+
+            // Immediate, route 2: a pushed unlock heals the open row with no snapshot.
+            xbox.OnAchievementUnlocked("t1",
+                new XboxAchievementDef("3", "scid", "Pushed", "d", "l", false, "", 10, null),
+                DateTimeOffset.UtcNow);
+            True(pushed.Unlocked);
+            True(!pushed.IsPinned);
+            True(!cache.GetXboxPins(xuid, "t1").Contains("scid:3"));
+        });
+    });
+
+    // As above, PlayStation: the retroactive half through the REAL cache-first pane
+    // load (the new ConfigurePsnForChecks seam; the scripted client throws, proving
+    // the load never needed it), then the immediate half through OnStateRefreshed.
+    //
+    // Deliberate breaks, one at a time: drop the BuildItems tidy (retroactive leg);
+    // drop the OnStateRefreshed clear (immediate leg).
+    private static Task CheckAutoUnpinPsnAsync() => RunOnDispatcherAsync(async () =>
+    {
+        await WithCacheAsync(async cache =>
+        {
+            const string account = "psn-acct";
+            const string comm = "NPWR1_00";
+            var earnedAt = DateTimeOffset.UtcNow.AddDays(-1);
+
+            // Group ids present so the pre-v10 group-heal refetch never triggers.
+            cache.SavePsnSnapshot(account, new PsnSnapshot(comm,
+                [
+                    new PsnTrophyDef(1, "bronze", "Done", "", "", false, null, "default"),
+                    new PsnTrophyDef(2, "bronze", "Pending", "", "", false, null, "default"),
+                ],
+                new Dictionary<int, PsnTrophyState>
+                {
+                    [1] = new(1, true, earnedAt, null, null),
+                    [2] = new(2, false, null, null, null),
+                },
+                DateTimeOffset.UtcNow));
+
+            // Both trophies pinned before the pane opens; trophy 1 is already earned.
+            cache.SetPsnPinned(account, comm, 1, true);
+            cache.SetPsnPinned(account, comm, 2, true);
+
+            await using var psn = new PsnViewModel();
+            psn.NowPlayingToastPresenter = static (_, _, _, _) => { };
+            psn.ConfigurePsnForChecks(new AppSettings { PsnAccountId = account }, cache,
+                new PsnClient(
+                    new HttpClient(new ThrowingHandler(() => new HttpRequestException("down"))),
+                    new PsnAuthenticator("fake", new HttpClient(PsnAuthResponses()))));
+            var game = new PsnGameItemViewModel(new PsnGame(
+                comm, "trophy2", "Astro Bot", null, "PS5", DateTimeOffset.Now, 50,
+                new PsnTrophyCounts(1, 0, 0, 0), new PsnTrophyCounts(2, 0, 0, 0)));
+            psn.Games.Add(game);
+            psn.SelectedGame = game;
+            await WaitForConditionAsync(() => psn.Achievements.Count == 2, "the pane load");
+
+            var done = psn.Achievements.Single(a => a.ApiName == "1");
+            var pending = psn.Achievements.Single(a => a.ApiName == "2");
+            True(done.Unlocked);
+            True(!done.IsPinned);
+            True(pending.IsPinned);
+            True(!cache.GetPsnPins(account, comm).Contains(1));
+            True(cache.GetPsnPins(account, comm).Contains(2));
+
+            // The immediate half: a refresh snapshot upgrades the open pinned row.
+            psn.OnStateRefreshed(new PsnSnapshot(comm,
+                [
+                    new PsnTrophyDef(1, "bronze", "Done", "", "", false, null, "default"),
+                    new PsnTrophyDef(2, "bronze", "Pending", "", "", false, null, "default"),
+                ],
+                new Dictionary<int, PsnTrophyState>
+                {
+                    [1] = new(1, true, earnedAt, null, null),
+                    [2] = new(2, true, DateTimeOffset.UtcNow, null, null),
+                },
+                DateTimeOffset.UtcNow));
+            True(pending.Unlocked);
+            True(!pending.IsPinned);
+            True(!cache.GetPsnPins(account, comm).Contains(2));
+        });
     });
 
     private static Task CheckAutoOpenTrackedGameAsync() => RunOnStaAsync(() =>

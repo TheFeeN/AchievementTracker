@@ -1190,9 +1190,19 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             var needsHiddenDetails = def.Hidden && def.Description.Length == 0;
             string? knownDescription = null;
             if (needsHiddenDetails) hiddenDetails?.TryGetValue(def.ApiName, out knownDescription);
+            // Auto-unpin, retroactive half (owner design 13 Aug 2026): an already-unlocked
+            // pinned row is unpinned durably at load — the stored pin is deleted, not
+            // hidden by the filter. Provisional local unlocks count: they are durable
+            // and the player-state write is monotonic, so the row can never re-lock.
+            var isPinned = pins.Contains(def.ApiName);
+            if (isPinned && overlaid.State?.Unlocked == true)
+            {
+                _cache?.SetPinned(_settings.SteamId64!, snapshot.AppId, def.ApiName, false);
+                isPinned = false;
+            }
             var item = new AchievementItemViewModel(def, overlaid.State, percent)
             {
-                IsPinned = pins.Contains(def.ApiName),
+                IsPinned = isPinned,
                 GameName = SelectedGame?.Name ?? "",
                 ProgressBaseline = overlaid.State?.ProgressCurrent is { } progressNow
                     ? _progressBaselines.Observe(
@@ -2338,10 +2348,18 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                 a.ApiName.Equals(unlock.Def.ApiName, StringComparison.OrdinalIgnoreCase));
             if (item is not null)
             {
-                var changed = !item.Unlocked || !item.IsProvisional;
+                var changed = !item.Unlocked || !item.IsProvisional || item.IsPinned;
                 item.Unlocked = true;
                 item.UnlockTime ??= unlock.UnlockTime;
                 item.IsProvisional = true;
+                if (item.IsPinned)
+                {
+                    // Auto-unpin, immediate half: the on-screen row loses its pin the
+                    // moment the unlock lands (the watcher funnel already deleted the
+                    // stored pin; this delete covers paths that raise without it).
+                    item.IsPinned = false;
+                    _cache?.SetPinned(_settings.SteamId64!, unlock.AppId, item.ApiName, false);
+                }
                 if (changed)
                 {
                     RecalculateCounts();
@@ -2603,7 +2621,8 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     /// was selected before the unlocks happened. Cached fallbacks still reconcile the
     /// list, but only a live fetch advances the "last achievement sync" age (D-M02).
     /// </summary>
-    private void OnStateRefreshed(uint appId, IReadOnlyList<PlayerAchievement> state, DataProvenance provenance)
+    // Internal for checks (the XboxViewModel.OnStateRefreshed precedent).
+    internal void OnStateRefreshed(uint appId, IReadOnlyList<PlayerAchievement> state, DataProvenance provenance)
     {
         if (provenance == DataProvenance.Live) MarkSteamAchievementsRefreshed();
         if (SelectedGame?.AppId != appId) return;
@@ -2685,6 +2704,12 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                 item.Unlocked = true;
                 item.UnlockTime = effective.UnlockTime;
                 item.IsProvisional = overlaid.IsProvisional;
+                if (item.IsPinned)
+                {
+                    // Auto-unpin, immediate half (owner design 13 Aug 2026).
+                    item.IsPinned = false;
+                    _cache?.SetPinned(_settings.SteamId64!, appId, item.ApiName, false);
+                }
                 changed = true;
             }
             else if (item.IsProvisional && !overlaid.IsProvisional)

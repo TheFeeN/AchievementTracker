@@ -1928,16 +1928,40 @@ public sealed class CacheDb
     public bool RecordUnlock(string accountId, uint appId, string apiName, DateTimeOffset unlockedAt)
     {
         using var conn = Open();
+        using var tx = conn.BeginTransaction();
+        int inserted;
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = """
+                INSERT OR IGNORE INTO steam_unlock_history_v2(account_id, app_id, api_name, unlocked_at)
+                VALUES ($account, $id, $api, $time)
+                """;
+            cmd.Parameters.AddWithValue("$account", accountId);
+            cmd.Parameters.AddWithValue("$id", (long)appId);
+            cmd.Parameters.AddWithValue("$api", apiName);
+            cmd.Parameters.AddWithValue("$time", unlockedAt.ToUnixTimeSeconds());
+            inserted = cmd.ExecuteNonQuery();
+        }
+        DeleteSteamPin(conn, accountId, appId, apiName);
+        tx.Commit();
+        return inserted == 1;
+    }
+
+    /// <summary>
+    /// Auto-unpin on unlock (owner design 13 August 2026): every unlock funnel retires the
+    /// row's stored pin. Deliberately unconditional — the pin must clear even when the
+    /// history row already existed, so a pin set after the unlock was first recorded still
+    /// tidies on the next record attempt rather than surviving forever.
+    /// </summary>
+    private static void DeleteSteamPin(SqliteConnection conn, string accountId, uint appId, string apiName)
+    {
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = """
-            INSERT OR IGNORE INTO steam_unlock_history_v2(account_id, app_id, api_name, unlocked_at)
-            VALUES ($account, $id, $api, $time)
-            """;
+        cmd.CommandText =
+            "DELETE FROM steam_pinned_achievements_v2 WHERE account_id = $account AND app_id = $id AND api_name = $api";
         cmd.Parameters.AddWithValue("$account", accountId);
         cmd.Parameters.AddWithValue("$id", (long)appId);
         cmd.Parameters.AddWithValue("$api", apiName);
-        cmd.Parameters.AddWithValue("$time", unlockedAt.ToUnixTimeSeconds());
-        return cmd.ExecuteNonQuery() == 1;
+        cmd.ExecuteNonQuery();
     }
 
     /// <summary>
@@ -1997,6 +2021,8 @@ public sealed class CacheDb
             history.Parameters.AddWithValue("$time", unlockedAt.ToUnixTimeSeconds());
             inserted = history.ExecuteNonQuery();
         }
+
+        DeleteSteamPin(conn, accountId, appId, apiName);
 
         tx.Commit();
         return inserted == 1;
@@ -2710,17 +2736,33 @@ public sealed class CacheDb
     public bool RecordPsnUnlock(string accountId, string npCommunicationId, int trophyId, DateTimeOffset earnedAt)
     {
         using var conn = Open();
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = """
-            INSERT OR IGNORE INTO psn_unlock_history(account_id, np_comm_id, trophy_id, earned_at, detected_at)
-            VALUES ($account, $comm, $id, $at, $now)
-            """;
-        cmd.Parameters.AddWithValue("$account", accountId);
-        cmd.Parameters.AddWithValue("$comm", npCommunicationId);
-        cmd.Parameters.AddWithValue("$id", trophyId);
-        cmd.Parameters.AddWithValue("$at", earnedAt.ToUnixTimeSeconds());
-        cmd.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-        return cmd.ExecuteNonQuery() > 0;
+        using var tx = conn.BeginTransaction();
+        int inserted;
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = """
+                INSERT OR IGNORE INTO psn_unlock_history(account_id, np_comm_id, trophy_id, earned_at, detected_at)
+                VALUES ($account, $comm, $id, $at, $now)
+                """;
+            cmd.Parameters.AddWithValue("$account", accountId);
+            cmd.Parameters.AddWithValue("$comm", npCommunicationId);
+            cmd.Parameters.AddWithValue("$id", trophyId);
+            cmd.Parameters.AddWithValue("$at", earnedAt.ToUnixTimeSeconds());
+            cmd.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            inserted = cmd.ExecuteNonQuery();
+        }
+        // Auto-unpin on unlock (see DeleteSteamPin for why it runs unconditionally).
+        using (var unpin = conn.CreateCommand())
+        {
+            unpin.CommandText =
+                "DELETE FROM psn_pinned_trophies WHERE account_id = $account AND np_comm_id = $comm AND trophy_id = $id";
+            unpin.Parameters.AddWithValue("$account", accountId);
+            unpin.Parameters.AddWithValue("$comm", npCommunicationId);
+            unpin.Parameters.AddWithValue("$id", trophyId);
+            unpin.ExecuteNonQuery();
+        }
+        tx.Commit();
+        return inserted > 0;
     }
 
     public void SetPsnPinned(string accountId, string npCommunicationId, int trophyId, bool pinned)
@@ -3357,18 +3399,39 @@ public sealed class CacheDb
     public bool RecordXboxUnlock(string accountId, string titleId, string achievementId, string scid, DateTimeOffset unlockedAt)
     {
         using var conn = Open();
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = """
-            INSERT OR IGNORE INTO xbox_unlock_history_v2(account_id, title_id, achievement_id, scid, unlocked_at, detected_at)
-            VALUES ($account, $title, $id, $scid, $time, $now)
-            """;
-        cmd.Parameters.AddWithValue("$account", accountId);
-        cmd.Parameters.AddWithValue("$title", titleId);
-        cmd.Parameters.AddWithValue("$id", achievementId);
-        cmd.Parameters.AddWithValue("$scid", scid);
-        cmd.Parameters.AddWithValue("$time", unlockedAt.ToUnixTimeSeconds());
-        cmd.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-        return cmd.ExecuteNonQuery() > 0;
+        using var tx = conn.BeginTransaction();
+        int inserted;
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = """
+                INSERT OR IGNORE INTO xbox_unlock_history_v2(account_id, title_id, achievement_id, scid, unlocked_at, detected_at)
+                VALUES ($account, $title, $id, $scid, $time, $now)
+                """;
+            cmd.Parameters.AddWithValue("$account", accountId);
+            cmd.Parameters.AddWithValue("$title", titleId);
+            cmd.Parameters.AddWithValue("$id", achievementId);
+            cmd.Parameters.AddWithValue("$scid", scid);
+            cmd.Parameters.AddWithValue("$time", unlockedAt.ToUnixTimeSeconds());
+            cmd.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            inserted = cmd.ExecuteNonQuery();
+        }
+        // Auto-unpin on unlock (see DeleteSteamPin). SCIDs arrive with differing casing
+        // between the RTA and snapshot sources; the state_key column's schema-level
+        // COLLATE NOCASE is what lets this delete land regardless — do not force a
+        // collation here (proven redundant by injection, 14 Aug 2026).
+        using (var unpin = conn.CreateCommand())
+        {
+            unpin.CommandText = """
+                DELETE FROM xbox_pinned_achievements_v2
+                WHERE account_id = $account AND title_id = $title AND state_key = $key
+                """;
+            unpin.Parameters.AddWithValue("$account", accountId);
+            unpin.Parameters.AddWithValue("$title", titleId);
+            unpin.Parameters.AddWithValue("$key", XboxDefKey(scid, achievementId));
+            unpin.ExecuteNonQuery();
+        }
+        tx.Commit();
+        return inserted > 0;
     }
 
     // ---------- Library membership (M-11) ----------

@@ -1433,6 +1433,15 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
                 ? def.Description
                 : def.LockedDescription.Length > 0 ? def.LockedDescription : def.Description;
 
+            // Auto-unpin, retroactive half (owner design 13 Aug 2026): an already-unlocked
+            // pinned row is unpinned durably at load, not hidden by the filter.
+            var isPinned = pins.Contains(stateKey);
+            if (isPinned && unlocked)
+            {
+                _cache?.SetXboxPinned(accountId, snapshot.TitleId, stateKey, false);
+                isPinned = false;
+            }
+
             var item = new AchievementItemViewModel(
                 def.Id, def.Name, description, def.Secret,
                 def.IconUrl, def.IconUrl, def.RarityPercent,
@@ -1445,7 +1454,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
                 ProgressBaseline = state?.ProgressCurrent is { } progressNow
                     ? _progressBaselines.Observe(snapshot.TitleId, stateKey, progressNow)
                     : null,
-                IsPinned = pins.Contains(stateKey),
+                IsPinned = isPinned,
                 ShowHiddenName = _settings.XboxShowHiddenNames,
                 ContentGroupName = groupName,
                 ContentGroupRank = groupRank,
@@ -1781,6 +1790,13 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         item.Unlocked = true;
         // A frame can carry a placeholder date; never overwrite a real time with one.
         if (unlockedAt > DateTimeOffset.UnixEpoch) item.UnlockTime = unlockedAt;
+        if (item.IsPinned)
+        {
+            // Auto-unpin, immediate half (owner design 13 Aug 2026).
+            item.IsPinned = false;
+            if (_settings.XboxXuid is { } pinXuid)
+                _cache?.SetXboxPinned(pinXuid, titleId, item.StateKey, false);
+        }
         RecalculateCounts();
         AchievementsView.Refresh();
     }
@@ -1827,6 +1843,13 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
             {
                 item.Unlocked = true;
                 item.UnlockTime = fresh.UnlockTime ?? item.UnlockTime;
+                if (item.IsPinned)
+                {
+                    // Auto-unpin, immediate half (owner design 13 Aug 2026).
+                    item.IsPinned = false;
+                    if (_settings.XboxXuid is { } pinXuid)
+                        _cache?.SetXboxPinned(pinXuid, snapshot.TitleId, item.StateKey, false);
+                }
                 changed = true;
             }
         }
