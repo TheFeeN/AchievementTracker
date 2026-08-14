@@ -118,6 +118,39 @@ working. Repeat the four steps to get a fresh one.
 
 ---
 
+## Updating to a new version
+
+When you're sent a newer build, updating is just **replacing the file**:
+
+1. **Close Achievement Tracker.** Windows won't let anything overwrite a running
+   program, so this step isn't optional — the copy simply fails if it's open.
+2. Replace the old `.exe` with the new one.
+3. Start it again.
+
+**Nothing of yours is touched.** Your connections, settings, library, unlock
+history, and session recaps all live in a separate folder (see below), so they
+carry straight over. You will not need to re-enter your API keys or your NPSSO
+token. If a new version needs to change how it stores things, it upgrades your
+data automatically on first launch and takes a backup before doing so.
+
+The first time you open a new version, a **What's new** box will tell you what
+changed since the version you were running — including anything you missed if
+you skipped an update or two. Close it and you won't see it again until the next
+one.
+
+Two things to expect:
+
+- **Windows will warn you again, every single time.** Each new build is a new
+  file as far as SmartScreen is concerned, so the same **More info → Run anyway**
+  applies to every update. Nothing has gone wrong.
+- **Going back to an older version doesn't work** once an update has upgraded
+  your data. The older build will refuse to open it and say so plainly, rather
+  than risk damaging anything. It won't lose your data — but keeping the previous
+  `.exe` isn't an escape route, so if a new version misbehaves, say so rather than
+  trying to roll back.
+
+---
+
 ## Where your data lives, and what leaves your PC
 
 Everything is stored locally, in:
