@@ -1824,6 +1824,83 @@
              cannot tab behind it, and a TaskCompletionSource for the answer. Deliberately
              REUSABLE — the app still has a dozen native MessageBox call sites, and this is
              what they should migrate to. -->
+        <!-- "What's new" on the first launch of a new version (owner request 14 Aug 2026;
+             placement picked from rendered mocks: the centred dialog over a dimmed window,
+             so a friend cannot miss it). Release-only — see MainViewModel.AutoShowWhatsNew.
+             Sections are his: New features, then Fixed, then an EXPANDER for the changes
+             that are neither ("improved response time… not really a bug, but more
+             optimised"), collapsed so the list stays short by default. -->
+        <Grid Grid.Row="0" Grid.RowSpan="3" Panel.ZIndex="30"
+              Visibility="{Binding IsWhatsNewOpen, Converter={StaticResource BoolToVis}}">
+            <Border Background="#A0000000" />
+            <Border MaxWidth="520" MaxHeight="560" VerticalAlignment="Center" HorizontalAlignment="Center"
+                    Background="{DynamicResource BgPanel}" CornerRadius="8"
+                    BorderBrush="{DynamicResource BorderMuted}" BorderThickness="1"
+                    Padding="22,18">
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Top" Text="What's new" FontSize="15" FontWeight="Bold"
+                               Foreground="{StaticResource TextPrimary}" />
+                    <TextBlock DockPanel.Dock="Top" Text="{Binding WhatsNewLede}" FontSize="12"
+                               TextWrapping="Wrap" Margin="0,3,0,14"
+                               Foreground="{StaticResource TextMuted}" />
+                    <Button DockPanel.Dock="Bottom" Content="Got it" HorizontalAlignment="Right"
+                            Style="{StaticResource ActionButton}" MinWidth="90" Margin="0,16,0,0"
+                            IsDefault="True" IsCancel="True" Click="WhatsNewDismiss_Click" />
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <ItemsControl ItemsSource="{Binding WhatsNewEntries}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel Margin="0,0,0,14">
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,7">
+                                            <TextBlock Text="{Binding Version}" FontSize="13" FontWeight="Bold"
+                                                       Foreground="{DynamicResource Accent}" />
+                                            <TextBlock Text="{Binding Date, StringFormat='{}{0:d MMMM yyyy}'}"
+                                                       FontSize="11" Margin="9,1,0,0"
+                                                       Foreground="{StaticResource TextMuted}" />
+                                        </StackPanel>
+
+                                        <ItemsControl ItemsSource="{Binding Features}" Margin="0,0,0,4">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding}" TextWrapping="Wrap" FontSize="12.5"
+                                                               LineHeight="18" Margin="0,0,0,4"
+                                                               Foreground="{StaticResource TextPrimary}" />
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+
+                                        <ItemsControl ItemsSource="{Binding Fixes}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding}" TextWrapping="Wrap" FontSize="12.5"
+                                                               LineHeight="18" Margin="0,0,0,4"
+                                                               Foreground="{StaticResource TextPrimary}" />
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+
+                                        <Expander Header="Also improved" Margin="0,6,0,0"
+                                                  Foreground="{StaticResource TextMuted}"
+                                                  Visibility="{Binding HasImprovements, Converter={StaticResource BoolToVis}}">
+                                            <ItemsControl ItemsSource="{Binding Improvements}" Margin="0,6,0,0">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <TextBlock Text="{Binding}" TextWrapping="Wrap" FontSize="12"
+                                                                   LineHeight="17" Margin="0,0,0,4"
+                                                                   Foreground="{StaticResource TextMuted}" />
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </Expander>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </DockPanel>
+            </Border>
+        </Grid>
+
         <Grid x:Name="ConfirmOverlay" Grid.Row="0" Grid.RowSpan="3" Visibility="Collapsed">
             <Border Background="#A0000000" />
             <Border MaxWidth="520" VerticalAlignment="Center" HorizontalAlignment="Center"

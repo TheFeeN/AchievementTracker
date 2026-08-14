@@ -1,0 +1,135 @@
+namespace AchievementTracker.Core.Services;
+
+/// <summary>
+/// One release's owner-written, friend-facing notes. The three lists are the owner's
+/// chosen shape (14 August 2026): what is new, what was broken and is not any more, and
+/// — behind an expander — the changes that are neither, such as something merely getting
+/// faster. His words: <i>"maybe have an expand part which does list some significant
+/// updates such as 'improved response time of achievements from steam' which is not really
+/// a bug, but it was more optimised"</i>.
+/// </summary>
+public sealed record ReleaseNote(
+    string Version,
+    DateOnly Date,
+    IReadOnlyList<string> Features,
+    IReadOnlyList<string> Fixes,
+    IReadOnlyList<string> Improvements)
+{
+    /// <summary>True when the expander has anything to show.</summary>
+    public bool HasImprovements => Improvements.Count > 0;
+}
+
+/// <summary>
+/// The release notes shown to people the owner shares a build with, and the rule for
+/// which of them a given launch should show.
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>Why the notes are compiled in rather than read from a file.</b> The whole point of
+/// the single-file publish is that a friend receives ONE executable; a sidecar changelog
+/// could be lost, edited, or left behind at an update, and notes that disagree with the
+/// build they describe are worse than none. Compiling them in also means a release's notes
+/// cannot be forgotten — they are part of the change that ships them.
+/// </para>
+/// <para>
+/// <b>Milestone granularity, deliberately.</b> Entries are written per MILESTONE, not per
+/// candidate: the owner runs numbered candidates all day, but the people he shares with only
+/// ever receive milestone builds, and a list of seventy candidate lines describes nothing
+/// they can act on. The content of each entry is agreed with him at the roll (his proposal,
+/// 14 August 2026: <i>"when we do a milestone we can go through a list of what stuff should
+/// go into what section"</i>).
+/// </para>
+/// </remarks>
+public static class ReleaseNotes
+{
+    /// <summary>
+    /// Every published release, newest first. Add an entry as part of the milestone roll,
+    /// after agreeing its three sections with the owner.
+    /// </summary>
+    public static IReadOnlyList<ReleaseNote> All { get; } =
+    [
+        new ReleaseNote(
+            "0.52.0",
+            new DateOnly(2026, 8, 6),
+            Features:
+            [
+                "PlayStation trophies now appear within seconds of earning them, not minutes.",
+                "A session recap when you stop playing: what you unlocked, how long you played, and how it compares.",
+                "The Recap tab keeps a short history, so a recap you missed is still there later.",
+                "A Stats calendar showing every day you have unlocked something.",
+                "A \"While you were away\" digest covering anything earned while the app was closed.",
+                "A Health page in Settings reporting the state of each connection, without contacting anything.",
+            ],
+            Fixes:
+            [
+                "Play time no longer rounds minutes away — 45 min stays 45 min.",
+                "A restored session card is complete as soon as the app starts, instead of filling in late.",
+                "Recap images export correctly instead of clipping at the edge.",
+            ],
+            Improvements:
+            [
+                "Live Xbox unlocks move your Gamerscore immediately rather than at the next check.",
+                "Xbox presence checks run three times more often while real-time unlocks are covering your games, and stand down when they are not.",
+                "Content groups show their own completion counts.",
+            ]),
+    ];
+
+    /// <summary>
+    /// The notes a launch should show, newest first — every release AFTER the version last
+    /// run, up to and including the version running now.
+    /// </summary>
+    /// <remarks>
+    /// Returns nothing at all when there is nothing honest to say:
+    /// <list type="bullet">
+    /// <item>a FIRST install (<paramref name="lastSeenVersion"/> null or blank) — nothing is
+    /// "new" to someone who has never run it, so a fresh copy opens straight into the app;</item>
+    /// <item>a relaunch of the same version;</item>
+    /// <item>a DOWNGRADE, where the stored version is newer than the running one;</item>
+    /// <item>an unparseable version on either side, which is a bad reason to interrupt anyone.</item>
+    /// </list>
+    /// The caller records the running version regardless of what this returns, so the first
+    /// install is silent but the NEXT update is not.
+    /// </remarks>
+    public static IReadOnlyList<ReleaseNote> Since(
+        IReadOnlyList<ReleaseNote> notes, string? lastSeenVersion, string? currentVersion)
+    {
+        ArgumentNullException.ThrowIfNull(notes);
+        if (string.IsNullOrWhiteSpace(lastSeenVersion)) return [];
+        if (!TryParse(lastSeenVersion, out var lastSeen)) return [];
+        if (!TryParse(currentVersion, out var current)) return [];
+        if (current <= lastSeen) return [];
+
+        var due = new List<(Version Parsed, ReleaseNote Note)>();
+        foreach (var note in notes)
+        {
+            if (!TryParse(note.Version, out var version)) continue;
+            if (version > lastSeen && version <= current) due.Add((version, note));
+        }
+
+        return [.. due.OrderByDescending(entry => entry.Parsed).Select(entry => entry.Note)];
+    }
+
+    /// <summary>
+    /// The line above the notes. Names both ends when the previous version is known, because
+    /// "since 0.52.0" is what tells someone whether they skipped anything.
+    /// </summary>
+    public static string Lede(string? lastSeenVersion, string? currentVersion) =>
+        string.IsNullOrWhiteSpace(lastSeenVersion)
+            ? $"Updated to {currentVersion}."
+            : $"Updated to {currentVersion} — here's what changed since {lastSeenVersion}.";
+
+    /// <summary>
+    /// Accepts both the plain product version ("0.52.78") and the four-part file version
+    /// ("0.52.78.0") the assembly carries, so the caller can hand over whichever it has.
+    /// </summary>
+    private static bool TryParse(string? value, out Version parsed)
+    {
+        parsed = new Version(0, 0);
+        if (string.IsNullOrWhiteSpace(value)) return false;
+
+        // A published build stamps "0.52.78+<commit hash>"; the hash is not part of the order.
+        var plus = value.IndexOf('+');
+        var text = plus >= 0 ? value[..plus] : value;
+        return Version.TryParse(text.Trim(), out parsed!);
+    }
+}

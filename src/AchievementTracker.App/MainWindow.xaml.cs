@@ -113,6 +113,12 @@ public partial class MainWindow : Window
 
     private void ConfirmCancel_Click(object sender, RoutedEventArgs e) => CloseConfirm(false);
 
+    /// <summary>Dismisses the "what's new" dialog; the version was recorded when it opened.</summary>
+    private void WhatsNewDismiss_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is MainViewModel vm) vm.DismissWhatsNew();
+    }
+
     /// <summary>
     /// Saves the last-session card as a PNG (owner decision, 31 July 2026:
     /// "something i can screenshot or export to a .png to potentially share" —

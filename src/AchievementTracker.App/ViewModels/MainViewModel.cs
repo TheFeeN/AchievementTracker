@@ -365,6 +365,16 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     /// sync or watch the machine's live Steam files. The path under test —
     /// <c>LoadAchievementsAsync</c> → provider → status line — is byte-identical either way.
     /// </remarks>
+    /// <summary>
+    /// The settings-only half of the same seam, for paths that touch nothing else — the
+    /// "what's new" announcement being the first. Deliberately does NOT set
+    /// <see cref="IsConfigured"/> or build a client: this exists so a check can drive the
+    /// real startup entry point against its own <see cref="AppSettings"/> instead of the
+    /// owner's. (Saves land in the check runner's quarantined data directory, which
+    /// <c>Program.cs</c> redirects process-wide before any check runs.)
+    /// </summary>
+    internal void ConfigureSettingsForChecks(AppSettings settings) => _settings = settings;
+
     internal void ConfigureSteamForChecks(AppSettings settings, CacheDb cache, SteamWebApiClient client)
     {
         _settings = settings;
@@ -421,6 +431,10 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         RestoreLastRecap();
         // DEBUG-only, and cheap: one directory probe and two version reads. No-op in Release.
         RefreshStagedUpdate();
+        // The mirror image: RELEASE-only, because the owner runs numbered candidates all day
+        // and does not want his own launches interrupted — "Don't need this in the debug
+        // version, but for the publish it would be good for others" (14 August 2026).
+        OpenWhatsNewIfDue(RunningVersion(), AutoShowWhatsNew);
 
         // PlayStation starts first so its configured identity and cached
         // library are visible before any live platform initialization finishes.
@@ -1515,6 +1529,84 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         return System.IO.Directory.Exists(staged) ? staged : null;
     }
 #endif
+
+    // ── "What's new" on the first launch of a new version (owner request, 14 August 2026,
+    //    for the builds he shares with friends; placement chosen from rendered mocks — the
+    //    centred dialog over a dimmed window). RELEASE-ONLY by default, so his own candidate
+    //    launches stay silent. ──
+
+    /// <summary>
+    /// Whether a launch shows the dialog by itself. FALSE in Debug: the owner builds numbered
+    /// candidates all day and asked not to be interrupted by his own release notes. The gate
+    /// is a constant rather than a compile-time exclusion of the whole feature so the checks
+    /// can drive the real path in Debug by passing <c>enabled: true</c>.
+    /// </summary>
+#if DEBUG
+    internal const bool AutoShowWhatsNew = false;
+#else
+    internal const bool AutoShowWhatsNew = true;
+#endif
+
+    /// <summary>The releases this launch should announce, newest first; empty closes the dialog.</summary>
+    public ObservableCollection<Core.Services.ReleaseNote> WhatsNewEntries { get; } = [];
+
+    [ObservableProperty]
+    private bool isWhatsNewOpen;
+
+    [ObservableProperty]
+    private string whatsNewLede = "";
+
+    /// <summary>The running product version, "0.52.78" — the shape stored in settings.</summary>
+    private static string RunningVersion()
+    {
+        var version = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
+        return version is null ? "" : $"{version.Major}.{version.Minor}.{version.Build}";
+    }
+
+    /// <summary>
+    /// Shows what changed since the version last run, and records the running one either way
+    /// — so a FIRST install is silent but its next update is not. Never throws into startup:
+    /// a settings write that fails leaves the dialog shown and simply re-announces next time,
+    /// which is a far better failure than a launch that dies over release notes.
+    /// </summary>
+    internal void OpenWhatsNewIfDue(string? currentVersion, bool enabled)
+    {
+        var lastSeen = _settings.LastSeenVersion;
+        RecordSeenVersion(currentVersion);
+        if (!enabled) return;
+
+        var due = Core.Services.ReleaseNotes.Since(
+            Core.Services.ReleaseNotes.All, lastSeen, currentVersion);
+        if (due.Count == 0) return;
+
+        WhatsNewEntries.Clear();
+        foreach (var note in due) WhatsNewEntries.Add(note);
+        WhatsNewLede = Core.Services.ReleaseNotes.Lede(lastSeen, currentVersion);
+        IsWhatsNewOpen = true;
+    }
+
+    /// <summary>Dismisses the dialog. The version was already recorded when it opened.</summary>
+    public void DismissWhatsNew()
+    {
+        IsWhatsNewOpen = false;
+        WhatsNewEntries.Clear();
+    }
+
+    private void RecordSeenVersion(string? currentVersion)
+    {
+        if (string.IsNullOrWhiteSpace(currentVersion)) return;
+        if (string.Equals(_settings.LastSeenVersion, currentVersion, StringComparison.Ordinal)) return;
+        _settings.LastSeenVersion = currentVersion;
+        try
+        {
+            SettingsStore.Save(_settings);
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+        {
+            // Deliberately swallowed: re-announcing one release is harmless, and the
+            // settings-save retry path (0.51.x) owns telling him about a blocked write.
+        }
+    }
 
     /// <summary>
     /// Confirms, then hands off to a helper script that waits for this process to exit, swaps

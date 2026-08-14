@@ -445,6 +445,7 @@ internal static partial class Program
             ("A v15 cache carries its recaps into v16's per-session archive", CheckV16MigrationAsync),
             ("A locally detected unlock's caveat survives a restart until Steam confirms", CheckProvisionalCaveatSurvivesRestartAsync),
             ("The recap archive is two-pane with a platform filter and shares the card area", CheckRecapArchiveViewAsync),
+            ("An update announces only what changed since the version last run", CheckWhatsNewAsync),
         };
 
         foreach (var check in checks)
@@ -8396,6 +8397,116 @@ internal static partial class Program
         True(selectAt >= 0 && selectAt - handlerAt < 700);
         var resetAt = mainWindow.IndexOf("_shownRecap = null;", selectAt, StringComparison.Ordinal);
         True(resetAt >= 0 && resetAt - selectAt < 200);
+    });
+
+    // The "what's new" dialog the owner asked for on 14 August 2026, for the builds he
+    // shares with friends: a first launch on a new version says what changed since the
+    // version they were last running — new features, then fixes, then an expander for the
+    // rest. Placement was mocked and he picked the centred dialog.
+    //
+    // The rules that matter are the ones about staying SILENT, because a release-notes box
+    // that appears when it should not is worse than one that never appears: a first install
+    // announces nothing (nothing is "new" to someone who has never run it), a relaunch of
+    // the same version announces nothing, and a downgrade announces nothing. The owner's own
+    // Debug launches are silent too, which is the whole reason the gate is a parameter.
+    //
+    // Deliberate breaks, one at a time: return every note regardless of the last-seen
+    // version; drop the first-install guard; drop the enabled gate; stop recording the
+    // running version (the update would re-announce itself forever).
+    private static Task CheckWhatsNewAsync() => RunOnStaAsync(() =>
+    {
+        static ReleaseNote Note(string version, params string[] features) =>
+            new(version, new DateOnly(2026, 8, 1), features, ["a fix"], ["an improvement"]);
+
+        List<ReleaseNote> notes =
+        [
+            Note("0.54.0", "newest"),
+            Note("0.53.0", "middle"),
+            Note("0.52.0", "oldest"),
+        ];
+
+        // Silent cases — each returns nothing at all.
+        Equal(0, ReleaseNotes.Since(notes, null, "0.54.0").Count);          // first install
+        Equal(0, ReleaseNotes.Since(notes, "   ", "0.54.0").Count);         // blank is a first install
+        Equal(0, ReleaseNotes.Since(notes, "0.54.0", "0.54.0").Count);      // same version again
+        Equal(0, ReleaseNotes.Since(notes, "0.54.0", "0.53.0").Count);      // a downgrade
+        Equal(0, ReleaseNotes.Since(notes, "not-a-version", "0.54.0").Count);
+
+        // A skipped update shows EVERY release in between, newest first — and nothing newer
+        // than the build actually running.
+        var due = ReleaseNotes.Since(notes, "0.52.0", "0.53.0");
+        Equal(1, due.Count);
+        Equal("0.53.0", due[0].Version);
+        due = ReleaseNotes.Since(notes, "0.51.0", "0.54.0");
+        Equal(3, due.Count);
+        Equal("0.54.0", due[0].Version);
+        Equal("0.52.0", due[2].Version);
+
+        // A published build stamps "0.52.78+<hash>"; the hash must not break the ordering.
+        Equal(1, ReleaseNotes.Since(notes, "0.52.0", "0.53.0+abc123").Count);
+
+        // The expander only exists when there is something behind it.
+        True(Note("1.0.0", "f").HasImprovements);
+        True(!new ReleaseNote("1.0.0", new DateOnly(2026, 8, 1), ["f"], [], []).HasImprovements);
+
+        // The shipped changelog is well-formed and ordered newest-first, so a real upgrade
+        // finds it — this fails if an entry is ever added with a malformed version.
+        True(ReleaseNotes.All.Count > 0);
+        True(ReleaseNotes.Since(ReleaseNotes.All, "0.0.1", "99.0.0").Count == ReleaseNotes.All.Count);
+
+        // The lede names BOTH ends, which is what tells someone they skipped a release.
+        True(ReleaseNotes.Lede("0.52.0", "0.54.0").Contains("since 0.52.0", StringComparison.Ordinal));
+        True(!ReleaseNotes.Lede(null, "0.54.0").Contains("since", StringComparison.Ordinal));
+
+        // ── Now the real view model, through its real startup entry point. ──
+        var settings = new AppSettings();
+
+        // A first install: silent, but the version is RECORDED, so the next update speaks.
+        var first = new MainViewModel();
+        first.ConfigureSettingsForChecks(settings);
+        first.OpenWhatsNewIfDue("0.52.0", enabled: true);
+        True(!first.IsWhatsNewOpen);
+        Equal("0.52.0", settings.LastSeenVersion);
+
+        // The update after it: the dialog opens, carrying the shipped 0.52.0 notes.
+        var updated = new MainViewModel();
+        var upgraded = new AppSettings { LastSeenVersion = "0.51.0" };
+        updated.ConfigureSettingsForChecks(upgraded);
+        updated.OpenWhatsNewIfDue("0.52.0", enabled: true);
+        True(updated.IsWhatsNewOpen);
+        Equal(1, updated.WhatsNewEntries.Count);
+        Equal("0.52.0", updated.WhatsNewEntries[0].Version);
+        True(updated.WhatsNewLede.Contains("0.51.0", StringComparison.Ordinal));
+        Equal("0.52.0", upgraded.LastSeenVersion);
+
+        // Dismissal closes it and empties the list; the version stays recorded.
+        updated.DismissWhatsNew();
+        True(!updated.IsWhatsNewOpen);
+        Equal(0, updated.WhatsNewEntries.Count);
+        Equal("0.52.0", upgraded.LastSeenVersion);
+
+        // The Debug gate: due, but disabled — silent, and STILL records the version, so his
+        // own candidate launches never queue up an announcement for later.
+        var debugRun = new MainViewModel();
+        var debugSettings = new AppSettings { LastSeenVersion = "0.51.0" };
+        debugRun.ConfigureSettingsForChecks(debugSettings);
+        debugRun.OpenWhatsNewIfDue("0.52.0", enabled: false);
+        True(!debugRun.IsWhatsNewOpen);
+        Equal("0.52.0", debugSettings.LastSeenVersion);
+
+        // Wiring: startup passes the gate constant rather than a hard-coded true, and the
+        // constant is FALSE in Debug — the owner asked not to see this in his own builds.
+        var vm = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
+            "src", "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
+        True(vm.Contains("OpenWhatsNewIfDue(RunningVersion(), AutoShowWhatsNew)", StringComparison.Ordinal));
+        var gate = vm.IndexOf("#if DEBUG\r\n    internal const bool AutoShowWhatsNew = false;",
+            StringComparison.Ordinal);
+        if (gate < 0)
+        {
+            gate = vm.IndexOf("#if DEBUG\n    internal const bool AutoShowWhatsNew = false;",
+                StringComparison.Ordinal);
+        }
+        True(gate >= 0);
     });
 
     private static async Task CheckPresenceConnectFailuresAreLoggedAsync()

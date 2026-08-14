@@ -76,6 +76,15 @@ public sealed class AppSettings
     public bool StatsShowStreaks { get; set; }
 
     /// <summary>
+    /// The app version that last finished a launch, so an update can show what changed since
+    /// (owner request, 14 August 2026, for the builds he shares with friends). Recorded on
+    /// every launch — including the first, which shows nothing, because nothing is "new" to
+    /// someone who has never run it. Absent on a cache written by an older build, which is
+    /// exactly the first-install case and is treated as one.
+    /// </summary>
+    public string? LastSeenVersion { get; set; }
+
+    /// <summary>
     /// Opens the session recap at full size by itself when one arrives (owner decision,
     /// 2 August 2026). OPT-IN and off by default: the Recap tab and its unseen dot are the
     /// quiet route, and a window that appears on its own can land while the owner is in
