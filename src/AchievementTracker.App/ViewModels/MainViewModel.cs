@@ -1666,8 +1666,16 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     /// </remarks>
     private void AnnounceQuietEndings()
     {
+        // Audit 2026-08 `session-recap-5` (fixed 14 August 2026): the endings are drained
+        // on EVERY tick — the setting gates the ANNOUNCEMENT, not the drain. Returning
+        // before the drain banked endings while the toast was off, and the next OFF→ON
+        // edge replayed every stale one at once ("Stopped tracking" toasts for sessions
+        // hours dead). A signal fired into a deliberately muted channel is SPENT, not
+        // banked — the same discard the card branch has always applied when the setting
+        // is off, so "exactly one signal per session" now means one thing in both.
+        var endings = Sessions.DrainQuietEndings();
         if (!_settings.ShowRecapToast) return;
-        foreach (var ended in Sessions.DrainQuietEndings())
+        foreach (var ended in endings)
         {
             SessionEndedToastPresenter(
                 ended.GameName, "Stopped tracking — nothing new earned", null,

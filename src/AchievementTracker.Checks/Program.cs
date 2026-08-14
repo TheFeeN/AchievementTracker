@@ -5960,6 +5960,24 @@ internal static partial class Program
             TimeSpan.FromMinutes(2), null, live.AddMinutes(2)));
         muted.TickSessions();
         Equal(0, mutedToasts.Count);
+
+        // Audit 2026-08 `session-recap-5` (Tier 4 item 27, fixed 14 August 2026): an ending
+        // that fired into the deliberately muted channel is SPENT, not banked. Before the
+        // fix, the gate returned BEFORE the drain, so every ending queued while the toast
+        // was off replayed the moment the setting flipped back on — stale "Stopped
+        // tracking" toasts for sessions hours dead. Flipping ON must announce nothing…
+        muted.SettingsForChecks.ShowRecapToast = true;
+        muted.TickSessions();
+        Equal(0, mutedToasts.Count);
+
+        // …while a session ending AFTER the flip announces normally, exactly once — the
+        // discard must not have killed the channel itself.
+        muted.Sessions.Restore("Xbox", new SessionRecorder.Active(
+            "t2", "Halo", live, null,
+            TimeSpan.FromMinutes(2), null, live.AddMinutes(2)));
+        muted.TickSessions();
+        Equal(1, mutedToasts.Count);
+        True(mutedToasts[0].StartsWith("Halo|", StringComparison.Ordinal));
     }
 
     // Owner-reported 6 Aug 2026: "The Division Resurgence" showed "NOW PLAYING / App 3749720"
