@@ -8656,6 +8656,22 @@ internal static partial class Program
         True(!debugRun.IsWhatsNewOpen);
         Equal("0.52.0", debugSettings.LastSeenVersion);
 
+        // Presentation (0.53.1, owner feedback on the dialog's first live showing: "use
+        // bullet points for each point"): every note list renders through a hanging-indent
+        // bullet template — sliced to the what's-new overlay so the pins cannot be
+        // satisfied by bullets elsewhere in the window.
+        var xaml = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
+            "src", "AchievementTracker.App", "MainWindow.xaml"));
+        var overlayAt = xaml.IndexOf("Text=\"What's new\"", StringComparison.Ordinal);
+        True(overlayAt >= 0);
+        // NOT the Got-it button as the end anchor: DockPanel children are written in dock
+        // order, so the bottom-docked button PRECEDES the ScrollViewer holding the
+        // templates. The next overlay's x:Name is the honest end of this one.
+        var overlayEnd = xaml.IndexOf("x:Name=\"ConfirmOverlay\"", overlayAt, StringComparison.Ordinal);
+        True(overlayEnd > overlayAt);
+        var overlay = xaml[overlayAt..overlayEnd];
+        Equal(3, overlay.Split("<TextBlock Text=\"•\"").Length - 1);
+
         // Wiring: startup passes the gate constant rather than a hard-coded true, and the
         // constant is FALSE in Debug — the owner asked not to see this in his own builds.
         var vm = File.ReadAllText(Path.Combine(FindRepositoryRoot(),

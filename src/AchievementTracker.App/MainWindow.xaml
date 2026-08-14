@@ -1859,12 +1859,25 @@
                                                        Foreground="{StaticResource TextMuted}" />
                                         </StackPanel>
 
+                                        <!-- 0.53.1, owner feedback on the dialog's first live showing:
+                                             "make it a bit clearer when a new point starts. So use
+                                             bullet points". Two-column grid, not a prefix character:
+                                             the hanging indent keeps a WRAPPED line aligned under its
+                                             own text, so a bullet always means a new point. -->
                                         <ItemsControl ItemsSource="{Binding Features}" Margin="0,0,0,4">
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate>
-                                                    <TextBlock Text="{Binding}" TextWrapping="Wrap" FontSize="12.5"
-                                                               LineHeight="18" Margin="0,0,0,4"
-                                                               Foreground="{StaticResource TextPrimary}" />
+                                                    <Grid Margin="0,0,0,4">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="14" />
+                                                            <ColumnDefinition Width="*" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock Text="•" FontSize="12.5" LineHeight="18"
+                                                                   Foreground="{DynamicResource Accent}" />
+                                                        <TextBlock Grid.Column="1" Text="{Binding}" TextWrapping="Wrap"
+                                                                   FontSize="12.5" LineHeight="18"
+                                                                   Foreground="{StaticResource TextPrimary}" />
+                                                    </Grid>
                                                 </DataTemplate>
                                             </ItemsControl.ItemTemplate>
                                         </ItemsControl>
@@ -1872,9 +1885,17 @@
                                         <ItemsControl ItemsSource="{Binding Fixes}">
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate>
-                                                    <TextBlock Text="{Binding}" TextWrapping="Wrap" FontSize="12.5"
-                                                               LineHeight="18" Margin="0,0,0,4"
-                                                               Foreground="{StaticResource TextPrimary}" />
+                                                    <Grid Margin="0,0,0,4">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="14" />
+                                                            <ColumnDefinition Width="*" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock Text="•" FontSize="12.5" LineHeight="18"
+                                                                   Foreground="{DynamicResource Accent}" />
+                                                        <TextBlock Grid.Column="1" Text="{Binding}" TextWrapping="Wrap"
+                                                                   FontSize="12.5" LineHeight="18"
+                                                                   Foreground="{StaticResource TextPrimary}" />
+                                                    </Grid>
                                                 </DataTemplate>
                                             </ItemsControl.ItemTemplate>
                                         </ItemsControl>
@@ -1885,9 +1906,17 @@
                                             <ItemsControl ItemsSource="{Binding Improvements}" Margin="0,6,0,0">
                                                 <ItemsControl.ItemTemplate>
                                                     <DataTemplate>
-                                                        <TextBlock Text="{Binding}" TextWrapping="Wrap" FontSize="12"
-                                                                   LineHeight="17" Margin="0,0,0,4"
-                                                                   Foreground="{StaticResource TextMuted}" />
+                                                        <Grid Margin="0,0,0,4">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="14" />
+                                                                <ColumnDefinition Width="*" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <TextBlock Text="•" FontSize="12" LineHeight="17"
+                                                                       Foreground="{StaticResource TextMuted}" />
+                                                            <TextBlock Grid.Column="1" Text="{Binding}" TextWrapping="Wrap"
+                                                                       FontSize="12" LineHeight="17"
+                                                                       Foreground="{StaticResource TextMuted}" />
+                                                        </Grid>
                                                     </DataTemplate>
                                                 </ItemsControl.ItemTemplate>
                                             </ItemsControl>
