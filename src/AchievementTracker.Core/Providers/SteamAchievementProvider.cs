@@ -13,12 +13,15 @@ public sealed class SteamAchievementProvider : IAchievementProvider
 {
     private readonly SteamWebApiClient _client;
     private readonly string _steamId64;
+    private readonly Services.SteamProvisionalUnlocks? _provisionalUnlocks;
 
-    public SteamAchievementProvider(SteamWebApiClient client, CacheDb cache, string steamId64)
+    public SteamAchievementProvider(SteamWebApiClient client, CacheDb cache, string steamId64,
+        Services.SteamProvisionalUnlocks? provisionalUnlocks = null)
     {
         _client = client;
         Cache = cache;
         _steamId64 = steamId64;
+        _provisionalUnlocks = provisionalUnlocks;
     }
 
     public string PlatformId => "steam";
@@ -83,6 +86,15 @@ public sealed class SteamAchievementProvider : IAchievementProvider
             await Task.WhenAll(schemaTask, stateTask, percentTask, progressTask).ConfigureAwait(false);
 
             var state = stateTask.Result.ToDictionary(a => a.ApiName, StringComparer.OrdinalIgnoreCase);
+
+            // 0.52.64's pane-load confirm, moved to the RAW boundary (found 14 Aug 2026 by
+            // Fix B's own check): the confirm used to run in the view model against the
+            // MERGED snapshot returned below — whose monotonic merge restores our own
+            // durable local unlock — so a pending row confirmed ITSELF on any pane load,
+            // with no evidence from Steam at all. Only this list, Steam's verbatim answer,
+            // may retire a caveat; the merge two steps down exists precisely because this
+            // list can lag it.
+            _provisionalUnlocks?.Confirm(appId, stateTask.Result);
 
             // Attach scraped progress, matched by display name (unique names only).
             foreach (var progress in MatchProgress(schemaTask.Result, progressTask.Result))

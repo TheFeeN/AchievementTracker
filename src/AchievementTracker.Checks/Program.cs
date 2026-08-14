@@ -442,6 +442,8 @@ internal static partial class Program
             ("The refusal recycler backs off 5-10-15-30 and resets on acceptance", CheckPresenceRecycleBackoffLadderAsync),
             ("The tracking line drops the running game's name only while it is selected", CheckTrackingLineDropsSelectedNameAsync),
             ("The PlayStation tracking line drops the name only while its game is selected", CheckPsnTrackingLineDropsSelectedNameAsync),
+            ("A v15 cache carries its recaps into v16's per-session archive", CheckV16MigrationAsync),
+            ("A locally detected unlock's caveat survives a restart until Steam confirms", CheckProvisionalCaveatSurvivesRestartAsync),
         };
 
         foreach (var check in checks)
@@ -1481,14 +1483,22 @@ internal static partial class Program
                 UnlocksEarned: 0, ScoreEarned: null, CompletionBefore: 0, CompletionAfter: 0)
             { GameKey = "328178078" };
             var real = companion with { GameName = "Quake", GameKey = "1843641391", UnlocksEarned = 3 };
+            // v16: a SECOND companion session takes its own row — the sweep must clear
+            // every session of the junk game, not one identity it can no longer compute.
+            var companionAgain = companion with
+            {
+                StartedAt = DateTimeOffset.FromUnixTimeSeconds(1_770_100_000),
+                EndedAt = DateTimeOffset.FromUnixTimeSeconds(1_770_100_540),
+            };
             cache.SaveRecap(companion);
+            cache.SaveRecap(companionAgain);
             cache.SaveRecap(real);
-            Equal(2, cache.LoadRecaps().Count);
+            Equal(3, cache.LoadRecaps().Count);
 
-            // The sweep's exact call shape: delete by identity; only the junk card goes,
-            // and deleting a row that does not exist is a no-op.
-            cache.DeleteRecap("Xbox|328178078");
-            cache.DeleteRecap("Xbox|328178078");
+            // The sweep's exact call shape since v16: delete by the game's COLUMNS; both
+            // junk sessions go, and deleting a game with no rows is a no-op.
+            cache.DeleteRecapsForGame("Xbox", "328178078");
+            cache.DeleteRecapsForGame("Xbox", "328178078");
             var kept = cache.LoadRecaps();
             Equal(1, kept.Count);
             Equal("1843641391", kept[0].Recap.GameKey);
@@ -1507,7 +1517,8 @@ internal static partial class Program
         var sweepBodyAt = mainVm.IndexOf(
             "private void RemoveCompanionRecaps()", StringComparison.Ordinal);
         True(sweepBodyAt >= 0);
-        var deleteAt = mainVm.IndexOf("cache.DeleteRecap($\"Xbox|{id}\");", sweepBodyAt, StringComparison.Ordinal);
+        var deleteAt = mainVm.IndexOf(
+            "cache.DeleteRecapsForGame(\"Xbox\", id);", sweepBodyAt, StringComparison.Ordinal);
         True(deleteAt >= 0 && deleteAt - sweepBodyAt < 900);
         var restoreBodyAt = mainVm.IndexOf(
             "private void RestoreSessions()", StringComparison.Ordinal);
@@ -6344,21 +6355,16 @@ internal static partial class Program
         // Newest first, so the tab's strip needs no further sorting.
         True(three[0].Recap.GameName == "Sea of Thieves");
 
-        // Identity is the GAME, not the session.
+        // v16 (register item 22): identity is the SESSION — revisions share their start
+        // stamp and collapse onto one row; a different start is a different row; the
+        // platform still separates.
         var destiny = Entry("Xbox", "t1", "Destiny", t0).Recap;
-        Equal(RecapIdentity.For(destiny), RecapIdentity.For(destiny with { StartedAt = t0.AddDays(-3) }));
+        Equal(RecapIdentity.For(destiny), RecapIdentity.For(destiny with { IsRevision = true }));
+        True(RecapIdentity.For(destiny) != RecapIdentity.For(destiny with { StartedAt = t0.AddDays(-3) }));
         True(RecapIdentity.For(destiny) != RecapIdentity.For(destiny with { Platform = "Steam" }));
 
-        // Storage honours all of it, and the seen flag now follows IsRevision (0.51.63, owner
-        // decision). BOTH directions are asserted, because the row is keyed by GAME so a revision
-        // and a next-evening session arrive as the SAME identity collision — the flag is the only
-        // thing that can separate them.
-        //
-        // Note on this fixture's history: it previously called its input "a REVISION" while
-        // leaving IsRevision at its default FALSE, so it pinned revision behaviour using a
-        // non-revision. Two independent reviews flagged the label on the same day. It is now
-        // explicit on both sides, and the mislabel mattered — under the new rule that input is a
-        // NEW SESSION and asserts the opposite outcome.
+        // Storage honours all of it, and the seen flag still follows IsRevision (0.51.63)
+        // for revisions of ONE session, while a NEW session now takes its own unseen row.
         var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks",
             Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
@@ -6369,8 +6375,8 @@ internal static partial class Program
         cache.MarkRecapSeen(RecapIdentity.For(destiny));
         True(cache.LoadRecaps()[0].Seen);
 
-        // A REVISION of the session already looked at keeps the flag: no dot every ninety
-        // seconds through an evening of restarts.
+        // A REVISION of the session already looked at keeps the flag AND its row: no dot
+        // every ninety seconds through an evening of restarts, no second archive entry.
         cache.SaveRecap(destiny with
         {
             UnlocksEarned = 9, EndedAt = t0.AddHours(1), IsRevision = true,
@@ -6379,41 +6385,229 @@ internal static partial class Program
         Equal(9, cache.LoadRecaps()[0].Recap.UnlocksEarned);
         Equal(true, cache.LoadRecaps()[0].Seen);      // and stayed seen
 
-        // A NEW SESSION of the same game RE-ARMS it — a fresh card with fresh numbers is news,
-        // and with the recap toast off the dot is the only signal there is. (Kept inside the
-        // original hour range on purpose: dating it a day later would make Destiny the NEWEST
-        // entry and silently invert the pruning assertions at the end of this check. The flag is
-        // what separates a revision from a new session here, never the timestamp.)
-        cache.SaveRecap(destiny with
+        // A NEW SESSION of the same game takes its OWN row (the archive's whole point),
+        // arrives unseen, and the PICKER shows only the game's newest — so the dot
+        // re-arms for a fresh card exactly as 0.51.63 decided, through a new mechanism.
+        var secondSession = destiny with
         {
             UnlocksEarned = 3,
             StartedAt = t0.AddMinutes(30),
             EndedAt = t0.AddHours(1).AddMinutes(30),
-        });
-        Equal(1, cache.LoadRecaps().Count);           // still one row per game
-        Equal(3, cache.LoadRecaps()[0].Recap.UnlocksEarned);
-        Equal(false, cache.LoadRecaps()[0].Seen);     // …and unseen again
+        };
+        cache.SaveRecap(secondSession);
+        Equal(2, cache.LoadRecaps().Count);           // BOTH sessions stored
+        var picker = RecapPicker.View(cache.LoadRecaps());
+        Equal(1, picker.Count);                       // one Destiny entry in the strip
+        Equal(3, picker[0].Recap.UnlocksEarned);      // …the newest session's card
+        Equal(false, picker[0].Seen);                 // …and unseen again
 
-        // Marking it seen again then revising still holds, so the two rules compose.
-        cache.MarkRecapSeen(RecapIdentity.For(destiny));
-        cache.SaveRecap(destiny with
+        // Marking the new session seen then revising IT still holds, so the rules compose.
+        cache.MarkRecapSeen(RecapIdentity.For(secondSession));
+        cache.SaveRecap(secondSession with
         {
             UnlocksEarned = 4,
-            StartedAt = t0.AddMinutes(30),
             EndedAt = t0.AddHours(1).AddMinutes(45),
             IsRevision = true,
         });
-        True(cache.LoadRecaps()[0].Seen);
+        Equal(2, cache.LoadRecaps().Count);
+        True(RecapPicker.View(cache.LoadRecaps())[0].Seen);
 
-        // The pruning actually happens in storage, not only in the rule.
+        // v16: storage NEVER prunes — the strip narrows through the VIEW while the
+        // archive keeps every session. Destiny leaves the strip (three newer Xbox games
+        // fill the recent slots) yet BOTH its sessions survive in storage.
         cache.SaveRecap(Entry("Xbox", "t2", "Halo", t0.AddHours(2)).Recap);
         cache.SaveRecap(Entry("Xbox", "t3", "Forza", t0.AddHours(3)).Recap);
         cache.SaveRecap(Entry("Xbox", "t4", "Sea of Thieves", t0.AddHours(4)).Recap);
         var stored = cache.LoadRecaps();
-        Equal(3, stored.Count);
-        True(!stored.Any(e => e.Recap.GameName == "Destiny"));
+        Equal(5, stored.Count);
+        Equal(2, stored.Count(e => e.Recap.GameName == "Destiny"));
+        var strip = RecapPicker.View(stored);
+        Equal(3, strip.Count);
+        True(!strip.Any(e => e.Recap.GameName == "Destiny"));
+
+        // The eviction protection the old game-keyed identity provided, now the picker's
+        // job: three same-game sessions in one evening still occupy ONE strip slot, so
+        // the other games' entries survive.
+        cache.SaveRecap(Entry("Xbox", "t4", "Sea of Thieves", t0.AddHours(5)).Recap);
+        cache.SaveRecap(Entry("Xbox", "t4", "Sea of Thieves", t0.AddHours(6)).Recap);
+        var afterSpree = RecapPicker.View(cache.LoadRecaps());
+        Equal(1, afterSpree.Count(e => e.Recap.GameName == "Sea of Thieves"));
+        True(afterSpree.Any(e => e.Recap.GameName == "Forza"));
+        True(afterSpree.Any(e => e.Recap.GameName == "Halo"));
+
+        // Wiring: the Recap tab's strip goes through the picker VIEW, not raw storage —
+        // the hop the storage legs above cannot see, pinned to the method's own body.
+        var mainVm = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
+            "src", "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
+        var historyAt = mainVm.IndexOf("private void RefreshRecapHistory()", StringComparison.Ordinal);
+        True(historyAt >= 0);
+        var viewAt = mainVm.IndexOf(
+            "RecapPicker.View(cache.LoadRecaps())", historyAt, StringComparison.Ordinal);
+        True(viewAt >= 0 && viewAt - historyAt < 1200);
         return Task.CompletedTask;
     }
+
+    // The v16 bump (register items 22 + 23b, owner order 14 Aug 2026). His v15 rows are
+    // one-per-game with game-keyed identities; v16 rewrites each identity to carry the
+    // session's start stamp ("start clean from ship day, current recaps carried over — NO
+    // backfill", his chosen option) and creates Fix B's provisional-marker table. One row
+    // per game exists pre-v16, so the rewrite cannot collide, and every stored fact — the
+    // card numbers and the seen flag — must survive untouched.
+    //
+    // Deliberate breaks, one at a time: drop the identity-rewrite UPDATE from
+    // AddPerSessionRecapsAndProvisionalMarker (stale identities orphan MarkRecapSeen);
+    // drop the CREATE TABLE (the required-schema validation refuses the cache).
+    private static Task CheckV16MigrationAsync()
+    {
+        var dir = Path.Combine(
+            Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(dir, "cache.db");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            _ = new CacheDb(path);
+            SqliteConnection.ClearAllPools();
+            using (var connection = OpenUnpooledCache(path))
+            {
+                // Rewind to a v15 cache: game-keyed identities, no provisional table.
+                using var rewind = connection.CreateCommand();
+                rewind.CommandText = """
+                    DELETE FROM session_recaps;
+                    INSERT INTO session_recaps VALUES(
+                        'Xbox|t1', 'Xbox', 't1', 'Destiny', 1770000000, 1770007200, 5760,
+                        4, 40, 12.5, 18.25, 0, 'Base game', 1);
+                    INSERT INTO session_recaps VALUES(
+                        'Steam|440', 'Steam', '440', 'Portal', 1770100000, 1770103600, 3600,
+                        2, NULL, 50.0, 75.0, 0, NULL, 0);
+                    DROP TABLE steam_provisional_unlocks;
+                    PRAGMA user_version = 15;
+                    """;
+                rewind.ExecuteNonQuery();
+            }
+
+            var migrated = new CacheDb(path);
+            var carried = migrated.LoadRecaps().OrderBy(e => e.Recap.GameName).ToList();
+            Equal(2, carried.Count);
+            // Every stored fact survives; the identities gained their session suffix, so
+            // MarkRecapSeen keyed by the DERIVED identity still lands on its row.
+            Equal("Destiny", carried[0].Recap.GameName);
+            Equal(4, carried[0].Recap.UnlocksEarned);
+            True(carried[0].Seen);
+            Equal("Xbox|t1|1770000000", carried[0].Identity);
+            Equal("Steam|440|1770100000", carried[1].Identity);
+            True(!carried[1].Seen);
+            migrated.MarkRecapSeen("Steam|440|1770100000");
+            True(migrated.LoadRecaps().Single(e => e.Recap.GameName == "Portal").Seen);
+
+            // Fix B's table exists and starts empty for every account.
+            Equal(0, migrated.LoadSteamProvisionalUnlocks("any").Count);
+
+            SqliteConnection.ClearAllPools();
+            using (var connection = OpenUnpooledCache(path))
+            {
+                using var version = connection.CreateCommand();
+                version.CommandText = "PRAGMA user_version;";
+                Equal(CacheDb.CurrentSchemaVersion,
+                    Convert.ToInt32(version.ExecuteScalar(), CultureInfo.InvariantCulture));
+            }
+
+            return Task.CompletedTask;
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            try { Directory.Delete(dir, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    // Fix B (register item 23b, v16; owner-queued 13 Aug on "queue B for later"): a restart
+    // used to lose the "Unlocked — syncing to Steam…" CAVEAT — never the unlock, which
+    // RecordLocalSteamUnlock made durable and WritePlayerState keeps monotonic — so the row
+    // read as plainly Unlocked while Steam's server had not confirmed it, and the 0.52.64
+    // confirm sweep forgot the game. The marker table is written atomically with the local
+    // unlock, seeds the in-memory provisional set at configure time, and dies the moment an
+    // API response confirms the unlock.
+    //
+    // Deliberate breaks, one at a time: drop the marker INSERT from RecordLocalSteamUnlock
+    // (nothing to seed — the caveat is gone after restart); drop AttachProvisionalStore's
+    // seed loop (same symptom via the untouched table); drop the Confirmed hook assignment
+    // (the marker survives its own confirmation and the caveat returns forever); drop the
+    // hook INVOCATION inside SteamProvisionalUnlocks.Confirm (same symptom from Core).
+    private static Task CheckProvisionalCaveatSurvivesRestartAsync() => RunOnDispatcherAsync(async () =>
+    {
+        await WithCacheAsync(async cache =>
+        {
+            const string account = "76561190000000000";
+            var unlockedAt = DateTimeOffset.Now.AddMinutes(-20);
+
+            // The CacheDb layer: the marker is written with the local unlock, read back
+            // for the seed, and scoped by account.
+            True(cache.RecordLocalSteamUnlock(account, 440, "A1", unlockedAt));
+            var pending = cache.LoadSteamProvisionalUnlocks(account);
+            Equal(1, pending.Count);
+            Equal("A1", pending[0].ApiName);
+            Equal(0, cache.LoadSteamProvisionalUnlocks("someone-else").Count);
+
+            // The Core hook: confirming fires Confirmed once per retired marker.
+            var confirmed = new List<string>();
+            var overlay = new SteamProvisionalUnlocks
+            {
+                Confirmed = (appId, apiName) => confirmed.Add($"{appId}:{apiName}"),
+            };
+            overlay.Mark(440, "A1", unlockedAt);
+            overlay.Mark(440, "A2", unlockedAt);
+            overlay.Confirm(440, [new PlayerAchievement("A1", true, unlockedAt)]);
+            Equal(1, confirmed.Count);
+            Equal("440:A1", confirmed[0]);
+            True(overlay.IsPending(440, "A2"));
+
+            // THE RESTART, through the real seam: a fresh view model (a fresh process in
+            // miniature) configures against the same cache. Steam's REST answer is still
+            // STALE — achieved 0 — which is precisely the state the caveat exists for.
+            const string Schema = """
+                {"game":{"availableGameStats":{"achievements":[
+                  {"name":"A1","displayName":"First","description":"","hidden":0,
+                   "icon":"https://steamcdn-a.akamaihd.net/steamcommunity/public/images/apps/440/a.jpg",
+                   "icongray":"https://steamcdn-a.akamaihd.net/steamcommunity/public/images/apps/440/b.jpg"}]}}}
+                """;
+            var confirmedByApi = false;
+            var handler = new PathRoutedJsonHandler(path =>
+                path.Contains("GetSchemaForGame", StringComparison.OrdinalIgnoreCase) ? Schema
+                : path.Contains("GetPlayerAchievements", StringComparison.OrdinalIgnoreCase)
+                    ? (confirmedByApi
+                        ? """{"playerstats":{"success":true,"achievements":[{"apiname":"A1","achieved":1,"unlocktime":1700000000}]}}"""
+                        : """{"playerstats":{"success":true,"achievements":[{"apiname":"A1","achieved":0,"unlocktime":0}]}}""")
+                : "{}");
+
+            var main = new MainViewModel();
+            main.UnlockToastPresenter = static (_, _, _) => { };
+            main.ConfigureSteamForChecks(new AppSettings { SteamId64 = account }, cache,
+                new Core.Steam.SteamWebApiClient(new HttpClient(handler), "key"));
+            var game = new GameItemViewModel(new OwnedGame(440, "Portal", 90, null));
+            main.Games.Add(game);
+            main.SelectedGame = game;
+            await WaitForConditionAsync(() => !main.IsBusy && main.TotalCount == 1,
+                "the live load to finish");
+
+            // The caveat SURVIVED the restart: unlocked (durable) AND provisional (the
+            // marker seeded the overlay), against an API answer that still says locked.
+            var a1 = main.Achievements.Single(a => a.ApiName == "A1");
+            True(a1.Unlocked);
+            True(a1.IsProvisional);
+
+            // Steam's server catches up; the pane's own live-load confirm (0.52.64)
+            // retires the caveat AND its durable marker.
+            confirmedByApi = true;
+            main.SelectedGame = null;
+            main.SelectedGame = game;
+            await WaitForConditionAsync(() => !main.IsBusy
+                && main.Achievements.Any(a => a.ApiName == "A1" && !a.IsProvisional),
+                "the confirming load to retire the caveat");
+            Equal(0, cache.LoadSteamProvisionalUnlocks(account).Count);
+
+            await main.DisposeAsync();
+        });
+    });
 
     // v14 stored ONE recap. v15 replaces that table with a history, and the owner may have a
     // card waiting he has not looked at — so the migration carries it across rather than
@@ -6472,8 +6666,9 @@ internal static partial class Program
             Equal(1, carried[0].Recap.GroupsCompleted.Count);
             // Already presented under v14, so it must NOT dot the tab after the upgrade.
             True(carried[0].Seen);
-            // The identity the new table keys on is derived, not carried.
-            Equal("Xbox|t1", carried[0].Identity);
+            // The identity the new table keys on is derived, not carried — and the chain
+            // now runs v14 → v15 → v16, whose rewrite gives it the per-session suffix.
+            Equal("Xbox|t1|1770000000", carried[0].Identity);
 
             SqliteConnection.ClearAllPools();
             using (var connection = OpenUnpooledCache(path))

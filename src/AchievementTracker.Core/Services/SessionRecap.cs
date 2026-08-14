@@ -676,17 +676,19 @@ public sealed record StoredRecap(SessionRecap Recap, bool Seen)
 }
 
 /// <summary>
-/// What makes two cards the SAME entry: the game, not the session (owner design,
-/// 3 August 2026).
+/// What makes two cards the SAME entry: the SESSION (owner design, 13 August 2026,
+/// superseding the 3 August game-keyed rule for register item 22's per-session archive).
 /// </summary>
 /// <remarks>
-/// A newer session for a game replaces that game's entry instead of taking a second slot.
-/// Without this, one evening of Destiny error-code restarts — each producing a revised card
-/// under the 90-second rule — would fill every slot with revisions of a single session and
-/// evict the other games the history exists to protect.
+/// The identity is the game PLUS the session's start stamp. Revisions of one session share
+/// their <see cref="SessionRecap.StartedAt"/> — a session starts once — so an evening of
+/// Destiny error-code restarts still collapses onto ONE row, exactly as before; only a
+/// genuinely NEW session takes a new row. The eviction problem the old game-keyed identity
+/// solved (same-game sessions filling every picker slot) moved to
+/// <see cref="RecapPicker"/>, which shows one entry per game; storage keeps them all.
 /// <para>
 /// The key falls back to the game NAME when a card was recorded without a platform key, so
-/// such a card still de-duplicates against itself rather than accumulating.
+/// such a card still de-duplicates against its own revisions rather than accumulating.
 /// </para>
 /// </remarks>
 public static class RecapIdentity
@@ -694,7 +696,41 @@ public static class RecapIdentity
     public static string For(SessionRecap recap)
     {
         ArgumentNullException.ThrowIfNull(recap);
+        return $"{recap.Platform}|{recap.GameKey ?? recap.GameName}|{recap.StartedAt.ToUnixTimeSeconds()}";
+    }
+
+    /// <summary>The game half of the identity — what the picker de-duplicates by.</summary>
+    public static string GameOf(SessionRecap recap)
+    {
+        ArgumentNullException.ThrowIfNull(recap);
         return $"{recap.Platform}|{recap.GameKey ?? recap.GameName}";
+    }
+}
+
+/// <summary>
+/// The Recap tab's history strip under per-session storage (register item 22, owner design
+/// 13 August 2026): the tab stays EXACTLY as it was — newest card per game, then the
+/// 3-plus-newest-per-platform retention shape — while the store beneath it keeps every
+/// session for the archive drill-down.
+/// </summary>
+/// <remarks>
+/// Before v16, retention PRUNED storage at save time and the picker showed whatever
+/// survived. With unlimited per-session rows, applying <see cref="RecapRetention.Keep"/>
+/// raw would let three same-game sessions from one evening occupy all three recent slots
+/// and evict the other games — the exact eviction the old game-keyed identity existed to
+/// prevent. De-duplicating to each game's newest session FIRST preserves the tab's old
+/// behaviour byte-for-byte.
+/// </remarks>
+public static class RecapPicker
+{
+    /// <summary>The history strip's entries: newest session per game, retention-shaped.</summary>
+    public static IReadOnlyList<StoredRecap> View(IEnumerable<StoredRecap> entries)
+    {
+        ArgumentNullException.ThrowIfNull(entries);
+        var newestPerGame = entries
+            .GroupBy(e => RecapIdentity.GameOf(e.Recap), StringComparer.Ordinal)
+            .Select(g => g.OrderByDescending(e => e.Recap.EndedAt).First());
+        return RecapRetention.Keep(newestPerGame);
     }
 }
 

@@ -12,6 +12,13 @@ public sealed class SteamProvisionalUnlocks
     private readonly object _gate = new();
     private readonly Dictionary<uint, Dictionary<string, DateTimeOffset>> _pending = [];
 
+    /// <summary>
+    /// Fix B (v16): invoked once per marker a confirmation retires, OUTSIDE the gate, so
+    /// the owner (MainViewModel) can delete the durable twin row. Null keeps the class
+    /// byte-identical to its pre-v16 in-memory self — the checks' default.
+    /// </summary>
+    public Action<uint, string>? Confirmed { get; set; }
+
     public void Mark(uint appId, string apiName, DateTimeOffset unlockedAt)
     {
         lock (_gate)
@@ -28,15 +35,20 @@ public sealed class SteamProvisionalUnlocks
     /// <summary>Clears provisional markers that a raw Steam API response has confirmed.</summary>
     public void Confirm(uint appId, IEnumerable<PlayerAchievement> state)
     {
+        List<string>? confirmed = null;
         lock (_gate)
         {
             if (!_pending.TryGetValue(appId, out var achievements)) return;
             foreach (var item in state)
             {
-                if (item.Unlocked) achievements.Remove(item.ApiName);
+                if (item.Unlocked && achievements.Remove(item.ApiName))
+                    (confirmed ??= []).Add(item.ApiName);
             }
             if (achievements.Count == 0) _pending.Remove(appId);
         }
+
+        if (confirmed is null || Confirmed is not { } persist) return;
+        foreach (var apiName in confirmed) persist(appId, apiName);
     }
 
     /// <summary>

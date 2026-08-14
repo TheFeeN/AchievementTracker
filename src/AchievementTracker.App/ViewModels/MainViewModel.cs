@@ -370,8 +370,28 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         _settings = settings;
         _cache = cache;
         _client = client;
-        _provider = new SteamAchievementProvider(client, cache, settings.SteamId64!);
+        _provider = new SteamAchievementProvider(
+            client, cache, settings.SteamId64!, _provisionalSteamUnlocks);
         IsConfigured = true;
+        // The REAL Fix B wiring, not a stub: checks drive the same seed, the same
+        // raw-boundary confirm, and the same confirmed-marker persistence production uses.
+        AttachProvisionalStore();
+    }
+
+    /// <summary>
+    /// Fix B (v16, register item 23b): binds the in-memory provisional set to its durable
+    /// twin for the CURRENT account — seeds pending markers a previous run left (the
+    /// caveat and the 0.52.64 confirm sweep both survive the restart), and persists each
+    /// confirmation by deleting its marker. Shared by the production Configure and the
+    /// check seam so the checks exercise the real path.
+    /// </summary>
+    private void AttachProvisionalStore()
+    {
+        if (_cache is not { } cache || _settings.SteamId64 is not { } account) return;
+        foreach (var (appId, apiName, unlockedAt) in cache.LoadSteamProvisionalUnlocks(account))
+            _provisionalSteamUnlocks.Mark(appId, apiName, unlockedAt);
+        _provisionalSteamUnlocks.Confirmed =
+            (appId, apiName) => cache.ClearSteamProvisionalUnlock(account, appId, apiName);
     }
 
     public async Task InitializeAsync()
@@ -523,9 +543,11 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         _latestSteamStateAppId = null;
         _latestSteamState = null;
         _client = new SteamWebApiClient(App.Http, apiKey);
-        _provider = new SteamAchievementProvider(_client, _cache!, _settings.SteamId64!);
+        _provider = new SteamAchievementProvider(
+            _client, _cache!, _settings.SteamId64!, _provisionalSteamUnlocks);
         PersonaName = _settings.PersonaName ?? "";
         IsConfigured = true;
+        AttachProvisionalStore();
 
         _syncService = new LibrarySyncService(
             _client, _cache!, _settings.SteamId64!, provisionalUnlocks: _provisionalSteamUnlocks);
@@ -917,12 +939,12 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             if (result.IsLive)
             {
                 MarkSteamAchievementsRefreshed();
-                // 0.52.64: this live read is exactly the evidence a pending local unlock
-                // is waiting for. Without this, clicking away and back re-fetched fresh
-                // state and STILL rebuilt the row as "Unlocked — syncing to Steam…" —
-                // the owner's own test gesture, 13 Aug 2026 — because only the watcher
-                // poll and the background walk retired markers.
-                _provisionalSteamUnlocks.Confirm(game.AppId, snapshot.PlayerState.Values);
+                // 0.52.64's pane-load confirm now lives INSIDE the provider, against the
+                // RAW API answer (v16/Fix B, 14 Aug 2026): confirming here used the
+                // returned snapshot, whose monotonic merge restores our own durable
+                // local unlock — so a pending row confirmed itself with no evidence
+                // from Steam. The provider receives _provisionalSteamUnlocks at
+                // construction and retires markers only from Steam's verbatim state.
             }
             if (SelectedGame?.AppId != game.AppId) return; // user moved on while we were loading
 
@@ -1997,8 +2019,11 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             // 0.52.12: the group chip is decoration too — a generic "Added after launch"
             // stored before the group's real name existed adopts the title's single
             // current batch name the same way.
+            // v16 (register item 22): storage now keeps EVERY session; the strip shows
+            // the picker VIEW — newest per game, retention-shaped — so the tab reads
+            // exactly as it did when retention pruned storage itself.
             Stats.SetRecapHistory(
-                [.. cache.LoadRecaps().Select(e => (
+                [.. Core.Services.RecapPicker.View(cache.LoadRecaps()).Select(e => (
                     BuildSessionCard(SessionRecapDecoration.WithCurrentGroupNames(
                         SessionRecapDecoration.WithCurrentName(
                             e.Recap, ResolveRecapName(e.Recap.Platform, e.Recap.GameKey)),
@@ -2050,8 +2075,10 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         if (_cache is not { } cache) return;
         try
         {
+            // v16: identities carry a per-session suffix the sweep cannot know, so junk
+            // rows are removed by their platform/key COLUMNS — every session of them.
             foreach (var id in Core.Xbox.XboxCompanionTitles.TitleIds)
-                cache.DeleteRecap($"Xbox|{id}");
+                cache.DeleteRecapsForGame("Xbox", id);
         }
         catch (Exception ex)
         {

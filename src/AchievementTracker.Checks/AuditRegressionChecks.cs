@@ -5674,22 +5674,32 @@ internal static partial class Program
         });
 
         // The pane-load half: opening (or re-opening) the game's pane does a live
-        // player-state read, which is confirmation evidence too. Without this wiring the
-        // owner's own test gesture — click another game, click back — re-fetched live
-        // state and STILL rebuilt "syncing to Steam…" from the surviving marker. The
-        // confirm must sit inside the load's IsLive gate: cached fallbacks are not
-        // evidence.
+        // player-state read, which is confirmation evidence too. Since v16 (Fix B,
+        // 14 Aug 2026) that confirm lives INSIDE the provider against Steam's RAW
+        // answer — the view-model version confirmed from the returned snapshot, whose
+        // monotonic merge restores our own durable local unlock, so a pending row
+        // confirmed ITSELF with no evidence at all (found by Fix B's restart check).
+        // The pin is the ORDERING: the raw-boundary confirm must run BEFORE the merge
+        // that would fabricate the evidence, and the view model must hand the provider
+        // the shared store.
+        var providerSrc = File.ReadAllText(Path.Combine(
+            FindRepositoryRoot(), "src", "AchievementTracker.Core", "Providers",
+            "SteamAchievementProvider.cs"));
+        var rawConfirm = providerSrc.IndexOf(
+            "_provisionalUnlocks?.Confirm(appId, stateTask.Result);", StringComparison.Ordinal);
+        True(rawConfirm >= 0);
+        var mergeAt = providerSrc.IndexOf(
+            "if (Cache.TryLoadSnapshot(_steamId64, appId) is { } persisted)",
+            StringComparison.Ordinal);
+        True(mergeAt >= 0 && rawConfirm < mergeAt);
         var mainVm = File.ReadAllText(Path.Combine(
             FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
-        var loadFetch = mainVm.IndexOf(
-            "var result = await _provider.GetGameAchievementsAsync(game.AppId", StringComparison.Ordinal);
-        True(loadFetch >= 0);
-        var loadConfirm = mainVm.IndexOf(
-            "_provisionalSteamUnlocks.Confirm(game.AppId, snapshot.PlayerState.Values);",
-            StringComparison.Ordinal);
-        True(loadConfirm >= 0 && loadConfirm > loadFetch && loadConfirm - loadFetch < 1200);
-        var loadLiveGate = mainVm.LastIndexOf("if (result.IsLive)", loadConfirm, StringComparison.Ordinal);
-        True(loadLiveGate >= 0 && loadLiveGate > loadFetch);
+        True(mainVm.Contains(
+            "new SteamAchievementProvider(\n            _client, _cache!, _settings.SteamId64!, _provisionalSteamUnlocks);",
+            StringComparison.Ordinal)
+            || mainVm.Contains(
+                "_client, _cache!, _settings.SteamId64!, _provisionalSteamUnlocks);",
+                StringComparison.Ordinal));
     }
 
     // CR-14 (audit 2026-07 finding #1): the Steam unlock watcher used to stop on ANY non-transient

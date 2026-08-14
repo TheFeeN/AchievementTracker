@@ -1567,29 +1567,15 @@ public sealed class CacheDb
             cmd.ExecuteNonQuery();
         }
 
-        // Pruned by the Core rule rather than by SQL, so the retention policy has ONE
-        // statement and the checks can drive it directly.
-        var keep = Services.RecapRetention.Keep(ReadRecaps(conn, tx))
-            .Select(e => e.Identity)
-            .ToHashSet(StringComparer.Ordinal);
-        foreach (var identity in ReadRecaps(conn, tx).Select(e => e.Identity))
-        {
-            if (keep.Contains(identity)) continue;
-            using var delete = conn.CreateCommand();
-            delete.Transaction = tx;
-            delete.CommandText = "DELETE FROM session_recaps WHERE identity = $identity";
-            delete.Parameters.AddWithValue("$identity", identity);
-            delete.ExecuteNonQuery();
-        }
-
+        // v16 (register item 22): NO prune — retention is unlimited and the archive keeps
+        // every session. The Recap tab's old 3-plus-newest-per-platform shape now lives in
+        // RecapPicker.View at READ time, so the tab behaves exactly as it always did.
         tx.Commit();
     }
 
     /// <summary>
-    /// Removes one stored recap by its identity ("Platform|GameKey"). Added for the
-    /// 0.52.11 companion-app sweep: a card recorded for a non-game title before the
-    /// presence filter existed would otherwise be held by the newest-per-platform
-    /// retention rule indefinitely. Deleting a row that does not exist is a no-op.
+    /// Removes one stored recap by its identity ("Platform|GameKey|StartedAt" since v16).
+    /// Deleting a row that does not exist is a no-op.
     /// </summary>
     public void DeleteRecap(string identity)
     {
@@ -1597,6 +1583,23 @@ public sealed class CacheDb
         using var cmd = conn.CreateCommand();
         cmd.CommandText = "DELETE FROM session_recaps WHERE identity = $identity";
         cmd.Parameters.AddWithValue("$identity", identity);
+        cmd.ExecuteNonQuery();
+    }
+
+    /// <summary>
+    /// Removes every stored session for one game — the 0.52.11 companion-app sweep's
+    /// shape under v16's per-session rows, matching by the platform/key COLUMNS rather
+    /// than identity strings (which now carry a per-session suffix the sweep cannot
+    /// know). Deleting nothing is a no-op.
+    /// </summary>
+    public void DeleteRecapsForGame(string platform, string gameKey)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText =
+            "DELETE FROM session_recaps WHERE platform = $platform AND game_key = $key";
+        cmd.Parameters.AddWithValue("$platform", platform);
+        cmd.Parameters.AddWithValue("$key", gameKey);
         cmd.ExecuteNonQuery();
     }
 
@@ -2024,8 +2027,62 @@ public sealed class CacheDb
 
         DeleteSteamPin(conn, accountId, appId, apiName);
 
+        // Fix B (register item 23b, v16): the caveat's durable marker, atomic with the
+        // unlock it annotates. A restart seeds SteamProvisionalUnlocks from these rows,
+        // so "Unlocked — syncing to Steam…" and the 0.52.64 confirm sweep both survive;
+        // the API confirming the unlock deletes the row (ClearSteamProvisionalUnlock).
+        using (var marker = conn.CreateCommand())
+        {
+            marker.CommandText = """
+                INSERT OR IGNORE INTO steam_provisional_unlocks(account_id, app_id, api_name, unlocked_at)
+                VALUES ($account, $id, $api, $time)
+                """;
+            marker.Parameters.AddWithValue("$account", accountId);
+            marker.Parameters.AddWithValue("$id", (long)appId);
+            marker.Parameters.AddWithValue("$api", apiName);
+            marker.Parameters.AddWithValue("$time", unlockedAt.ToUnixTimeSeconds());
+            marker.ExecuteNonQuery();
+        }
+
         tx.Commit();
         return inserted == 1;
+    }
+
+    /// <summary>The locally detected unlocks still awaiting Steam's confirmation —
+    /// Fix B's restart seed for <see cref="Services.SteamProvisionalUnlocks"/>.</summary>
+    public IReadOnlyList<(uint AppId, string ApiName, DateTimeOffset UnlockedAt)>
+        LoadSteamProvisionalUnlocks(string accountId)
+    {
+        var pending = new List<(uint, string, DateTimeOffset)>();
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT app_id, api_name, unlocked_at FROM steam_provisional_unlocks
+            WHERE account_id = $account
+            """;
+        cmd.Parameters.AddWithValue("$account", accountId);
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            pending.Add(((uint)reader.GetInt64(0), reader.GetString(1),
+                DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(2))));
+        }
+        return pending;
+    }
+
+    /// <summary>Retires one Fix B marker: Steam's API has confirmed the unlock.</summary>
+    public void ClearSteamProvisionalUnlock(string accountId, uint appId, string apiName)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            DELETE FROM steam_provisional_unlocks
+            WHERE account_id = $account AND app_id = $id AND api_name = $api
+            """;
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$id", (long)appId);
+        cmd.Parameters.AddWithValue("$api", apiName);
+        cmd.ExecuteNonQuery();
     }
 
     // ---------- Xbox ----------

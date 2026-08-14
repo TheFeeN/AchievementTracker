@@ -29,7 +29,7 @@ internal sealed record CacheDatabaseInitialization(
 /// </summary>
 internal static class CacheDatabaseInitializer
 {
-    internal const int CurrentSchemaVersion = 15;
+    internal const int CurrentSchemaVersion = 16;
     internal const int BusyTimeoutMilliseconds = 5_000;
 
     private static readonly string[] RequiredTables =
@@ -63,6 +63,7 @@ internal static class CacheDatabaseInitializer
         "psn_trophy_flags",
         "goals",
         "goal_items",
+        "steam_provisional_unlocks",
     ];
 
     internal static CacheDatabaseInitialization Initialize(
@@ -253,6 +254,9 @@ internal static class CacheDatabaseInitializer
                     case 15:
                         AddRecapHistory(connection, transaction);
                         break;
+                    case 16:
+                        AddPerSessionRecapsAndProvisionalMarker(connection, transaction);
+                        break;
                     default:
                         throw new CacheDatabaseException(
                             $"No cache migration is registered for schema version {targetVersion}.");
@@ -277,6 +281,7 @@ internal static class CacheDatabaseInitializer
                     13 => "PRAGMA user_version = 13;",
                     14 => "PRAGMA user_version = 14;",
                     15 => "PRAGMA user_version = 15;",
+                    16 => "PRAGMA user_version = 16;",
                     _ => throw new CacheDatabaseException(
                         $"No cache version pragma is registered for schema version {targetVersion}."),
                 };
@@ -814,6 +819,44 @@ internal static class CacheDatabaseInitializer
             // this project's own audit hunts for, and two stores for one card could disagree.
             Execute(connection, transaction, "DROP TABLE last_recap;");
         }
+    }
+
+    private static void AddPerSessionRecapsAndProvisionalMarker(
+        SqliteConnection connection,
+        SqliteTransaction transaction)
+    {
+        // The single v16 bump both 13 August designs share (owner order 14 Aug 2026:
+        // "Go do items 22 and 23b").
+        //
+        // RECAP ARCHIVE (register item 22): the stored identity gains the session's start
+        // stamp, so a second session of the same game takes its OWN row instead of
+        // replacing the first — per-SESSION storage, unlimited retention (SaveRecap's
+        // prune is gone; the PICKER now derives its old 3-plus-newest-per-platform view
+        // per game at read time, so the Recap tab behaves exactly as before). Existing
+        // rows carry over with rewritten identities — "start clean from ship day, current
+        // recaps carried over; NO backfill", his chosen option. One row per game exists
+        // pre-v16, so the rewrite cannot collide.
+        Execute(connection, transaction, """
+            UPDATE session_recaps
+            SET identity = platform || '|' || COALESCE(game_key, game_name) || '|' || started_at;
+            """);
+
+        // FIX B (register item 23b, queued 13 Aug on his "queue B for later"): the durable
+        // twin of SteamProvisionalUnlocks' in-memory pending set. A restart used to lose
+        // only the CAVEAT — the unlock itself is durable and monotonic — so the row read
+        // "Unlocked" with no "syncing to Steam…" note and the confirm sweep forgot it.
+        // Rows are written atomically inside RecordLocalSteamUnlock's transaction and
+        // deleted when an API response CONFIRMS the unlock; startup seeds the in-memory
+        // set from here, which also re-arms the 0.52.64 sweep across restarts.
+        Execute(connection, transaction, """
+            CREATE TABLE IF NOT EXISTS steam_provisional_unlocks(
+                account_id  TEXT    NOT NULL,
+                app_id      INTEGER NOT NULL,
+                api_name    TEXT    NOT NULL,
+                unlocked_at INTEGER NOT NULL,
+                PRIMARY KEY(account_id, app_id, api_name)
+            );
+            """);
     }
 
     private static void AddPlaySessions(
