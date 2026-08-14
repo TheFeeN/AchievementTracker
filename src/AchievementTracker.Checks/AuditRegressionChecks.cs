@@ -2391,8 +2391,10 @@ internal static partial class Program
         True(settingsView.Contains("_settings.PsnTrophyLevel = account?.TrophyLevel;", StringComparison.Ordinal));
         var statsVm = File.ReadAllText(Path.Combine(root, "ViewModels", "StatsViewModel.cs"));
         True(statsVm.Contains("$\" · Level {lvl:N0}\"", StringComparison.Ordinal));
-        True(statsVm.Contains("($pct}%)", StringComparison.Ordinal) ||
-             statsVm.Contains("({pct}%)", StringComparison.Ordinal));
+        // Item-48 triage (14 Aug 2026): this pin's first OR-arm used to be "($pct}%)" — a
+        // typo'd needle that matches NOTHING, so the assertion silently rested on the arm
+        // below. The dead arm is deleted rather than "fixed": one honest needle.
+        True(statsVm.Contains("({pct}%)", StringComparison.Ordinal));
     }
 
     // Owner-reported bug (26 July 2026, 0.48.6): launching Idle Slayer produced a
@@ -2954,6 +2956,33 @@ internal static partial class Program
             // With the filter off, the inactive row stays visible (greyed, not hidden).
             psn.HideInactiveGames = false;
             Equal(2, psn.GamesView.Cast<PsnGameItemViewModel>().Count());
+
+            // Sweep 2026-08 C-class closure (register item 42, 14 Aug 2026): PlayStation was
+            // the ONLY platform whose filter was ever DRIVEN — Steam's and Xbox's predicates
+            // were exact-text pins below, so a predicate moved into dead code (text present,
+            // filter inert) was suite-invisible on two of three platforms. Same legs, both
+            // directions, through the real GamesView predicates.
+            var steam = new MainViewModel();
+            steam.Games.Add(new GameItemViewModel(new OwnedGame(1, "Alive", 10, null)));
+            steam.Games.Add(new GameItemViewModel(new OwnedGame(2, "Gone", 10, null)));
+            steam.HideInactiveGames = true;
+            Equal(2, steam.GamesView.Cast<GameItemViewModel>().Count());
+            steam.Games.First(g => g.AppId == 2).IsInactive = true;
+            DrainDispatcherQueue();
+            Equal(1, steam.GamesView.Cast<GameItemViewModel>().Count());
+            steam.HideInactiveGames = false;
+            Equal(2, steam.GamesView.Cast<GameItemViewModel>().Count());
+
+            await using var xbox = new XboxViewModel();
+            xbox.Games.Add(new XboxGameItemViewModel(XboxGameWith("t1", 10)));
+            xbox.Games.Add(new XboxGameItemViewModel(XboxGameWith("t2", 10)));
+            xbox.HideInactiveTitles = true;
+            Equal(2, xbox.GamesView.Cast<XboxGameItemViewModel>().Count());
+            xbox.Games.First(g => g.TitleId == "t2").IsInactive = true;
+            DrainDispatcherQueue();
+            Equal(1, xbox.GamesView.Cast<XboxGameItemViewModel>().Count());
+            xbox.HideInactiveTitles = false;
+            Equal(2, xbox.GamesView.Cast<XboxGameItemViewModel>().Count());
         });
 
         static void DrainDispatcherQueue()
@@ -3045,6 +3074,129 @@ internal static partial class Program
             FindRepositoryRoot(), "src", "AchievementTracker.App", "MainWindow.xaml.cs"));
         True(source.Contains("await Task.Yield();", StringComparison.Ordinal));
         True(source.Contains("catch (InvalidOperationException)", StringComparison.Ordinal));
+    }
+
+    // Sweep 2026-08 C-class closure, register item 42 (14 August 2026) — the settings whose
+    // untested side was a CLAIM rather than a check:
+    //
+    // 1. RaiseWindowOnUnlock. The old check's comment says "the raise is gated on the
+    //    setting" — and the gate was neither pinned nor driven, so deleting
+    //    `if (!enabled) return;` left the suite green while every unlock Topmost-pulsed the
+    //    window with the setting OFF. The rule now lives in UnlockWindowRaise.TryRaise,
+    //    driven here at BOTH values with a real window; the return value is the observable.
+    // 2. ShowNowPlayingToast. The toast check pins SetNowPlayingEnabled(...) — the APPLY
+    //    side — while the flag's CONSUMPTION (`if (!_nowPlayingEnabled) return;`) was
+    //    unpinned; deleting it showed toasts with the toggle off, suite green. Pinned here,
+    //    sliced to the ShowNowPlaying body (driving it for real would spawn toast windows).
+    // 3. PsnAutoSyncPaused. PsnWatcher.SetPaused had ZERO check-side callers — and the Xbox
+    //    twin of exactly this gap hid the real 0.52.27 bug (pause that did not stop the
+    //    spend). Driven both ways against the counting source; the resume leg is the
+    //    positive signal that proves the paused silence was the gate, not a dead loop.
+    //    Plus the settings→VM→watcher wiring pins and the streaks opt-in wiring pins
+    //    (StatsShowStreaks: rule already tested both ways; only the wiring was loose).
+    //
+    // Deliberate breaks, one at a time: the TryRaise enabled-gate deleted; the
+    // ShowNowPlaying gate line deleted; the PsnWatcher pause gate deleted; the streaks
+    // load-wiring line deleted.
+    private static async Task CheckSettingGatesBothWaysAsync()
+    {
+        await RunOnStaAsync(() =>
+        {
+            // A real window, shown off-screen: TryRaise's preconditions read live window
+            // state, and a never-shown window is invisible to WPF (IsVisible false), which
+            // would make the positive leg vacuously pass through the wrong branch.
+            var window = new System.Windows.Window
+            {
+                WindowStartupLocation = System.Windows.WindowStartupLocation.Manual,
+                Left = -32000,
+                Top = -32000,
+                Width = 1,
+                Height = 1,
+                ShowInTaskbar = false,
+                ShowActivated = false,
+                WindowStyle = System.Windows.WindowStyle.None,
+                AllowsTransparency = false,
+            };
+            try
+            {
+                window.Show();
+                True(window.IsVisible);
+
+                // The gate itself, both ways — the leg the old check only claimed.
+                True(!UnlockWindowRaise.TryRaise(enabled: false, window));
+                True(UnlockWindowRaise.TryRaise(enabled: true, window));
+                True(!window.Topmost); // the pulse must END lowered
+
+                // The remaining preconditions: minimized, already-topmost, and no window.
+                window.WindowState = System.Windows.WindowState.Minimized;
+                True(!UnlockWindowRaise.TryRaise(enabled: true, window));
+                window.WindowState = System.Windows.WindowState.Normal;
+                window.Topmost = true;
+                True(!UnlockWindowRaise.TryRaise(enabled: true, window));
+                window.Topmost = false;
+                True(!UnlockWindowRaise.TryRaise(enabled: true, window: null));
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
+        var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+
+        // The static Raise() must pass the REAL flag and the REAL window into the rule —
+        // sliced to its own body so an alias elsewhere cannot satisfy it.
+        var raiseSrc = File.ReadAllText(Path.Combine(appRoot, "UnlockWindowRaise.cs"));
+        var raiseBody = raiseSrc.IndexOf("public static void Raise()", StringComparison.Ordinal);
+        True(raiseBody >= 0);
+        var passThrough = raiseSrc.IndexOf(
+            "TryRaise(Volatile.Read(ref _enabled), Application.Current?.MainWindow);",
+            raiseBody, StringComparison.Ordinal);
+        True(passThrough >= 0 && passThrough - raiseBody < 400);
+
+        // The now-playing toast's enable gate, sliced to ShowNowPlaying's body.
+        var toastSrc = File.ReadAllText(Path.Combine(appRoot, "Views", "NotificationWindow.xaml.cs"));
+        var showNowPlaying = toastSrc.IndexOf(
+            "public static void ShowNowPlaying", StringComparison.Ordinal);
+        True(showNowPlaying >= 0);
+        var enableGate = toastSrc.IndexOf(
+            "if (!_nowPlayingEnabled) return;", showNowPlaying, StringComparison.Ordinal);
+        True(enableGate >= 0 && enableGate - showNowPlaying < 400);
+
+        // PSN pause, both ways against the real watcher. Real (tiny) tick intervals, so the
+        // paused assert alone would be the vacuous-silence trap — the resume leg after it is
+        // the positive signal that the loop was alive and the GATE was what held it.
+        await WithCacheAsync(async cache =>
+        {
+            var source = new FakePsnSource();
+            await using var watcher = new PsnWatcher(
+                source, cache, "acct", () => 0, FastLaneOptions());
+            watcher.SetPaused(true);
+            watcher.Start();
+
+            // Ten-plus tick intervals of settled silence: nothing may be spent while paused.
+            await Task.Delay(TimeSpan.FromMilliseconds(250));
+            Equal(0, Volatile.Read(ref source.PresenceCalls));
+            Equal(0, Volatile.Read(ref source.SnapshotCalls));
+
+            // Resume: the same loop starts spending, proving the pause was the gate.
+            watcher.SetPaused(false);
+            await WaitForConditionAsync(
+                () => Volatile.Read(ref source.PresenceCalls) > 0,
+                "the resumed PlayStation watcher to make its first call");
+        });
+
+        // Wiring: the pause flows settings → view model → watcher, and the streaks opt-in
+        // flows settings ↔ view model with the Stats tab binding both surfaces.
+        var psnVm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "PsnViewModel.cs"));
+        True(psnVm.Contains("IsAutoSyncPaused = _settings.PsnAutoSyncPaused;", StringComparison.Ordinal));
+        True(psnVm.Contains("_watcher.SetPaused(IsAutoSyncPaused);", StringComparison.Ordinal));
+        var statsVm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "StatsViewModel.cs"));
+        True(statsVm.Contains("ShowStreaks = settings.StatsShowStreaks;", StringComparison.Ordinal));
+        True(statsVm.Contains("_settings.StatsShowStreaks = value;", StringComparison.Ordinal));
+        var mainXaml = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml"));
+        True(mainXaml.Contains("IsChecked=\"{Binding Stats.ShowStreaks}\"", StringComparison.Ordinal));
+        True(mainXaml.Contains("Text=\"{Binding Stats.StreakText}\"", StringComparison.Ordinal));
     }
 
     private static Task RunOnStaAsync(Action action)

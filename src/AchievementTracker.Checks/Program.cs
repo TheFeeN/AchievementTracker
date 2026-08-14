@@ -212,6 +212,7 @@ internal static partial class Program
             ("Cache recovery names external interference when the main file re-appears", CheckCacheRecoveryInterferenceAsync),
             ("Complete library responses stamp membership and revive returns", CheckLibraryMembershipMarkingAsync),
             ("Inactive titles grey out and hide behind per-platform filters", CheckInactiveTitleUiAsync),
+            ("Setting gates hold in both directions on every platform", CheckSettingGatesBothWaysAsync),
             ("App windows and taskbar expose the intended icon identity", CheckWindowIconWiringAsync),
             ("Unlock ping is a valid asset and plays once per burst", CheckUnlockSoundAsync),
             ("Raise-on-unlock lifts the window without ever taking focus", CheckUnlockWindowRaiseAsync),

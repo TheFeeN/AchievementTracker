@@ -36,19 +36,31 @@ internal static class UnlockWindowRaise
     {
         try
         {
-            if (!Volatile.Read(ref _enabled)) return;
-            var window = Application.Current?.MainWindow;
-            if (window is null || !window.IsVisible) return;
-            if (window.WindowState == WindowState.Minimized) return;
-            if (window.Topmost) return;
-
-            window.Topmost = true;
-            window.Topmost = false;
+            TryRaise(Volatile.Read(ref _enabled), Application.Current?.MainWindow);
         }
         catch (Exception ex)
         {
             DiagnosticLog.Current.WriteException(
                 "Application", "Notification.WindowRaise", ex, severity: "Warning");
         }
+    }
+
+    /// <summary>
+    /// The whole rule, separated from the statics so a check can drive it at BOTH values of
+    /// the setting with a real window (sweep 2026-08 C-class closure, 14 August 2026: the
+    /// old check CLAIMED "the raise is gated on the setting" while the gate itself was
+    /// unpinned and undriven — deleting it was suite-invisible). Returns whether the
+    /// window was actually pulsed, which is the observable the check asserts on.
+    /// </summary>
+    internal static bool TryRaise(bool enabled, Window? window)
+    {
+        if (!enabled) return false;
+        if (window is null || !window.IsVisible) return false;
+        if (window.WindowState == WindowState.Minimized) return false;
+        if (window.Topmost) return false;
+
+        window.Topmost = true;
+        window.Topmost = false;
+        return true;
     }
 }
