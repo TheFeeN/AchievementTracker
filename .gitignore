@@ -32,3 +32,5 @@ artifacts/
 # Promoted candidate the DEBUG-only update button reads (0.51.52). Never the raw
 # .build-scratch output: verification deliberately builds broken code.
 staged-build/
+friends-0.53.0/
+friends-*.zip
