@@ -48,6 +48,33 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.53.0 — drafted from the owner's CONFIRMED feature set only and approved by him
+        // verbatim on 14 August 2026; unconfirmed work shipped in this build waits for the
+        // 0.54.0 entry, per his framing ("a milestone with all the stuff i confirmed").
+        new ReleaseNote(
+            "0.53.0",
+            new DateOnly(2026, 8, 14),
+            Features:
+            [
+                "Your total play time and a live session timer sit beside each game's Refresh button.",
+                "Xbox game launches and quits are detected the moment they happen, pushed by Xbox rather than waiting for the next check.",
+                "The Xbox tooltip and the Health page tell you which real-time layer is covering you.",
+                "Bug reports carry a fault code, so two people hitting the same problem produce the same code.",
+            ],
+            Fixes:
+            [
+                "The Xbox mobile app no longer shows up as a game you are playing.",
+                "The taskbar button shows the right icon and name.",
+                "A brand-new Steam game the library APIs haven't listed yet is named properly.",
+                "A recap adopts its game's real name and DLC batch name when they arrive late.",
+                "Saving settings no longer records a false failure.",
+            ],
+            Improvements:
+            [
+                "Idle and AFK Xbox checks cost a fraction of the API calls they used to.",
+                "A brand-new game's achievement icons arrive in seconds instead of a minute.",
+                "Recap headlines read naturally: \"3 Achievements worth 600 G\", matched across card and digest.",
+            ]),
         new ReleaseNote(
             "0.52.0",
             new DateOnly(2026, 8, 6),
