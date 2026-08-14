@@ -210,14 +210,50 @@ it is a hobby project, not an authority.
 
 ## If something goes wrong
 
+Try these first — most problems are one of them:
+
 - **Settings → Health** shows the state of each connection, without contacting
   anything — a good first look.
-- **Settings → Open diagnostics** opens the local log folder.
-- **Settings → Create bug report** writes a redacted summary you can send on.
 - **Nothing appears for Steam** — almost always the Public game details setting.
 - **Xbox stopped updating** — check your OpenXBL key is still valid at xbl.io.
 - **PlayStation says the connection expired** — your NPSSO token has aged out;
   fetch a new one with the four steps above.
+
+### Sending a bug report
+
+If it's something else, send a bug report. It takes one click:
+
+1. Open **Settings** → scroll to the bottom → **Create bug report**
+2. A box appears with a **fault code** (something like `K7Q-4MP`) and confirms
+   the file was written. Say yes to open the folder, and the file will be there —
+   `bug-report-K7Q4MP-A3F9T2-20260814-171500.txt`
+3. Send that file to whoever gave you the app, and **paste the fault code in your
+   message** along with what you were doing when it happened.
+
+**The fault code is the useful part.** It identifies the *failure itself*, not
+your copy of the app — so if two people hit the same crash, both reports carry
+the same code, and whoever is fixing it can immediately see it's one problem
+rather than two. It stays the same across app versions too, so a bug that comes
+back is recognisable. If the code says "none", nothing actually errored — that's
+still worth reporting, it just means your description matters more.
+
+The other code in the filename is an **install code**: a random identifier for
+your copy of the app, so several reports from you can be recognised as yours. It
+is generated randomly on your machine and says nothing about who you are — not
+your name, your account, or your hardware.
+
+**What's in the file:** app and Windows versions, which connections are set up
+(not their values), recent errors with the code paths they came from, and
+value-free summaries of anything a service returned in an unexpected shape. It
+is a plain text file — open it and read it before sending if you'd like to.
+
+**What is not in it:** your API keys, tokens, passwords, account names or IDs,
+game names, your Windows username or machine name, and any file paths from your
+own PC. Creating a report makes no network calls of any kind.
+
+**A bug report is not a backup.** It contains no library, history or settings
+data, so it's safe to share — whereas the backup zips from **Back up now** are
+personal and shouldn't be passed around.
 
 ---
 

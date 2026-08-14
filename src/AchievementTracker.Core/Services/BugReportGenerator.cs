@@ -53,14 +53,30 @@ public static class BugReportGenerator
             var reference = Guid.NewGuid().ToString("N");
             var events = ReadRecentEvents(diagnostics.DirectoryPath, DefaultMaxRecentEvents);
             var shapes = ReadRecentShapes(diagnostics.DirectoryPath, DefaultMaxResponseShapes);
+
+            // Who it came from (a random per-install code) and WHAT went wrong (a code two
+            // people reporting the same crash will share). The installation id is created
+            // once, here, because this is the only place it is ever used.
+            if (string.IsNullOrWhiteSpace(settings.InstallationId))
+                settings.InstallationId = FaultSignature.NewInstallationId();
+            var installationId = settings.InstallationId!;
+            var faults = DistinctFaults(events);
+            var primaryFault = faults.Count > 0 ? faults[0].Code : null;
+
             var report = BuildReport(
-                diagnostics, settings, dataDirectory, generatedUtc, reference, events, shapes);
+                diagnostics, settings, dataDirectory, generatedUtc, reference, events, shapes,
+                installationId, faults);
             report = RedactKnownSettings(report, settings);
             if (report.Length > MaxReportChars)
                 report = report[..MaxReportChars] + Environment.NewLine +
                     "[Report truncated at its hard size limit.]" + Environment.NewLine;
 
-            var fileName = $"bug-report-{generatedUtc:yyyyMMdd-HHmmss}-{reference[..8]}.txt";
+            // Fault code FIRST so that sorting a folder of received reports by name puts
+            // every copy of the same crash together — the owner's actual triage gesture.
+            // Then the sender, then when.
+            var fileName =
+                $"bug-report-{primaryFault ?? "NO-FAULT"}-{installationId}-" +
+                $"{generatedUtc:yyyyMMdd-HHmmss}.txt";
             var finalPath = Path.Combine(diagnostics.DirectoryPath, fileName);
             var tempPath = finalPath + ".tmp";
             try
@@ -75,7 +91,8 @@ public static class BugReportGenerator
             }
 
             TrimOldReports(diagnostics.DirectoryPath, DefaultMaxReports);
-            return new BugReportResult(finalPath, reference, events.Length, shapes.Length);
+            return new BugReportResult(
+                finalPath, reference, events.Length, shapes.Length, primaryFault, installationId);
         }
     }
 
@@ -86,14 +103,19 @@ public static class BugReportGenerator
         DateTimeOffset generatedUtc,
         string reference,
         IReadOnlyList<ReportEvent> events,
-        IReadOnlyList<ResponseShapeSummary> shapes)
+        IReadOnlyList<ResponseShapeSummary> shapes,
+        string installationId,
+        IReadOnlyList<FaultSummary> faults)
     {
         var text = new StringBuilder(32 * 1024);
         text.AppendLine("Achievement Tracker bug report");
         text.AppendLine("================================");
-        AppendInvariant(text, $"Report reference: {reference}");
-        AppendInvariant(text, $"Generated UTC: {generatedUtc:O}");
+        // The two lines that matter at a glance: what went wrong, and who it is from.
+        AppendInvariant(text, $"Fault: {(faults.Count > 0 ? faults[0].Code : "none recorded")}");
+        AppendInvariant(text, $"Install: {installationId}");
         AppendInvariant(text, $"App version: {diagnostics.AppVersion}");
+        AppendInvariant(text, $"Generated UTC: {generatedUtc:O}");
+        AppendInvariant(text, $"Report reference: {reference}");
         text.AppendLine();
 
         text.AppendLine("How to use this report");
@@ -101,7 +123,22 @@ public static class BugReportGenerator
         text.AppendLine("Attach this file when reporting a problem and describe what you were doing,");
         text.AppendLine("what you expected, and approximately when the problem occurred.");
         text.AppendLine("No live network or game-service request was made to create this report.");
+        text.AppendLine("The \"Fault\" code above identifies the failure itself, so two people hitting");
+        text.AppendLine("the same problem produce the same code. The \"Install\" code is a random");
+        text.AppendLine("identifier for this copy of the app; it says nothing about who you are.");
         text.AppendLine();
+
+        if (faults.Count > 0)
+        {
+            text.AppendLine("Faults in this report (newest first)");
+            text.AppendLine("------------------------------------");
+            foreach (var fault in faults)
+            {
+                AppendInvariant(text,
+                    $"{fault.Code}  {fault.ExceptionType}  ({fault.Platform} {fault.Operation}, seen {fault.Count}x)");
+            }
+            text.AppendLine();
+        }
 
         text.AppendLine("Privacy and data minimization");
         text.AppendLine("-----------------------------");
@@ -511,6 +548,37 @@ public static class BugReportGenerator
         return report;
     }
 
+    /// <summary>
+    /// Every distinct fault in the report, newest first, with how often each appeared. A
+    /// report often contains one failure repeated — collapsing those is what makes the list
+    /// readable, and the count is itself a signal (a fault seen 30 times is a loop, not a
+    /// one-off).
+    /// </summary>
+    private static List<FaultSummary> DistinctFaults(IReadOnlyList<ReportEvent> events)
+    {
+        var order = new List<string>();
+        var byCode = new Dictionary<string, FaultSummary>(StringComparer.Ordinal);
+
+        // Newest first, so the first sighting of a code is also its most recent one.
+        foreach (var item in events.OrderByDescending(e => e.TimestampUtc))
+        {
+            var code = FaultSignature.Compute(item.ExceptionType, item.StackTrace, item.Operation);
+            if (code is null) continue;
+
+            if (byCode.TryGetValue(code, out var existing))
+            {
+                byCode[code] = existing with { Count = existing.Count + 1 };
+                continue;
+            }
+
+            order.Add(code);
+            byCode[code] = new FaultSummary(
+                code, item.ExceptionType ?? "", item.Platform, item.Operation, 1);
+        }
+
+        return [.. order.Select(code => byCode[code])];
+    }
+
     private static void TrimOldReports(string directory, int maximum)
     {
         try
@@ -592,6 +660,14 @@ public static class BugReportGenerator
         string? ExceptionMessage,
         string? StackTrace);
 
+    /// <summary>One distinct failure in a report: its code, what it was, and how often.</summary>
+    private sealed record FaultSummary(
+        string Code,
+        string ExceptionType,
+        string Platform,
+        string Operation,
+        int Count);
+
     private sealed record ResponseShapeSummary(
         DateTimeOffset TimestampUtc,
         string Platform,
@@ -605,4 +681,8 @@ public sealed record BugReportResult(
     string FilePath,
     string Reference,
     int IncludedEventCount,
-    int IncludedResponseShapeCount);
+    int IncludedResponseShapeCount,
+    /// <summary>The fault code to quote when reporting, or null when nothing failed.</summary>
+    string? FaultCode,
+    /// <summary>This installation's random identifier, shared by every report it produces.</summary>
+    string InstallationId);

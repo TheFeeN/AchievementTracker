@@ -76,6 +76,15 @@ public sealed class AppSettings
     public bool StatsShowStreaks { get; set; }
 
     /// <summary>
+    /// A random six-character identifier for this installation, written the first time a bug
+    /// report is created (owner request, 14 August 2026). It lets him see that several
+    /// reports came from the SAME person without knowing who — he maps the code to a name
+    /// himself. Random by design: never derived from hardware, account, or Windows user name,
+    /// and it leaves the machine only inside a report the person chooses to send.
+    /// </summary>
+    public string? InstallationId { get; set; }
+
+    /// <summary>
     /// The app version that last finished a launch, so an update can show what changed since
     /// (owner request, 14 August 2026, for the builds he shares with friends). Recorded on
     /// every launch — including the first, which shows nothing, because nothing is "new" to

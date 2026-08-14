@@ -272,16 +272,23 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
             var fileName = Path.GetFileName(result.FilePath);
             BugReportStatusText.Foreground =
                 (System.Windows.Media.Brush)FindResource("UnlockGreen");
-            BugReportStatusText.Text = $"Created {fileName} (reference {result.Reference}).";
+            // The fault code leads, because it is the one thing worth quoting in a chat
+            // message: the same failure produces the same code on anyone else's machine.
+            var faultLine = result.FaultCode is { } fault
+                ? $"Fault code: {fault}"
+                : "Fault code: none — no error was recorded, so describe what you saw.";
+            BugReportStatusText.Text = $"Created {fileName}. {faultLine}";
 
             var open = MessageBox.Show(
                 Window.GetWindow(this),
                 $"Bug report created: {fileName}\n\n" +
-                $"Reference: {result.Reference}\n" +
+                $"{faultLine}\n" +
+                $"Install code: {result.InstallationId}\n" +
                 $"Recent error events included: {result.IncludedEventCount}\n" +
                 $"Response-shape summaries included: {result.IncludedResponseShapeCount}\n\n" +
-                "Attach this text file when reporting the problem and describe what you were doing " +
-                "and approximately when it happened. The report excludes credentials, raw service " +
+                "Send the text file to whoever gave you the app, and say what you were doing when " +
+                "it happened. Quoting the fault code helps them spot when several people have hit " +
+                "the same problem. The report excludes credentials, raw service " +
                 "responses, account/game values, and Windows user or machine identity.\n\n" +
                 "Open the diagnostics folder now?",
                 "Achievement Tracker — bug report ready",

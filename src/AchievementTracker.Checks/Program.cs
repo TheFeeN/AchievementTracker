@@ -65,6 +65,7 @@ internal static partial class Program
             ("Malformed response diagnostics retain shape without values", CheckResponseShapeDiagnosticsAsync),
             ("Application diagnostics open locally and dispatcher faults close", CheckDiagnosticAppWiringAsync),
             ("Settings bug reports are bounded, redacted, and source-linked", CheckBugReportGeneratorAsync),
+            ("The same failure produces the same fault code from any machine", CheckFaultSignatureGroupsTheSameFailureAsync),
             ("PSN client and authenticator dispose idempotently", CheckPsnDisposalAsync),
             ("Cache v4 separates per-game state freshness from library sync", CheckStateSyncedSeparationAsync),
             ("Cache shutdown checkpoint leaves no WAL sidecar", CheckShutdownWalCheckpointAsync),
