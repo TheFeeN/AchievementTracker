@@ -85,21 +85,19 @@ decrypt them, and each credential is sent only to its corresponding service.
 - `src/AchievementTracker.App` — WPF desktop UI (.NET 10).
 - `src/AchievementTracker.Checks` — offline fixture checks for all platforms.
 
-Current source is v0.52.15; the latest owner-confirmed milestone is **v0.52.0
-(6 August 2026)**, which consolidated twenty-one owner-confirmed features — among them the
-recap toast and recap history, the PlayStation near-real-time trophy lane (15 s while playing),
-the 90-second provisional recap, and the debug-only update button. Fifteen candidates
-`0.52.1`–`0.52.15` followed (taskbar identity, naming a Steam game the library APIs have not
-listed yet, live row counts, recap name repair, the idle Xbox presence cadence, image
-load-failure fallbacks, the negative art memo, the per-platform recap heal, the per-platform
-outage indicator — an amber dot on each platform tab naming what broke and what still works —
-a PlayStation sign-in refusal retrying instead of killing the run, the Xbox companion app
-excluded from tracking, the recap chip adopting its DLC's real name late, and the card
-headline sizing itself to one line with the owner's "worth N G" wording on card and digest);
-**five are already owner-confirmed** (`0.52.1`, `0.52.2`, `0.52.12`, `0.52.13`, `0.52.14`).
-Since 7 August 2026, `publish-test/` is refreshed once per work arc so owner testing is always
-the real single-file exe, and root `publish/` holds the confirmed build cut at each milestone
-roll.
+Current source is **v0.52.77** (14 August 2026); the latest owner-confirmed milestone is
+**v0.52.0 (6 August 2026)**, which consolidated twenty-one owner-confirmed features — among them
+the recap toast and recap history, the PlayStation near-real-time trophy lane (15 s while
+playing), the 90-second provisional recap, and the debug-only update button. Seventy-seven
+candidates `0.52.1`–`0.52.77` have followed, the most recent arc bringing real-time presence
+diagnostics, a settling window that stands down as soon as Xbox confirms a change, status lines
+that stop repeating the game you already have selected, per-session recap storage with a
+two-pane archive of every session you have played, and a locally detected Steam unlock that
+keeps its "syncing" note across a restart. **Seven are owner-confirmed and riding to the next
+milestone** (`0.52.1`, `0.52.2`, `0.52.12`, `0.52.13`, `0.52.14`, `0.52.43`, `0.52.44`).
+Since 12 August 2026, `publish-test/` is refreshed **only on the owner's explicit signal** (it
+holds `0.52.59`); everyday testing runs on the Debug build and the staged-build update button,
+and root `publish/` holds the confirmed build cut at each milestone roll.
 
 The previous milestone was **v0.51.0
 (1 August 2026)**: **achievement flags** — right-click any achievement or trophy to mark it
@@ -133,11 +131,13 @@ freeze, 30-second presence while RTA pays the bill, and the session recap +
 "While you were away" cards with PNG export — have all since been owner-confirmed except
 the staged backup restore, which is still In Testing.
 
-The local cache is at **schema v15** (a short history of session recaps, 3 August 2026 —
-the last three plus the newest for each platform, replacing v14's single stored card; v14
-the persisted last-session recap and v13 resumable play sessions, both 2 August 2026; v12
-achievement-flag and hunting-goal storage, 1 August 2026; v11 batch seen flag and v10
-grouping storage, both 30 July 2026).
+The local cache is at **schema v16** (every play session kept, 14 August 2026 — recaps are keyed
+per session with unlimited retention so the archive can show a game's whole history, plus a
+durable marker so a locally detected Steam unlock keeps its "syncing" note across a restart;
+v15 a short history of session recaps, 3 August 2026 — the last three plus the newest for each
+platform, replacing v14's single stored card; v14 the persisted last-session recap and v13
+resumable play sessions, both 2 August 2026; v12 achievement-flag and hunting-goal storage,
+1 August 2026; v11 batch seen flag and v10 grouping storage, both 30 July 2026).
 
 Before that, milestone v0.48.0
 (26 July 2026): Xbox real-time unlocks with ~1-second toasts on PC and console, live
@@ -236,5 +236,9 @@ count of "seven" was stale; two had been closed by later work); and round 2,
 [`docs/AUDIT-2026-08.md`](docs/AUDIT-2026-08.md), **effectively closed 5 August 2026** — all
 five confirmed highs built and every remaining lead given a verdict.) Root `publish/` is the
 milestone home (empty until the first roll under the 7 August 2026 artifact-first rule), and
-`publish-test/` holds the current candidate artifact — v0.52.9 — refreshed once per work arc so
-owner testing is always the real single-file exe.
+`publish-test/` holds a candidate artifact — currently **v0.52.59** — refreshed **only when the
+owner explicitly asks for one** (owner-set 12 August 2026, replacing the earlier once-per-arc
+rule: he tests on the Debug build and the staged-build update button by choice, and an unasked
+publish is wasted work). Note that a `publish-test` artifact can only open a cache at or below
+its own schema version, so the current one cannot open the live v16 cache — the same window that
+closed at v5, v6, v8, v9, v11, v12 and v15.
