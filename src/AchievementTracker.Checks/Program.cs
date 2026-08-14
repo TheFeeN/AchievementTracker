@@ -438,6 +438,7 @@ internal static partial class Program
             ("An earned PlayStation trophy sheds its pin at load and at the live moment", CheckAutoUnpinPsnAsync),
             ("A presence channel that cannot connect is visible in diagnostics", CheckPresenceConnectFailuresAreLoggedAsync),
             ("The failure list cannot eat a concurrent diagnostic write", CheckFailureListReaderNeverBlocksWriterAsync),
+            ("A confirmed transition ends the settling window early; a stale one keeps it", CheckXboxWatcherSettleStopsOnFlipAsync),
         };
 
         foreach (var check in checks)
@@ -9788,6 +9789,83 @@ internal static partial class Program
             clock.Advance(TimeSpan.FromSeconds(110));
             await clock.PumpAsync();
             Equal(3, Volatile.Read(ref source.PresenceCalls));
+        });
+    }
+
+    // Register item 18, confirm-until-settled (owner request 9 Aug 2026 — "poke, poll,
+    // retry briefly only while REST still shows the stale state, stop the moment it
+    // flips"; the 0.52.37 sticky confirm and anchored window were the plumbing, this is
+    // the STOP rule). The attention window used to run its full fixed span after every
+    // poke — ~4 fast reads per transition when the first confirm usually already showed
+    // the new state. It now closes the moment a confirm differs from the state the
+    // OPENING poke interrupted; a stale confirm keeps the fast cadence (REST lags its
+    // own push on quits), still bounded by the window cap and the push-read ceiling —
+    // a poke fails open on unreadable payloads by design, so a purely state-bound
+    // window could be held open by a push that never manifests in REST.
+    //
+    // Deliberate breaks, one at a time: drop the early close (leg 1's quiet tick buys a
+    // settling follow-up); close on EVERY confirm ignoring the baseline (leg 2's stale
+    // follow-up disappears); drop the baseline capture on the winning poke (a null
+    // baseline makes every confirm read as a flip — leg 2 again).
+    private static async Task CheckXboxWatcherSettleStopsOnFlipAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            var source = new FakeXboxSource { CurrentPresence = new XboxPresence(true, []) };
+            var options = new XboxWatcherOptions(
+                TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(60),
+                TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(45), TimeSpan.FromSeconds(1))
+            {
+                PresenceSafetyInterval = TimeSpan.FromMinutes(5),
+                // Ample budget: this check is about the settle rule, not the ceiling
+                // (CheckXboxWatcherPushReadCeilingAsync owns the ceiling and its default).
+                PushPresenceReadsPerHour = 100,
+            };
+            using var clock = new DeterministicWatcherClock();
+            await using var watcher = new XboxWatcher(source, cache, "account", () => 0, options,
+                utcNow: clock.UtcNow, delay: clock.DelayAsync,
+                presenceRtaHealthy: () => true);
+            watcher.Start();
+
+            await clock.WaitParkedAsync();
+            Equal(1, Volatile.Read(ref source.PresenceCalls));
+
+            // Leg 1 — the flip is already REST-visible at the first confirm (the
+            // probe's common case: launches propagate in seconds). ONE read, then the
+            // window closes; the follow-up that used to fire at T=40 stays quiet.
+            source.CurrentPresence = new XboxPresence(true, [
+                new XboxActiveTitle("game-a", "Game A", "PC")]);
+            watcher.RequestPresencePoll();
+            clock.Advance(TimeSpan.FromSeconds(5));
+            await clock.PumpAsync();                       // T=5: poked confirm sees the launch
+            Equal(2, Volatile.Read(ref source.PresenceCalls));
+            clock.Advance(TimeSpan.FromSeconds(35));
+            await clock.PumpAsync();                       // T=40: no settling follow-up
+            Equal(2, Volatile.Read(ref source.PresenceCalls));
+            // The stand-down is published honestly: a live session at the base cadence,
+            // not Settling.
+            Equal(XboxPresenceCadenceReason.Playing, watcher.PresenceCadence.Reason);
+
+            // Leg 2 — the quit case the window exists for: the console pushes the quit
+            // but REST still shows the game. Stale confirms keep the fast cadence…
+            watcher.RequestPresencePoll();                 // baseline = "game-a running"
+            clock.Advance(TimeSpan.FromSeconds(5));
+            await clock.PumpAsync();                       // T=45: poked confirm — still game-a (stale)
+            Equal(3, Volatile.Read(ref source.PresenceCalls));
+            clock.Advance(TimeSpan.FromSeconds(30));
+            await clock.PumpAsync();                       // T=75: settling follow-up (stale)
+            Equal(4, Volatile.Read(ref source.PresenceCalls));
+            Equal(XboxPresenceCadenceReason.Settling, watcher.PresenceCadence.Reason);
+
+            // …until REST catches up: the next follow-up sees the quit and the window
+            // closes there and then.
+            source.CurrentPresence = new XboxPresence(true, []);
+            clock.Advance(TimeSpan.FromSeconds(30));
+            await clock.PumpAsync();                       // T=105: the flip lands
+            Equal(5, Volatile.Read(ref source.PresenceCalls));
+            clock.Advance(TimeSpan.FromSeconds(30));
+            await clock.PumpAsync();                       // T=135: closed — no follow-up
+            Equal(5, Volatile.Read(ref source.PresenceCalls));
         });
     }
 

@@ -185,6 +185,14 @@ public sealed record XboxWatcherOptions(
     /// longer hold the fast cadence forever (~120 calls/hour, the audit's sustained
     /// sliding-window rate). A poke after expiry opens a fresh window.
     /// </para>
+    /// <para>
+    /// Since confirm-until-settled (register item 18, 14 Aug 2026) this span is the
+    /// STALE-CASE CAP, not the typical duration: the window closes the moment a confirm
+    /// shows a presence state different from the one the opening poke interrupted, so a
+    /// transition REST already reflects costs 1–2 reads. The full span runs only while
+    /// REST still shows the pre-poke state — or when a fail-open poke (unreadable
+    /// payload) announced a change that never manifests, which is why the cap stays.
+    /// </para>
     /// </summary>
     public TimeSpan PresenceAttentionWindow { get; init; } = TimeSpan.FromMinutes(2);
 

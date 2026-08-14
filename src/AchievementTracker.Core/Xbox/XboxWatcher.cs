@@ -29,6 +29,16 @@ public sealed class XboxWatcher : IAsyncDisposable
     /// ONLY after a presence read succeeds. Any number of pokes coalesce into it.</summary>
     private int _confirmPending;
     private long _attentionUntilTicks;
+    /// <summary>Fingerprint of the last SUCCESSFUL presence read (title ids + devices +
+    /// online state) — what "the state the poke interrupted" means. Loop-thread written,
+    /// poke-thread read.</summary>
+    private volatile string? _lastPresenceFingerprint;
+    /// <summary>Confirm-until-settled (register item 18, owner request 9 Aug 2026): the
+    /// fingerprint captured by the poke that OPENED the current attention window. A
+    /// confirm matching it means REST still shows the pre-poke state (keep settling); a
+    /// confirm differing from it means the transition landed and the window closes at
+    /// once. Anchored like the window itself: coalesced pokes never re-capture it.</summary>
+    private volatile string? _settleBaselineFingerprint;
     private XboxPresenceCadence _presenceCadence = XboxPresenceCadence.Unknown;
 
     private sealed class WatchedTitle
@@ -116,11 +126,31 @@ public sealed class XboxWatcher : IAsyncDisposable
         {
             // Single attempt: if another poke won the race, the window just opened —
             // re-stamping would be the sliding behaviour this exists to remove.
-            Interlocked.CompareExchange(ref _attentionUntilTicks,
-                (now + _options.PresenceAttentionWindow).UtcTicks, until);
+            if (Interlocked.CompareExchange(ref _attentionUntilTicks,
+                    (now + _options.PresenceAttentionWindow).UtcTicks, until) == until)
+            {
+                // Confirm-until-settled: the WINNING poke records the state it
+                // interrupted, so the loop can stand down the moment a confirm shows
+                // anything else. Losing racers keep the winner's baseline — the same
+                // anchoring rule as the window end itself.
+                _settleBaselineFingerprint = _lastPresenceFingerprint;
+            }
         }
         Interlocked.Exchange(ref _confirmPending, 1);
     }
+
+    /// <summary>
+    /// The comparable essence of a presence answer for the settle rule: online state
+    /// plus the sorted set of active title ids and their devices. Names are excluded —
+    /// a blank name resolving later is not a presence transition. Devices are included:
+    /// the same title moving between devices IS the change a push announced, even when
+    /// the display layer filters it.
+    /// </summary>
+    internal static string PresenceFingerprint(XboxPresence presence) =>
+        (presence.Online ? "online|" : "offline|") + string.Join(",",
+            presence.ActiveTitles
+                .Select(t => $"{t.TitleId}:{t.DeviceType}")
+                .OrderBy(x => x, StringComparer.OrdinalIgnoreCase));
 
     /// <summary>
     /// Raised once when automatic sync stops because only the user can fix the
@@ -302,6 +332,27 @@ public sealed class XboxWatcher : IAsyncDisposable
                     // error — it used to be consumed before the request that answered it.
                     lastPresence = now;
                     Interlocked.Exchange(ref _confirmPending, 0);
+                    // Confirm-until-settled (register item 18): a read showing ANY state
+                    // other than the one the opening poke interrupted means the
+                    // transition is REST-visible — the window has done its job and
+                    // closes NOW instead of running its fixed span (typically 1–2 reads
+                    // per transition instead of ~4). A read still MATCHING the baseline
+                    // keeps the fast cadence: REST lags its own push on quits, and that
+                    // lag is what the window exists for — bounded by the window cap and
+                    // the push-read ceiling, because a poke fails open on unreadable
+                    // payloads by design, so a purely state-bound window could be held
+                    // open by a push that never manifests in REST.
+                    var fingerprint = PresenceFingerprint(presence);
+                    if (now.UtcTicks < Interlocked.Read(ref _attentionUntilTicks)
+                        && !string.Equals(fingerprint, _settleBaselineFingerprint,
+                            StringComparison.Ordinal))
+                    {
+                        Interlocked.Exchange(ref _attentionUntilTicks, 0L);
+                        _diagnostics.WriteNote("Xbox", "Presence.Poke",
+                            "settled — the confirm shows the transition; the attention "
+                            + "window closes early instead of running its full span");
+                    }
+                    _lastPresenceFingerprint = fingerprint;
                     var reportedIds = presence.ActiveTitles
                         .Select(t => t.TitleId)
                         .ToHashSet(StringComparer.OrdinalIgnoreCase);
