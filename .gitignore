@@ -37,8 +37,16 @@ artifacts/
 # Promoted candidate the DEBUG-only update button reads (0.51.52). Never the raw
 # .build-scratch output: verification deliberately builds broken code.
 staged-build/
-friends-0.53.0/
-friends-*.zip
+# Distribution artifacts. Release builds live in publish/<version>/ (owner-set
+# 15 August 2026 -- the folder is the bare version number, e.g. publish/0.53.1/),
+# which `publish/` above already covers. The retired friends-<version> convention
+# is kept here so an old folder cannot creep back in.
+friends-*/
+
+# Any zip at the repo root. Deliberately broad: a distribution zip is ~3 MB of
+# binary that git can neither delta nor compress, and once committed only a
+# history rewrite removes it. The repository has no zip that belongs in it.
+/*.zip
 
 # ---------------------------------------------------------------------------
 # Owner decision, 15 August 2026: the GitHub repository carries the APP ONLY.
