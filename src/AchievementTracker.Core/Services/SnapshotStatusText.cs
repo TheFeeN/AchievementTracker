@@ -23,7 +23,7 @@ public static class SnapshotStatusText
     /// Leading space included so callers can concatenate directly.
     /// </summary>
     public static string PartialNote(bool isComplete) =>
-        isComplete ? "" : " (partial — some entries couldn't be read, so none were removed)";
+        isComplete ? "" : " (partial: some entries couldn't be read, so none were removed)";
 
     /// <summary>
     /// The trailing note on a per-game line: what is happening to this title RIGHT NOW, falling
@@ -63,8 +63,8 @@ public static class SnapshotStatusText
         return cachedAge switch
         {
             null => "",
-            { Length: 0 } => " (cached — Refresh to re-check)",
-            _ => $" (cached {cachedAge} — Refresh to re-check)",
+            { Length: 0 } => " (cached - Refresh to re-check)",
+            _ => $" (cached {cachedAge} - Refresh to re-check)",
         };
     }
 
@@ -85,6 +85,6 @@ public static class SnapshotStatusText
             || (trimmed.StartsWith("Checking for new unlocks every ", StringComparison.Ordinal)
                 && trimmed.EndsWith(" s.", StringComparison.Ordinal))
             || (trimmed.StartsWith("(cached", StringComparison.Ordinal)
-                && trimmed.EndsWith("— Refresh to re-check)", StringComparison.Ordinal));
+                && trimmed.EndsWith("- Refresh to re-check)", StringComparison.Ordinal));
     }
 }

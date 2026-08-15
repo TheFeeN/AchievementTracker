@@ -282,7 +282,7 @@ public partial class AchievementItemViewModel : ObservableObject
             if (IsRevealPending) return "Looking up the hidden description…";
             if (HiddenDetailsResolver is not null && Unlocked)
                 return "Click to look up the hidden description.";
-            return "The description stays hidden until you unlock it — try Find guide.";
+            return "The description stays hidden until you unlock it. Try Find guide.";
         }
     }
 
@@ -348,7 +348,7 @@ public partial class AchievementItemViewModel : ObservableObject
 
     public string UnlockText => Unlocked
         ? IsProvisional
-            ? "Unlocked — syncing to Steam…"
+            ? "Unlocked, syncing to Steam…"
             : UnlockTime is { } t ? $"Unlocked {t.LocalDateTime:d MMM yyyy HH:mm}" : "Unlocked"
         : "Locked";
 

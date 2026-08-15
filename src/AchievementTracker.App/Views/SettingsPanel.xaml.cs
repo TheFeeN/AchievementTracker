@@ -191,11 +191,11 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
             var skipped = game.SkipReason is not null;
             var detail = game.SkipReason switch
             {
-                "manual" => "— skipped by you",
-                "auto" => $"— skipped automatically after {game.FailCount} failed checks in a row",
+                "manual" => "- skipped by you",
+                "auto" => $"- skipped automatically after {game.FailCount} failed checks in a row",
                 _ => game.FailCount > 0
-                    ? $"— {game.FailCount} failed check(s) in a row"
-                    : "— never successfully checked",
+                    ? $"- {game.FailCount} failed check(s) in a row"
+                    : "- never successfully checked",
             };
             return new SteamProblemRow(
                 game.AppId, game.Name, detail,
@@ -284,7 +284,7 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
             // message: the same failure produces the same code on anyone else's machine.
             var faultLine = result.FaultCode is { } fault
                 ? $"Fault code: {fault}"
-                : "Fault code: none — no error was recorded, so describe what you saw.";
+                : "Fault code: none. No error was recorded, so describe what you saw.";
             BugReportStatusText.Text = $"Created {fileName}. {faultLine}";
 
             var open = MessageBox.Show(
@@ -308,7 +308,7 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
                 "Search the issues for your fault code first: the same problem produces the " +
                 "same code for everyone, so it may already be reported.\n\n" +
                 "Open the diagnostics folder now?",
-                "Achievement Tracker — bug report ready",
+                "Achievement Tracker - bug report ready",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Information);
             if (open == MessageBoxResult.Yes) TryOpenDiagnosticsFolder();
@@ -396,7 +396,7 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
         ScreenshotFolderBox.Text = "";
         _settings.ScreenshotFolder = null;
         SettingsStore.Save(_settings);
-        BackupStatusText.Text = "Screenshot folder cleared — exports will ask where to save.";
+        BackupStatusText.Text = "Screenshot folder cleared. Exports will ask where to save.";
     }
 
     [SuppressMessage("Design", "CA1031", Justification =
@@ -460,9 +460,9 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
             "(the replaced files are kept as *.pre-restore copies). The app will close " +
             "now and the restore applies when it next starts.\n\n" +
             "If Bitdefender's ransomware auto-restore is enabled on this machine, " +
-            "temporarily disable it before reopening the app — it can silently " +
+            "temporarily disable it before reopening the app: it can silently " +
             "resurrect the replaced files mid-restore.",
-            "Achievement Tracker — restore backup",
+            "Achievement Tracker - restore backup",
             MessageBoxButton.YesNo,
             MessageBoxImage.Warning);
         if (confirm != MessageBoxResult.Yes) return;
@@ -479,7 +479,7 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
             return;
         }
 
-        BackupStatusText.Text = "Restore staged — closing…";
+        BackupStatusText.Text = "Restore staged. Closing…";
         Window.GetWindow(this)?.Close();
     }
 
@@ -850,8 +850,8 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
     {
         var connected = _settings.XboxLiveRefreshTokenProtected is not null;
         XboxRtaStatusText.Text = connected
-            ? "Connected — Xbox pushes unlocks to the app within seconds."
-            : "Not connected — unlocks arrive via the normal checks.";
+            ? "Connected: Xbox pushes unlocks to the app within seconds."
+            : "Not connected: unlocks arrive via the normal checks.";
         XboxRtaConnectButton.Content = connected ? "Reconnect" : "Connect";
         XboxRtaDisconnectButton.IsEnabled = connected;
     }
@@ -861,7 +861,7 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
         if (string.IsNullOrEmpty(_settings.XboxXuid))
         {
             XboxRtaStatusText.Text =
-                "Connect the OpenXBL key above (Test & Save) first — the sign-in is " +
+                "Connect the OpenXBL key above (Test & Save) first: the sign-in is " +
                 "checked against that account.";
             return;
         }
@@ -882,7 +882,7 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
         HasSaved = true;
         UpdateXboxRtaStatus();
         XboxRtaStatusText.Text =
-            $"Connected as {dialog.Gamertag ?? _settings.XboxGamertag} — real-time " +
+            $"Connected as {dialog.Gamertag ?? _settings.XboxGamertag}: real-time " +
             "unlocks start when Settings closes.";
     }
 

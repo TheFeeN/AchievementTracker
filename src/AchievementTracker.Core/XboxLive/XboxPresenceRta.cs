@@ -228,12 +228,12 @@ public sealed class XboxPresenceRta : IAsyncDisposable
             // Absorbed, and the log says so: an invisible suppression is the exact
             // failure 0.52.31 existed to end.
             _diagnostics.WriteNote("Xbox", "Presence.Poke",
-                "service Resync absorbed — within "
+                "service Resync absorbed: within "
                 + $"{ResyncSuppression.TotalMinutes:N0} min of the last subscribe or Resync pass");
             return;
         }
         Interlocked.Exchange(ref _resyncSuppressUntilBaseTicks, now.UtcTicks);
-        SchedulePoke("service Resync — data may have been lost");
+        SchedulePoke("service Resync: data may have been lost");
     }
 
     /// <summary>
@@ -247,7 +247,7 @@ public sealed class XboxPresenceRta : IAsyncDisposable
         if (_connectFailureLogged) return;
         _connectFailureLogged = true;
         _diagnostics.WriteException("Xbox", "Presence.Connect", ex, "Warning",
-            $"The presence push channel is not connecting — {what}. Reported once per " +
+            $"The presence push channel is not connecting: {what}. Reported once per " +
             "stretch; the reconnect ladder keeps retrying, and the polling path still " +
             "covers presence meanwhile.");
     }
@@ -498,7 +498,7 @@ public sealed class XboxPresenceRta : IAsyncDisposable
         // and going AFK deliberately. The tuples are device/title/state, not personal data,
         // and they are exactly the evidence needed to decide what "material" should mean.
         SchedulePoke(fingerprint is null
-            ? $"unreadable payload — failing open; previous was [{Show(previous)}]"
+            ? $"unreadable payload, failing open; previous was [{Show(previous)}]"
             : $"presence changed [{Show(previous)}] -> [{Show(fingerprint)}]");
     }
 
@@ -587,7 +587,7 @@ public sealed class XboxPresenceRta : IAsyncDisposable
         // that matters for budget, and it was previously unobservable.
         var coalesced = Interlocked.Exchange(ref _pokePending, 1) == 1;
         _diagnostics.WriteNote("Xbox", "Presence.Poke",
-            coalesced ? $"{reason} — coalesced into the pending poke" : reason);
+            coalesced ? $"{reason}, coalesced into the pending poke" : reason);
         if (coalesced) return;
         _ = DebouncedPokeAsync();
     }
@@ -673,15 +673,15 @@ public static class XboxPresenceRtaStatus
             return cadence.Reason == XboxPresenceCadenceReason.Idle
                 ? "Real-time presence: connected"
                 : string.Create(CultureInfo.InvariantCulture,
-                    $"Real-time presence: connected — {interval}");
+                    $"Real-time presence: connected - {interval}");
         }
         if (perTitleCount > 0)
         {
             return string.Create(CultureInfo.InvariantCulture,
-                $"Real-time presence: partial connection — {interval}");
+                $"Real-time presence: partial connection - {interval}");
         }
         return string.Create(CultureInfo.InvariantCulture,
-            $"Real-time presence: reconnecting — {interval}");
+            $"Real-time presence: reconnecting - {interval}");
     }
 
     /// <summary>
@@ -695,14 +695,14 @@ public static class XboxPresenceRtaStatus
     public static string HealthLine(bool configured, bool healthy, int perTitleCount)
     {
         // Account-wide accepted: Microsoft pushes for EVERY title, not just recent ones.
-        if (configured && healthy) return "full connection — all titles push";
+        if (configured && healthy) return "full connection: all titles push";
         // The account-wide subscription is a per-connection lottery (probe-proven 8 Aug
         // 2026); losing it is the ordinary state, and the per-title layer still covers the
         // recent set deterministically. That is a real, useful distinction, not a failure.
         if (perTitleCount > 0)
         {
             return string.Create(CultureInfo.InvariantCulture,
-                $"partial connection — {perTitleCount} recent games push");
+                $"partial connection: {perTitleCount} recent games push");
         }
         return configured ? "not connected" : "off";
     }

@@ -62,7 +62,7 @@ public static class XboxAchievementTotal
     /// not read, and the next clean sync clears it.
     /// </summary>
     public const string PartialTotalNote =
-        "Some achievements couldn't be read — the real total may be higher";
+        "Some achievements couldn't be read: the real total may be higher";
 
     /// <summary>
     /// Whether a cached snapshot is too incomplete to serve, so opening the game must re-fetch.

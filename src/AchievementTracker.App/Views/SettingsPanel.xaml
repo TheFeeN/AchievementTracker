@@ -169,7 +169,7 @@
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="Show a popup when a session recap is ready" />
                                 <TextBlock Style="{StaticResource HelpGlyph}"
-                                           ToolTip="A quiet notification when a play session produces its recap card; clicking it opens the Recap tab. Only the first card of a session notifies you — if you go back to the game and stop again, the card updates silently." />
+                                           ToolTip="A quiet notification when a play session produces its recap card; clicking it opens the Recap tab. Only the first card of a session notifies you. If you go back to the game and stop again, the card updates silently." />
                             </StackPanel>
                         </CheckBox>
 
@@ -322,7 +322,7 @@
                                        VerticalAlignment="Center" FontWeight="SemiBold"
                                        Foreground="{StaticResource TextPrimary}" />
                             <TextBlock Style="{StaticResource HelpGlyph}" VerticalAlignment="Center"
-                                       ToolTip="If the app closes while a game is running, or the game closes and restarts, the session carries on instead of ending — so the time and achievements roll into one recap. Time spent with nothing running is not counted. Set to 0 to switch it off." />
+                                       ToolTip="If the app closes while a game is running, or the game closes and restarts, the session carries on instead of ending, so the time and achievements roll into one recap. Time spent with nothing running is not counted. Set to 0 to switch it off." />
                         </StackPanel>
 
                         <!-- Where exported recap cards go (owner request, 1 August 2026).
@@ -378,7 +378,7 @@
                                 <Run Text=" Public." />
                             </TextBlock>
                             <TextBlock Style="{StaticResource HelpGlyph}"
-                                       ToolTip="Any domain name works for the key request — e.g. &quot;localhost&quot;. The &quot;Game details&quot; privacy setting must be Public or achievements are not readable. Paste both below; your key is stored encrypted on this PC (Windows DPAPI) and is only sent to Steam." />
+                                       ToolTip="Any domain name works for the key request, e.g. &quot;localhost&quot;. The &quot;Game details&quot; privacy setting must be Public or achievements are not readable. Paste both below; your key is stored encrypted on this PC (Windows DPAPI) and is only sent to Steam." />
                         </StackPanel>
 
                         <TextBlock Text="Steam Web API key" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,4" />
@@ -451,7 +451,7 @@
                             <TextBlock TextWrapping="Wrap" Foreground="{StaticResource TextMuted}" Margin="0,0,0,6"
                                        Text="Games Steam keeps returning errors for. Skipped games are left out of every automatic check; opening or refreshing the game still checks it live, and a successful check un-skips it automatically." />
                             <TextBlock x:Name="SteamProblemEmptyText" Foreground="{StaticResource TextMuted}"
-                                       Text="None — every checked game has synced." />
+                                       Text="None: every checked game has synced." />
                             <ItemsControl x:Name="SteamProblemList">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
@@ -522,7 +522,7 @@
                             <TextBlock Text="seconds while playing" Foreground="{StaticResource TextMuted}"
                                        VerticalAlignment="Center" />
                             <TextBlock Style="{StaticResource HelpGlyph}"
-                                       ToolTip="Minimum 60 seconds — the OpenXBL free tier allows 150 requests per hour." />
+                                       ToolTip="Minimum 60 seconds: the OpenXBL free tier allows 150 requests per hour." />
                         </StackPanel>
 
                         <CheckBox x:Name="XboxAutoSyncPausedBox" Margin="0,0,0,14"
@@ -579,7 +579,7 @@
                             <TextBlock Text="Real-time unlocks (Xbox Live)" FontSize="14" FontWeight="SemiBold"
                                        Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center" />
                             <TextBlock Style="{StaticResource HelpGlyph}"
-                                       ToolTip="Optional: a direct Xbox Live sign-in lets the app receive achievement unlocks pushed by Xbox within seconds, on PC and console, instead of waiting for the next check. Sign-in happens on Microsoft's own device-code page — the app never sees your password and stores only a sign-in token, encrypted for this Windows account. The OpenXBL connection above stays the library source and fallback." />
+                                       ToolTip="Optional: a direct Xbox Live sign-in lets the app receive achievement unlocks pushed by Xbox within seconds, on PC and console, instead of waiting for the next check. Sign-in happens on Microsoft's own device-code page. The app never sees your password and stores only a sign-in token, encrypted for this Windows account. The OpenXBL connection above stays the library source and fallback." />
                         </StackPanel>
                         <TextBlock x:Name="XboxRtaStatusText" Foreground="{StaticResource TextMuted}"
                                    FontSize="12" Margin="0,0,0,6" />
@@ -597,7 +597,7 @@
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="Show unlocks in real time" />
                                 <TextBlock Style="{StaticResource HelpGlyph}"
-                                           ToolTip="Turn off to keep the sign-in but stop the live connection — useful for troubleshooting. Unlocks then arrive through the normal checks only." />
+                                           ToolTip="Turn off to keep the sign-in but stop the live connection: useful for troubleshooting. Unlocks then arrive through the normal checks only." />
                             </StackPanel>
                         </CheckBox>
                     </StackPanel>
@@ -649,7 +649,7 @@
                             <TextBlock Text="seconds" Foreground="{StaticResource TextMuted}"
                                        VerticalAlignment="Center" />
                             <TextBlock Style="{StaticResource HelpGlyph}"
-                                       ToolTip="Minimum 60 seconds — Sony rate-limits this API." />
+                                       ToolTip="Minimum 60 seconds: Sony rate-limits this API." />
                         </StackPanel>
 
                         <CheckBox x:Name="PsnAutoSyncPausedBox" Margin="0,0,0,14"
@@ -707,7 +707,7 @@
                             <TextBlock Text="App health" FontSize="18" FontWeight="Bold"
                                        Foreground="{StaticResource TextPrimary}" />
                             <TextBlock Style="{StaticResource HelpGlyph}"
-                                       ToolTip="Everything on this page comes from the local cache, settings, and diagnostics — opening it never contacts Steam, OpenXBL, Xbox Live, or PlayStation. Credentials show as present or absent only. The integrity check runs only when you press its button, because it briefly locks the local database." />
+                                       ToolTip="Everything on this page comes from the local cache, settings, and diagnostics. Opening it never contacts Steam, OpenXBL, Xbox Live, or PlayStation. Credentials show as present or absent only. The integrity check runs only when you press its button, because it briefly locks the local database." />
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" Margin="0,8,0,4">
                             <Button Content="Refresh" Style="{StaticResource ActionButton}" Padding="12,5"

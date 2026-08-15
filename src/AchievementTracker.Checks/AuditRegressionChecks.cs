@@ -483,7 +483,7 @@ internal static partial class Program
             True(mainViewModel.Contains(
                 "CacheLoadWarning = _cache.RecoveryWarning", StringComparison.Ordinal));
             True(mainWindow.Contains(
-                "Achievement Tracker — cache recovered", StringComparison.Ordinal));
+                "Achievement Tracker - cache recovered", StringComparison.Ordinal));
         }
         finally
         {
@@ -4347,7 +4347,7 @@ internal static partial class Program
         True(pendingRow.IsRevealPending);
         Equal("Looking up the hidden description…", pendingRow.DescriptionText);
         pendingRow.IsRevealPending = false;
-        Equal("The description stays hidden until you unlock it — try Find guide.",
+        Equal("The description stays hidden until you unlock it. Try Find guide.",
             pendingRow.DescriptionText);
 
         // Rows with no resolver (Xbox/PlayStation, or a schema that has the text) never look up.
@@ -5994,7 +5994,7 @@ internal static partial class Program
 
     // D-H01 support: the rate-limit Retry-After the resume now depends on must be
     // parsed from both the delta (seconds) and HTTP-date header forms.
-    // P2-M01: values are clamped like Xbox/PlayStation — a skewed far-future date
+    // P2-M01: values are clamped like Xbox/PlayStation - a skewed far-future date
     // caps at RetryTiming.MaxRetryAfter and a past date falls back to five minutes,
     // so the background walk can never silently stall for hours or fault Task.Delay.
     private static async Task CheckSteamRetryAfterParsingAsync()
@@ -6147,7 +6147,7 @@ internal static partial class Program
     }
 
     // Owner report (13 Aug 2026, 0.52.64): an idle game's unlock was detected locally at
-    // 16:54 and the row still read "Unlocked — syncing to Steam…" half an hour later. A
+    // 16:54 and the row still read "Unlocked, syncing to Steam…" half an hour later. A
     // locally detected unlock's confirmation had NO owner once its game quit — the
     // interval poll dies with the game, the background walk waits for the next
     // account/library sync, and Steam's server itself lags its client for idle games
@@ -7416,7 +7416,7 @@ internal static partial class Program
     {
         // (c) Wording, pinned UI-free.
         Equal("", SnapshotStatusText.PartialNote(true));
-        Equal(" (partial — some entries couldn't be read, so none were removed)",
+        Equal(" (partial: some entries couldn't be read, so none were removed)",
             SnapshotStatusText.PartialNote(false));
 
         // MF7: a snapshot the app could not read in full must never reach the one path that
@@ -7528,7 +7528,7 @@ internal static partial class Program
             cache.SaveXboxSnapshot("xuid", XboxSnap(false));
             var reloaded = cache.TryLoadXboxSnapshot("xuid", "title1")!;
             True(!reloaded.IsComplete);
-            Equal(" (partial — some entries couldn't be read, so none were removed)",
+            Equal(" (partial: some entries couldn't be read, so none were removed)",
                 SnapshotStatusText.PartialNote(reloaded.IsComplete));
 
             // ...and it clears again on the next clean save: a trace, never a lock.
@@ -7937,7 +7937,7 @@ internal static partial class Program
     private static async Task CheckStatsOverviewAsync()
     {
         Equal("2 / 3 (66.7%)", StatsOverview.CompletionText(2, 3));
-        Equal("—", StatsOverview.CompletionText(0, 0));
+        Equal("-", StatsOverview.CompletionText(0, 0));
 
         // Gap-filling: a continuous run ending at "now", zero-counted where silent,
         // with the per-platform split preserved for the stacked bars.
@@ -9290,20 +9290,20 @@ internal static partial class Program
         True(text.Contains("Install a newer Achievement Tracker build", StringComparison.Ordinal));
         True(text.Contains("ref-1234", StringComparison.Ordinal));
         True(!text.Contains("serious interface error", StringComparison.Ordinal));
-        Equal("Achievement Tracker — cannot open its local data", title);
+        Equal("Achievement Tracker - cannot open its local data", title);
 
         var wrapped = new InvalidOperationException(
             "outer", new System.Reflection.TargetInvocationException(refusal));
         (text, title) = App.App.FatalDialogContent(wrapped, "ref-5678");
         True(text.Contains("Install a newer Achievement Tracker build", StringComparison.Ordinal));
-        Equal("Achievement Tracker — cannot open its local data", title);
+        Equal("Achievement Tracker - cannot open its local data", title);
 
         // Anything else keeps the generic sentence and the generic title.
         (text, title) = App.App.FatalDialogContent(
             new InvalidOperationException("some UI fault"), "ref-9999");
         True(text.Contains("serious interface error", StringComparison.Ordinal));
         True(!text.Contains("Install a newer", StringComparison.Ordinal));
-        Equal("Achievement Tracker — closing after an error", title);
+        Equal("Achievement Tracker - closing after an error", title);
 
         // Wiring: the fatal handler composes its dialog through this rule — sliced to the
         // handler's body so the pin cannot be satisfied elsewhere.

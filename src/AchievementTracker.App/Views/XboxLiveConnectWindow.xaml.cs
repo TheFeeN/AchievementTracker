@@ -54,7 +54,7 @@ public partial class XboxLiveConnectWindow : Window
             StatusText.Text = "Waiting for you to enter the code and sign in…";
 
             await _auth.WaitForDeviceCodeAsync(session, _cts.Token);
-            StatusText.Text = "Signed in — verifying the account…";
+            StatusText.Text = "Signed in, verifying the account…";
 
             // Mints user token + XSTS; the identity guard refuses a mismatched account.
             await _auth.GetAuthHeaderAsync(_cts.Token);

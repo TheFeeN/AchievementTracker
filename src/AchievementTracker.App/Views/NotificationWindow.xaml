@@ -25,7 +25,7 @@
                            TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
                 <TextBlock x:Name="DescText" Foreground="#8F98A0" FontSize="11"
                            TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
-                <TextBlock x:Name="SyncText" Text="detected locally — syncing to Steam…"
+                <TextBlock x:Name="SyncText" Text="detected locally, syncing to Steam…"
                            Foreground="#8F98A0" FontSize="10" FontStyle="Italic"
                            Margin="0,2,0,0" Visibility="Collapsed" />
             </StackPanel>

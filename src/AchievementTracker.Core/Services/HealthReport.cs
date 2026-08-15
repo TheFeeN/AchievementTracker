@@ -91,7 +91,7 @@ public static class HealthReport
             settings.LastAutoBackupAt, settings.LastManualBackupAt)));
         lines.Add(new HealthLine("Weekly auto-backup", settings.BackupFolder is { Length: > 0 } folder
             ? $"armed → {folder}"
-            : "off — no backup folder chosen"));
+            : "off: no backup folder chosen"));
 
         Header("Cache");
         lines.Add(new HealthLine("Schema", $"v{cache.GetSchemaVersion()}"));

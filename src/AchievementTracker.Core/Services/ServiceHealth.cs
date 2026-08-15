@@ -148,7 +148,7 @@ public static class ServiceOutageStatus
     {
         if (outage is null) return null;
         var headline = trippedPlatformCount >= 2
-            ? "Several services are failing at once — that usually means a connection " +
+            ? "Several services are failing at once. That usually means a connection " +
               "problem on this side, not the platforms. Cached data stays available; " +
               "syncing resumes automatically."
             : platform switch

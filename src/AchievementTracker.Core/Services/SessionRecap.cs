@@ -825,7 +825,7 @@ public static class SessionRecapWhen
 public static class SessionRecapText
 {
     public static string Title(SessionRecap recap) =>
-        $"Last session — {recap.GameName} ({recap.Platform})";
+        $"Last session: {recap.GameName} ({recap.Platform})";
 
     public static IReadOnlyList<string> Lines(SessionRecap recap)
     {

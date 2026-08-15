@@ -16,7 +16,7 @@ public static class AwayDigest
     public static string Title(DateTimeOffset? since, int count) =>
         since is null || count == 0
             ? ""
-            : "While you were away — since " +
+            : "While you were away - since " +
               since.Value.ToLocalTime().ToString("d MMM HH:mm", CultureInfo.InvariantCulture) +
               $": {count} unlocked";
 }

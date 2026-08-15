@@ -603,7 +603,7 @@ public sealed class PsnClient : IPsnDataSource, IDisposable
                         response.Headers.RetryAfter?.Delta
                         ?? (response.Headers.RetryAfter?.Date is { } date ? date - DateTimeOffset.UtcNow : null));
                     throw new PsnApiException(
-                        "PlayStation is rate-limiting requests — pausing PSN sync briefly.",
+                        "PlayStation is rate-limiting requests, pausing PSN sync briefly.",
                         retryAfter: retryAfter ?? TimeSpan.FromMinutes(5));
                 case HttpStatusCode.NotFound:
                     throw new PsnApiException(

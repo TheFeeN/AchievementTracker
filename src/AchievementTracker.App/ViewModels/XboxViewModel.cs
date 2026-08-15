@@ -401,7 +401,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         else
         {
             IsConfigured = false;
-            StatusMessage = "Xbox not connected — open Settings to link your account via OpenXBL.";
+            StatusMessage = "Xbox not connected: open Settings to link your account via OpenXBL.";
         }
     }
 
@@ -908,7 +908,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
                 groupHeader, StringComparison.Ordinal)) is not { } batch)
         {
             StatusMessage =
-                "Only \"Title Update\" groups can be renamed — the launch split is computed, not stored.";
+                "Only \"Title Update\" groups can be renamed: the launch split is computed, not stored.";
             return;
         }
         if (RenameGroupDialog(game.Name, batch.Label) is not { } newLabel) return;
@@ -965,7 +965,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         {
             _foregroundLoad.CancelCurrent();
             IsBusy = false;
-            StatusMessage = "Xbox key saved but not validated — open Settings and use Test & Save to finish connecting.";
+            StatusMessage = "Xbox key saved but not validated: open Settings and use Test & Save to finish connecting.";
             return;
         }
 
@@ -1094,8 +1094,8 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         if (_settings.XboxXuid is not { } accountId) return;
         ReplaceGames(_cache!.GetXboxGames(accountId));
         StatusMessage = Games.Count > 0
-            ? "Xbox auto-sync paused — showing the cached library. Manual Sync and Refresh still work."
-            : "Xbox auto-sync paused — no cached Xbox library yet. Use Sync to load it manually.";
+            ? "Xbox auto-sync paused: showing the cached library. Manual Sync and Refresh still work."
+            : "Xbox auto-sync paused: no cached Xbox library yet. Use Sync to load it manually.";
     }
 
     private async Task LoadAchievementsAsync(XboxGameItemViewModel? game, bool forceRefresh = false)
@@ -1126,7 +1126,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         {
             _foregroundLoad.CancelCurrent();
             IsBusy = false;
-            StatusMessage = "Xbox key saved but not validated — open Settings and use Test & Save to finish connecting.";
+            StatusMessage = "Xbox key saved but not validated: open Settings and use Test & Save to finish connecting.";
             return;
         }
 
@@ -1303,8 +1303,8 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
             StatusMessage = snapshot.Defs.Count == 0
                 ? $"{game.Name} has no Xbox achievements."
                 : TotalCount < game.AchievementTotal
-                    ? $"{game.Name}: showing only your {UnlockedCount} earned achievements — " +
-                      $"the full Xbox 360 list ({game.AchievementTotal} total) isn't available from the data source."
+                    ? $"{game.Name}: showing only your {UnlockedCount} earned achievements. " +
+                      $"The full Xbox 360 list ({game.AchievementTotal} total) isn't available from the data source."
                     // The standard line drops the name/counts prefix (owner request,
                     // 8 Aug 2026 — they are on screen three times); only the state note
                     // remains, and a fresh live load may honestly show nothing.

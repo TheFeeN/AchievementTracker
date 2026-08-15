@@ -190,7 +190,7 @@ public static class DataBackup
             // The staged archive is deliberately KEPT. Deleting it here destroyed the only
             // record of what the owner asked for, so nothing could retry and nothing said so.
             return restored.Count == 0
-                ? $"The backup could not be read ({ex.Message}). Your current data was kept — nothing was replaced — and the backup is still staged, so it will try again next time you start."
+                ? $"The backup could not be read ({ex.Message}). Your current data was kept (nothing was replaced) and the backup is still staged, so it will try again next time you start."
                 : $"The backup restore failed part-way ({ex.Message}). {string.Join(", ", restored)} was replaced and the previous files were kept as *.pre-restore copies. The backup is still staged and will try again next time you start.";
         }
     }

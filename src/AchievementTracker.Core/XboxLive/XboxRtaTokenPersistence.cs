@@ -57,7 +57,7 @@ public static class XboxRtaTokenPersistence
     /// like a failure would push the owner into an unnecessary reconnect.
     /// </summary>
     public const string SaveFailedAlert =
-        "Your Xbox sign-in was renewed but could not be saved — real-time unlocks are working " +
+        "Your Xbox sign-in was renewed but could not be saved. Real-time unlocks are working " +
         "now, but you may need to reconnect after a restart. The app keeps retrying; this " +
         "usually clears on its own once whatever is holding the settings file lets go.";
 

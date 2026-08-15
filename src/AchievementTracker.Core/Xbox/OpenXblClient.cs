@@ -837,20 +837,20 @@ public sealed class OpenXblClient : IXboxDataSource
                         if (envelopeCode >= 500)
                             throw new XboxApiException(
                                 $"OpenXBL is having trouble right now (code {envelopeCode}). This is " +
-                                "on their side — your key and your account are fine. Xbox data will " +
+                                "on their side. Your key and your account are fine. Xbox data will " +
                                 "refresh once the service recovers.",
                                 kind: ApiFailureKind.Service);
 
                         if (envelopeCode == 429)
                             throw new XboxApiException(
-                                "OpenXBL rate limit reached — pausing Xbox sync briefly.",
+                                "OpenXBL rate limit reached, pausing Xbox sync briefly.",
                                 retryAfter: Services.RetryTiming.ClampRetryAfter(
                                     response.Headers.RetryAfter?.Delta) ?? TimeSpan.FromMinutes(5));
                     }
 
                     // Anything else really is most likely the key or the plan.
                     throw new XboxApiException($"OpenXBL says: \"{message}\" (code {code}). " +
-                        "Check your OpenXBL profile at xbl.io — this usually means the API plan/pass " +
+                        "Check your OpenXBL profile at xbl.io. This usually means the API plan/pass " +
                         "isn't active or the key needs regenerating.");
                 }
 
@@ -870,7 +870,7 @@ public sealed class OpenXblClient : IXboxDataSource
                         response.Headers.RetryAfter?.Delta
                         ?? (response.Headers.RetryAfter?.Date is { } date ? date - DateTimeOffset.UtcNow : null));
                     throw new XboxApiException(
-                        "OpenXBL rate limit reached — pausing Xbox sync briefly.",
+                        "OpenXBL rate limit reached, pausing Xbox sync briefly.",
                         retryAfter: retryAfter ?? TimeSpan.FromMinutes(5));
                 case HttpStatusCode.NotFound:
                     throw new XboxApiException(

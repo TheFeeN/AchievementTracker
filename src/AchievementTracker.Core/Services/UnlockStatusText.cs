@@ -10,7 +10,7 @@ namespace AchievementTracker.Core.Services;
 public static class UnlockStatusText
 {
     public static string ProvisionalUnlock(string displayName) =>
-        $"Achievement unlocked: {displayName}! (detected locally — syncing to Steam)";
+        $"Achievement unlocked: {displayName}! (detected locally, syncing to Steam)";
 
     public static string ConfirmedUnlock(string displayName) =>
         $"Achievement unlocked: {displayName}! (synced to Steam)";

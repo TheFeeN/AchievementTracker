@@ -177,7 +177,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         {
             DiagnosticLog.Current.WriteException(
                 "Application", "Backup.Weekly", ex, severity: "Warning");
-            StatusMessage = "Weekly data backup failed — see diagnostics.";
+            StatusMessage = "Weekly data backup failed. See diagnostics.";
         }
     }
 
@@ -540,7 +540,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         }
 
         IsConfigured = false;
-        StatusMessage = "Not connected to Steam yet — open Settings to get started.";
+        StatusMessage = "Not connected to Steam yet. Open Settings to get started.";
         return Task.CompletedTask;
     }
 
@@ -668,7 +668,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                 groupHeader, StringComparison.Ordinal)) is not { } batch)
         {
             StatusMessage =
-                "Only \"Title Update\" groups can be renamed — \"Base game\" is everything else.";
+                "Only \"Title Update\" groups can be renamed: \"Base game\" is everything else.";
             return;
         }
         string? suggestion = null;
@@ -1153,7 +1153,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             var rows = rowCount == 1 ? "1 new achievement" : $"{rowCount} new achievements";
             ContentBatchToastPresenter(
                 gameName ?? "A game in your library",
-                $"{rows} found — shown as a new group in the game's list.",
+                $"{rows} found, shown as a new group in the game's list.",
                 null,
                 () => ContentBatchViewRequested?.Invoke(platform, titleKey));
         });
@@ -1279,7 +1279,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         if (adopted > 0)
         {
             DiagnosticLog.Current.WriteNote("Steam", "Art.AdoptLate",
-                $"{adopted} achievement icons adopted late for app {game.AppId} — " +
+                $"{adopted} achievement icons adopted late for app {game.AppId}: " +
                 "Steam had not generated them when the rows were built");
         }
     }
@@ -1769,7 +1769,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         foreach (var ended in endings)
         {
             SessionEndedToastPresenter(
-                ended.GameName, "Stopped tracking — nothing new earned", null,
+                ended.GameName, "Stopped tracking: nothing new earned", null,
                 () => RecapViewRequested?.Invoke());
         }
     }
@@ -2684,7 +2684,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         if (info.Gamerscore > 0) detail.Add($"{info.Gamerscore} G");
         var suffix = detail.Count > 0 ? $" · {string.Join(" · ", detail)}" : "";
         var more = _bannerUnlockCount > 1 ? $"  (+{_bannerUnlockCount - 1} more)" : "";
-        UnlockBannerText = $"{info.Platform}: {info.AchievementName} — {info.GameName}{suffix}{more}";
+        UnlockBannerText = $"{info.Platform}: {info.AchievementName} - {info.GameName}{suffix}{more}";
         IsUnlockBannerVisible = true;
         _unlockBannerTimer.Stop();
         _unlockBannerTimer.Start();
@@ -3070,8 +3070,8 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             ? $"1 game couldn't sync. The other {succeeded} are up to date."
             : $"{failed} games couldn't sync. The other {succeeded} are up to date.";
         SyncProblemDetail =
-            "Steam didn't return their data. They'll be retried automatically — " +
-            "this isn't a problem with your account or privacy settings.";
+            "Steam didn't return their data. They'll be retried automatically. " +
+            "This isn't a problem with your account or privacy settings.";
         IsSyncProblemVisible = true;
     }
 

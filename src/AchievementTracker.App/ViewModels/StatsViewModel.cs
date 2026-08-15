@@ -550,7 +550,7 @@ public sealed partial class StatsViewModel : ObservableObject
         var rows = await Task.Run(() => cache.GetUnlockHistoryRange(steam, xbox, psn, from, to));
         var day = cell.Cell.Date.ToString(
             "d MMM yyyy", System.Globalization.CultureInfo.InvariantCulture);
-        SelectedDayTitle = rows.Count == 0 ? $"{day} — nothing unlocked" : day;
+        SelectedDayTitle = rows.Count == 0 ? $"{day}: nothing unlocked" : day;
         SelectedDayUnlocks.Clear();
         foreach (var row in rows)
             SelectedDayUnlocks.Add(new UnlockFeedItemViewModel(row));
@@ -723,7 +723,7 @@ public sealed partial class StatsViewModel : ObservableObject
                     height * month.Steam / Math.Max(1, month.Count),
                     height * month.Xbox / Math.Max(1, month.Count),
                     height * month.Psn / Math.Max(1, month.Count),
-                    $"{month.Label} — Steam {month.Steam:N0} · Xbox {month.Xbox:N0} · " +
+                    $"{month.Label}: Steam {month.Steam:N0} · Xbox {month.Xbox:N0} · " +
                     $"PlayStation {month.Psn:N0} (total {month.Count:N0})"));
             }
 
@@ -733,13 +733,13 @@ public sealed partial class StatsViewModel : ObservableObject
             {
                 var s = stats[0];
                 AccountSummaries.Add(new AccountLineViewModel("/Assets/platform-steam.png",
-                    $"{names.Steam} — {s.Unlocked:N0} achievements across {s.GamesWithAchievements:N0} games"));
+                    $"{names.Steam}: {s.Unlocked:N0} achievements across {s.GamesWithAchievements:N0} games"));
             }
             if (xbox is { Length: > 0 } && names.Xbox is { Length: > 0 })
             {
                 var x = stats[1];
                 AccountSummaries.Add(new AccountLineViewModel("/Assets/platform-xbox.png",
-                    $"{names.Xbox} — {AccountGamerscore(x):N0} G · {x.Unlocked:N0} achievements"));
+                    $"{names.Xbox}: {AccountGamerscore(x):N0} G · {x.Unlocked:N0} achievements"));
             }
             if (psn is { Length: > 0 } && names.Psn is { Length: > 0 })
             {
@@ -751,7 +751,7 @@ public sealed partial class StatsViewModel : ObservableObject
                         ? $" ({pct}%)" : "")
                     : "";
                 AccountSummaries.Add(new AccountLineViewModel("/Assets/platform-psn.png",
-                    $"{names.Psn} — trophies: {_settings.PsnPlatinumTrophies ?? p.Platinum ?? 0:N0} Platinum · " +
+                    $"{names.Psn}, trophies: {_settings.PsnPlatinumTrophies ?? p.Platinum ?? 0:N0} Platinum · " +
                     $"{_settings.PsnGoldTrophies ?? p.Gold ?? 0:N0} Gold · " +
                     $"{_settings.PsnSilverTrophies ?? p.Silver ?? 0:N0} Silver · " +
                     $"{_settings.PsnBronzeTrophies ?? p.Bronze ?? 0:N0} Bronze{level}"));

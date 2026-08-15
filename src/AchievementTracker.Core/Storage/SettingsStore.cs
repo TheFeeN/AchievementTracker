@@ -371,8 +371,8 @@ public static class SettingsStore
 
         warning =
             "The settings file was unreadable and no usable backup existed, so the app started " +
-            "with fresh settings. The unreadable file was kept as settings.json.corrupt — " +
-            "reconnect your platforms from Settings.";
+            "with fresh settings. The unreadable file was kept as settings.json.corrupt. " +
+            "Reconnect your platforms from Settings.";
         Remember(warning);
         return new AppSettings();
     }

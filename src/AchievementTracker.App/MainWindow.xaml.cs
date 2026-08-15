@@ -386,13 +386,13 @@ public partial class MainWindow : Window
         try
         {
             Clipboard.SetImage(shown.Bitmap);
-            RecapStatusText.Text ="Recap card copied — paste it anywhere that takes an image.";
+            RecapStatusText.Text ="Recap card copied. Paste it anywhere that takes an image.";
         }
         catch (Exception ex)
         {
             DiagnosticLog.Current.WriteException(
                 "Application", "SessionRecap.Copy", ex, severity: "Warning");
-            RecapStatusText.Text ="The card could not be copied — try again in a moment.";
+            RecapStatusText.Text ="The card could not be copied. Try again in a moment.";
         }
     }
 
@@ -562,7 +562,7 @@ public partial class MainWindow : Window
         // view model's confirm seam gets a real dialog here.
         viewModel.Stats.DeleteConfirmer = title => MessageBox.Show(
             this, $"Delete the goal \"{title}\"?",
-            "Achievement Tracker — delete goal",
+            "Achievement Tracker - delete goal",
             MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
 
         // The Stats tab recomputes its cache-only aggregates each time it is
@@ -604,13 +604,13 @@ public partial class MainWindow : Window
             // Rare but must be unmissable: without it, a recovered/reset settings
             // file just looks like every platform silently disconnected (M-04).
             if (viewModel.SettingsLoadWarning is { } warning)
-                MessageBox.Show(this, warning, "Achievement Tracker — settings recovered",
+                MessageBox.Show(this, warning, "Achievement Tracker - settings recovered",
                     MessageBoxButton.OK, MessageBoxImage.Warning);
             if (viewModel.CacheLoadWarning is { } cacheWarning)
-                MessageBox.Show(this, cacheWarning, "Achievement Tracker — cache recovered",
+                MessageBox.Show(this, cacheWarning, "Achievement Tracker - cache recovered",
                     MessageBoxButton.OK, MessageBoxImage.Warning);
             if (App.RestoreNotice is { } restoreNotice)
-                MessageBox.Show(this, restoreNotice, "Achievement Tracker — backup restore",
+                MessageBox.Show(this, restoreNotice, "Achievement Tracker - backup restore",
                     MessageBoxButton.OK, MessageBoxImage.Information);
             // LAST, deliberately: the three notices above are about something having gone
             // wrong and must not be buried behind a welcome window. A fresh install raises

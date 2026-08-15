@@ -287,7 +287,7 @@
                                     <StackPanel DockPanel.Dock="Right" Margin="0,2,10,0" VerticalAlignment="Top">
                                         <TextBlock Text="{Binding SelectedGameHoursLine}" FontSize="13" TextAlignment="Right"
                                                    Foreground="{StaticResource TextPrimary}"
-                                                   ToolTip="Total play time as Steam reports it — the current session counts after the next sync"
+                                                   ToolTip="Total play time as Steam reports it. The current session counts after the next sync"
                                                    Visibility="{Binding SelectedGameHoursLine, Converter={StaticResource NotNullToVis}}" />
                                         <TextBlock Text="{Binding SelectedGameSessionLine}" FontSize="12" Margin="0,2,0,0" TextAlignment="Right"
                                                    Foreground="{StaticResource TextMuted}"
@@ -518,7 +518,7 @@
                                         <StackPanel DockPanel.Dock="Right" Margin="0,2,10,0" VerticalAlignment="Top">
                                             <TextBlock Text="{Binding SelectedGameHoursLine}" FontSize="13" TextAlignment="Right"
                                                        Foreground="{StaticResource TextPrimary}"
-                                                       ToolTip="Total play time as Xbox reports it — the current session counts after the next sync"
+                                                       ToolTip="Total play time as Xbox reports it. The current session counts after the next sync"
                                                        Visibility="{Binding SelectedGameHoursLine, Converter={StaticResource NotNullToVis}}" />
                                             <TextBlock Text="{Binding SelectedGameSessionLine}" FontSize="12" Margin="0,2,0,0" TextAlignment="Right"
                                                        Foreground="{StaticResource TextMuted}"
@@ -612,7 +612,7 @@
                                 <TextBlock Text="Connect your Xbox account" FontSize="20" FontWeight="Bold"
                                            Foreground="{StaticResource TextPrimary}" Margin="0,0,0,10" />
                                 <TextBlock Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,14"
-                                           Text="Xbox data comes through OpenXBL (xbl.io), an independent third-party service. Create a free account there, sign in with your Xbox profile, generate an API key, and paste it into this app's Settings. One connection covers both console and PC play — achievements live on your Xbox account, not on a device." />
+                                           Text="Xbox data comes through OpenXBL (xbl.io), an independent third-party service. Create a free account there, sign in with your Xbox profile, generate an API key, and paste it into this app's Settings. One connection covers both console and PC play: achievements live on your Xbox account, not on a device." />
                                 <Button Content="Open Settings" Style="{StaticResource ActionButton}" FontSize="14"
                                         Padding="16,8" HorizontalAlignment="Left"
                                         Command="{Binding DataContext.OpenSettingsCommand, RelativeSource={RelativeSource AncestorType=Window}}" />
@@ -764,7 +764,7 @@
                                     <StackPanel DockPanel.Dock="Right" Margin="0,2,10,0" VerticalAlignment="Top">
                                         <TextBlock Text="{Binding SelectedGameHoursLine}" FontSize="13" TextAlignment="Right"
                                                    Foreground="{StaticResource TextPrimary}"
-                                                   ToolTip="Total play time as PlayStation reports it — the current session counts after the next sync"
+                                                   ToolTip="Total play time as PlayStation reports it. The current session counts after the next sync"
                                                    Visibility="{Binding SelectedGameHoursLine, Converter={StaticResource NotNullToVis}}" />
                                         <TextBlock Text="{Binding SelectedGameSessionLine}" FontSize="12" Margin="0,2,0,0" TextAlignment="Right"
                                                    Foreground="{StaticResource TextMuted}"
@@ -857,7 +857,7 @@
                                 <TextBlock Text="Connect your PlayStation account" FontSize="20" FontWeight="Bold"
                                            Foreground="{StaticResource TextPrimary}" Margin="0,0,0,10" />
                                 <TextBlock Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,14"
-                                           Text="PlayStation trophies come from Sony's mobile-app API using an NPSSO token: sign in at playstation.com in your browser, open ca.account.sony.com/api/v1/ssocookie, and paste the 64-character token into this app's Settings. One connection covers PS3, PS4, and PS5 — trophies live on your PSN account. The token needs re-pasting roughly every two months." />
+                                           Text="PlayStation trophies come from Sony's mobile-app API using an NPSSO token: sign in at playstation.com in your browser, open ca.account.sony.com/api/v1/ssocookie, and paste the 64-character token into this app's Settings. One connection covers PS3, PS4, and PS5: trophies live on your PSN account. The token needs re-pasting roughly every two months." />
                                 <Button Content="Open Settings" Style="{StaticResource ActionButton}" FontSize="14"
                                         Padding="16,8" HorizontalAlignment="Left"
                                         Command="{Binding DataContext.OpenSettingsCommand, RelativeSource={RelativeSource AncestorType=Window}}" />
@@ -1081,7 +1081,7 @@
                                     <TextBlock Text="Goals" Foreground="{DynamicResource Accent}"
                                                FontSize="15" FontWeight="Bold" VerticalAlignment="Center" />
                                 </DockPanel>
-                                <TextBlock Text="No goals yet — set one with New goal."
+                                <TextBlock Text="No goals yet. Set one with New goal."
                                            Foreground="{StaticResource TextMuted}" FontSize="12"
                                            Visibility="{Binding Stats.HasGoals, Converter={StaticResource InvBoolToVis}}" />
                                 <ItemsControl ItemsSource="{Binding Stats.ActiveGoals}"
@@ -1545,7 +1545,7 @@
                                     x:Name="ExportLastSessionButton"
                                     Style="{StaticResource ActionButton}" Padding="12,5"
                                     Click="ExportLastSessionButton_Click"
-                                    ToolTip="Save this card as a PNG image — nothing is uploaded or shared" />
+                                    ToolTip="Save this card as a PNG image. Nothing is uploaded or shared" />
                             <Button DockPanel.Dock="Right" Content="Copy image"
                                     Style="{StaticResource ActionButton}" Padding="12,5"
                                     Margin="0,0,8,0"
@@ -1560,7 +1560,7 @@
                         <!-- Shown only when there is no card yet, so the tab never looks broken. -->
                         <TextBlock x:Name="RecapEmptyText" Foreground="{StaticResource TextMuted}"
                                    Margin="4,10,0,0" TextWrapping="Wrap"
-                                   Text="No session recorded yet. Play a game with the app running, then close the game — a recap appears here." />
+                                   Text="No session recorded yet. Play a game with the app running, then close the game. A recap appears here." />
 
                     </StackPanel>
                 </ScrollViewer>
@@ -1835,7 +1835,7 @@
                     <TextBlock Text="Connect your Steam account" FontSize="20" FontWeight="Bold"
                                Foreground="{StaticResource TextPrimary}" Margin="0,0,0,10" />
                     <TextBlock Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,16"
-                               Text="You'll need a free Steam Web API key and your profile URL or SteamID. The Settings window walks you through both — it takes about two minutes. Xbox can be connected there too." />
+                               Text="You'll need a free Steam Web API key and your profile URL or SteamID. The Settings window walks you through both. It takes about two minutes. Xbox can be connected there too." />
                     <Button Content="Open Settings" Style="{StaticResource ActionButton}" FontSize="14"
                             Padding="16,8" HorizontalAlignment="Left"
                             Command="{Binding OpenSettingsCommand}" />

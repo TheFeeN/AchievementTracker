@@ -170,7 +170,7 @@ public sealed class XboxLiveAuth : IDisposable
                     continue;
                 case "authorization_declined" or "expired_token" or "invalid_grant":
                     throw new XboxLiveAuthException(
-                        "The sign-in was declined or the code expired — start the connect again.",
+                        "The sign-in was declined or the code expired. Start the connect again.",
                         unauthorized: true);
                 default:
                     throw new XboxLiveAuthException(
@@ -180,7 +180,7 @@ public sealed class XboxLiveAuth : IDisposable
         }
 
         throw new XboxLiveAuthException(
-            "The sign-in code expired before it was entered — start the connect again.",
+            "The sign-in code expired before it was entered. Start the connect again.",
             unauthorized: true);
     }
 
@@ -480,7 +480,7 @@ public sealed class XboxLiveAuth : IDisposable
         return xerr switch
         {
             2148916233 => new XboxLiveAuthException(
-                "This Microsoft account has no Xbox profile — sign in with the account " +
+                "This Microsoft account has no Xbox profile. Sign in with the account " +
                 "that owns the connected gamertag.", unauthorized: true),
             2148916238 => new XboxLiveAuthException(
                 "This Microsoft account is a child account that Xbox Live refuses for " +

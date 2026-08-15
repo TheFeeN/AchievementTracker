@@ -73,7 +73,7 @@ public static class StagedBuildUpdate
         gameTracked
             ? $"Update to {version}?\n\nAchievement Tracker will close and reopen itself.\n\n" +
               "A game is being tracked right now. The play session itself survives a restart, " +
-              "but live tracking stops for roughly fifteen seconds — anything earned in that gap " +
+              "but live tracking stops for roughly fifteen seconds: anything earned in that gap " +
               "arrives with the next sync instead of popping immediately."
             : $"Update to {version}?\n\nAchievement Tracker will close and reopen itself.";
 

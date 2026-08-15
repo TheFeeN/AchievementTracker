@@ -46,7 +46,7 @@ public static class ThemeContrast
             var ratio = ContrastRatio(TextPrimary, colour);
             if (ratio < BodyTextMinimum)
             {
-                return "That background is too light for the app's text — contrast " +
+                return "That background is too light for the app's text: contrast " +
                     $"{Format(ratio)}:1 against the {name} where {Format(BodyTextMinimum)}:1 " +
                     "is needed. Pick a darker colour.";
             }
@@ -57,7 +57,7 @@ public static class ThemeContrast
             var ratio = ContrastRatio(accent.Value, colour);
             if (ratio < AccentMinimum)
             {
-                return "That accent doesn't stand out enough to read as link text — contrast " +
+                return "That accent doesn't stand out enough to read as link text: contrast " +
                     $"{Format(ratio)}:1 against the {name} where {Format(AccentMinimum)}:1 " +
                     "is needed. Pick a brighter accent.";
             }

@@ -38,16 +38,16 @@ public static class XboxPollStatus
         // prefix rendered two colons in one line (the second half of item 20); the
         // em-dash prefix carries that case. IsTrackingLine recognises both.
         var subject = runningIsSelected ? "" : gameName + " ";
-        var prefix = subject.Contains(':') ? "Xbox — " : "Xbox: ";
+        var prefix = subject.Contains(':') ? "Xbox - " : "Xbox: ";
         if (!rtaCovered || rtaCoveredInterval <= TimeSpan.FromSeconds(pollSeconds))
         {
             // Pre-candidate-5 wording, byte-identical in the named colon-less case: a
             // configured cadence at or above the covered floor means relief adds
             // nothing, so the honest line is the poll.
-            return $"{prefix}{subject}active — checking achievements every {pollSeconds} s.";
+            return $"{prefix}{subject}active, checking achievements every {pollSeconds} s.";
         }
 
-        return prefix + subject + "active — real-time unlocks connected; " +
+        return prefix + subject + "active, real-time unlocks connected; " +
                $"safety poll every {FormatInterval(rtaCoveredInterval)}.";
     }
 
@@ -68,8 +68,8 @@ public static class XboxPollStatus
         && (line.StartsWith("Xbox: ", StringComparison.Ordinal)
             // The colon-bearing-title form (item 20): "Xbox — Halo: Campaign Evolved
             // active — …" avoids the double colon the ordinary prefix would render.
-            || line.StartsWith("Xbox — ", StringComparison.Ordinal))
-        && line.Contains(" active — ", StringComparison.Ordinal);
+            || line.StartsWith("Xbox - ", StringComparison.Ordinal))
+        && line.Contains(" active, ", StringComparison.Ordinal);
 
     /// <summary>
     /// The ownership rule for a coverage-change repaint (audit `U-STATUSBLANK`, both

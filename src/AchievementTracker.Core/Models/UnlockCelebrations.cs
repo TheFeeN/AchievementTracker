@@ -72,7 +72,7 @@ public static class UnlockCelebrations
         UnlockCelebrationKind.GameComplete => "🏆 100% COMPLETED!",
         UnlockCelebrationKind.Platinum => "💎 PLATINUM TROPHY EARNED!",
         UnlockCelebrationKind.UltraRare => rarityPercent is { } rarity
-            ? $"★ ULTRA RARE — {rarity:0.#}% OF PLAYERS"
+            ? $"★ ULTRA RARE - {rarity:0.#}% OF PLAYERS"
             : "★ ULTRA RARE UNLOCK",
         _ => "",
     };

@@ -335,7 +335,7 @@ public sealed class XboxWatcher : IAsyncDisposable
                     // in diagnostics, not as a stuck channel.
                     deferralLogged = true;
                     _diagnostics.WriteNote("Xbox", "Presence.Poke",
-                        "confirm deferred — the push-read ceiling "
+                        "confirm deferred: the push-read ceiling "
                         + $"({_options.PushPresenceReadsPerHour}/hour) is spent; the pending "
                         + "confirmation holds until the next permitted read, and the base "
                         + $"poll answers within {baseInterval.TotalMinutes:N1} min regardless");
@@ -376,7 +376,7 @@ public sealed class XboxWatcher : IAsyncDisposable
                     {
                         Interlocked.Exchange(ref _attentionUntilTicks, 0L);
                         _diagnostics.WriteNote("Xbox", "Presence.Poke",
-                            "settled — the confirm shows the transition; the attention "
+                            "settled: the confirm shows the transition; the attention "
                             + "window closes early instead of running its full span");
                     }
                     _lastPresenceFingerprint = fingerprint;

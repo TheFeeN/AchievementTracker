@@ -3246,7 +3246,7 @@ internal static partial class Program
         var friday = cells.Single(c => c.Date == today);
         Equal(3, friday.Total);
         Equal(2, friday.Level);
-        True(friday.Tooltip.Contains("31 Jul 2026 — 3 unlocked (2 Steam, 1 Xbox)", StringComparison.Ordinal));
+        True(friday.Tooltip.Contains("31 Jul 2026 - 3 unlocked (2 Steam, 1 Xbox)", StringComparison.Ordinal));
         Equal(4, cells.Single(c => c.Date == new DateOnly(2026, 7, 30)).Level);
         Equal(1, cells.Single(c => c.Date == new DateOnly(2026, 7, 29)).Level);
         True(cells.Single(c => c.Date == new DateOnly(2026, 7, 28))
@@ -3341,7 +3341,7 @@ internal static partial class Program
                 steamProblemGames: 0, health: new ServiceHealthTracker(),
                 presenceLine: XboxPresenceRtaStatus.HealthLine(
                     configured: true, healthy: true, perTitleCount: 20));
-            Equal("full connection — all titles push",
+            Equal("full connection: all titles push",
                 covered.Single(l => l.Label == "Real-time presence").Value);
             // The page answers "connected?", never "what is it spending?" — the poll
             // cadence lives in the tooltip and the OpenXBL balance row above it.
@@ -3351,9 +3351,9 @@ internal static partial class Program
                 .Contains(" s", StringComparison.Ordinal));
 
             // Every coverage state, distinct.
-            Equal("partial connection — 20 recent games push",
+            Equal("partial connection: 20 recent games push",
                 XboxPresenceRtaStatus.HealthLine(configured: true, healthy: false, perTitleCount: 20));
-            Equal("partial connection — 3 recent games push",
+            Equal("partial connection: 3 recent games push",
                 XboxPresenceRtaStatus.HealthLine(configured: false, healthy: false, perTitleCount: 3));
             Equal("not connected",
                 XboxPresenceRtaStatus.HealthLine(configured: true, healthy: false, perTitleCount: 0));
@@ -3553,7 +3553,7 @@ internal static partial class Program
         Equal("", AwayDigest.Title(DateTimeOffset.UtcNow, 0));
         var localOffset = TimeZoneInfo.Local.GetUtcOffset(new DateTime(2026, 7, 30, 21, 4, 0));
         var since = new DateTimeOffset(2026, 7, 30, 21, 4, 0, localOffset);
-        Equal("While you were away — since 30 Jul 21:04: 4 unlocked", AwayDigest.Title(since, 4));
+        Equal("While you were away - since 30 Jul 21:04: 4 unlocked", AwayDigest.Title(since, 4));
 
         // Wiring: the watermark stamps at close, the window freezes at configure, and
         // the Stats card binds the title.
@@ -3681,7 +3681,7 @@ internal static partial class Program
         Equal(90, recap.ScoreEarned);
         Equal(35.0, Math.Round(recap.CompletionBefore, 1));
         Equal(40.0, Math.Round(recap.CompletionAfter, 1));
-        Equal("Last session — Destiny (Xbox)", SessionRecapText.Title(recap));
+        Equal("Last session: Destiny (Xbox)", SessionRecapText.Title(recap));
         var lines = SessionRecapText.Lines(recap);
         True(lines.Contains("Played for 42 min"));
         True(lines.Contains("3 achievements unlocked worth 90 G")); // owner wording, 7 Aug 2026
@@ -3805,7 +3805,7 @@ internal static partial class Program
         return Task.CompletedTask;
     }
 
-    // Owner-reported 1 August 2026: the recap card read "Last session — App 1353300
+    // Owner-reported 1 August 2026: the recap card read "Last session: App 1353300
     // (Steam)" with 0 unlocks and "completion 0% → 43.3%". One root cause for both: every
     // platform watcher starts before its library finishes loading, so a game already
     // running at app start is reported while the in-memory rows are still empty — nothing
@@ -3829,7 +3829,7 @@ internal static partial class Program
         lookups["1353300"] = new(16, 30, null);   // three unlocks earned in the session
         var lateRecap = late.Observe("Steam", null, null, Lookup, t0.AddMinutes(15));
         True(lateRecap is not null);
-        Equal("Last session — Idle Slayer (Steam)", SessionRecapText.Title(lateRecap!));
+        Equal("Last session: Idle Slayer (Steam)", SessionRecapText.Title(lateRecap!));
         Equal(3, lateRecap!.UnlocksEarned);
         Equal(43.3, Math.Round(lateRecap.CompletionBefore, 1));
         Equal(53.3, Math.Round(lateRecap.CompletionAfter, 1));
@@ -4538,7 +4538,7 @@ internal static partial class Program
         // A game with no platinum adds no tile at all rather than greying one in.
         True(templateCode.Contains(
             "if (data.PlatinumIconUrl is not { Length: > 0 }) return;", StringComparison.Ordinal));
-        // The platinum takes the MIDDLE slot — Gamerscore's position on Xbox — so the three
+        // The platinum takes the MIDDLE slot — Gamerscore's position on Xbox - so the three
         // platforms read alike (owner request, 2 Aug 2026). Order is asserted by position:
         // the count, then the platform's middle figure, then playtime.
         var order = templateCode.IndexOf("AddPlatinumTile(data, platinum);", StringComparison.Ordinal);
@@ -5607,7 +5607,7 @@ internal static partial class Program
             True(cache.RecordLocalSteamUnlock("steam-a", 42, "local", when));
             True(!cache.GetPins("steam-a", 42).Contains("local"));
 
-            // Xbox — the pin's SCID casing deliberately differs from the recorder's.
+            // Xbox - the pin's SCID casing deliberately differs from the recorder's.
             cache.SetXboxPinned("xuid-a", "title", "SCID-X:7", true);
             cache.SetXboxPinned("xuid-a", "title", "SCID-X:8", true);
             cache.SetXboxPinned("xuid-b", "title", "SCID-X:7", true);
@@ -6255,7 +6255,7 @@ internal static partial class Program
     }
 
     // Owner-reported 3 Aug 2026: after he stopped Destiny the bar still read "Xbox: Destiny
-    // active — real-time unlocks connected; safety poll every 5 min." The nothing-playing
+    // active, real-time unlocks connected; safety poll every 5 min." The nothing-playing
     // branch cleared the id, the name, IsGameRunning and the banner — but never StatusMessage,
     // which is only ever written in the ACTIVE branch. PlayStation had the identical omission.
     // The mirror of 0.48.28, which made the line honest WHILE a game runs and left it lying
@@ -6299,7 +6299,7 @@ internal static partial class Program
         vm.SelectedGame = destiny;
         vm.OnPresenceChanged(new XboxPresence(true, [new XboxActiveTitle("t1", "Destiny", "PC")]));
         True(!vm.StatusMessage.Contains("Destiny", StringComparison.Ordinal));
-        True(vm.StatusMessage.Contains(" active — ", StringComparison.Ordinal));
+        True(vm.StatusMessage.Contains(" active, ", StringComparison.Ordinal));
         True(XboxPollStatus.IsTrackingLine(vm.StatusMessage));
 
         // A DIFFERENT game selected: the running title's name returns — this line is
@@ -6348,7 +6348,7 @@ internal static partial class Program
         vm.SelectedGame = astro;
         vm.OnPresenceChanged(playing);
         True(!vm.StatusMessage.Contains("Astro Bot", StringComparison.Ordinal));
-        True(vm.StatusMessage.Contains(" active — ", StringComparison.Ordinal));
+        True(vm.StatusMessage.Contains(" active, ", StringComparison.Ordinal));
         True(PsnPollStatus.IsTrackingLine(vm.StatusMessage));
 
         // A DIFFERENT game selected: the running title's name returns.
@@ -6398,7 +6398,7 @@ internal static partial class Program
         {
             "Loaded 796 Xbox titles (games you've played on this account).",
             "OpenXBL is having trouble right now; your key is fine.",
-            "Xbox key saved but not validated — open Settings and use Test & Save to finish connecting.",
+            "Xbox key saved but not validated: open Settings and use Test & Save to finish connecting.",
             "Loaded 453 PlayStation titles (games with trophy data on this account).",
             "PlayStation not connected.",
         })
@@ -6483,7 +6483,7 @@ internal static partial class Program
             Entry("Xbox", "t3", "Forza", t0.AddHours(3)),
         ]);
         Equal(4, kept.Count);
-        // The three most recent are all Xbox — Idle Slayer survives ONLY because it is
+        // The three most recent are all Xbox - Idle Slayer survives ONLY because it is
         // Steam's newest, which is the whole point of the second rule.
         True(kept.Any(e => e.Recap.GameName == "Idle Slayer"));
 
@@ -6698,7 +6698,7 @@ internal static partial class Program
     }
 
     // Fix B (register item 23b, v16; owner-queued 13 Aug on "queue B for later"): a restart
-    // used to lose the "Unlocked — syncing to Steam…" CAVEAT — never the unlock, which
+    // used to lose the "Unlocked, syncing to Steam…" CAVEAT — never the unlock, which
     // RecordLocalSteamUnlock made durable and WritePlayerState keeps monotonic — so the row
     // read as plainly Unlocked while Steam's server had not confirmed it, and the 0.52.64
     // confirm sweep forgot the game. The marker table is written atomically with the local
@@ -7773,25 +7773,25 @@ internal static partial class Program
     {
         // Uncovered wording is byte-identical to the line the VM used to compose inline
         // (the 0.48.27 lesson: never claim a cadence that is not the one running).
-        Equal("PlayStation: Destiny active — checking trophies every 60 s.",
+        Equal("PlayStation: Destiny active, checking trophies every 60 s.",
             PsnPollStatus.Line("Destiny", 60, false, TimeSpan.FromSeconds(15)));
-        Equal("PlayStation: Destiny active — checking trophies every 90 s.",
+        Equal("PlayStation: Destiny active, checking trophies every 90 s.",
             PsnPollStatus.Line("Destiny", 90, false, TimeSpan.FromSeconds(15)));
-        Equal("PlayStation: Destiny active — checking trophies every 60 s.",
+        Equal("PlayStation: Destiny active, checking trophies every 60 s.",
             PsnPollStatus.Line("Destiny", 30, false, TimeSpan.FromSeconds(15))); // minimum holds
-        Equal("PlayStation: Destiny active — checking trophies every 15 s while you play.",
+        Equal("PlayStation: Destiny active, checking trophies every 15 s while you play.",
             PsnPollStatus.Line("Destiny", 60, true, TimeSpan.FromSeconds(15)));
 
         // The 0.52.74 twin of item 20: the running title being the SELECTED one drops
         // the name in both cadence forms, and a colon-bearing title takes the em-dash
         // prefix instead of rendering two colons.
-        Equal("PlayStation: active — checking trophies every 60 s.",
+        Equal("PlayStation: active, checking trophies every 60 s.",
             PsnPollStatus.Line("Destiny", 60, false, TimeSpan.FromSeconds(15),
                 runningIsSelected: true));
-        Equal("PlayStation: active — checking trophies every 15 s while you play.",
+        Equal("PlayStation: active, checking trophies every 15 s while you play.",
             PsnPollStatus.Line("Destiny", 60, true, TimeSpan.FromSeconds(15),
                 runningIsSelected: true));
-        Equal("PlayStation — Ratchet & Clank: Rift Apart active — checking trophies every 15 s while you play.",
+        Equal("PlayStation - Ratchet & Clank: Rift Apart active, checking trophies every 15 s while you play.",
             PsnPollStatus.Line("Ratchet & Clank: Rift Apart", 60, true, TimeSpan.FromSeconds(15)));
 
         // Wiring: the VM composes through Core on BOTH paths (presence tick and the
@@ -7800,7 +7800,7 @@ internal static partial class Program
             "src", "AchievementTracker.App", "ViewModels", "PsnViewModel.cs"));
         Equal(2, System.Text.RegularExpressions.Regex.Matches(vm, @"PsnPollStatus\.Line\(").Count);
         True(vm.Contains("OnFastCoverageChanged", StringComparison.Ordinal));
-        True(!vm.Contains("active — checking trophies every {", StringComparison.Ordinal));
+        True(!vm.Contains("active, checking trophies every {", StringComparison.Ordinal));
         return Task.CompletedTask;
     }
 
@@ -7821,9 +7821,9 @@ internal static partial class Program
         var xbox = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "XboxViewModel.cs"));
 
         const string psnGuidance =
-            "PlayStation token saved but not validated — open Settings and use Test & Save to finish connecting.";
+            "PlayStation token saved but not validated: open Settings and use Test & Save to finish connecting.";
         const string xboxGuidance =
-            "Xbox key saved but not validated — open Settings and use Test & Save to finish connecting.";
+            "Xbox key saved but not validated: open Settings and use Test & Save to finish connecting.";
         // Library sync AND game open each guard: two occurrences per pane.
         Equal(2, System.Text.RegularExpressions.Regex.Matches(
             psn, System.Text.RegularExpressions.Regex.Escape(psnGuidance)).Count);
@@ -10047,7 +10047,7 @@ internal static partial class Program
             acks.Cancel();
             presenceSocket.Deliver(null);   // account-wide channel down: coverage is per-title only
             await WaitForConditionAsync(
-                () => xbox.PresenceHealthLine() == "partial connection — 2 recent games push",
+                () => xbox.PresenceHealthLine() == "partial connection: 2 recent games push",
                 "the Health row to fall back to per-title coverage");
             achievementSocket.OnConnect = () => throw new IOException("refused");
             achievementSocket.Deliver(null); // per-title's socket down too: nothing pushes
@@ -10138,10 +10138,10 @@ internal static partial class Program
 
             // The OUTCOME the owner can see: the Health page's own row flips to full
             // coverage only once Microsoft accepts the richpresence subscription.
-            True(xbox.PresenceHealthLine() != "full connection — all titles push");
+            True(xbox.PresenceHealthLine() != "full connection: all titles push");
             socket.Deliver($"[1,{FakeRtaSocket.SequenceOf(socket.Sent[rich])},0,55,null]");
             await WaitForConditionAsync(
-                () => xbox.PresenceHealthLine() == "full connection — all titles push",
+                () => xbox.PresenceHealthLine() == "full connection: all titles push",
                 "the Health row to report full coverage");
 
             // §6 U-TOOLTIP5MIN's VM half + §6 CHK-L10's repaint contract: the ACTUAL
@@ -10165,7 +10165,7 @@ internal static partial class Program
                 {
                     xbox.UpdateRefreshText();
                     return xbox.LastRefreshToolTip?.Contains(
-                        "Real-time presence: connected — 30 s", StringComparison.Ordinal) == true;
+                        "Real-time presence: connected - 30 s", StringComparison.Ordinal) == true;
                 },
                 "the tooltip to quote the settling cadence the ack's poke opened");
 
@@ -10174,7 +10174,7 @@ internal static partial class Program
             // for a tick (the CHK-L10 half that was never pinned).
             socket.Deliver(null);
             await WaitForConditionAsync(
-                () => xbox.PresenceHealthLine() != "full connection — all titles push",
+                () => xbox.PresenceHealthLine() != "full connection: all titles push",
                 "the Health row to drop with the socket");
             await WaitForConditionAsync(
                 () => xbox.LastRefreshToolTip?.Contains(
@@ -10329,7 +10329,7 @@ internal static partial class Program
             // The 30 s the owner actually watched on 9 Aug 2026, now stated honestly.
             Equal(XboxPresenceCadenceReason.Settling, watcher.PresenceCadence.Reason);
             Equal(TimeSpan.FromSeconds(30), watcher.PresenceCadence.Interval);
-            Equal("Real-time presence: connected — 30 s",
+            Equal("Real-time presence: connected - 30 s",
                 XboxPresenceRtaStatus.Line(true, true, watcher.PresenceCadence));
 
             // …and once the window expires, quiet again until the safety cadence.
@@ -10367,7 +10367,7 @@ internal static partial class Program
             // 60 s cadence is real, so wording and behaviour cannot drift apart.
             Equal(XboxPresenceCadenceReason.Playing, watcher.PresenceCadence.Reason);
             Equal(TimeSpan.FromSeconds(60), watcher.PresenceCadence.Interval);
-            Equal("Real-time presence: connected — 60 s",
+            Equal("Real-time presence: connected - 60 s",
                 XboxPresenceRtaStatus.Line(true, true, watcher.PresenceCadence));
         });
     }
@@ -11240,7 +11240,7 @@ internal static partial class Program
     {
         // Owner request (8 Aug 2026): the selected game's name and counts appear three
         // times on screen already, so the bottom-left line keeps ONLY the state note
-        // ("Tracking unlocks in real time." / "(cached 49 min — Refresh to re-check)")
+        // ("Tracking unlocks in real time." / "(cached 49 min - Refresh to re-check)")
         // on every platform. Counted pins: the old prefix compositions are GONE and the
         // trimmed state-only compositions exist once per platform pane.
         var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
@@ -11275,9 +11275,9 @@ internal static partial class Program
         // Full coverage is SILENT at the safety cadence — the resting state needs no number.
         Equal("Real-time presence: connected", XboxPresenceRtaStatus.Line(true, true, idle));
         // …and names the cadence the moment spend rises above it.
-        Equal("Real-time presence: connected — 60 s",
+        Equal("Real-time presence: connected - 60 s",
             XboxPresenceRtaStatus.Line(true, true, playing));
-        Equal("Real-time presence: connected — 30 s",
+        Equal("Real-time presence: connected - 30 s",
             XboxPresenceRtaStatus.Line(true, true, settling));
         // The three healthy states must stay DISTINGUISHABLE — collapsing any two back
         // together would re-create the 0.52.28 defect in a shorter disguise.
@@ -11294,18 +11294,18 @@ internal static partial class Program
         // 0.52.29: partial coverage ALWAYS names its cadence — a caveated state, and the
         // number is what qualifies it now this layer earns the relaxation too. The game
         // count is gone (owner: not needed); the count still SELECTS this line.
-        Equal("Real-time presence: partial connection — 5 min",
+        Equal("Real-time presence: partial connection - 5 min",
             XboxPresenceRtaStatus.Line(true, false, idle, perTitleCount: 20));
-        Equal("Real-time presence: partial connection — 5 min",
+        Equal("Real-time presence: partial connection - 5 min",
             XboxPresenceRtaStatus.Line(false, false, idle, perTitleCount: 3));
         // …and it MOVES with the cadence rather than being a second constant.
-        Equal("Real-time presence: partial connection — 60 s",
+        Equal("Real-time presence: partial connection - 60 s",
             XboxPresenceRtaStatus.Line(false, false, playing, perTitleCount: 3));
         True(XboxPresenceRtaStatus.Line(false, false, idle, perTitleCount: 3)
             != XboxPresenceRtaStatus.Line(false, false, playing, perTitleCount: 3));
         // No push at all: the cadence really is the degraded one, so quote that.
         var degraded = new XboxPresenceCadence(TimeSpan.FromSeconds(60), XboxPresenceCadenceReason.Degraded);
-        Equal("Real-time presence: reconnecting — 60 s",
+        Equal("Real-time presence: reconnecting - 60 s",
             XboxPresenceRtaStatus.Line(true, false, degraded));
 
         // App wiring pins (counted, exact — the outage-dot idiom): constructed on the
@@ -11765,18 +11765,18 @@ internal static partial class Program
             SnapshotStatusText.TrackingNote(rtaCovered: false, pollSeconds: 60, cachedAge: "49 min"));
         // Only an UNWATCHED title falls back to the age — where "Refresh to re-check" is genuinely
         // the useful advice rather than a false accusation.
-        Equal(" (cached 49 min — Refresh to re-check)",
+        Equal(" (cached 49 min - Refresh to re-check)",
             SnapshotStatusText.TrackingNote(rtaCovered: false, pollSeconds: 0, cachedAge: "49 min"));
         Equal("", SnapshotStatusText.TrackingNote(rtaCovered: false, pollSeconds: 0, cachedAge: null));
         // U-EMPTYSTATUS: null and empty are DIFFERENT facts. Null is live data (no note
         // beats noise, above); EMPTY is cached-with-no-stamp — a legacy pre-M-02 row —
         // which used to render indistinguishable from fresh live data. It now carries
         // the hint, ageless.
-        Equal(" (cached — Refresh to re-check)",
+        Equal(" (cached - Refresh to re-check)",
             SnapshotStatusText.TrackingNote(rtaCovered: false, pollSeconds: 0, cachedAge: ""));
         // The ageless form is still recognised as OURS by the ownership classifier, so a
         // later coverage repaint may replace it (the 0.52.40 rule).
-        True(SnapshotStatusText.IsTrackingNote(" (cached — Refresh to re-check)"));
+        True(SnapshotStatusText.IsTrackingNote(" (cached - Refresh to re-check)"));
         // …and the Xbox caller genuinely FEEDS the distinction: a missing synced-at stamp
         // becomes "" (never null), so the branch above is reachable from the composition
         // path. Codex's named bypass for a helper-only check is a caller converting empty
@@ -12567,46 +12567,46 @@ internal static partial class Program
         // The pinned wording table for the Xbox active-title status line (the 0.46.12
         // precedent). The uncovered wording must stay byte-identical to the
         // pre-candidate-5 line — including the 60 s floor on the configured value.
-        Equal("Xbox: Halo active — checking achievements every 60 s.",
+        Equal("Xbox: Halo active, checking achievements every 60 s.",
             XboxPollStatus.Line("Halo", 0, rtaCovered: false, TimeSpan.FromMinutes(5)));
-        Equal("Xbox: Halo active — checking achievements every 90 s.",
+        Equal("Xbox: Halo active, checking achievements every 90 s.",
             XboxPollStatus.Line("Halo", 90, rtaCovered: false, TimeSpan.FromMinutes(5)));
 
         // Covered: the honest line names the push channel and the stretched cadence,
         // whole minutes as "N min", anything else in seconds.
-        Equal("Xbox: Halo active — real-time unlocks connected; safety poll every 5 min.",
+        Equal("Xbox: Halo active, real-time unlocks connected; safety poll every 5 min.",
             XboxPollStatus.Line("Halo", 0, rtaCovered: true, TimeSpan.FromMinutes(5)));
-        Equal("Xbox: Halo active — real-time unlocks connected; safety poll every 90 s.",
+        Equal("Xbox: Halo active, real-time unlocks connected; safety poll every 90 s.",
             XboxPollStatus.Line("Halo", 0, rtaCovered: true, TimeSpan.FromSeconds(90)));
 
         // Item 20 (owner option confirmed 13 Aug 2026): the running title being the
         // SELECTED one drops the name — it is already on the pane header and the
         // tracking banner — keeping only the state, in both cadence forms.
-        Equal("Xbox: active — checking achievements every 60 s.",
+        Equal("Xbox: active, checking achievements every 60 s.",
             XboxPollStatus.Line("Halo", 0, rtaCovered: false, TimeSpan.FromMinutes(5),
                 runningIsSelected: true));
-        Equal("Xbox: active — real-time unlocks connected; safety poll every 5 min.",
+        Equal("Xbox: active, real-time unlocks connected; safety poll every 5 min.",
             XboxPollStatus.Line("Halo", 0, rtaCovered: true, TimeSpan.FromMinutes(5),
                 runningIsSelected: true));
         // …and a title carrying its own colon no longer renders two of them: the
         // em-dash prefix carries that case (his Halo: Campaign Evolved sighting).
-        Equal("Xbox — Halo: Campaign Evolved active — real-time unlocks connected; safety poll every 5 min.",
+        Equal("Xbox - Halo: Campaign Evolved active, real-time unlocks connected; safety poll every 5 min.",
             XboxPollStatus.Line("Halo: Campaign Evolved", 0, rtaCovered: true,
                 TimeSpan.FromMinutes(5)));
 
         // A configured cadence at or above the covered floor means relief adds
         // nothing — the normal wording with the configured value is the truth.
-        Equal("Xbox: Halo active — checking achievements every 600 s.",
+        Equal("Xbox: Halo active, checking achievements every 600 s.",
             XboxPollStatus.Line("Halo", 600, rtaCovered: true, TimeSpan.FromMinutes(5)));
 
         // CR-22b (audit 2026-07 finding #10): the watcher divides its budget between active titles
         // (perTitleInterval = AchievementInterval() * max(1, activeTitles.Count)), so signed in on
         // console AND PC each title really waits twice as long. The line quoted the bare configured
         // value and was simply wrong whenever more than one session was live.
-        Equal("Xbox: Halo active — checking achievements every 120 s.",
+        Equal("Xbox: Halo active, checking achievements every 120 s.",
             XboxPollStatus.Line("Halo", 0, rtaCovered: false, TimeSpan.FromMinutes(5),
                 activeTitleCount: 2));
-        Equal("Xbox: Halo active — checking achievements every 400 s.",
+        Equal("Xbox: Halo active, checking achievements every 400 s.",
             XboxPollStatus.Line("Halo", 200, rtaCovered: false, TimeSpan.FromMinutes(5),
                 activeTitleCount: 2));
 
@@ -12617,7 +12617,7 @@ internal static partial class Program
 
         // The floor comes from XboxWatcherOptions now, not a hard-coded 60 that would
         // desynchronise silently if that option ever moved.
-        Equal("Xbox: Halo active — checking achievements every 30 s.",
+        Equal("Xbox: Halo active, checking achievements every 30 s.",
             XboxPollStatus.Line("Halo", 0, rtaCovered: false, TimeSpan.FromMinutes(5),
                 activeTitleCount: 1, minimumPollSeconds: 30));
 
@@ -12657,7 +12657,7 @@ internal static partial class Program
         True(SnapshotStatusText.IsTrackingNote("Tracking unlocks in real time."));
         True(SnapshotStatusText.IsTrackingNote(" Tracking unlocks in real time."));
         True(SnapshotStatusText.IsTrackingNote("Checking for new unlocks every 60 s."));
-        True(SnapshotStatusText.IsTrackingNote(" (cached 49 min — Refresh to re-check)"));
+        True(SnapshotStatusText.IsTrackingNote(" (cached 49 min - Refresh to re-check)"));
         True(!SnapshotStatusText.IsTrackingNote(null));
         True(!SnapshotStatusText.IsTrackingNote(""));
         True(!SnapshotStatusText.IsTrackingNote("Xbox achievement unlocked: Boom!"));
@@ -12668,7 +12668,7 @@ internal static partial class Program
         // The rule's truth table. GAIN (non-empty note): lands on empty, on our own
         // shapes, and never on foreign text…
         const string note = "Tracking unlocks in real time.";
-        const string tracking = "Xbox: Halo active — checking achievements every 60 s.";
+        const string tracking = "Xbox: Halo active, checking achievements every 60 s.";
         const string foreign = "Xbox achievement unlocked: Boom!";
         const string neutral = "Loaded 5 Xbox titles (games you've played on this account).";
         Equal(note, XboxPollStatus.CoverageRepaint(null, note, neutral));
@@ -12841,7 +12841,10 @@ internal static partial class Program
             Equal(AchievementTracker.Core.Psn.PsnApiException.ExpiredNpssoMessage, ex.Message);
             True(ex.Message.Contains("fresh", StringComparison.OrdinalIgnoreCase));
             True(ex.Message.Contains("NPSSO", StringComparison.Ordinal));
-            True(ex.Message.Contains("Settings", StringComparison.Ordinal));
+            // Not "Settings" any more: the first-run wizard shows this beside its own token
+            // box, so the message names the ACTION rather than a screen the reader may already
+            // be looking at (owner-reported from the setup demo, 0.53.10).
+            True(ex.Message.Contains("paste it in", StringComparison.Ordinal));
         }
 
         var message = AchievementTracker.Core.Psn.PsnApiException.AuthRequiredMessage(
@@ -14271,7 +14274,7 @@ internal static partial class Program
     // lower bound (defs not read in full).
     private static Task CheckEffectivelyCompleteCourtesyAsync()
     {
-        Equal(" · 2 unobtainable — effectively complete",
+        Equal(" · 2 unobtainable, effectively complete",
             EffectivelyComplete.Suffix(38, 40, 2));
         Equal("", EffectivelyComplete.Suffix(38, 40, 1)); // one locked row unflagged
         Equal("", EffectivelyComplete.Suffix(40, 40, 5)); // nothing locked
@@ -14280,7 +14283,7 @@ internal static partial class Program
         var steam = new GameItemViewModel(new OwnedGame(42, "Game", 1, null));
         steam.SetCounts(38, 40);
         steam.UnobtainableLockedCount = 2;
-        Equal("🏆 38 / 40 · 2 unobtainable — effectively complete", steam.AchievementText);
+        Equal("🏆 38 / 40 · 2 unobtainable, effectively complete", steam.AchievementText);
         True(!steam.IsCompleted);
         Equal(0, steam.CompletionSortBucket);
         steam.UnobtainableLockedCount = 1;
@@ -14290,7 +14293,7 @@ internal static partial class Program
             new XboxGame("t1", "Game", null, null, 38, 40, 380, 400));
         xbox.UnobtainableLockedCount = 2;
         True(xbox.AchievementText.Contains(
-            " · 2 unobtainable — effectively complete", StringComparison.Ordinal));
+            " · 2 unobtainable, effectively complete", StringComparison.Ordinal));
         True(!xbox.IsCompleted);
         Equal(0, xbox.CompletionSortBucket);
         // A lower-bound total cannot prove how many rows are locked.
@@ -14304,7 +14307,7 @@ internal static partial class Program
         psn.DefinedTotal = 40;
         psn.UnobtainableLockedCount = 2;
         True(psn.AchievementText.Contains(
-            " · 2 unobtainable — effectively complete", StringComparison.Ordinal));
+            " · 2 unobtainable, effectively complete", StringComparison.Ordinal));
         True(!psn.IsCompleted);
         Equal(0, psn.CompletionSortBucket);
         return Task.CompletedTask;

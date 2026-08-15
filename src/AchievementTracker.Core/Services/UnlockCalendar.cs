@@ -76,12 +76,12 @@ public static class UnlockCalendar
     private static string Tooltip(DateOnly date, (int Total, int Steam, int Xbox, int Psn) t)
     {
         var day = date.ToString("d MMM yyyy", CultureInfo.InvariantCulture);
-        if (t.Total == 0) return $"{day} — nothing unlocked";
+        if (t.Total == 0) return $"{day} - nothing unlocked";
         var parts = new List<string>(3);
         if (t.Steam > 0) parts.Add($"{t.Steam} Steam");
         if (t.Xbox > 0) parts.Add($"{t.Xbox} Xbox");
         if (t.Psn > 0) parts.Add($"{t.Psn} PlayStation");
-        return $"{day} — {t.Total} unlocked ({string.Join(", ", parts)})";
+        return $"{day} - {t.Total} unlocked ({string.Join(", ", parts)})";
     }
 
     /// <summary>

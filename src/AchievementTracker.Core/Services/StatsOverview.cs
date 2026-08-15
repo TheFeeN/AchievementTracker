@@ -56,7 +56,7 @@ public static class StatsOverview
     public static string CompletionText(int unlocked, int total) =>
         total > 0
             ? string.Create(CultureInfo.CurrentCulture, $"{unlocked:N0} / {total:N0} ({100.0 * unlocked / total:0.#}%)")
-            : "—";
+            : "-";
 
     /// <summary>
     /// Fills the gaps SQL grouping cannot: a continuous run of the last

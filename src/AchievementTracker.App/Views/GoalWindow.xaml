@@ -32,7 +32,7 @@
                  BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}"
                  AutomationProperties.Name="Goal target value" TextChanged="OnTargetChanged" />
 
-        <TextBlock Text="Deadline (optional — passing it only marks the goal ended, never a warning)"
+        <TextBlock Text="Deadline (optional: passing it only marks the goal ended, never a warning)"
                    Foreground="{StaticResource TextMuted}" FontSize="12" Margin="0,12,0,4"
                    TextWrapping="Wrap" />
         <StackPanel Orientation="Horizontal">

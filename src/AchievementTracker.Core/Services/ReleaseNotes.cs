@@ -89,7 +89,7 @@ public static class ReleaseNotes
             ],
             Fixes:
             [
-                "Play time no longer rounds minutes away — 45 min stays 45 min.",
+                "Play time no longer rounds minutes away: 45 min stays 45 min.",
                 "A restored session card is complete as soon as the app starts, instead of filling in late.",
                 "Recap images export correctly instead of clipping at the edge.",
             ],
@@ -143,7 +143,7 @@ public static class ReleaseNotes
     public static string Lede(string? lastSeenVersion, string? currentVersion) =>
         string.IsNullOrWhiteSpace(lastSeenVersion)
             ? $"Updated to {currentVersion}."
-            : $"Updated to {currentVersion} — here's what changed since {lastSeenVersion}.";
+            : $"Updated to {currentVersion}: here's what changed since {lastSeenVersion}.";
 
     /// <summary>
     /// Accepts both the plain product version ("0.52.78") and the four-part file version

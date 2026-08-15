@@ -311,7 +311,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
         else
         {
             IsConfigured = false;
-            StatusMessage = "PlayStation not connected — open Settings to link your account with an NPSSO token.";
+            StatusMessage = "PlayStation not connected: open Settings to link your account with an NPSSO token.";
         }
     }
 
@@ -506,7 +506,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
         {
             _foregroundLoad.CancelCurrent();
             IsBusy = false;
-            StatusMessage = "PlayStation token saved but not validated — open Settings and use Test & Save to finish connecting.";
+            StatusMessage = "PlayStation token saved but not validated: open Settings and use Test & Save to finish connecting.";
             return;
         }
 
@@ -623,8 +623,8 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
         if (_settings.PsnAccountId is not { } accountId) return;
         ReplaceGames(_cache!.GetPsnGames(accountId));
         StatusMessage = Games.Count > 0
-            ? "PlayStation auto-sync paused — showing the cached library. Manual Sync and Refresh still work."
-            : "PlayStation auto-sync paused — no cached library yet. Use Sync to load it manually.";
+            ? "PlayStation auto-sync paused: showing the cached library. Manual Sync and Refresh still work."
+            : "PlayStation auto-sync paused: no cached library yet. Use Sync to load it manually.";
     }
 
     private async Task LoadTrophiesAsync(PsnGameItemViewModel? game, bool forceRefresh = false)
@@ -653,7 +653,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
         {
             _foregroundLoad.CancelCurrent();
             IsBusy = false;
-            StatusMessage = "PlayStation token saved but not validated — open Settings and use Test & Save to finish connecting.";
+            StatusMessage = "PlayStation token saved but not validated: open Settings and use Test & Save to finish connecting.";
             return;
         }
 
@@ -769,8 +769,8 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
             {
                 var syncedAt = _cache.GetPsnLastSynced(accountId, game.NpCommunicationId);
                 cacheNote = syncedAt is { } at
-                    ? $" (cached {TimeText.Ago(at)} — Refresh to re-check)"
-                    : " (cached — Refresh to re-check)";
+                    ? $" (cached {TimeText.Ago(at)} - Refresh to re-check)"
+                    : " (cached - Refresh to re-check)";
             }
 
             // CR-12: the owner's only trace that this response could not be read in full. Paired

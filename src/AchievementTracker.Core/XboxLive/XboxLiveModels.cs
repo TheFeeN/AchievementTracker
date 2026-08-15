@@ -37,7 +37,7 @@ public sealed class XboxLiveAuthException : Exception
 {
     /// <summary>The persisted refresh chain is dead — stop retrying and ask the user to reconnect.</summary>
     public const string ReconnectMessage =
-        "Xbox Live real-time connection expired — the saved sign-in is no longer valid. " +
+        "Xbox Live real-time connection expired. The saved sign-in is no longer valid. " +
         "Open Settings > Xbox and use Real-time unlocks > Connect to sign in again.";
 
     /// <summary>Signed into the wrong Microsoft account for this app's Xbox connection.</summary>
@@ -47,7 +47,7 @@ public sealed class XboxLiveAuthException : Exception
 
     /// <summary>No refresh token yet — the device-code connect flow has not completed.</summary>
     public const string NotConnectedMessage =
-        "Xbox Live real-time is not connected — use Real-time unlocks > Connect in " +
+        "Xbox Live real-time is not connected. Use Real-time unlocks > Connect in " +
         "Settings > Xbox first.";
 
     public XboxLiveAuthException(string message, bool unauthorized = false,

@@ -126,10 +126,13 @@ public interface IPsnDataSource
 
 public sealed class PsnApiException : Exception
 {
+    // Ends "paste it in" rather than "paste it into Settings" (0.53.10): the first-run wizard
+    // shows this message beside its own token box, where sending the user to Settings would
+    // point them at a screen they do not need. Owner-reported from the setup demo.
     public const string ExpiredNpssoMessage =
-        "PlayStation connection expired — your NPSSO token is no longer valid. Sign in at " +
+        "PlayStation connection expired, your NPSSO token is no longer valid. Sign in at " +
         "playstation.com, visit ca.account.sony.com/api/v1/ssocookie to obtain a fresh " +
-        "64-character NPSSO token, then paste it into Settings.";
+        "64-character NPSSO token, then paste it in.";
 
     public PsnApiException(string message, bool unauthorized = false, TimeSpan? retryAfter = null,
         ApiFailureKind kind = ApiFailureKind.Unknown, Exception? inner = null)

@@ -127,7 +127,7 @@ public partial class GoalWindow : Window
             var noun = platform == GoalPlatforms.Psn ? "trophies" : "achievements";
             Hint(pinned > 0
                 ? $"{pinned} pinned {noun} in this game will make up the goal."
-                : $"This game has no pinned {noun} — pin the ones you're hunting first.");
+                : $"This game has no pinned {noun}. Pin the ones you're hunting first.");
         }
         else
         {
@@ -291,7 +291,7 @@ public partial class GoalWindow : Window
             if (items.Count == 0)
             {
                 var noun = platformId == GoalPlatforms.Psn ? "trophies" : "achievements";
-                Hint($"This game has no pinned {noun} — pin the ones you're hunting first.");
+                Hint($"This game has no pinned {noun}. Pin the ones you're hunting first.");
                 return;
             }
         }

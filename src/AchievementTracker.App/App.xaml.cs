@@ -131,7 +131,7 @@ public partial class App : Application
                 return (
                     $"{cache.Message}\n\nDiagnostic reference: {correlationId}\n\n" +
                     "Open the diagnostics folder before closing?",
-                    "Achievement Tracker — cannot open its local data");
+                    "Achievement Tracker - cannot open its local data");
             }
         }
 
@@ -139,7 +139,7 @@ public partial class App : Application
             "A serious interface error occurred. Achievement Tracker must close to protect " +
             $"its local state.\n\nDiagnostic reference: {correlationId}\n\n" +
             "Open the diagnostics folder before closing?",
-            "Achievement Tracker — closing after an error");
+            "Achievement Tracker - closing after an error");
     }
 
     [SuppressMessage("Design", "CA1031", Justification =

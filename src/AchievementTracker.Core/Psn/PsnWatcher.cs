@@ -64,15 +64,15 @@ public static class PsnPollStatus
         // A title carrying its own colon beside the "PlayStation:" prefix rendered two
         // colons in one line; the em-dash prefix carries that case (the 0.52.73 rule).
         var subject = runningIsSelected ? "" : gameName + " ";
-        var prefix = subject.Contains(':') ? "PlayStation — " : "PlayStation: ";
+        var prefix = subject.Contains(':') ? "PlayStation - " : "PlayStation: ";
         if (!fastCovered)
         {
             // Pre-fast-lane wording, byte-identical in the named colon-less case.
-            return $"{prefix}{subject}active — checking trophies every " +
+            return $"{prefix}{subject}active, checking trophies every " +
                    $"{Math.Max(minimumPollSeconds, configuredPollSeconds)} s.";
         }
 
-        return $"{prefix}{subject}active — checking trophies every " +
+        return $"{prefix}{subject}active, checking trophies every " +
                $"{(int)fastInterval.TotalSeconds} s while you play.";
     }
 
@@ -85,8 +85,8 @@ public static class PsnPollStatus
         line is not null
         && (line.StartsWith("PlayStation: ", StringComparison.Ordinal)
             // The colon-bearing-title form (the 0.52.73 rule, PlayStation twin).
-            || line.StartsWith("PlayStation — ", StringComparison.Ordinal))
-        && line.Contains(" active — ", StringComparison.Ordinal);
+            || line.StartsWith("PlayStation - ", StringComparison.Ordinal))
+        && line.Contains(" active, ", StringComparison.Ordinal);
 }
 
 /// <summary>
