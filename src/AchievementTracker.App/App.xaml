@@ -466,8 +466,22 @@
                         </Border.Style>
                     </Border>
                 <Border CornerRadius="5" Padding="2">
+                    <!-- Owner report, 15 Aug 2026: "sometimes it will open with a single left
+                         click, most of the time you have to double left click". The cause was a
+                         MouseAction="LeftClick" binding here. A matched InputBinding marks the
+                         input event handled, so ListBoxItem never saw the press and did not
+                         select; the row only selected when the click landed on the 1-2px of
+                         Grid margin OUTSIDE this Border, which is why it looked intermittent.
+                         SELECTION MUST OWN THE SINGLE LEFT CLICK: never bind LeftClick here.
+                         Clearing the unread glow moved to double-click and right-click, his
+                         choice: "1 left click will swap games, 2 left clicks will remove the
+                         'new achievement' highlight ... or a right click will do this as
+                         well." -->
                     <Border.InputBindings>
-                        <MouseBinding MouseAction="LeftClick"
+                        <MouseBinding MouseAction="LeftDoubleClick"
+                                      Command="{Binding DataContext.MarkGameReadCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                      CommandParameter="{Binding}" />
+                        <MouseBinding MouseAction="RightClick"
                                       Command="{Binding DataContext.MarkGameReadCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                       CommandParameter="{Binding}" />
                     </Border.InputBindings>

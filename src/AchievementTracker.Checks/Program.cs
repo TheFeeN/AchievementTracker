@@ -245,6 +245,7 @@ internal static partial class Program
             ("External image redirects are revalidated and byte-bounded", CheckSafeImageRedirectsAsync),
             ("Icon disk cache serves validated bytes and evicts oldest first", CheckIconDiskCacheAsync),
             ("Non-square icons decode sharp and centre-crop to square tiles", CheckIconTileDecodeAsync),
+            ("A single left click selects a game; only double-click and right-click clear its glow", CheckGameRowClickOwnershipAsync),
             ("Keyboard Enter activates game and achievement rows on all platforms", CheckKeyboardRowActivationAsync),
             ("Settings inputs expose automation names mirroring their labels", CheckSettingsAutomationNamesAsync),
             ("Unlock toast and status bar announce as live regions", CheckLiveRegionAnnouncementsAsync),

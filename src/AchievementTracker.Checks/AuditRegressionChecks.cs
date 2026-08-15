@@ -995,6 +995,49 @@ internal static partial class Program
             pixels[(y * stride) + (x * 4) + 2]);
     }
 
+    // Owner report, 15 August 2026: "sometimes it will open with a single left click, most of
+    // the time you have to double left click to get it to select the game, but you can also
+    // right click and that appears to work everytime." The cause was a MouseAction="LeftClick"
+    // InputBinding on the game row's content Border: a matched InputBinding marks the input
+    // event handled, so ListBoxItem never saw the press and never selected. Selection only
+    // happened when the click landed on the 1-2px of Grid margin OUTSIDE that Border, which is
+    // exactly why it behaved randomly. Right-click was unaffected, so it always "worked".
+    //
+    // The single left click now belongs to selection alone, and the unread glow clears on
+    // double-click or right-click (his wording: "1 left click will swap games, 2 left clicks
+    // will remove the 'new achievement' highlight ... or a right click will do this as well").
+    // Re-adding a LeftClick binding here silently restores the two-click bug, which no other
+    // check would notice -- the template still compiles and every other row behaviour is intact.
+    private static Task CheckGameRowClickOwnershipAsync()
+    {
+        var app = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
+            "src", "AchievementTracker.App", "App.xaml"));
+
+        // Scope to the game row template: App.xaml has an unrelated LeftClick binding for the
+        // achievement reveal, and that one is legitimate.
+        var start = app.IndexOf("<DataTemplate x:Key=\"GameRowTemplate\">", StringComparison.Ordinal);
+        True(start >= 0);
+        var end = app.IndexOf("</DataTemplate>", start, StringComparison.Ordinal);
+        True(end > start);
+        var template = app[start..end];
+
+        // Match the ELEMENT, not the bare attribute: the template's own comment names the
+        // forbidden binding to explain why it must not come back, and a looser token counted
+        // that prose as a violation.
+        //
+        // Nothing in the row may claim the single left click.
+        Equal(0, CountOf(template, "<MouseBinding MouseAction=\"LeftClick\""));
+
+        // Both clearing gestures the owner asked for, each carrying the row as its parameter.
+        Equal(1, CountOf(template, "<MouseBinding MouseAction=\"LeftDoubleClick\""));
+        Equal(1, CountOf(template, "<MouseBinding MouseAction=\"RightClick\""));
+        Equal(2, CountOf(template,
+            "Command=\"{Binding DataContext.MarkGameReadCommand, RelativeSource={RelativeSource AncestorType=Window}}\""));
+        Equal(2, CountOf(template, "CommandParameter=\"{Binding}\""));
+
+        return Task.CompletedTask;
+    }
+
     // M-07 C1 (24 July 2026): the two mouse-only row actions gained keyboard equivalents.
     // Every platform's game list binds Enter to the shared mark-read command with the selected
     // game, and every achievement list tracks its selection and binds Enter to the selected
