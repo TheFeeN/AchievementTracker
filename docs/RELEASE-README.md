@@ -1,7 +1,7 @@
 # Achievement Tracker
 
 A Windows app that keeps your Steam, Xbox, and PlayStation achievements in one
-place — your whole library, what you have unlocked, what you are hunting, how
+place - your whole library, what you have unlocked, what you are hunting, how
 long you have played, and a recap of every session.
 
 It is a personal hobby project, shared with friends. It is free, it has no ads,
@@ -13,7 +13,7 @@ no accounts, and no servers of its own: everything it knows lives on your own PC
 
 **You need Windows 10 or 11**, and **the .NET 10 Desktop Runtime**. If you
 double-click the app and Windows offers to download the .NET runtime, that is
-the one you need — or get it directly:
+the one you need - or get it directly:
 
 > <https://dotnet.microsoft.com/download/dotnet/10.0> → **Desktop Runtime**,
 > x64 (the "Run desktop apps" download, not the SDK)
@@ -25,7 +25,7 @@ the others simply stay empty.
 
 ## First run: Windows will warn you, and that is expected
 
-The app is a single `.exe` that has not been code-signed — a certificate costs
+The app is a single `.exe` that has not been code-signed - a certificate costs
 more per year than a hobby project is worth. So the first time you run it,
 Windows SmartScreen will show a blue box saying it "protected your PC".
 
@@ -35,7 +35,7 @@ this file often enough to have an opinion about it. To run it anyway:
 1. Click **More info**
 2. Click **Run anyway**
 
-If your antivirus quarantines it instead, the same reasoning applies — single
+If your antivirus quarantines it instead, the same reasoning applies - single
 file apps unpack themselves at startup, which some scanners treat as suspicious
 on sight. You are welcome to check the file against the SHA-256 hash given
 wherever you got it from, upload it to VirusTotal, or simply not run it. Never
@@ -55,22 +55,22 @@ without contacting anything.
 
 You need two things:
 
-1. **A Steam Web API key** — free, from <https://steamcommunity.com/dev/apikey>.
+1. **A Steam Web API key** - free, from <https://steamcommunity.com/dev/apikey>.
    You will need to be signed in to Steam; enter any domain name when asked.
 2. **Your SteamID64**, or just paste your profile URL and the app will work it out.
 
 **Your Steam profile's game details must be set to Public.** Steam's API returns
-nothing at all for a private profile, so this is not optional — it is the single
+nothing at all for a private profile, so this is not optional - it is the single
 most common reason "nothing appears". Steam → Profile → Edit Profile → Privacy
 Settings → **Game details: Public**.
 
 *Optional but recommended:* if Steam is installed on the same PC, the app also
 watches Steam's own local files, so an unlock usually appears within seconds
 instead of waiting for Steam's servers to catch up. Nothing is written, injected,
-or modified — it only reads. If Steam is not installed, everything still works
+or modified - it only reads. If Steam is not installed, everything still works
 through the web API, just a little less instantly.
 
-### Xbox — an OpenXBL key is required, there is no way around it
+### Xbox - an OpenXBL key is required, there is no way around it
 
 Microsoft does not offer a public API for reading your own achievements, so this
 app uses **OpenXBL**, an independent third-party service that does.
@@ -78,7 +78,7 @@ app uses **OpenXBL**, an independent third-party service that does.
 > **You cannot connect Xbox without an OpenXBL API key.** There is no
 > alternative path, and no "sign in with Microsoft" that replaces it.
 
-1. Go to <https://xbl.io> and create a free account — you sign in **with your
+1. Go to <https://xbl.io> and create a free account - you sign in **with your
    Xbox profile**, on Microsoft's own sign-in page. This app never sees your
    Microsoft password.
 2. In your OpenXBL profile, open **API** and create a key.
@@ -88,7 +88,7 @@ app uses **OpenXBL**, an independent third-party service that does.
 fetched *through OpenXBL's servers*, not directly from Microsoft. That is a
 third party, unaffiliated with Microsoft or with this app, and it has its own
 terms and privacy policy. If you are not comfortable with that, do not connect
-Xbox — everything else works without it.
+Xbox - everything else works without it.
 
 The free tier allows **150 requests per hour**, which the app deliberately stays
 well inside; that is why the Xbox check interval has a minimum of 60 seconds.
@@ -96,14 +96,14 @@ well inside; that is why the Xbox check interval has a minimum of 60 seconds.
 #### Optional: real-time Xbox unlocks
 
 The key above gets your data. A second, optional connection makes unlocks arrive
-within about a second — *pushed* by Xbox as they happen, on PC **and** console —
+within about a second, *pushed* by Xbox as they happen, on PC **and** console,
 instead of waiting for the next check.
 
 1. Open **Settings → Xbox** and find **Real-time unlocks (Xbox Live)**.
 2. Click **Connect**. You will be asked to sign in with the Microsoft account
    that owns your gamertag.
-3. A short code appears. Open <https://www.microsoft.com/link> on any device —
-   your phone is easiest — and enter it.
+3. A short code appears. Open <https://www.microsoft.com/link> on any device,
+   your phone is easiest, and enter it.
 4. Approve the sign-in there. That is the last step; the app is waiting in the
    background and connects itself.
 
@@ -111,7 +111,7 @@ This is Microsoft's own sign-in page, so **the app never sees your password.** I
 keeps only the resulting token, encrypted for your Windows account.
 
 Afterwards, **Show unlocks in real time** switches the live connection off and on
-without signing you out. With it off — or any time the connection drops — unlocks
+without signing you out. With it off, or any time the connection drops, unlocks
 still arrive through the normal checks. This is an accelerator, never the only
 route, and the Xbox tooltip tells you which one is currently covering you.
 
@@ -125,7 +125,7 @@ a token copied out of your own browser session.
 
 1. Sign in at <https://www.playstation.com>
 2. **In the same browser**, open <https://ca.account.sony.com/api/v1/ssocookie>
-3. Copy the 64-character `npsso` value — the token itself, without the quotes
+3. Copy the 64-character `npsso` value - the token itself, without the quotes
 4. Paste it into Settings → PlayStation → **NPSSO token**, then **Test & Save**
 
 **Treat that token like a password.** For as long as it is valid, it identifies
@@ -142,7 +142,7 @@ working. Repeat the four steps to get a fresh one.
 When you're sent a newer build, updating is just **replacing the file**:
 
 1. **Close Achievement Tracker.** Windows won't let anything overwrite a running
-   program, so this step isn't optional — the copy simply fails if it's open.
+   program, so this step isn't optional - the copy simply fails if it's open.
 2. Replace the old `.exe` with the new one.
 3. Start it again.
 
@@ -153,7 +153,7 @@ token. If a new version needs to change how it stores things, it upgrades your
 data automatically on first launch and takes a backup before doing so.
 
 The first time you open a new version, a **What's new** box will tell you what
-changed since the version you were running — including anything you missed if
+changed since the version you were running - including anything you missed if
 you skipped an update or two. Close it and you won't see it again until the next
 one.
 
@@ -164,7 +164,7 @@ Two things to expect:
   applies to every update. Nothing has gone wrong.
 - **Going back to an older version doesn't work** once an update has upgraded
   your data. The older build will refuse to open it and say so plainly, rather
-  than risk damaging anything. It won't lose your data — but keeping the previous
+  than risk damaging anything. It won't lose your data - but keeping the previous
   `.exe` isn't an escape route, so if a new version misbehaves, say so rather than
   trying to roll back.
 
@@ -178,13 +178,13 @@ Everything is stored locally, in:
 %APPDATA%\AchievementTracker\
 ```
 
-- `settings.json` — your preferences and your connection credentials
-- `cache.db` — your libraries, achievements, playtime, and session history
-- `diagnostics\` — recent activity logs, for troubleshooting
+- `settings.json` - your preferences and your connection credentials
+- `cache.db` - your libraries, achievements, playtime, and session history
+- `diagnostics\` - recent activity logs, for troubleshooting
 
 **Your API keys and tokens are encrypted** using Windows' own Data Protection
 API, tied to your Windows user account. They are unreadable to any other user or
-on any other machine — which also means that if you move to a new PC or a new
+on any other machine - which also means that if you move to a new PC or a new
 Windows account, you will need to re-enter them. That is expected, not a fault.
 
 **Nothing is sent anywhere except the platforms themselves.** There is no
@@ -197,7 +197,7 @@ Two things worth knowing if you ever send a file for help:
   never decrypts your credentials, and redacts tokens and keys automatically.
 - **Backup zips** (Settings → Back up now) contain your `cache.db` and
   `settings.json`. The credentials inside are useless to anyone else, but the
-  cache holds your full library and play history — so treat a backup as personal
+  cache holds your full library and play history - so treat a backup as personal
   and don't post it publicly.
 
 ---
@@ -210,14 +210,14 @@ Please read these before connecting an account.
 API is official and documented. The Xbox and PlayStation routes are not: they
 work by talking to the same endpoints the official apps use. That is how every
 tool of this kind works, and it has been stable for years, but it is worth
-saying plainly — automated access of this sort may sit outside those platforms'
+saying plainly - automated access of this sort may sit outside those platforms'
 terms of service. The realistic worst case is a temporary rate limit. The risk,
 such as it is, sits with the account you connect. If that is not a trade you want
 to make, connect only Steam, or don't use the app at all. No hard feelings.
 
 **It reads only. Ever.** It never writes to, modifies, or unlocks anything on any
 platform, never touches a running game's memory, and never injects code. There is
-no VAC or anti-cheat exposure — reading files on your own disk is not something
+no VAC or anti-cheat exposure - reading files on your own disk is not something
 anti-cheat systems act on.
 
 **The numbers can be wrong.** Platforms report stale, missing, or contradictory
@@ -229,13 +229,13 @@ it is a hobby project, not an authority.
 
 ## If something goes wrong
 
-Try these first — most problems are one of them:
+Try these first - most problems are one of them:
 
 - **Settings → Health** shows the state of each connection, without contacting
-  anything — a good first look.
-- **Nothing appears for Steam** — almost always the Public game details setting.
-- **Xbox stopped updating** — check your OpenXBL key is still valid at xbl.io.
-- **PlayStation says the connection expired** — your NPSSO token has aged out;
+  anything - a good first look.
+- **Nothing appears for Steam** - almost always the Public game details setting.
+- **Xbox stopped updating** - check your OpenXBL key is still valid at xbl.io.
+- **PlayStation says the connection expired** - your NPSSO token has aged out;
   fetch a new one with the four steps above.
 
 ### Sending a bug report
@@ -244,32 +244,32 @@ If it's something else, send a bug report. It takes one click:
 
 1. Open **Settings** → scroll to the bottom → **Create bug report**
 2. A box confirms the file was written. Say yes to open the folder, and the file
-   will be there — `bug-report-8AYGP6-Y8SGZK-20260814-163256.txt`
+   will be there - `bug-report-8AYGP6-Y8SGZK-20260814-163256.txt`
 3. **Send that file to TheFeeN_**, along with a brief description of what you
    were doing and what you saw.
 
-That's all you need to do — everything useful is inside the file, so there is
+That's all you need to do - everything useful is inside the file, so there is
 nothing to copy out or type up.
 
 For the curious, the codes in the filename are: a **fault code** identifying the
 *failure itself* (so if two people hit the same crash, both reports carry the
-same code, and it's recognisable as one problem rather than two — it also stays
+same code, and it's recognisable as one problem rather than two - it also stays
 the same across app versions), and an **install code**: a random identifier for
 your copy of the app, so several reports from you can be recognised as yours. It
-is generated randomly on your machine and says nothing about who you are — not
+is generated randomly on your machine and says nothing about who you are - not
 your name, your account, or your hardware.
 
 **What's in the file:** app and Windows versions, which connections are set up
 (not their values), recent errors with the code paths they came from, and
 value-free summaries of anything a service returned in an unexpected shape. It
-is a plain text file — open it and read it before sending if you'd like to.
+is a plain text file - open it and read it before sending if you'd like to.
 
 **What is not in it:** your API keys, tokens, passwords, account names or IDs,
 game names, your Windows username or machine name, and any file paths from your
 own PC. Creating a report makes no network calls of any kind.
 
 **A bug report is not a backup.** It contains no library, history or settings
-data, so it's safe to share — whereas the backup zips from **Back up now** are
+data, so it's safe to share - whereas the backup zips from **Back up now** are
 personal and shouldn't be passed around.
 
 ---
@@ -277,13 +277,13 @@ personal and shouldn't be passed around.
 ## Licence and credits
 
 Copyright © 2026 TheFeeN_. All rights reserved. You are welcome to use this
-personally; please don't redistribute it — see `LICENSE` for the full terms and
+personally; please don't redistribute it - see `LICENSE` for the full terms and
 the reason.
 
 This app is **not affiliated with, endorsed, sponsored, or approved by** Valve,
 Microsoft, Sony, or OpenXBL. Steam, Xbox, and PlayStation are trademarks of
 their respective owners.
 
-It is built on open-source work by others — CommunityToolkit.Mvvm,
+It is built on open-source work by others - CommunityToolkit.Mvvm,
 Microsoft.Data.Sqlite, SQLitePCLRaw, and SQLite itself. Their licences and
 notices are in `THIRD-PARTY-NOTICES.md`, which ships alongside this file.
