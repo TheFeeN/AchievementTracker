@@ -369,6 +369,7 @@ internal static partial class Program
             ("An empty Steam response never erases a known achievement total", CheckSteamSyncEmptyResponseKeepsKnownTotalAsync),
             ("Cached definitions stop an empty Steam response sealing a real game", CheckSteamSyncCachedDefsBlockEmptySealAsync),
             ("A Steam privacy refusal for one game does not stop the whole library walk", CheckSteamPrivacyFailureIsPerGameWhenCorroboratedAsync),
+            ("A finished sync with failures raises a persistent banner naming both counts", CheckSteamSyncProblemBannerAsync),
             ("A never-opened title with achievements records the schema's total, not a seal", CheckSteamSyncSchemaBacksNeverOpenedTitleAsync),
             ("A schema failure defers the no-achievements seal to the retry schedule", CheckSteamSyncSchemaFailureDefersSealAsync),
             ("Platform sync activity separates account and achievement timestamps", CheckSyncActivityTimestampsAsync),

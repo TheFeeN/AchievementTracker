@@ -148,8 +148,13 @@
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
 
+                    <!-- Both banners share this StackPanel so they STACK. Two Borders placed
+                         directly in the same Grid cell would overlap instead, and the row is
+                         Height="Auto", so a Collapsed banner still costs nothing. -->
+                    <StackPanel Grid.Row="0" Grid.ColumnSpan="2">
+
                     <!-- Steam presence banner (mirrors the Xbox/PlayStation tabs) -->
-                    <Border Grid.Row="0" Grid.ColumnSpan="2" Background="{DynamicResource BgPanel}"
+                    <Border Background="{DynamicResource BgPanel}"
                             CornerRadius="8" Margin="10,10,10,0" Padding="12,6"
                             Visibility="{Binding IsGameRunning, Converter={StaticResource BoolToVis}}">
                         <StackPanel Orientation="Horizontal">
@@ -161,6 +166,35 @@
                                     Command="{Binding ViewRunningGameCommand}" />
                         </StackPanel>
                     </Border>
+
+                    <!-- Sync-problem banner (owner request, 15 August 2026; bug SDHJ9Z).
+                         Deliberately in the SAME Auto row as the presence banner rather than a
+                         new one: it costs 0px while Collapsed and stacks under the presence
+                         banner when both are up, so no Grid.Row index anywhere else moves.
+                         It PERSISTS until Show me or Dismiss — his explicit decision, because
+                         someone away from the machine would miss a self-closing banner. -->
+                    <Border Background="{DynamicResource BgItem}" BorderBrush="{DynamicResource Accent}"
+                            BorderThickness="1" CornerRadius="8" Margin="10,10,10,0" Padding="12,8"
+                            Visibility="{Binding IsSyncProblemVisible, Converter={StaticResource BoolToVis}}"
+                            AutomationProperties.Name="{Binding SyncProblemHeadline}"
+                            AutomationProperties.LiveSetting="Assertive">
+                        <DockPanel LastChildFill="True">
+                            <Button DockPanel.Dock="Right" Content="Dismiss" Style="{StaticResource ActionButton}"
+                                    Padding="10,2" Margin="8,0,0,0" VerticalAlignment="Center"
+                                    Command="{Binding DismissSyncProblemCommand}" />
+                            <Button DockPanel.Dock="Right" Content="Show me" Style="{StaticResource ActionButton}"
+                                    Padding="10,2" Margin="10,0,0,0" VerticalAlignment="Center"
+                                    Command="{Binding ShowSyncProblemsCommand}" />
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="{Binding SyncProblemHeadline}" Foreground="{DynamicResource Accent}"
+                                           FontWeight="SemiBold" TextWrapping="Wrap" />
+                                <TextBlock Text="{Binding SyncProblemDetail}" Foreground="{DynamicResource TextMuted}"
+                                           TextWrapping="Wrap" Margin="0,2,0,0" />
+                            </StackPanel>
+                        </DockPanel>
+                    </Border>
+
+                    </StackPanel>
 
                     <!-- Steam library -->
                     <Border Grid.Row="1" Grid.Column="0" Background="{DynamicResource BgPanel}" Margin="10,10,5,10"

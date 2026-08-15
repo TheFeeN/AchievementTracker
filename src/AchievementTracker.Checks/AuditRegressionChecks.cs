@@ -5336,6 +5336,56 @@ internal static partial class Program
         });
     }
 
+    // The sync-problem banner (owner request, 15 August 2026, out of bug SDHJ9Z). His friend's
+    // two refused games produced only a sentence in the bottom-left corner that read as an
+    // account-wide privacy failure — "if it's just a single game that is being flagged whilst
+    // other games are showing correctly, then this can cause confusion."
+    //
+    // Every assertion here is a decision he made, not a detail of my choosing:
+    //   - it appears only when a pass FINISHES with failures, never per failure;
+    //   - it names how many failed AND how many succeeded, so a per-game fault cannot read as
+    //     an account fault;
+    //   - it says the account/privacy settings are not the cause — honest by construction,
+    //     because an account-wide fault hard-stops and raises Paused instead of Finished;
+    //   - it PERSISTS until dismissed (he overruled an auto-collapse: "they may miss the error");
+    //   - and a later CLEAN pass retires it, because the problem it named is gone.
+    private static Task CheckSteamSyncProblemBannerAsync()
+    {
+        var vm = new MainViewModel();
+
+        // A clean pass says nothing and shows no banner.
+        vm.OnSyncFinished(505, 0, 505);
+        True(!vm.IsSyncProblemVisible);
+        True(vm.StatusMessage.Contains("complete", StringComparison.OrdinalIgnoreCase));
+
+        // A pass that finishes with failures raises it, naming BOTH counts.
+        vm.OnSyncFinished(503, 2, 505);
+        True(vm.IsSyncProblemVisible);
+        True(vm.SyncProblemHeadline.Contains("2 games", StringComparison.Ordinal));
+        True(vm.SyncProblemHeadline.Contains("503", StringComparison.Ordinal));
+        // The reassurance that stops a per-game fault reading as an account fault.
+        True(vm.SyncProblemDetail.Contains("privacy", StringComparison.OrdinalIgnoreCase));
+        // The status bar carries the resting truth once the banner is gone.
+        Equal("Synced 503 of 505 games.", vm.StatusMessage);
+
+        // It PERSISTS: only an explicit dismissal takes it down.
+        vm.DismissSyncProblemCommand.Execute(null);
+        True(!vm.IsSyncProblemVisible);
+
+        // One failure reads as one game, not "1 games".
+        vm.OnSyncFinished(504, 1, 505);
+        True(vm.IsSyncProblemVisible);
+        True(vm.SyncProblemHeadline.StartsWith("1 game couldn't", StringComparison.Ordinal));
+        True(!vm.SyncProblemHeadline.Contains("1 games", StringComparison.Ordinal));
+
+        // A later clean pass retires a banner left over from an earlier one — leaving it up
+        // would be a lie the user has to dismiss by hand.
+        vm.OnSyncFinished(505, 0, 505);
+        True(!vm.IsSyncProblemVisible);
+
+        return Task.CompletedTask;
+    }
+
     // Bug SDHJ9Z — reported by a friend of the owner on his FIRST Steam sync, 15 August 2026.
     // He saw "Steam background sync stopped: Steam says this profile's game data is not public",
     // and his profile was fine: the same diagnostics show a live 505-game library walk and

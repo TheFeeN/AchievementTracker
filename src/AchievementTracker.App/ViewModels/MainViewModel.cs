@@ -2917,12 +2917,71 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             StatusMessage = $"Checking library achievements… {done}/{queued}";
     }
 
-    private void OnSyncFinished(int succeeded, int failed, int total)
+    /// <summary>
+    /// The sync-problem banner at the top of the Steam tab (owner request, 15 August 2026).
+    /// </summary>
+    /// <remarks>
+    /// Bug SDHJ9Z: a friend's first sync hit two games Steam refused, and all he saw was a
+    /// sentence in the bottom-left corner that read as an account-wide privacy failure. His
+    /// verdict: <i>"if it's just a single game that is being flagged whilst other games are
+    /// showing correctly, then this can cause confusion."</i>
+    /// <para>
+    /// Three owner decisions are encoded here and must not be quietly changed.
+    /// <b>(1) It PERSISTS</b> until Show me or Dismiss — an auto-collapsing banner was proposed
+    /// and he overruled it: <i>"it needs to stay displayed until they click 'show me' or dismiss
+    /// it, as if they go away and come back, they may miss the error."</i>
+    /// <b>(2) It fires ONCE PER COMPLETED PASS</b>, never per failure — Steam threw three 500s
+    /// in two minutes in his friend's log, and per-failure firing would talk over him.
+    /// <b>(3) The wording must say how many games, that the rest are fine, and that the user's
+    /// settings are not the cause.</b> That last claim is honest by construction: an
+    /// account-wide fault hard-stops the walk and raises <c>Paused</c> instead, so reaching
+    /// <c>Finished</c> with failures PROVES other games succeeded.
+    /// </para>
+    /// </remarks>
+    [ObservableProperty]
+    private bool isSyncProblemVisible;
+
+    [ObservableProperty]
+    private string syncProblemHeadline = "";
+
+    [ObservableProperty]
+    private string syncProblemDetail = "";
+
+    [RelayCommand]
+    private void DismissSyncProblem() => IsSyncProblemVisible = false;
+
+    /// <summary>Show me: Settings > Steam already lists the affected games.</summary>
+    [RelayCommand]
+    private async Task ShowSyncProblems()
     {
-        StatusMessage = failed == 0
-            ? $"Library achievement check complete ({total} games)."
-            : $"Library achievement check finished — {succeeded} of {total} checked; " +
-              $"{failed} couldn't be reached and will be retried.";
+        IsSyncProblemVisible = false;
+        await OpenSettings();
+    }
+
+    // Internal for checks (the OnStateRefreshed precedent above): the banner's whole contract is
+    // in this method's branches, and driving it directly is what lets a check pin the wording,
+    // the counts, and the clean-pass retirement without standing up a live sync.
+    internal void OnSyncFinished(int succeeded, int failed, int total)
+    {
+        if (failed == 0)
+        {
+            StatusMessage = $"Library achievement check complete ({total} games).";
+            // A clean pass retires a banner left over from an earlier one: the problem it
+            // named is gone, so leaving it up would be a lie the user has to dismiss.
+            IsSyncProblemVisible = false;
+            return;
+        }
+
+        // The resting truth, kept in the status bar after the banner is dismissed.
+        StatusMessage = $"Synced {succeeded} of {total} games.";
+
+        SyncProblemHeadline = failed == 1
+            ? $"1 game couldn't sync. The other {succeeded} are up to date."
+            : $"{failed} games couldn't sync. The other {succeeded} are up to date.";
+        SyncProblemDetail =
+            "Steam didn't return their data. They'll be retried automatically — " +
+            "this isn't a problem with your account or privacy settings.";
+        IsSyncProblemVisible = true;
     }
 
     partial void OnSearchTextChanged(string value) => GamesView.Refresh();
