@@ -4,59 +4,121 @@
         Title="Welcome to Achievement Tracker" Width="520" SizeToContent="Height"
         WindowStartupLocation="CenterOwner" ResizeMode="NoResize" ShowInTaskbar="False"
         Background="{DynamicResource BgPanel}">
-    <StackPanel Margin="26,22,26,20">
+    <Grid Margin="26,22,26,20">
 
-        <TextBlock Text="Welcome to Achievement Tracker" Foreground="{DynamicResource TextPrimary}"
-                   FontSize="19" HorizontalAlignment="Center" />
-        <TextBlock Foreground="{DynamicResource TextMuted}" FontSize="13" TextWrapping="Wrap"
-                   TextAlignment="Center" Margin="0,6,0,18"
-                   Text="Which platform would you like to connect first? You can add the others straight after." />
+        <!-- 1. Which platform first. One at a time (owner decision): meeting three credential
+             systems at once is what loses people. Another is offered only after the first. -->
+        <StackPanel x:Name="ChoosePanel">
+            <TextBlock Text="Welcome to Achievement Tracker" Foreground="{DynamicResource TextPrimary}"
+                       FontSize="19" HorizontalAlignment="Center" />
+            <TextBlock x:Name="ChooseSubtitle" Foreground="{DynamicResource TextMuted}" FontSize="13"
+                       TextWrapping="Wrap" TextAlignment="Center" Margin="0,6,0,18"
+                       Text="Which platform would you like to connect first? You can add the others straight after." />
+            <UniformGrid Columns="3" Margin="0,0,0,16">
+                <Button x:Name="SteamButton" Style="{StaticResource ActionButton}" Margin="0,0,4,0"
+                        Padding="8,12" Click="SteamButton_Click" AutomationProperties.Name="Connect Steam">
+                    <StackPanel>
+                        <TextBlock Text="Steam" Foreground="{DynamicResource TextPrimary}" FontSize="13"
+                                   HorizontalAlignment="Center" />
+                        <TextBlock Text="a free API key" Foreground="{DynamicResource TextMuted}"
+                                   FontSize="11" HorizontalAlignment="Center" Margin="0,3,0,0" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="XboxButton" Style="{StaticResource ActionButton}" Margin="4,0"
+                        Padding="8,12" Click="XboxButton_Click" AutomationProperties.Name="Connect Xbox">
+                    <StackPanel>
+                        <TextBlock Text="Xbox" Foreground="{DynamicResource TextPrimary}" FontSize="13"
+                                   HorizontalAlignment="Center" />
+                        <TextBlock Text="a free OpenXBL key" Foreground="{DynamicResource TextMuted}"
+                                   FontSize="11" HorizontalAlignment="Center" Margin="0,3,0,0" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="PsnButton" Style="{StaticResource ActionButton}" Margin="4,0,0,0"
+                        Padding="8,12" Click="PsnButton_Click" AutomationProperties.Name="Connect PlayStation">
+                    <StackPanel>
+                        <TextBlock Text="PlayStation" Foreground="{DynamicResource TextPrimary}" FontSize="13"
+                                   HorizontalAlignment="Center" />
+                        <TextBlock Text="a token from your browser" Foreground="{DynamicResource TextMuted}"
+                                   FontSize="11" HorizontalAlignment="Center" Margin="0,3,0,0"
+                                   TextWrapping="Wrap" TextAlignment="Center" />
+                    </StackPanel>
+                </Button>
+            </UniformGrid>
+            <Button x:Name="SkipButton" Style="{StaticResource ActionButton}" Padding="10,4"
+                    HorizontalAlignment="Center" Click="SkipButton_Click" Content="Skip for now"
+                    AutomationProperties.Name="Skip setup for now" />
+            <TextBlock x:Name="ChooseFooter" Foreground="{DynamicResource TextMuted}" FontSize="11"
+                       TextWrapping="Wrap" TextAlignment="Center" Margin="0,8,0,0"
+                       Text="You can set this up later from Settings at any time." />
+        </StackPanel>
 
-        <!-- One platform at a time (owner decision): meeting three credential systems at once
-             is what loses people. Adding another is offered only after the first succeeds. -->
-        <UniformGrid Columns="3" Margin="0,0,0,16">
-            <Button x:Name="SteamButton" Style="{StaticResource ActionButton}" Margin="0,0,4,0"
-                    Padding="8,12" Click="SteamButton_Click"
-                    AutomationProperties.Name="Connect Steam">
+        <!-- 2. One instruction at a time. Skip stays available on every step, so this looks like
+             a wall and never is one. -->
+        <StackPanel x:Name="StepPanel" Visibility="Collapsed">
+            <DockPanel Margin="0,0,0,14">
+                <TextBlock x:Name="StepCounter" DockPanel.Dock="Left" Foreground="{DynamicResource TextMuted}"
+                           FontSize="11" VerticalAlignment="Center" Margin="0,0,10,0" Text="Step 1 of 3" />
+                <ProgressBar x:Name="StepProgress" Height="3" Minimum="0" Maximum="1" Value="0"
+                             Background="{DynamicResource BgControl}" Foreground="{DynamicResource Accent}"
+                             BorderThickness="0" />
+            </DockPanel>
+
+            <TextBlock x:Name="StepTitle" Foreground="{DynamicResource TextPrimary}" FontSize="15"
+                       TextWrapping="Wrap" Margin="0,0,0,5" />
+            <TextBlock x:Name="StepBody" Foreground="{DynamicResource TextMuted}" FontSize="12.5"
+                       TextWrapping="Wrap" LineHeight="19" Margin="0,0,0,12" />
+
+            <TextBlock x:Name="InputLabel" Foreground="{DynamicResource TextMuted}" FontSize="11"
+                       Margin="0,0,0,3" Visibility="Collapsed" />
+            <TextBox x:Name="InputBox" Margin="0,0,0,12" Padding="7,5" Visibility="Collapsed"
+                     Background="{DynamicResource BgItem}" Foreground="{DynamicResource TextPrimary}"
+                     BorderBrush="{DynamicResource BorderMuted}" BorderThickness="1"
+                     KeyDown="InputBox_KeyDown" />
+
+            <Border x:Name="MessageBox_" Padding="10,8" Margin="0,0,0,12" Visibility="Collapsed"
+                    Background="{DynamicResource BgItem}" BorderThickness="3,0,0,0"
+                    BorderBrush="{DynamicResource Accent}">
                 <StackPanel>
-                    <TextBlock Text="Steam" Foreground="{DynamicResource TextPrimary}"
-                               FontSize="13" HorizontalAlignment="Center" />
-                    <TextBlock Text="a free API key" Foreground="{DynamicResource TextMuted}"
-                               FontSize="11" HorizontalAlignment="Center" Margin="0,3,0,0" />
+                    <TextBlock x:Name="MessageHeadline" Foreground="{DynamicResource TextPrimary}"
+                               FontSize="12.5" TextWrapping="Wrap" />
+                    <TextBlock x:Name="MessageDetail" Foreground="{DynamicResource TextMuted}"
+                               FontSize="12" TextWrapping="Wrap" Margin="0,3,0,0" Visibility="Collapsed" />
+                    <Button x:Name="MessageFixButton" Style="{StaticResource ActionButton}" Padding="8,2"
+                            Margin="0,7,0,0" HorizontalAlignment="Left" Visibility="Collapsed"
+                            Click="MessageFixButton_Click" Content="Open the page that fixes this" />
                 </StackPanel>
-            </Button>
-            <Button x:Name="XboxButton" Style="{StaticResource ActionButton}" Margin="4,0"
-                    Padding="8,12" Click="XboxButton_Click"
-                    AutomationProperties.Name="Connect Xbox">
-                <StackPanel>
-                    <TextBlock Text="Xbox" Foreground="{DynamicResource TextPrimary}"
-                               FontSize="13" HorizontalAlignment="Center" />
-                    <TextBlock Text="a free OpenXBL key" Foreground="{DynamicResource TextMuted}"
-                               FontSize="11" HorizontalAlignment="Center" Margin="0,3,0,0" />
-                </StackPanel>
-            </Button>
-            <Button x:Name="PsnButton" Style="{StaticResource ActionButton}" Margin="4,0,0,0"
-                    Padding="8,12" Click="PsnButton_Click"
-                    AutomationProperties.Name="Connect PlayStation">
-                <StackPanel>
-                    <TextBlock Text="PlayStation" Foreground="{DynamicResource TextPrimary}"
-                               FontSize="13" HorizontalAlignment="Center" />
-                    <TextBlock Text="a token from your browser" Foreground="{DynamicResource TextMuted}"
-                               FontSize="11" HorizontalAlignment="Center" Margin="0,3,0,0"
-                               TextWrapping="Wrap" TextAlignment="Center" />
-                </StackPanel>
-            </Button>
-        </UniformGrid>
+            </Border>
 
-        <!-- Skip is on every screen and is REMEMBERED (owner decision). It must look like a
-             wall and never be one. -->
-        <Button x:Name="SkipButton" Style="{StaticResource ActionButton}" Padding="10,4"
-                HorizontalAlignment="Center" Click="SkipButton_Click"
-                AutomationProperties.Name="Skip setup for now"
-                Content="Skip for now" />
-        <TextBlock Foreground="{DynamicResource TextMuted}" FontSize="11" TextWrapping="Wrap"
-                   TextAlignment="Center" Margin="0,8,0,0"
-                   Text="You can set this up later from Settings at any time." />
+            <DockPanel>
+                <Button x:Name="StepSkipButton" DockPanel.Dock="Left" Style="{StaticResource ActionButton}"
+                        Padding="8,3" Click="SkipButton_Click" Content="Skip for now"
+                        AutomationProperties.Name="Skip setup for now" />
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button x:Name="BackButton" Style="{StaticResource ActionButton}" Padding="10,3"
+                            Margin="0,0,7,0" Click="BackButton_Click" Content="Back" />
+                    <Button x:Name="NextButton" Style="{StaticResource ActionButton}" Padding="14,3"
+                            Click="NextButton_Click" Content="Next" />
+                </StackPanel>
+            </DockPanel>
+        </StackPanel>
 
-    </StackPanel>
+        <!-- 3. The only place another platform is offered (owner decision). -->
+        <StackPanel x:Name="DonePanel" Visibility="Collapsed">
+            <TextBlock x:Name="DoneHeadline" Foreground="{DynamicResource UnlockGreen}" FontSize="16"
+                       TextWrapping="Wrap" TextAlignment="Center" />
+            <TextBlock x:Name="DoneDetail" Foreground="{DynamicResource TextMuted}" FontSize="13"
+                       TextWrapping="Wrap" TextAlignment="Center" Margin="0,4,0,16" />
+            <TextBlock x:Name="AddAnotherLabel" Foreground="{DynamicResource TextMuted}" FontSize="12.5"
+                       TextAlignment="Center" Margin="0,0,0,10" Text="Add another platform?" />
+            <UniformGrid x:Name="AddAnotherGrid" Columns="2" Margin="0,0,0,16">
+                <Button x:Name="AddFirstButton" Style="{StaticResource ActionButton}" Margin="0,0,4,0"
+                        Padding="8,10" Click="AddAnotherButton_Click" />
+                <Button x:Name="AddSecondButton" Style="{StaticResource ActionButton}" Margin="4,0,0,0"
+                        Padding="8,10" Click="AddAnotherButton_Click" />
+            </UniformGrid>
+            <Button x:Name="FinishButton" Style="{StaticResource ActionButton}" Padding="16,4"
+                    HorizontalAlignment="Center" Click="FinishButton_Click" Content="Finish" />
+        </StackPanel>
+
+    </Grid>
 </Window>

@@ -32,11 +32,24 @@ public partial class MainWindow : Window
     /// rather than another drawer: it is its own flow, and the drawer is already the Settings
     /// surface this hands off to.
     /// </summary>
-    internal Task<Views.WelcomeChoice> ShowWelcomeAsync()
+    internal Task<Views.WelcomeChoice> ShowWelcomeAsync(
+        Core.Storage.AppSettings settings,
+        Func<Views.WelcomeChoice, string, string, Task<SetupResult>> connect)
     {
-        var window = new Views.WelcomeWindow { Owner = this };
+        var window = new Views.WelcomeWindow(settings, connect, OfferXboxRealtimeAsync) { Owner = this };
         window.ShowDialog();
-        return Task.FromResult(window.Choice);
+        return Task.FromResult(window.Skipped ? Views.WelcomeChoice.Skipped : Views.WelcomeChoice.Steam);
+    }
+
+    /// <summary>
+    /// The optional Xbox real-time sign-in, offered on the Xbox path after the key works. Reuses
+    /// the existing connect window rather than repeating Microsoft's device-code flow.
+    /// </summary>
+    private Task OfferXboxRealtimeAsync()
+    {
+        var dialog = new Views.XboxLiveConnectWindow(null) { Owner = this };
+        dialog.ShowDialog();
+        return Task.CompletedTask;
     }
 
     internal Task<bool> ShowSettingsDrawerAsync(Views.SettingsPanel panel)

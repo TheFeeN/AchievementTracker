@@ -740,7 +740,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     /// <see cref="SettingsHost"/> precedent, so the decision logic below can be driven by a
     /// check without standing up WPF.
     /// </summary>
-    internal Func<Task<Views.WelcomeChoice>>? WelcomeHost { get; set; }
+    internal Func<AppSettings, Func<Views.WelcomeChoice, string, string, Task<SetupResult>>, Task<Views.WelcomeChoice>>? WelcomeHost { get; set; }
 
     /// <summary>
     /// True while not one platform is connected. Drives the "Set up a platform" button, which
@@ -755,6 +755,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     /// </summary>
     internal static bool ShouldShowWelcome(AppSettings settings) =>
         settings.HasNoPlatformConnected && !settings.OnboardingSkipped;
+
 
     /// <summary>
     /// Called once after startup. Offers the welcome on a fresh install, and remembers a skip
@@ -778,22 +779,41 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         await RunWelcomeAsync(host);
     }
 
-    private async Task RunWelcomeAsync(Func<Task<Views.WelcomeChoice>> host)
+    private async Task RunWelcomeAsync(
+        Func<AppSettings, Func<Views.WelcomeChoice, string, string, Task<SetupResult>>, Task<Views.WelcomeChoice>> host)
     {
-        var choice = await host();
+        var choice = await host(_settings, ConnectPlatformAsync);
         if (choice == Views.WelcomeChoice.Skipped)
         {
             _settings.OnboardingSkipped = true;
             SettingsStore.Save(_settings);
-            return;
         }
 
-        // Stage 1 hands off to the platform's existing Settings tab. Stages 2 to 4 replace this
-        // with the in-window stepper; until then the "where do I start" problem is still solved,
-        // and nothing dead ships in the meantime.
-        await OpenSettings();
+        // The wizard writes settings itself, so reload and re-point everything exactly as a
+        // Settings save does. Without this, a platform connected during setup would not appear
+        // until the app restarted.
+        await ReloadAfterSettingsChangeAsync();
         HasNoPlatformConnected = _settings.HasNoPlatformConnected;
     }
+
+    /// <summary>
+    /// Validates one platform's credential and saves it, for the first-run wizard. Delegates to
+    /// <see cref="PlatformSetup"/>, which is also what the Settings panel's Apply methods use, so
+    /// "what gets written when a credential is accepted" exists in exactly one place.
+    /// </summary>
+    internal Task<SetupResult> ConnectPlatformAsync(
+        Views.WelcomeChoice platform, string firstInput, string secondInput) => platform switch
+    {
+        // Steam collects the key on its first step and the profile on its last, so both arrive
+        // together here.
+        Views.WelcomeChoice.Steam =>
+            PlatformSetup.ConnectSteamAsync(_settings, App.Http, firstInput, secondInput),
+        Views.WelcomeChoice.Xbox =>
+            PlatformSetup.ConnectXboxAsync(_settings, App.Http, App.XboxRequests, secondInput),
+        Views.WelcomeChoice.PlayStation =>
+            PlatformSetup.ConnectPsnAsync(_settings, App.Http, secondInput),
+        _ => Task.FromResult(new SetupResult(false, "Nothing to connect.")),
+    };
 
     [RelayCommand]
     private async Task OpenSettings()
@@ -806,6 +826,17 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         var saved = await host(panel);
         if (!saved && !panel.HasSaved) return;
 
+        await ReloadAfterSettingsChangeAsync();
+    }
+
+    /// <summary>
+    /// Re-reads settings and re-points everything that holds them, after ANY path that writes
+    /// them. Shared by the Settings panel and the first-run wizard: the wizard saves settings
+    /// itself, and without this a platform connected during setup would not appear until the app
+    /// was restarted.
+    /// </summary>
+    private async Task ReloadAfterSettingsChangeAsync()
+    {
         _foregroundLoad.CancelCurrent();
         _settings = SettingsStore.Load();
         // Re-open storage so a Steam account validated in this settings session

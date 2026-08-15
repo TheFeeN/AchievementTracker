@@ -5336,6 +5336,46 @@ internal static partial class Program
         });
     }
 
+    // 0.53.8 — the first-run wizard, and the defect the owner found smoking 0.53.7: the welcome
+    // rendered with a LIGHT title bar against the dark app. WPF themes the content from dynamic
+    // resources, but the window chrome belongs to Windows, and only the DWM call in
+    // NativeTitleBar follows the app's theme. Every other window already called it; this one was
+    // missed, and nothing but an eye on the screen would have caught it.
+    //
+    // The step content is pinned too. Each platform's steps are the only place the app tells a
+    // newcomer where to go, so losing a link silently returns setup to "work it out yourself".
+    private static Task CheckWelcomeWizardStepsAndTitleBarAsync()
+    {
+        var welcome = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
+            "src", "AchievementTracker.App", "Views", "WelcomeWindow.xaml.cs"));
+
+        // Themed like every other window.
+        True(welcome.Contains("NativeTitleBar.ApplyWhenReady(this)", StringComparison.Ordinal));
+
+        // Every page a newcomer is sent to, and the owner's decision that Steam's privacy step
+        // exists at all: it is the silent failure that makes an empty library look like a bug.
+        foreach (var url in new[]
+                 {
+                     "https://steamcommunity.com/dev/apikey",
+                     "https://xbl.io",
+                     "https://www.playstation.com",
+                     "https://ca.account.sony.com/api/v1/ssocookie",
+                 })
+        {
+            True(welcome.Contains(url, StringComparison.Ordinal));
+        }
+        True(welcome.Contains("PlatformSetup.SteamPrivacyUrl", StringComparison.Ordinal));
+
+        // The Xbox real-time sign-in is offered on the Xbox path only, and stays optional.
+        True(welcome.Contains("OffersXboxRealtime: true", StringComparison.Ordinal));
+
+        // Validation happens on exactly three steps, one per platform: any more would mean a
+        // platform asking twice, any fewer that one never checks its credential at all.
+        Equal(3, CountOf(welcome, "Validates: true"));
+
+        return Task.CompletedTask;
+    }
+
     // 0.53.7 — first-run onboarding, stage 1. The welcome appears on a fresh install and never
     // nags: the owner chose on 15 August 2026 that "Skip for now" is REMEMBERED, because showing
     // it every launch until something connects would badger anyone who just wants to look around
