@@ -48,6 +48,13 @@ friends-*/
 # history rewrite removes it. The repository has no zip that belongs in it.
 /*.zip
 
+# Bug reports received from other people (owner request, 15 August 2026). Logs,
+# events.ndjson and bug-report-*.txt sent by a tester carry THEIR account
+# identifiers, library and timestamps -- never publish them. Kept here rather
+# than in the app's diagnostics folder because TrimOldReports prunes that one to
+# the newest five reports and would destroy a copy left there for safekeeping.
+bug-reports/
+
 # ---------------------------------------------------------------------------
 # Owner decision, 15 August 2026: the GitHub repository carries the APP ONLY.
 # The project records and the research/audit archive stay on this machine and

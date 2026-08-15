@@ -157,21 +157,19 @@ decrypt them, and each credential is sent only to its corresponding service.
 - `src/AchievementTracker.App` — WPF desktop UI (.NET 10).
 - `src/AchievementTracker.Checks` — offline fixture checks for all platforms.
 
-## A note on the design records
+## About the docs folder
 
-This repository carries the **application only**. The project's working records —
-session handoffs, feature-request and acceptance state, and the full audit and
-research archive — are kept privately and are not published, so the `docs/…`
-filenames referenced throughout this README name documents that live outside
-this repository.
+This repository holds the application only. Most of the `docs/…` files named
+elsewhere in this README are kept privately and aren't published here.
 
-The exceptions, which ship because they belong with the code, are
-`docs/THIRD-PARTY-NOTICES.md`, `docs/RELEASE-README.md`, and
-**`docs/RESEARCH-SUMMARY.md`** — the last being a one-entry-per-thread summary of
-everything investigated for this project and how each investigation ended,
-including the routes that were researched and found impossible, with reasons. If
-you want to know why PlayStation has no real-time trophy push while Xbox does,
-that file is the short answer.
+Three do ship with the code:
+
+- **`docs/RESEARCH-SUMMARY.md`** — what was looked into for this project and how
+  each one turned out, including the ideas that proved impossible and why. If
+  you want to know why Xbox gets real-time unlocks and PlayStation doesn't,
+  that's the short answer.
+- **`docs/RELEASE-README.md`** — the setup guide that goes out with each build.
+- **`docs/THIRD-PARTY-NOTICES.md`** — licences for the libraries used.
 
 Current source is **v0.53.1** (14 August 2026); the latest owner-confirmed milestone is
 **v0.53.0 (14 August 2026)**, which consolidated twenty-four owner-confirmed features into
