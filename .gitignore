@@ -48,6 +48,11 @@ friends-*/
 # history rewrite removes it. The repository has no zip that belongs in it.
 /*.zip
 
+# A local convenience shortcut for cutting a publish build by double-clicking
+# (owner request, 15 August 2026: kept off GitHub). tools\publish.ps1 is the real
+# entry point and IS published; this is just a wrapper so no path has to be typed.
+/Make Publish Build.cmd
+
 # Bug reports received from other people (owner request, 15 August 2026). Logs,
 # events.ndjson and bug-report-*.txt sent by a tester carry THEIR account
 # identifiers, library and timestamps -- never publish them. Kept here rather

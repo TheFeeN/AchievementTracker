@@ -91,7 +91,40 @@ if ($Zip) {
     # reading, so the zip would race to include itself.
     $zipPath = Join-Path $root "publish\$version.zip"
     if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
-    Compress-Archive -Path (Join-Path $out '*') -DestinationPath $zipPath -CompressionLevel Optimal
+
+    # Compress-Archive writes a non-terminating error and still leaves a stub zip behind when a
+    # file is locked -- a freshly written exe often is, briefly, while antivirus reads it. The
+    # first version of this script announced "Zipped for upload" over a 0.0 MB stub, which is
+    # exactly the kind of cheerful lie the rest of this project exists to avoid. Retry, then
+    # verify the result is real before claiming anything.
+    $zipped = $false
+    foreach ($attempt in 1..3) {
+        try {
+            Compress-Archive -Path (Join-Path $out '*') -DestinationPath $zipPath `
+                -CompressionLevel Optimal -ErrorAction Stop
+            $zipped = $true
+            break
+        }
+        catch {
+            if (Test-Path $zipPath) { Remove-Item $zipPath -Force -ErrorAction SilentlyContinue }
+            if ($attempt -lt 3) {
+                Write-Host ("  zip attempt {0} failed ({1}); retrying in 3s..." -f $attempt, $_.Exception.GetType().Name) -ForegroundColor DarkGray
+                Start-Sleep -Seconds 3
+            }
+        }
+    }
+
+    # A zip smaller than the exe cannot contain it, whatever the exit status said.
+    $exeBytes = (Get-Item $exe).Length
+    if (-not $zipped -or -not (Test-Path $zipPath) -or (Get-Item $zipPath).Length -lt ($exeBytes / 4)) {
+        if (Test-Path $zipPath) { Remove-Item $zipPath -Force -ErrorAction SilentlyContinue }
+        Write-Host ""
+        Write-Host "ZIP FAILED. The folder above is complete and usable; only the archive is missing." -ForegroundColor Red
+        Write-Host "Something is holding the exe open (antivirus, or a running copy). Try again in a moment," -ForegroundColor Red
+        Write-Host "or zip publish\$version\ yourself from Explorer." -ForegroundColor Red
+        exit 1
+    }
+
     Write-Host ""
     Write-Host ("Zipped for upload: {0} ({1:N1} MB)" -f $zipPath, ((Get-Item $zipPath).Length / 1MB)) -ForegroundColor Green
 }
