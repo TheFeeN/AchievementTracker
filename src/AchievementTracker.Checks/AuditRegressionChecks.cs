@@ -5366,6 +5366,19 @@ internal static partial class Program
         style = style[..style.IndexOf("</Style>", StringComparison.Ordinal)];
         Equal(0, CountOf(style, "Opacity"));
 
+        // Hovering must ANSWER. Owner-reported: the row gave no visible response because hover
+        // painted BgItem, which is a few shades off the panel behind it. BgControl is the app's
+        // raised surface and is the one that actually reads, so the trigger is pinned to it
+        // rather than merely to "some hover trigger exists".
+        True(style.Contains("Property=\"IsMouseOver\" Value=\"True\"", StringComparison.Ordinal));
+        var hover = style[style.IndexOf("IsMouseOver", StringComparison.Ordinal)..];
+        hover = hover[..hover.IndexOf("</Trigger>", StringComparison.Ordinal)];
+        True(hover.Contains("{DynamicResource BgControl}", StringComparison.Ordinal));
+        True(!hover.Contains("{DynamicResource BgItem}", StringComparison.Ordinal));
+
+        // And the pointer says "clickable" before any colour does.
+        True(style.Contains("Property=\"Cursor\" Value=\"Hand\"", StringComparison.Ordinal));
+
         return Task.CompletedTask;
     }
 

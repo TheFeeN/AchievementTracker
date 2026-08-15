@@ -302,6 +302,8 @@
             <Style x:Key="GameListItem" TargetType="ListBoxItem">
                 <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                 <Setter Property="Padding" Value="0" />
+                <!-- The pointer alone says "this is clickable" before any colour does. -->
+                <Setter Property="Cursor" Value="Hand" />
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="ListBoxItem">
@@ -310,9 +312,17 @@
                                 <ContentPresenter />
                             </Border>
                             <ControlTemplate.Triggers>
+                                <!-- Owner-reported 15 August 2026: hovering a row gave no visible
+                                     answer. It was BgItem, which sits a few shades off BgPanel and
+                                     reads as nothing. BgControl is the app's clearly-raised
+                                     surface, and the translucent accent border hints at the
+                                     selection colour without being mistaken FOR a selection,
+                                     which stays a solid accent border over an accent fill. -->
                                 <Trigger Property="IsMouseOver" Value="True">
                                     <Setter TargetName="Chrome" Property="Background"
-                                            Value="{DynamicResource BgItem}" />
+                                            Value="{DynamicResource BgControl}" />
+                                    <Setter TargetName="Chrome" Property="BorderBrush"
+                                            Value="{DynamicResource AccentSelection}" />
                                 </Trigger>
                                 <Trigger Property="IsSelected" Value="True">
                                     <Setter TargetName="Chrome" Property="Background"
