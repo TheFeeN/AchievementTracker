@@ -120,8 +120,17 @@ public partial class WelcomeWindow : Window
 
     private void Begin(WelcomeChoice platform)
     {
+        var steps = StepsFor(platform);
+        // A platform with no steps has nothing to show, and stepping into it crashed the app
+        // once already (a phantom "add another" button carrying Skipped). Returning to the
+        // choices is the honest fallback and cannot fail.
+        if (steps.Count == 0)
+        {
+            Show(Panel.Choose);
+            return;
+        }
         _platform = platform;
-        _steps = StepsFor(platform);
+        _steps = steps;
         _index = 0;
         _firstInput = "";
         Show(Panel.Step);
@@ -226,24 +235,57 @@ public partial class WelcomeWindow : Window
         DoneHeadline.Text = $"{name} connected";
         DoneDetail.Text = headline ?? "It is syncing in the background.";
 
-        var remaining = new List<WelcomeChoice>();
-        if (!_settings.IsConfigured && _platform != WelcomeChoice.Steam) remaining.Add(WelcomeChoice.Steam);
-        if (!_settings.IsXboxConfigured && _platform != WelcomeChoice.Xbox) remaining.Add(WelcomeChoice.Xbox);
-        if (!_settings.IsPsnConfigured && _platform != WelcomeChoice.PlayStation) remaining.Add(WelcomeChoice.PlayStation);
+        var remaining = RemainingPlatforms(_settings);
 
         AddAnotherLabel.Visibility = remaining.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         AddAnotherGrid.Visibility = remaining.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        ConfigureAddButton(AddFirstButton, remaining.ElementAtOrDefault(0));
-        ConfigureAddButton(AddSecondButton, remaining.ElementAtOrDefault(1));
+        var (first, second) = AddButtonChoices(remaining);
+        ConfigureAddButton(AddFirstButton, first);
+        ConfigureAddButton(AddSecondButton, second);
 
         Show(Panel.Done);
     }
 
+    /// <summary>
+    /// Which platform each of the two "add another" buttons shows, or null when that button
+    /// should be hidden.
+    /// </summary>
+    /// <remarks>
+    /// ⚠ Extracted so it can be checked, because this is exactly where the 0.53.8 defect lived
+    /// and a check on <see cref="RemainingPlatforms"/> alone did NOT catch it: that list was
+    /// right both before and after. The bug was reading it with <c>ElementAtOrDefault</c>, and
+    /// <see cref="WelcomeChoice"/> is a VALUE type, so "or default" is
+    /// <see cref="WelcomeChoice.Skipped"/> rather than null. The second button stayed visible,
+    /// the label switch's catch-all named it PlayStation, and clicking it ran <c>Begin(Skipped)</c>
+    /// whose step list is empty, so <c>RenderStep</c> indexed [0] and crashed the app.
+    /// </remarks>
+    internal static (WelcomeChoice? First, WelcomeChoice? Second) AddButtonChoices(
+        IReadOnlyList<WelcomeChoice> remaining) =>
+        (remaining.Count > 0 ? remaining[0] : null,
+         remaining.Count > 1 ? remaining[1] : null);
+
+    /// <summary>
+    /// The platforms still worth offering. Reads the saved connection flags rather than tracking
+    /// what this window has done, so it cannot disagree with what is actually configured.
+    /// </summary>
+    internal static IReadOnlyList<WelcomeChoice> RemainingPlatforms(AppSettings settings)
+    {
+        var remaining = new List<WelcomeChoice>();
+        if (!settings.IsConfigured) remaining.Add(WelcomeChoice.Steam);
+        if (!settings.IsXboxConfigured) remaining.Add(WelcomeChoice.Xbox);
+        if (!settings.IsPsnConfigured) remaining.Add(WelcomeChoice.PlayStation);
+        return remaining;
+    }
+
     private static void ConfigureAddButton(System.Windows.Controls.Button button, WelcomeChoice? choice)
     {
-        if (choice is null)
+        // Skipped is not a platform, so it hides too. The old catch-all arm below turned any
+        // unexpected value into a PlayStation button, which is what made the defect invisible
+        // until it crashed.
+        if (choice is null or WelcomeChoice.Skipped)
         {
             button.Visibility = Visibility.Collapsed;
+            button.Tag = null;
             return;
         }
         button.Visibility = Visibility.Visible;
@@ -252,7 +294,8 @@ public partial class WelcomeWindow : Window
         {
             WelcomeChoice.Steam => "Steam",
             WelcomeChoice.Xbox => "Xbox",
-            _ => "PlayStation",
+            WelcomeChoice.PlayStation => "PlayStation",
+            _ => "",
         };
     }
 

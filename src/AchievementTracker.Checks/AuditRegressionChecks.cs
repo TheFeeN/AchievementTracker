@@ -5336,6 +5336,76 @@ internal static partial class Program
         });
     }
 
+    // 0.53.9 — the "add another platform" screen offered PlayStation TWICE after Steam and Xbox
+    // were connected, and clicking the phantom one crashed the app.
+    //
+    // One root cause behind both. The buttons were filled with ElementAtOrDefault, and
+    // WelcomeChoice is a VALUE type, so "or default" is WelcomeChoice.Skipped rather than null.
+    // The second button therefore stayed visible; the label switch's catch-all arm named anything
+    // unrecognised "PlayStation", which hid the mistake; and clicking it ran Begin(Skipped),
+    // whose step list is empty, so RenderStep indexed [0] and threw
+    // ArgumentOutOfRangeException straight into the fatal handler.
+    //
+    // Pinned as data rather than pixels: the button count follows from this list, so getting the
+    // list right is what stops the screen lying.
+    private static Task CheckWelcomeOffersEachRemainingPlatformOnceAsync()
+    {
+        var none = new AppSettings();
+        Equal(3, App.Views.WelcomeWindow.RemainingPlatforms(none).Count);
+
+        var steam = new AppSettings { SteamId64 = "76561198000000001", ApiKeyProtected = "x" };
+        var afterSteam = App.Views.WelcomeWindow.RemainingPlatforms(steam);
+        Equal(2, afterSteam.Count);
+        True(!afterSteam.Contains(App.Views.WelcomeChoice.Steam));
+
+        // The reported case: Steam and Xbox done, so exactly ONE offer remains.
+        var steamAndXbox = new AppSettings
+        {
+            SteamId64 = "76561198000000001",
+            ApiKeyProtected = "x",
+            XboxXuid = "2500000000000000",
+            XboxApiKeyProtected = "x",
+        };
+        var afterBoth = App.Views.WelcomeWindow.RemainingPlatforms(steamAndXbox);
+        Equal(1, afterBoth.Count);
+        Equal(App.Views.WelcomeChoice.PlayStation, afterBoth[0]);
+
+        // All three connected offers nothing, and never Skipped.
+        var all = new AppSettings
+        {
+            SteamId64 = "76561198000000001",
+            ApiKeyProtected = "x",
+            XboxXuid = "2500000000000000",
+            XboxApiKeyProtected = "x",
+            PsnAccountId = "1234567890",
+            PsnNpssoProtected = "x",
+        };
+        Equal(0, App.Views.WelcomeWindow.RemainingPlatforms(all).Count);
+
+        // Skipped is never offerable, which is the value that crashed it.
+        foreach (var settings in new[] { none, steam, steamAndXbox, all })
+            True(!App.Views.WelcomeWindow.RemainingPlatforms(settings)
+                .Contains(App.Views.WelcomeChoice.Skipped));
+
+        // ⚠ AND THE HALF THAT ACTUALLY BROKE. A first version of this check pinned only the list
+        // above, which was correct BEFORE and AFTER the fix, so restoring the defect left it
+        // green. The fault was in reading that list into two buttons, so that is what has to be
+        // pinned: with one platform left the second button must be NULL, not a defaulted enum.
+        var (firstOfOne, secondOfOne) = App.Views.WelcomeWindow.AddButtonChoices(afterBoth);
+        Equal(App.Views.WelcomeChoice.PlayStation, firstOfOne);
+        True(secondOfOne is null);
+
+        var (firstOfNone, secondOfNone) = App.Views.WelcomeWindow.AddButtonChoices([]);
+        True(firstOfNone is null);
+        True(secondOfNone is null);
+
+        var (firstOfTwo, secondOfTwo) = App.Views.WelcomeWindow.AddButtonChoices(afterSteam);
+        True(firstOfTwo is not null && secondOfTwo is not null);
+        True(firstOfTwo != secondOfTwo);
+
+        return Task.CompletedTask;
+    }
+
     // 0.53.8 — the first-run wizard, and the defect the owner found smoking 0.53.7: the welcome
     // rendered with a LIGHT title bar against the dark app. WPF themes the content from dynamic
     // resources, but the window chrome belongs to Windows, and only the DWM call in
