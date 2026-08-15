@@ -25,22 +25,23 @@ is present but still being tested.
   release.
 
 **Working through a game**
-- **Search.** Find anything in a game's list by keyword or phrase.
+- **Search.** Filter a game's list by keyword or phrase, across both names and
+  descriptions.
 - **Pin.** Keep the ones you are chasing at the top of the list.
 - **Find guide.** Opens a Google search for that achievement, using the game and
-  achievement names. It works even while the app is still hiding the name.
+  achievement names. Handy for the ones whose description is still hidden.
 - **Reveal.** Click a hidden achievement to see what it is, on any platform,
   without unlocking it.
 
 **Unlocks as they happen**
-- **Steam, while you play.** Progress refreshes from Steam's own activity as you
-  go, with regular checks as a backstop.
+- **Steam, while you play.** Picked up from the Steam client's own files on your
+  PC, so it lands in about a second, with regular checks as a backstop.
 - **Xbox, in about a second.** Over a real-time connection, once it is set up.
   Progress tracking updates live too.
 - **PlayStation, seconds after the console.** It watches whichever game you are
   actually playing.
-- **Popups you control.** Eight positions, on whichever monitor you are using,
-  and they never take focus from your game. A short ping folds simultaneous
+- **Popups you control.** Eight positions, on whichever monitor the app window is
+  on, and they never take focus from your game. A short ping folds simultaneous
   unlocks into a single sound.
 - **Celebrations.** 100% completions, platinum trophies, and anything rarer than
   5% get their own styling.
@@ -49,17 +50,18 @@ is present but still being tested.
 - **A Stats tab.** Totals and completion, per-account roll-ups, rarest and
   latest unlocks, and unlocks per month.
 - **Your headline numbers.** Xbox Gamerscore and PlayStation trophy level, on
-  the account badges and in Stats.
+  the Stats tab and by hovering the account badges.
 - **A year at a glance.** A calendar of your unlock days, with opt-in streaks.
   Click any day to see exactly what you earned on it.
 - **Hunting goals.** Complete a game, reach a Gamerscore or trophy target, or
   finish what you have pinned, with optional soft deadlines.
 
 **Session recaps**
-- **A card for every session.** What you earned, and your progress before and
-  after.
+- **A card for each play session.** What you earned, and your progress before and
+  after. A session that earned nothing says so instead.
 - **One session, not two.** A crash, closing the app, or restarting the game
-  rejoins the session you were in rather than splitting the recap.
+  rejoins the session you were in rather than splitting the recap, as long as you
+  are back inside the resume window you set. Five minutes by default.
 - **Share it.** Copy the card straight to your clipboard, or save it as a PNG in
   one click once you have chosen a folder.
 - **While you were away.** A digest of anything earned with the app closed.
@@ -68,8 +70,9 @@ is present but still being tested.
 - **Flag the awkward ones.** Mark achievements as unobtainable, co-op, or
   glitched. A game whose only remaining ones are unobtainable reads as
   effectively complete.
-- **Partial syncs say so.** If it could not fetch everything, it tells you how
-  many, and what still worked.
+- **Partial syncs say so.** A Steam sync that could not fetch everything tells you
+  how many games it missed and how many are fine. Xbox and PlayStation say a
+  response was incomplete, without the counts.
 - **Health at a glance.** Settings reports on your connections and your cache
   without making a single service call.
 - **Bug reports stay local.** Written to a file on your machine, with nothing
@@ -83,15 +86,19 @@ is present but still being tested.
 - **Back it up.** Settings and cache save to a folder you choose, and restore
   together as one.
 - **Nothing phones home.** No telemetry, no crash reporting, no update check. It
-  talks to Valve, Microsoft, Sony and OpenXBL, and nothing else.
+  talks to Valve, Microsoft, Sony and OpenXBL, and nothing else. The one
+  exception is deliberate and yours: Find guide opens a Google search, which
+  means Google sees what you searched for.
 
 **Accessibility**
-- **Scale it.** The whole interface, anywhere from 100% to 175%.
+- **Scale it.** The main window, anywhere from 100% to 175%.
 - **Colour it.** Pick your own accent and background. An unreadable combination
   is refused rather than silently accepted.
-- **Every setting explained.** The reasoning sits behind a "?" beside each one.
-- **Keyboard and screen reader.** Navigate throughout by keyboard, with popups
-  and the status bar announced without stealing focus.
+- **Settings explained in place.** Most carry their reasoning behind a "?"
+  beside them, rather than sending you to a manual.
+- **Screen reader aware.** Unlock popups and the status bar announce themselves
+  without stealing focus, and lists and settings carry proper names. Keyboard
+  coverage is good but not complete: the achievement flags are right-click only.
 
 ---
 
@@ -103,13 +110,16 @@ It is a tracker, not an unlocker. Reading files on your own disk is not somethin
 anti-cheat systems act on.
 
 **This uses interfaces the platforms don't publish for third-party use.** Steam's
-API is official and documented. The Xbox and PlayStation routes are not: they work
-by talking to the same endpoints the official apps use. That is how every tool of
-this kind works, and it has been stable for years, but it is worth saying plainly,
-because automated access of this sort may sit outside those platforms' terms of
-service. The realistic worst case is a temporary rate limit, and the risk, such as
-it is, sits with the account you connect. If that is not a trade you want to make,
-connect only Steam.
+API is official and documented. The other two are not. PlayStation works by
+talking to the same endpoints Sony's own app uses. Xbox is different again: it
+goes through **OpenXBL**, an independent third party, because Microsoft publishes
+no API for reading your own achievements, so your Xbox data is fetched through
+their servers rather than Microsoft's. That is how tools of this kind work, and it
+has been stable for years, but it is worth saying plainly, because automated
+access of this sort may sit outside those platforms' terms of service. The
+realistic worst case is a temporary rate limit, and the risk, such as it is, sits
+with the account you connect. If that is not a trade you want to make, connect
+only Steam.
 
 One more caveat ships with the app, on how far you should trust the numbers
 themselves. Platforms report stale, missing, or contradictory data more often
@@ -153,7 +163,8 @@ The app walks you through each of these on first run, and every Settings tab
 links straight to the page you need. A few things worth knowing before you start:
 
 - **Steam.** The key is free, and any domain name works when you request one.
-  Your account must not be *limited*, meaning it has made at least one purchase.
+  Your account must not be *limited*, which means it needs to have spent about $5
+  on Steam at some point.
   Separately, your profile's **Game details** must be set to **Public**: it is a
   different toggle from overall profile visibility, and the achievement API
   returns nothing without it.
@@ -197,8 +208,10 @@ useful than a new one. Otherwise open a bug report and attach the file.
 
 That file is written to be safe to post publicly. It deliberately leaves out your
 credentials, account IDs, game names, Windows username and file paths, so you can
-attach the whole thing without exposing anything about yourself. Attach only the
-`bug-report-*.txt`, which already contains the recent diagnostic events.
+attach the whole thing without exposing your accounts or your identity. It does
+carry a random install code, so that several reports from the same person can be
+recognised as such, along with your Windows build, locale and time offset. Attach
+only the `bug-report-*.txt`, which already contains the recent diagnostic events.
 
 Anything involving credentials or data leaving your machine when it should not
 should go through private reporting instead. See [`SECURITY.md`](SECURITY.md).
