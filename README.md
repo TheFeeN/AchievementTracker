@@ -85,6 +85,22 @@ decrypt them, and each credential is sent only to its corresponding service.
 - `src/AchievementTracker.App` — WPF desktop UI (.NET 10).
 - `src/AchievementTracker.Checks` — offline fixture checks for all platforms.
 
+## A note on the design records
+
+This repository carries the **application only**. The project's working records —
+session handoffs, feature-request and acceptance state, and the full audit and
+research archive — are kept privately and are not published, so the `docs/…`
+filenames referenced throughout this README name documents that live outside
+this repository.
+
+The exceptions, which ship because they belong with the code, are
+`docs/THIRD-PARTY-NOTICES.md`, `docs/RELEASE-README.md`, and
+**`docs/RESEARCH-SUMMARY.md`** — the last being a one-entry-per-thread summary of
+everything investigated for this project and how each investigation ended,
+including the routes that were researched and found impossible, with reasons. If
+you want to know why PlayStation has no real-time trophy push while Xbox does,
+that file is the short answer.
+
 Current source is **v0.53.1** (14 August 2026); the latest owner-confirmed milestone is
 **v0.53.0 (14 August 2026)**, which consolidated twenty-four owner-confirmed features into
 thirteen committed entries — the headline being Xbox real-time presence push (launches AND
@@ -107,7 +123,7 @@ Gamerscore/trophy target, or finish what is pinned in a game, with honest comple
 write-once stamps, and optional soft deadlines picked from a themed Monday-first month
 grid), and **instant tab switches under image load** (decoding moved off the dispatcher
 behind a bounded decoded-image memo). Design record:
-[`docs/V12-FLAGS-GOALS-PLAN.md`](docs/V12-FLAGS-GOALS-PLAN.md). The `v0.51.0`
+`docs/V12-FLAGS-GOALS-PLAN.md`. The `v0.51.0`
 `publish-test` artifact could no longer open the local cache once it moved to schema v13/v14
 (2 August 2026) and **v15 (3 August 2026)**, which kept owner testing Debug-only until the
 **v0.52.0 roll ended that window on 6 August 2026**.
@@ -115,7 +131,7 @@ behind a bounded decoded-image memo). Design record:
 The previous milestone was **v0.50.0 (31 July 2026) — twenty-one features in one roll**,
 the project's largest: the whole
 DLC-separated achievement/trophy structure
-([`docs/DLC-SEPARATION-PLAN.md`](docs/DLC-SEPARATION-PLAN.md) — PSN trophy grouping, the
+(`docs/DLC-SEPARATION-PLAN.md` — PSN trophy grouping, the
 Xbox 1,000 G launch split, Sony's DLC names imported onto Xbox/Steam siblings, the
 full-library trophy sync), the game-deselect button with its status-line restore, the
 OpenXBL budget overhaul (one shared balance-aware scheduler, interactive requests
@@ -190,7 +206,7 @@ recap card** built end to end and living on its own **Recap tab** — the off-sc
 milestones, copy-to-clipboard, the configurable screenshot folder and the owner's
 file-name format (`0.51.10`–`0.51.29`); the removal of the PlayStation propagation probe,
 "Sync all trophy lists" and the temporary sample card (`0.51.26`, archived in
-[`docs/ARCHIVED-PSN-TOOLS.md`](docs/ARCHIVED-PSN-TOOLS.md)); **resumable play sessions**
+`docs/ARCHIVED-PSN-TOOLS.md`); **resumable play sessions**
 that survive the app closing or the game restarting (`0.51.30`, schema v13 — observed
 working on real play); the **recap that survives a restart** (`0.51.32`, schema v14); the
 three-minute empty-session threshold (`0.51.33`); and the audit fixes `0.51.34` and
@@ -208,31 +224,31 @@ deterministic suite is 308/308
 with clean Debug and Release warnings-as-errors builds, run as one command via
 `tools/validate.ps1`; the check-suite convention (including the deterministic
 watcher-clock harness) is documented in
-[`docs/CHECKS-CONVENTION.md`](docs/CHECKS-CONVENTION.md).
+`docs/CHECKS-CONVENTION.md`.
 
 Audit Phase 2 completed coordinated shutdown (M-01), cross-platform freshness/error normalization
 (M-02/M-03), atomic settings recovery (M-04), numbered/recoverable SQLite migrations (M-05),
 OpenXBL/retry-timing hardening (M-10), controlled image loading (M-06), and bounded structured
 diagnostics (M-12). The latest audit and its **Codex independent review** are in
-[`docs/DELTA-AUDIT-0.38.0.md`](docs/DELTA-AUDIT-0.38.0.md); every finding in it is fixed and
+`docs/DELTA-AUDIT-0.38.0.md`; every finding in it is fixed and
 owner-confirmed. Phase 3 was re-baselined on 20 July 2026
-([`docs/PHASE3-REASSESSMENT.md`](docs/PHASE3-REASSESSMENT.md)); its hygiene Package A is
+(`docs/PHASE3-REASSESSMENT.md`); its hygiene Package A is
 done (SDK pin, version-derived User-Agent, revocation checking everywhere, SQLite bundle
 advance, embedded symbols, unsigned-by-policy), Packages D (M-09) and E's Part 2 (M-11)
 are owner-accepted, and Packages C (M-07 accessibility,
-[`docs/PHASE3-M07-DESIGN.md`](docs/PHASE3-M07-DESIGN.md)) and B (M-08 contrast-safe
-theming + L-04, [`docs/PHASE3-M08-DESIGN.md`](docs/PHASE3-M08-DESIGN.md)) are
+`docs/PHASE3-M07-DESIGN.md`) and B (M-08 contrast-safe
+theming + L-04, `docs/PHASE3-M08-DESIGN.md`) are
 owner-accepted as of the v0.47.0 milestone (L-05 closed by owner decision).
 **Phase 3 completed
 25 July 2026** with the M-13 tail (injectable watcher clocks, `0.46.10`/`0.46.11`) and
 the owner's keep-the-runner decision
-([`docs/CHECKS-CONVENTION.md`](docs/CHECKS-CONVENTION.md)) — that audit has no unbuilt
+(`docs/CHECKS-CONVENTION.md`) — that audit has no unbuilt
 work remaining; every Phase 3 package is now fully owner-accepted. (Two later, separate
 application audits exist and are not covered by that sentence: round 1,
-[`docs/AUDIT-2026-07.md`](docs/AUDIT-2026-07.md), whose findings are all fixed as of
+`docs/AUDIT-2026-07.md`, whose findings are all fixed as of
 4 August 2026 bar five low verify-phase leads (re-verified 11 August — the long-carried
 count of "seven" was stale; two had been closed by later work); and round 2,
-[`docs/AUDIT-2026-08.md`](docs/AUDIT-2026-08.md), **effectively closed 5 August 2026** — all
+`docs/AUDIT-2026-08.md`, **effectively closed 5 August 2026** — all
 five confirmed highs built and every remaining lead given a verdict.) Root `publish/` is the
 milestone home (empty until the first roll under the 7 August 2026 artifact-first rule), and
 `publish-test/` holds a candidate artifact — currently **v0.52.59** — refreshed **only when the
