@@ -12,7 +12,7 @@ body:
 
         Near the top of that file is a six-character **fault code**. The same failure
         produces the same code on everyone's machine, so **search this repository's
-        issues for your code before filing** — if it is already reported, add what you
+        issues for your code before filing**. If it is already reported, add what you
         know to that issue instead of opening a new one. That is far more useful than
         a duplicate.
 
@@ -74,7 +74,7 @@ body:
       label: The bug report file
       description: |
         Drag the `bug-report-*.txt` file into this box to attach it. Attach that file
-        only — it already contains the recent diagnostic events, so there is no need to
+        only, which already contains the recent diagnostic events, so there is no need to
         send anything else from the diagnostics folder.
     validations:
       required: false
