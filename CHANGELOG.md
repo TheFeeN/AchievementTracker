@@ -24,8 +24,36 @@ verified in real use. Listed so you know they are there and can keep an eye on t
   unwatched for reasons that had nothing to do with them.
 - **Punctuation cleanup** (`0.53.10`). Em dashes removed from every message, label and
   tooltip in the app.
-- **The setup screen cannot crash when adding a second platform** (`0.53.9`). Finishing
-  one platform offered a duplicate button that failed when clicked.
+
+## 0.54.0, 15 August 2026
+
+### Features
+
+- **First-run setup walks you through it.** A fresh install asks which platform to
+  connect first, then steps through that one platform: short instructions with the page
+  you need one click away, and the connection checked before it says it worked.
+- **Steam setup catches the silent one.** It now tells you when your key is working but
+  your game details are private, which is the setting that otherwise leaves your library
+  looking empty for no visible reason.
+- **Add another platform** is offered once the first is done, so you never meet three
+  sign-ups at once, and platforms you have already connected drop out of the list.
+
+### Fixes
+
+- Clicking a game selects it on the first click. Clearing the orange new-achievement
+  highlight moved to a double-click or a right click.
+- Hovering a game row now visibly responds, so you can see what you are about to click.
+- The setup screen no longer offers a duplicate platform button, which could crash when
+  clicked (`0.53.9`).
+
+### Improvements
+
+- A selected game is highlighted in your accent colour instead of the system blue.
+- Settings, Health keeps each platform's rows together.
+- Bug reports point at the issue tracker and tell you to search your fault code first,
+  since the same problem produces the same code for everyone.
+- The what's-new dialog now also lists anything in the build that is still being tested,
+  rather than showing only finished work.
 
 ## 0.53.0, 14 August 2026
 

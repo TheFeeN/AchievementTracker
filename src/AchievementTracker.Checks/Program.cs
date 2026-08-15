@@ -8680,7 +8680,17 @@ internal static partial class Program
         var overlayEnd = xaml.IndexOf("x:Name=\"ConfirmOverlay\"", overlayAt, StringComparison.Ordinal);
         True(overlayEnd > overlayAt);
         var overlay = xaml[overlayAt..overlayEnd];
-        Equal(3, overlay.Split("<TextBlock Text=\"•\"").Length - 1);
+        // Four sections since 0.54.0: Features, Fixes, "Also improved", and "still being
+        // tested". The fourth exists because the other three are drawn from the owner's
+        // CONFIRMED set only, which was quietly hiding real fixes people were already running.
+        Equal(4, overlay.Split("<TextBlock Text=\"•\"").Length - 1);
+        True(overlay.Contains("still being tested", StringComparison.OrdinalIgnoreCase));
+        True(overlay.Contains("{Binding Testing}", StringComparison.Ordinal));
+
+        // ...and it is hidden when a release has nothing unverified, so it never shows an
+        // empty heading.
+        True(!new ReleaseNote("1.0.0", new DateOnly(2026, 8, 1), ["f"], [], []).HasTesting);
+        True(new ReleaseNote("1.0.0", new DateOnly(2026, 8, 1), ["f"], [], [], ["t"]).HasTesting);
 
         // Wiring: startup passes the gate constant rather than a hard-coded true, and the
         // constant is FALSE in Debug — the owner asked not to see this in his own builds.

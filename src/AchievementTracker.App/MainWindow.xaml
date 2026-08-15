@@ -1967,6 +1967,34 @@
                                                 </ItemsControl.ItemTemplate>
                                             </ItemsControl>
                                         </Expander>
+
+                                        <!-- Shipped but not verified in real use yet (owner
+                                             decision, 15 August 2026). Collapsed like "Also
+                                             improved" so it never competes with the finished
+                                             work, but present, because people are already
+                                             running this and deserve to know what to watch. -->
+                                        <Expander Header="Also in this build, still being tested"
+                                                  Margin="0,6,0,0"
+                                                  Foreground="{StaticResource TextMuted}"
+                                                  Visibility="{Binding HasTesting, Converter={StaticResource BoolToVis}}">
+                                            <ItemsControl ItemsSource="{Binding Testing}" Margin="0,6,0,0">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <Grid Margin="0,0,0,4">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="14" />
+                                                                <ColumnDefinition Width="*" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <TextBlock Text="•" FontSize="12" LineHeight="17"
+                                                                       Foreground="{StaticResource TextMuted}" />
+                                                            <TextBlock Grid.Column="1" Text="{Binding}" TextWrapping="Wrap"
+                                                                       FontSize="12" LineHeight="17"
+                                                                       Foreground="{StaticResource TextMuted}" />
+                                                        </Grid>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </Expander>
                                     </StackPanel>
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>

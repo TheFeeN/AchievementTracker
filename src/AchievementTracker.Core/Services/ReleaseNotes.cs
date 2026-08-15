@@ -13,10 +13,26 @@ public sealed record ReleaseNote(
     DateOnly Date,
     IReadOnlyList<string> Features,
     IReadOnlyList<string> Fixes,
-    IReadOnlyList<string> Improvements)
+    IReadOnlyList<string> Improvements,
+    IReadOnlyList<string>? InTesting = null)
 {
     /// <summary>True when the expander has anything to show.</summary>
     public bool HasImprovements => Improvements.Count > 0;
+
+    /// <summary>
+    /// Work that is in this build but has not been verified in real use yet.
+    /// </summary>
+    /// <remarks>
+    /// Owner decision, 15 August 2026. The other three sections are drawn from his CONFIRMED
+    /// set only, which is what keeps them trustworthy, but that rule was quietly hiding real
+    /// fixes that people were already running: <i>"Make sure they are in the patch notes though
+    /// for anyone to see. Whether it be 'in testing' or not."</i> Disclosing them under an
+    /// honest heading beats both hiding them and claiming them as finished. Optional, so a
+    /// release with nothing unverified simply omits the section.
+    /// </remarks>
+    public IReadOnlyList<string> Testing => InTesting ?? [];
+
+    public bool HasTesting => Testing.Count > 0;
 }
 
 /// <summary>
@@ -48,6 +64,38 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.54.0 — the confirmed set only in the three main sections (In Testing numbers 76, 78,
+        // 79, 85, 86, 90, 91+92+93 as one, 95, 96), with his own wording used verbatim in
+        // Features. "Still being tested" carries the work he could not confirm because he has
+        // not seen it happen, disclosed rather than hidden on his instruction.
+        new ReleaseNote(
+            "0.54.0",
+            new DateOnly(2026, 8, 15),
+            Features:
+            [
+                "Setting up for the first time now walks you through the process: pick a platform, follow three short steps with the page you need one click away, and the app checks the connection before saying it worked.",
+                "Steam setup now tells you when your key is working but 1 or more of your game details are private, which is the setting that otherwise leaves your library silently empty.",
+                "Once a platform is fully set up you are offered to set up the others or skip any that you do not need.",
+            ],
+            Fixes:
+            [
+                "Clicking a game selects it on the first click. Clearing the orange new-achievement highlight moved to a double-click or a right click.",
+                "Hovering a game now visibly responds, so you can see which row you are about to click.",
+            ],
+            Improvements:
+            [
+                "A selected game is highlighted in your accent colour instead of the system blue.",
+                "Settings, Health keeps each platform's rows together, so a platform's key and sign-in sit side by side.",
+                "Bug reports are easier to send: the app points you at the issue tracker and tells you to search your fault code first, since the same problem produces the same code for everyone.",
+            ],
+            InTesting:
+            [
+                "One game Steam refuses to hand over no longer stops your whole library syncing, and no longer says your profile is private when it is not.",
+                "A sync that finishes with games it could not fetch now says how many failed and how many worked.",
+                "One Xbox game failing no longer stops the others being watched.",
+                "Punctuation tidied across every message in the app.",
+            ]),
+
         // 0.53.0 — drafted from the owner's CONFIRMED feature set only and approved by him
         // verbatim on 14 August 2026; unconfirmed work shipped in this build waits for the
         // 0.54.0 entry, per his framing ("a milestone with all the stuff i confirmed").
