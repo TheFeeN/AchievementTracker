@@ -93,11 +93,30 @@ Xbox — everything else works without it.
 The free tier allows **150 requests per hour**, which the app deliberately stays
 well inside; that is why the Xbox check interval has a minimum of 60 seconds.
 
-*Optional:* **Connect** under Xbox Live signs you in directly with Microsoft
-(on Microsoft's own device-code page — again, the app never sees your password)
-so unlocks are *pushed* to you within seconds, on PC and console, instead of
-waiting for the next check. It stores only a sign-in token, encrypted for your
-Windows account. OpenXBL stays the library source either way.
+#### Optional: real-time Xbox unlocks
+
+The key above gets your data. A second, optional connection makes unlocks arrive
+within about a second — *pushed* by Xbox as they happen, on PC **and** console —
+instead of waiting for the next check.
+
+1. Open **Settings → Xbox** and find **Real-time unlocks (Xbox Live)**.
+2. Click **Connect**. You will be asked to sign in with the Microsoft account
+   that owns your gamertag.
+3. A short code appears. Open <https://www.microsoft.com/link> on any device —
+   your phone is easiest — and enter it.
+4. Approve the sign-in there. That is the last step; the app is waiting in the
+   background and connects itself.
+
+This is Microsoft's own sign-in page, so **the app never sees your password.** It
+keeps only the resulting token, encrypted for your Windows account.
+
+Afterwards, **Show unlocks in real time** switches the live connection off and on
+without signing you out. With it off — or any time the connection drops — unlocks
+still arrive through the normal checks. This is an accelerator, never the only
+route, and the Xbox tooltip tells you which one is currently covering you.
+
+**You can skip all of this.** OpenXBL remains the library source either way, and
+everything works without it; unlocks just take a little longer to show up.
 
 ### PlayStation
 

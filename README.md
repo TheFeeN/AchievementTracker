@@ -74,6 +74,38 @@ Xbox uses a personal OpenXBL key from xbl.io. PlayStation uses an NPSSO token
 copied from Sony's `ssocookie` endpoint while signed in to playstation.com.
 Each platform has its own Settings tab and can be used independently.
 
+### Xbox real-time unlocks (optional, and separate from the key above)
+
+Xbox has **two** connections, and they do different jobs:
+
+1. **OpenXBL API key** — *required.* This is the library and achievement data
+   source. There is no alternative path and no Microsoft sign-in that replaces
+   it. Without it, the Xbox tab has nothing to show.
+2. **Xbox Live sign-in** — *optional.* This is what makes unlocks arrive within
+   about a second, pushed by Xbox as they happen on PC **or** console, instead
+   of waiting for the next scheduled check.
+
+To turn on real-time unlocks:
+
+1. Open **Settings → Xbox** and find **Real-time unlocks (Xbox Live)**.
+2. Click **Connect**. A window appears asking you to sign in with the Microsoft
+   account that owns your connected gamertag.
+3. It shows a short code and asks you to open <https://www.microsoft.com/link>
+   on any device — phone, another PC, whatever is convenient.
+4. Enter the code there and approve the sign-in. The app is polling in the
+   background and picks up the result on its own; there is nothing else to click.
+
+This is Microsoft's own device-code flow, so **the app never sees your Microsoft
+password.** It stores only the resulting sign-in token, DPAPI-encrypted for your
+Windows account like every other credential.
+
+Once connected, the **Show unlocks in real time** toggle turns the live
+connection on and off without signing you out — useful when troubleshooting.
+With it off, or whenever the connection drops, unlocks still arrive through the
+normal OpenXBL checks; the real-time link is an accelerator, never the only
+route. The Xbox tooltip and the Health page report which layer is currently
+covering you.
+
 Credentials are stored DPAPI-encrypted in
 `%APPDATA%\AchievementTracker\settings.json` — only your Windows account can
 decrypt them, and each credential is sent only to its corresponding service.
