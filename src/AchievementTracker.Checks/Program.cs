@@ -370,6 +370,7 @@ internal static partial class Program
             ("Cached definitions stop an empty Steam response sealing a real game", CheckSteamSyncCachedDefsBlockEmptySealAsync),
             ("A Steam privacy refusal for one game does not stop the whole library walk", CheckSteamPrivacyFailureIsPerGameWhenCorroboratedAsync),
             ("A finished sync with failures raises a persistent banner naming both counts", CheckSteamSyncProblemBannerAsync),
+            ("One Xbox title failing does not stop the others being watched", CheckXboxTitleFailureIsIsolatedAsync),
             ("A never-opened title with achievements records the schema's total, not a seal", CheckSteamSyncSchemaBacksNeverOpenedTitleAsync),
             ("A schema failure defers the no-achievements seal to the retry schedule", CheckSteamSyncSchemaFailureDefersSealAsync),
             ("Platform sync activity separates account and achievement timestamps", CheckSyncActivityTimestampsAsync),
@@ -15573,10 +15574,17 @@ internal sealed class FakeXboxSource : IXboxDataSource
         Interlocked.Increment(ref AchievementCalls);
         AchievementTitles.Enqueue(titleId);
         if (AchievementStall is { } stall) await stall().ConfigureAwait(false);
+        // Per-title failure (0.53.5): AchievementFailure breaks EVERY title, which cannot
+        // express "one game is broken and the others are fine" -- the exact situation whose
+        // mishandling used to end the whole poll cycle.
+        if (AchievementFailureByTitle.TryGetValue(titleId, out var perTitle)) throw perTitle;
         return AchievementFailure is { } failure
             ? throw failure
             : CurrentSnapshot;
     }
+
+    public ConcurrentDictionary<string, Exception> AchievementFailureByTitle { get; } =
+        new(StringComparer.OrdinalIgnoreCase);
 
     private static XboxSnapshot ProgramSnapshot() =>
         new("title", [], new Dictionary<string, XboxAchievementState>(), DateTimeOffset.UtcNow);

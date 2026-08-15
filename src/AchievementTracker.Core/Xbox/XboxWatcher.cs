@@ -161,6 +161,33 @@ public sealed class XboxWatcher : IAsyncDisposable
 
     public bool AuthFailed { get; private set; }
 
+    /// <summary>
+    /// Titles whose most recent refresh failed for a reason specific to that title, keyed by
+    /// title id. A successful refresh removes its own entry, so this is a live "not syncing
+    /// right now" set rather than a running tally.
+    /// </summary>
+    /// <remarks>
+    /// Bounded by the ACTIVE titles being polled — normally one or two games actually running —
+    /// not the library, so it can never report an absurd count.
+    /// <para>
+    /// Service-wide faults are deliberately NOT recorded here: if Xbox is rate-limiting or
+    /// unreachable, every title would land in this set and the user would be told their games
+    /// are broken when nothing is wrong with any of them. Those rethrow to the loop's own
+    /// handler, which is what owns backoff. See <see cref="IsServiceWide"/>.
+    /// </para>
+    /// </remarks>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _failingTitles =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>How many titles are currently failing to sync. Feeds the tab's problem banner.</summary>
+    public int FailingTitleCount => _failingTitles.Count;
+
+    /// <summary>The failing titles' ids, for a UI that wants to name them.</summary>
+    public IReadOnlyCollection<string> FailingTitleIds => _failingTitles.Keys.ToArray();
+
+    /// <summary>Raised with the new count whenever the failing set changes size.</summary>
+    public event Action<int>? FailingTitlesChanged;
+
     /// <summary>Stops automatic API requests without affecting manual view-model actions.</summary>
     public bool IsPaused => Volatile.Read(ref _isPaused) != 0;
 
@@ -386,8 +413,8 @@ public sealed class XboxWatcher : IAsyncDisposable
                     if (IsPaused) break;
                     if (_utcNow() - watch.LastPoll < EffectiveInterval(titleId, perTitleInterval)) continue;
                     watch.LastPoll = _utcNow();
-                    if (await RefreshTitleAsync(titleId, watch.KnownUnlocked,
-                            watch.BaselineEstablished, ct).ConfigureAwait(false))
+                    if (await TryRefreshTitleAsync(titleId, watch.KnownUnlocked,
+                            watch.BaselineEstablished, ct).ConfigureAwait(false) == true)
                     {
                         watch.BaselineEstablished = true;
                     }
@@ -400,7 +427,9 @@ public sealed class XboxWatcher : IAsyncDisposable
                     finalRefreshes.Remove(endedTitle);
                     var endedKnown = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     var hasBaseline = SeedKnownUnlocked(endedTitle, endedKnown);
-                    await RefreshTitleAsync(endedTitle, endedKnown, hasBaseline, ct).ConfigureAwait(false);
+                    // Isolated too: a quit game's final catch-up refresh failing must not take
+                    // down the titles still running.
+                    await TryRefreshTitleAsync(endedTitle, endedKnown, hasBaseline, ct).ConfigureAwait(false);
                 }
 
                 backoff = TimeSpan.Zero;
@@ -441,6 +470,72 @@ public sealed class XboxWatcher : IAsyncDisposable
                 catch (OperationCanceledException) { break; }
             }
         }
+    }
+
+    /// <summary>
+    /// Runs one title's refresh in isolation. Returns the refresh result, or <c>null</c> when
+    /// that title failed.
+    /// </summary>
+    /// <remarks>
+    /// ⚠ Before 0.53.5 there was no per-title catch at all: <see cref="RefreshTitleAsync"/> ran
+    /// bare inside the active-titles loop, so ONE title's failure escaped to the loop's handler
+    /// and ended the whole poll cycle — every other running game stopped being watched because
+    /// of a fault that had nothing to do with it. That is the same defect class as bug SDHJ9Z
+    /// on Steam (0.53.3), and as CR-14 (0.48.18) and register item 3 (0.52.54) before it: an
+    /// answer about ONE request applied to a wider scope.
+    /// <para>
+    /// Cancellation and service-wide faults still rethrow — the loop owns shutdown, auth and
+    /// backoff, and treating a rate limit as a per-title fault would blame every game for the
+    /// service being busy.
+    /// </para>
+    /// </remarks>
+    private async Task<bool?> TryRefreshTitleAsync(string titleId, HashSet<string> knownUnlocked,
+        bool notifyNewUnlocks, CancellationToken ct)
+    {
+        try
+        {
+            var refreshed = await RefreshTitleAsync(titleId, knownUnlocked, notifyNewUnlocks, ct)
+                .ConfigureAwait(false);
+            ClearTitleFailure(titleId);
+            return refreshed;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (IsServiceWide(ex))
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _diagnostics.WriteException("Xbox", "Watcher.TitleRefresh", ex, severity: "Warning");
+            RecordTitleFailure(titleId);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Whether a fault is about the SERVICE rather than one title, and so belongs to the poll
+    /// loop's own handler (auth prompt, backoff) instead of the failing-titles set.
+    /// </summary>
+    private static bool IsServiceWide(Exception ex) =>
+        ex is XboxApiException x && x.Kind is Models.ApiFailureKind.Authentication
+            or Models.ApiFailureKind.RateLimited
+            or Models.ApiFailureKind.TransientNetwork
+            or Models.ApiFailureKind.Timeout
+            or Models.ApiFailureKind.Service;
+
+    private void RecordTitleFailure(string titleId)
+    {
+        var before = _failingTitles.Count;
+        _failingTitles[titleId] = titleId;
+        if (_failingTitles.Count != before) FailingTitlesChanged?.Invoke(_failingTitles.Count);
+    }
+
+    private void ClearTitleFailure(string titleId)
+    {
+        if (_failingTitles.TryRemove(titleId, out _)) FailingTitlesChanged?.Invoke(_failingTitles.Count);
     }
 
     private async Task<bool> RefreshTitleAsync(string titleId, HashSet<string> knownUnlocked,

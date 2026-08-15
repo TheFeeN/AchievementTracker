@@ -5336,6 +5336,91 @@ internal static partial class Program
         });
     }
 
+    // 0.53.5 — Xbox per-title isolation. Until this, XboxWatcher.RefreshTitleAsync ran BARE
+    // inside the active-titles loop with no try/catch of its own, so one title's failure escaped
+    // to the loop's handler and ended the entire poll cycle: every other running game stopped
+    // being watched over a fault that had nothing to do with it. Fourth instance of the class
+    // that also produced CR-14 (0.48.18), register item 3 (0.52.54) and bug SDHJ9Z (0.53.3).
+    //
+    // Driven both ways, because the distinction IS the fix: a per-title fault must be isolated
+    // and counted, while a SERVICE-wide one (rate limit, outage, auth) must still reach the
+    // loop's own handler — blaming individual games for the service being busy would put every
+    // active title in the failing set and tell the user their games are broken.
+    private static async Task CheckXboxTitleFailureIsIsolatedAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            cache.UpsertXboxGames("account", [
+                new XboxGame("good", "Fine game", null, null, 1, 2, 10, 20),
+                new XboxGame("bad", "Broken game", null, null, 1, 2, 10, 20)]);
+
+            var source = new FakeXboxSource
+            {
+                CurrentSnapshot = new XboxSnapshot(
+                    "good", [], new Dictionary<string, XboxAchievementState>(), DateTimeOffset.UtcNow),
+                CurrentPresence = new XboxPresence(true,
+                [
+                    new XboxActiveTitle("good", "Fine game", "Scarlett"),
+                    new XboxActiveTitle("bad", "Broken game", "Scarlett"),
+                ]),
+            };
+            // A fault about THIS TITLE's data, not about the service.
+            source.AchievementFailureByTitle["bad"] =
+                new XboxApiException("That title's achievement list could not be read.");
+
+            var options = new XboxWatcherOptions(
+                TimeSpan.FromMilliseconds(5), TimeSpan.FromMilliseconds(10),
+                TimeSpan.FromMilliseconds(20), TimeSpan.FromMilliseconds(10), TimeSpan.FromSeconds(1));
+            await using var watcher = new XboxWatcher(source, cache, "account", () => 0, options);
+            watcher.Start();
+
+            // The healthy title keeps being polled REPEATEDLY. Before the fix the broken one
+            // ended the cycle, so this is the assertion that actually pins the isolation.
+            await WaitUntilAsync(() =>
+                source.AchievementTitles.Count(t => t == "good") >= 3);
+
+            // ...and the broken one is counted, exactly once, ready for the tab's banner.
+            await WaitUntilAsync(() => watcher.FailingTitleCount == 1);
+            True(watcher.FailingTitleIds.Contains("bad"));
+
+            // Recovery clears it: the set is a live "not syncing right now", not a tally.
+            source.AchievementFailureByTitle.TryRemove("bad", out _);
+            await WaitUntilAsync(() => watcher.FailingTitleCount == 0);
+        });
+
+        // The other half of the distinction: a SERVICE fault is not a title's fault. A rate
+        // limit hits whichever title happens to ask next, so counting it would put every active
+        // game in the failing set and tell the user their games are broken when the service is
+        // merely busy. It must rethrow to the loop's own handler, which owns backoff.
+        await WithCacheAsync(async cache =>
+        {
+            cache.UpsertXboxGames("account", [
+                new XboxGame("good", "Fine game", null, null, 1, 2, 10, 20)]);
+
+            var source = new FakeXboxSource
+            {
+                CurrentSnapshot = new XboxSnapshot(
+                    "good", [], new Dictionary<string, XboxAchievementState>(), DateTimeOffset.UtcNow),
+                CurrentPresence = new XboxPresence(true,
+                [new XboxActiveTitle("good", "Fine game", "Scarlett")]),
+            };
+            source.AchievementFailureByTitle["good"] = new XboxApiException(
+                "Too many requests.", retryAfter: TimeSpan.Zero,
+                kind: ApiFailureKind.RateLimited);
+
+            var options = new XboxWatcherOptions(
+                TimeSpan.FromMilliseconds(5), TimeSpan.FromMilliseconds(10),
+                TimeSpan.FromMilliseconds(20), TimeSpan.FromMilliseconds(10), TimeSpan.FromMilliseconds(20));
+            await using var watcher = new XboxWatcher(source, cache, "account", () => 0, options);
+            watcher.Start();
+
+            // The loop keeps trying (its own backoff owns the pacing)...
+            await WaitUntilAsync(() => source.AchievementCalls >= 2);
+            // ...and the title is never blamed for it.
+            Equal(0, watcher.FailingTitleCount);
+        });
+    }
+
     // The sync-problem banner (owner request, 15 August 2026, out of bug SDHJ9Z). His friend's
     // two refused games produced only a sentence in the bottom-left corner that read as an
     // account-wide privacy failure — "if it's just a single game that is being flagged whilst
