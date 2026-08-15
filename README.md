@@ -3,6 +3,9 @@
 Steam achievements, Xbox achievements, and PlayStation trophies in one Windows
 app. Cache-first, so everything you have already synced works offline.
 
+[`CHANGELOG.md`](CHANGELOG.md) lists what changed in each build, including what
+is present but still being tested.
+
 ---
 
 ## Features
