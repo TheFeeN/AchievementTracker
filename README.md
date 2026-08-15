@@ -3,6 +3,9 @@
 Steam achievements, Xbox achievements, and PlayStation trophies in one Windows
 app. Cache-first, so everything you have already synced works offline.
 
+**This is a "read-only" app.** It shows you what you have earned. It never
+unlocks, writes, or modifies anything on any platform.
+
 [`CHANGELOG.md`](CHANGELOG.md) lists what changed in each build, including what
 is present but still being tested.
 
@@ -11,46 +14,108 @@ is present but still being tested.
 ## Features
 
 **All three platforms in one place**
-- Browse your Steam, Xbox, and PlayStation libraries with completion counts
-- Icons, descriptions, unlock dates, rarity, Gamerscore and trophy tiers,
-  progress where a game reports it, guide links, and pins
-- Add-on content separated from the base game where the services allow it:
-  PlayStation's own trophy groups, the Xbox 1,000 G launch boundary, and dated
-  "Title Update" batches for achievements added after release
+- **One library, three platforms.** Browse Steam, Xbox and PlayStation side by
+  side, with completion counts and highlights for 100% unlocked and platinum
+  trophies.
+- **Full detail on every achievement.** Icons, descriptions, unlock dates,
+  rarity, Gamerscore and trophy tiers, and progress tracking *if the game
+  reports this*.
+- **Add-ons kept separate.** PlayStation's own trophy groups, the Xbox 1,000 G
+  launch boundary, and dated "Title Update" batches for anything added after
+  release.
+
+**Working through a game**
+- **Search.** Find anything in a game's list by keyword or phrase.
+- **Pin.** Keep the ones you are chasing at the top of the list.
+- **Find guide.** Opens a Google search for that achievement, using the game and
+  achievement names. It works even while the app is still hiding the name.
+- **Reveal.** Click a hidden achievement to see what it is, on any platform,
+  without unlocking it.
 
 **Unlocks as they happen**
-- Xbox unlocks arrive in about a second over a real-time connection, moving the
-  open row's progress bar live, and fall back to polling if that drops
-- PlayStation checks the game you are actually playing every 15 seconds,
-  measured against Sony's own ~3-second sync delay, so trophies land seconds
-  after the console pop-up instead of up to a minute later
-- Steam progress refreshes while a game is running, triggered by local Steam
-  activity with periodic reconciliation as a backstop
-- Windows toasts, an in-app banner, `X new` badges on game rows, and a session
-  Recent unlocks list
+- **Steam, while you play.** Progress refreshes from Steam's own activity as you
+  go, with regular checks as a backstop.
+- **Xbox, in about a second.** Over a real-time connection, once it is set up.
+  Progress tracking updates live too.
+- **PlayStation, seconds after the console.** It watches whichever game you are
+  actually playing.
+- **Popups you control.** Eight positions, on whichever monitor you are using,
+  and they never take focus from your game. A short ping folds simultaneous
+  unlocks into a single sound.
+- **Celebrations.** 100% completions, platinum trophies, and anything rarer than
+  5% get their own styling.
 
 **Knowing where you stand**
-- A Stats tab: totals and completion, per-account roll-ups, rarest and latest
-  unlocks, unlocks per month, and a year-at-a-glance calendar with opt-in streaks
-- Hunting goals - complete a game, reach a Gamerscore or trophy target, or
-  finish what you have pinned, with optional soft deadlines
-- Session recaps and a "while you were away" digest of anything earned with the
-  app closed, exportable as a PNG card
+- **A Stats tab.** Totals and completion, per-account roll-ups, rarest and
+  latest unlocks, and unlocks per month.
+- **Your headline numbers.** Xbox Gamerscore and PlayStation trophy level, on
+  the account badges and in Stats.
+- **A year at a glance.** A calendar of your unlock days, with opt-in streaks.
+  Click any day to see exactly what you earned on it.
+- **Hunting goals.** Complete a game, reach a Gamerscore or trophy target, or
+  finish what you have pinned, with optional soft deadlines.
+
+**Session recaps**
+- **A card for every session.** What you earned, and your progress before and
+  after.
+- **One session, not two.** A crash, closing the app, or restarting the game
+  rejoins the session you were in rather than splitting the recap.
+- **Share it.** Copy the card straight to your clipboard, or save it as a PNG in
+  one click once you have chosen a folder.
+- **While you were away.** A digest of anything earned with the app closed.
 
 **Honest about awkward cases**
-- Flag individual rows as unobtainable, co-op, or glitched from a right-click
-  menu, so a game whose remaining locked rows are all unobtainable reads as
-  effectively complete - display only, with ticks, sorting, and Stats left honest
-- A sync that finishes with games it could not fetch says so, names how many, and
-  says what still worked
-- Health reporting in Settings, covering credential presence plus cache and
-  diagnostics state, without making a single service call
-- Bounded, redacted bug reports generated locally, with no network request
+- **Flag the awkward ones.** Mark achievements as unobtainable, co-op, or
+  glitched. A game whose only remaining ones are unobtainable reads as
+  effectively complete.
+- **Partial syncs say so.** If it could not fetch everything, it tells you how
+  many, and what still worked.
+- **Health at a glance.** Settings reports on your connections and your cache
+  without making a single service call.
+- **Bug reports stay local.** Written to a file on your machine, with nothing
+  sent anywhere.
 
 **Yours, locally**
-- Everything cached in SQLite, so previously synced data works offline
-- Credentials stored encrypted for your Windows account only
-- Back up settings and cache to a folder you choose, restored together as one unit
+- **Works offline.** Everything is cached on your machine, so anything you have
+  already synced is there without a connection.
+- **Credentials stay encrypted.** Locked to your Windows account, and each one
+  is only ever sent to the service it belongs to.
+- **Back it up.** Settings and cache save to a folder you choose, and restore
+  together as one.
+- **Nothing phones home.** No telemetry, no crash reporting, no update check. It
+  talks to Valve, Microsoft, Sony and OpenXBL, and nothing else.
+
+**Accessibility**
+- **Scale it.** The whole interface, anywhere from 100% to 175%.
+- **Colour it.** Pick your own accent and background. An unreadable combination
+  is refused rather than silently accepted.
+- **Every setting explained.** The reasoning sits behind a "?" beside each one.
+- **Keyboard and screen reader.** Navigate throughout by keyboard, with popups
+  and the status bar announced without stealing focus.
+
+---
+
+## Before you connect an account
+
+**This is a "read-only" app.** It never writes to, modifies, or unlocks anything
+on any platform, never touches a running game's memory, and never injects code.
+It is a tracker, not an unlocker. Reading files on your own disk is not something
+anti-cheat systems act on.
+
+**This uses interfaces the platforms don't publish for third-party use.** Steam's
+API is official and documented. The Xbox and PlayStation routes are not: they work
+by talking to the same endpoints the official apps use. That is how every tool of
+this kind works, and it has been stable for years, but it is worth saying plainly,
+because automated access of this sort may sit outside those platforms' terms of
+service. The realistic worst case is a temporary rate limit, and the risk, such as
+it is, sits with the account you connect. If that is not a trade you want to make,
+connect only Steam.
+
+One more caveat ships with the app, on how far you should trust the numbers
+themselves. Platforms report stale, missing, or contradictory data more often
+than you would expect, and the app tries hard to be honest about what it does not
+know. All three are in
+[`docs/RELEASE-README.md`](docs/RELEASE-README.md).
 
 ---
 
@@ -60,7 +125,10 @@ is present but still being tested.
    The app needs it to start.
 2. Download the latest release, unzip it anywhere, and run
    `AchievementTracker.App.exe`.
-3. Open **Settings** and connect whichever platforms you use - see below.
+3. The first time it runs, it asks which platform you want to connect and walks
+   you through that one, with the page you need one click away. It checks the
+   credential really works before telling you it worked, and offers the next
+   platform once the first is done. You can skip and set up later from Settings.
 
 The exe is **unsigned**, so Windows SmartScreen will warn the first time. Choose
 *More info* → *Run anyway*. Signing is worth revisiting before any wide release.
@@ -81,77 +149,33 @@ service it belongs to.
 | Xbox real-time | A Microsoft device-code sign-in | Optional, big speed-up |
 | PlayStation | An NPSSO token from your browser session | For PlayStation |
 
-### Steam
+The app walks you through each of these on first run, and every Settings tab
+links straight to the page you need. A few things worth knowing before you start:
 
-1. Get a free personal key at <https://steamcommunity.com/dev/apikey> - any
-   domain name works, e.g. `localhost`. Your Steam account must not be
-   *limited*, meaning it has made at least one purchase.
-2. In your Steam profile's **Privacy Settings**, set **Game details** to
-   **Public**. This is a separate toggle from overall profile visibility, and
-   the achievement API fails silently without it.
-3. Open **Settings → Steam**, paste the key and your profile URL (or your
-   17-digit SteamID64), and hit **Test & Save**.
-
-### Xbox - the OpenXBL key
-
-Microsoft offers no public API for reading your own achievements, so this app
-uses **OpenXBL**, an independent third-party service that does.
-
-> **Xbox cannot be connected without an OpenXBL API key.** There is no
-> alternative path, and no "sign in with Microsoft" that replaces it.
-
-1. Go to <https://xbl.io> and create a free account. You sign in **with your
-   Xbox profile**, on Microsoft's own sign-in page - this app never sees your
-   Microsoft password.
-2. In your OpenXBL profile, open **API** and create a key.
-3. Paste it into **Settings → Xbox → OpenXBL API key**, then **Test & Save**.
-
-Worth knowing: your Xbox library and achievement data is fetched *through
-OpenXBL's servers*, not directly from Microsoft. They are unaffiliated with
-Microsoft and with this app, and have their own terms and privacy policy. The
-free tier allows **150 requests per hour**, which is why the Xbox check interval
-has a 60-second minimum.
-
-### Xbox real-time unlocks - optional, and a separate sign-in
-
-This is a **second, independent connection**, and it is easy to miss. The
-OpenXBL key above is your data source; this one makes unlocks arrive within
-about a second, *pushed* by Xbox as they happen, on PC **and** console,
-instead of waiting for the next scheduled check.
-
-1. Open **Settings → Xbox** and find **Real-time unlocks (Xbox Live)**.
-2. Click **Connect**. A window asks you to sign in with the Microsoft account
-   that owns your connected gamertag.
-3. A short code appears. Open <https://www.microsoft.com/link> on any device,
-   your phone is easiest, and enter it.
-4. Approve the sign-in there. That is the last step: the app is polling in the
-   background and completes the connection itself.
-
-This is Microsoft's own device-code flow, so **the app never sees your Microsoft
-password.** It keeps only the resulting sign-in token.
-
-Afterwards, the **Show unlocks in real time** toggle turns the live connection
-off and on without signing you out - useful when troubleshooting. With it off,
-or any time the connection drops, unlocks still arrive through the normal
-OpenXBL checks. This is an accelerator, never the only route, and the Xbox
-tooltip and Health page report which layer is currently covering you.
-
-### PlayStation
-
-Sony has no public API either, so this uses the same method every PSN tool
-does: a token copied out of your own browser session.
-
-1. Sign in at <https://www.playstation.com>.
-2. **In the same browser**, open
-   <https://ca.account.sony.com/api/v1/ssocookie>.
-3. Copy the 64-character `npsso` value - the token itself, without the quotes.
-4. Paste it into **Settings → PlayStation → NPSSO token**, then **Test & Save**.
-
-**Treat that token like a password.** While it is valid it identifies you to
-Sony. Do not paste it elsewhere and do not share screenshots of it.
-
-It expires roughly **every two months**. The app tells you when it stops
-working; repeat the four steps for a fresh one.
+- **Steam.** The key is free, and any domain name works when you request one.
+  Your account must not be *limited*, meaning it has made at least one purchase.
+  Separately, your profile's **Game details** must be set to **Public**: it is a
+  different toggle from overall profile visibility, and the achievement API
+  returns nothing without it.
+- **Xbox.** Microsoft offers no public API for reading your own achievements, so
+  this uses **OpenXBL**, an independent third-party service that does. There is
+  no alternative path and no "sign in with Microsoft" that replaces it. Your Xbox
+  data is fetched *through OpenXBL's servers*; they are unaffiliated with
+  Microsoft and with this app, and have their own terms and privacy policy. The
+  free tier allows **150 requests per hour**, which is why the Xbox check
+  interval has a 60-second minimum.
+- **Xbox real-time** is a second, independent sign-in, and easy to miss. The
+  OpenXBL key is your data source; this one makes unlocks arrive in about a
+  second, pushed by Xbox as they happen, on PC and console. It uses Microsoft's
+  own device-code flow, so **the app never sees your Microsoft password**, and it
+  keeps only the resulting token. It is an accelerator and never the only route:
+  with it off, or any time it drops, unlocks still arrive through the normal
+  OpenXBL checks.
+- **PlayStation.** Sony has no public API either, so this uses the same method
+  every PSN tool does: a token copied out of your own browser session. **Treat
+  that token like a password.** While it is valid it identifies you to Sony, so
+  do not paste it elsewhere or share screenshots of it. It expires roughly **every
+  two months**; the app tells you when it stops working.
 
 ### Where credentials live
 
