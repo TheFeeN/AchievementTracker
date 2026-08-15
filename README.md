@@ -60,53 +60,93 @@ Authenticode signing should be revisited before any wider distribution.
 
 ## First-time setup
 
-1. **API key** — get a free personal key at
-   <https://steamcommunity.com/dev/apikey> (any domain name works, e.g.
-   `localhost`). Your Steam account must not be limited (i.e. has made at
-   least one purchase).
-2. **Privacy** — in your Steam profile's Privacy Settings, set **Game details**
-   to **Public**. This is a separate toggle from overall profile visibility,
-   and the achievement API fails without it.
-3. Launch the app, open **Settings → Steam**, paste the key and your profile URL (or
+Each platform has its own Settings tab and works independently — connect one,
+two, or all three. Every credential is stored DPAPI-encrypted (see
+[Where credentials live](#where-credentials-live)) and is sent only to the
+service it belongs to.
+
+| Platform | What you need | Required? |
+|---|---|---|
+| Steam | A Steam Web API key + your profile set to public | For Steam |
+| Xbox | An OpenXBL API key | For Xbox — no alternative |
+| Xbox real-time | A Microsoft device-code sign-in | Optional, big speed-up |
+| PlayStation | An NPSSO token from your browser session | For PlayStation |
+
+### Steam
+
+1. Get a free personal key at <https://steamcommunity.com/dev/apikey> — any
+   domain name works, e.g. `localhost`. Your Steam account must not be
+   *limited*, meaning it has made at least one purchase.
+2. In your Steam profile's **Privacy Settings**, set **Game details** to
+   **Public**. This is a separate toggle from overall profile visibility, and
+   the achievement API fails silently without it.
+3. Open **Settings → Steam**, paste the key and your profile URL (or your
    17-digit SteamID64), and hit **Test & Save**.
 
-Xbox uses a personal OpenXBL key from xbl.io. PlayStation uses an NPSSO token
-copied from Sony's `ssocookie` endpoint while signed in to playstation.com.
-Each platform has its own Settings tab and can be used independently.
+### Xbox — the OpenXBL key
 
-### Xbox real-time unlocks (optional, and separate from the key above)
+Microsoft offers no public API for reading your own achievements, so this app
+uses **OpenXBL**, an independent third-party service that does.
 
-Xbox has **two** connections, and they do different jobs:
+> **Xbox cannot be connected without an OpenXBL API key.** There is no
+> alternative path, and no "sign in with Microsoft" that replaces it.
 
-1. **OpenXBL API key** — *required.* This is the library and achievement data
-   source. There is no alternative path and no Microsoft sign-in that replaces
-   it. Without it, the Xbox tab has nothing to show.
-2. **Xbox Live sign-in** — *optional.* This is what makes unlocks arrive within
-   about a second, pushed by Xbox as they happen on PC **or** console, instead
-   of waiting for the next scheduled check.
+1. Go to <https://xbl.io> and create a free account. You sign in **with your
+   Xbox profile**, on Microsoft's own sign-in page — this app never sees your
+   Microsoft password.
+2. In your OpenXBL profile, open **API** and create a key.
+3. Paste it into **Settings → Xbox → OpenXBL API key**, then **Test & Save**.
 
-To turn on real-time unlocks:
+Worth knowing: your Xbox library and achievement data is fetched *through
+OpenXBL's servers*, not directly from Microsoft. They are unaffiliated with
+Microsoft and with this app, and have their own terms and privacy policy. The
+free tier allows **150 requests per hour**, which is why the Xbox check interval
+has a 60-second minimum.
+
+### Xbox real-time unlocks — optional, and a separate sign-in
+
+This is a **second, independent connection**, and it is easy to miss. The
+OpenXBL key above is your data source; this one makes unlocks arrive within
+about a second — *pushed* by Xbox as they happen, on PC **and** console —
+instead of waiting for the next scheduled check.
 
 1. Open **Settings → Xbox** and find **Real-time unlocks (Xbox Live)**.
-2. Click **Connect**. A window appears asking you to sign in with the Microsoft
-   account that owns your connected gamertag.
-3. It shows a short code and asks you to open <https://www.microsoft.com/link>
-   on any device — phone, another PC, whatever is convenient.
-4. Enter the code there and approve the sign-in. The app is polling in the
-   background and picks up the result on its own; there is nothing else to click.
+2. Click **Connect**. A window asks you to sign in with the Microsoft account
+   that owns your connected gamertag.
+3. A short code appears. Open <https://www.microsoft.com/link> on any device —
+   your phone is easiest — and enter it.
+4. Approve the sign-in there. That is the last step: the app is polling in the
+   background and completes the connection itself.
 
 This is Microsoft's own device-code flow, so **the app never sees your Microsoft
-password.** It stores only the resulting sign-in token, DPAPI-encrypted for your
-Windows account like every other credential.
+password.** It keeps only the resulting sign-in token.
 
-Once connected, the **Show unlocks in real time** toggle turns the live
-connection on and off without signing you out — useful when troubleshooting.
-With it off, or whenever the connection drops, unlocks still arrive through the
-normal OpenXBL checks; the real-time link is an accelerator, never the only
-route. The Xbox tooltip and the Health page report which layer is currently
-covering you.
+Afterwards, the **Show unlocks in real time** toggle turns the live connection
+off and on without signing you out — useful when troubleshooting. With it off,
+or any time the connection drops, unlocks still arrive through the normal
+OpenXBL checks. This is an accelerator, never the only route, and the Xbox
+tooltip and Health page report which layer is currently covering you.
 
-Credentials are stored DPAPI-encrypted in
+### PlayStation
+
+Sony has no public API either, so this uses the same method every PSN tool
+does: a token copied out of your own browser session.
+
+1. Sign in at <https://www.playstation.com>.
+2. **In the same browser**, open
+   <https://ca.account.sony.com/api/v1/ssocookie>.
+3. Copy the 64-character `npsso` value — the token itself, without the quotes.
+4. Paste it into **Settings → PlayStation → NPSSO token**, then **Test & Save**.
+
+**Treat that token like a password.** While it is valid it identifies you to
+Sony. Do not paste it elsewhere and do not share screenshots of it.
+
+It expires roughly **every two months**. The app tells you when it stops
+working; repeat the four steps for a fresh one.
+
+### Where credentials live
+
+All of them sit DPAPI-encrypted in
 `%APPDATA%\AchievementTracker\settings.json` — only your Windows account can
 decrypt them, and each credential is sent only to its corresponding service.
 
