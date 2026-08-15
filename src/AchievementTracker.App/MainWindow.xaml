@@ -70,6 +70,15 @@
                     </StackPanel>
                     <!-- Diagnostics access deliberately lives only in Settings > App Settings
                          (owner request, 0.35.10); the fatal-error dialog still offers it. -->
+                    <!-- Visible only while nothing is connected (0.53.7). This is what keeps a
+                         remembered "Skip for now" from becoming a dead end, and it disappears
+                         once a platform is set up, because adding a second one is what Settings
+                         is for. -->
+                    <Button Content="Set up a platform" Style="{StaticResource ActionButton}"
+                            Margin="0,0,6,0"
+                            Command="{Binding StartOnboardingCommand}"
+                            AutomationProperties.Name="Set up a platform"
+                            Visibility="{Binding HasNoPlatformConnected, Converter={StaticResource BoolToVis}}" />
                     <Button Content="Settings" Style="{StaticResource ActionButton}"
                             Command="{Binding OpenSettingsCommand}" />
                 </StackPanel>

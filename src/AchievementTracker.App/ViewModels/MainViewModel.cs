@@ -735,6 +735,66 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     /// </summary>
     internal Func<Views.SettingsPanel, Task<bool>>? SettingsHost { get; set; }
 
+    /// <summary>
+    /// Shows the first-run welcome and returns what was chosen. Set by the window, on the
+    /// <see cref="SettingsHost"/> precedent, so the decision logic below can be driven by a
+    /// check without standing up WPF.
+    /// </summary>
+    internal Func<Task<Views.WelcomeChoice>>? WelcomeHost { get; set; }
+
+    /// <summary>
+    /// True while not one platform is connected. Drives the "Set up a platform" button, which
+    /// is what stops a remembered skip becoming a dead end.
+    /// </summary>
+    [ObservableProperty]
+    private bool hasNoPlatformConnected;
+
+    /// <summary>
+    /// Whether the welcome should appear on its own. Static and settings-only on purpose: this
+    /// is the whole rule, and a check can drive every combination of it directly.
+    /// </summary>
+    internal static bool ShouldShowWelcome(AppSettings settings) =>
+        settings.HasNoPlatformConnected && !settings.OnboardingSkipped;
+
+    /// <summary>
+    /// Called once after startup. Offers the welcome on a fresh install, and remembers a skip
+    /// so it is never asked twice (owner decision, 15 August 2026).
+    /// </summary>
+    internal async Task ShowWelcomeIfFirstRunAsync()
+    {
+        HasNoPlatformConnected = _settings.HasNoPlatformConnected;
+        if (!ShouldShowWelcome(_settings) || WelcomeHost is not { } host) return;
+        await RunWelcomeAsync(host);
+    }
+
+    /// <summary>
+    /// The manual entry point. Ignores <see cref="AppSettings.OnboardingSkipped"/> entirely: a
+    /// skip suppresses the automatic appearance, never the user asking for it.
+    /// </summary>
+    [RelayCommand]
+    private async Task StartOnboarding()
+    {
+        if (WelcomeHost is not { } host) return;
+        await RunWelcomeAsync(host);
+    }
+
+    private async Task RunWelcomeAsync(Func<Task<Views.WelcomeChoice>> host)
+    {
+        var choice = await host();
+        if (choice == Views.WelcomeChoice.Skipped)
+        {
+            _settings.OnboardingSkipped = true;
+            SettingsStore.Save(_settings);
+            return;
+        }
+
+        // Stage 1 hands off to the platform's existing Settings tab. Stages 2 to 4 replace this
+        // with the in-window stepper; until then the "where do I start" problem is still solved,
+        // and nothing dead ships in the meantime.
+        await OpenSettings();
+        HasNoPlatformConnected = _settings.HasNoPlatformConnected;
+    }
+
     [RelayCommand]
     private async Task OpenSettings()
     {

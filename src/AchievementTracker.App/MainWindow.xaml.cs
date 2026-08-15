@@ -27,6 +27,18 @@ public partial class MainWindow : Window
     /// keyboard focus cannot tab into the dimmed app. The returned task
     /// completes with the Test &amp; Save result, exactly as ShowDialog did.
     /// </summary>
+    /// <summary>
+    /// Shows the first-run welcome as a modal owned by this window (0.53.7). A separate Window
+    /// rather than another drawer: it is its own flow, and the drawer is already the Settings
+    /// surface this hands off to.
+    /// </summary>
+    internal Task<Views.WelcomeChoice> ShowWelcomeAsync()
+    {
+        var window = new Views.WelcomeWindow { Owner = this };
+        window.ShowDialog();
+        return Task.FromResult(window.Choice);
+    }
+
     internal Task<bool> ShowSettingsDrawerAsync(Views.SettingsPanel panel)
     {
         if (_settingsResult is not null) return _settingsResult.Task; // already open
@@ -451,6 +463,7 @@ public partial class MainWindow : Window
         // The settings drawer (owner request, 31 July 2026): the view model owns
         // when settings open and what happens after; this window owns the how.
         viewModel.SettingsHost = ShowSettingsDrawerAsync;
+        viewModel.WelcomeHost = ShowWelcomeAsync;
         // Themed confirm instead of a grey native MessageBox (owner request, 4 August 2026).
         viewModel.UpdateConfirmPresenter = ShowConfirmAsync;
         PreviewKeyDown += (_, e) =>
@@ -586,6 +599,10 @@ public partial class MainWindow : Window
             if (App.RestoreNotice is { } restoreNotice)
                 MessageBox.Show(this, restoreNotice, "Achievement Tracker — backup restore",
                     MessageBoxButton.OK, MessageBoxImage.Information);
+            // LAST, deliberately: the three notices above are about something having gone
+            // wrong and must not be buried behind a welcome window. A fresh install raises
+            // none of them, so in the case this exists for it is still the first thing seen.
+            await viewModel.ShowWelcomeIfFirstRunAsync();
         };
 
         // Coordinated shutdown (M-01): the first close request is deferred while

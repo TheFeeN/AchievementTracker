@@ -288,6 +288,24 @@ public sealed class AppSettings
     public bool IsConfigured =>
         !string.IsNullOrEmpty(SteamId64) && !string.IsNullOrEmpty(ApiKeyProtected);
 
+    /// <summary>
+    /// True when not one platform is connected, which is what a genuinely fresh install looks
+    /// like. Derived from the three flags above rather than stored, so it can never disagree
+    /// with them.
+    /// </summary>
+    public bool HasNoPlatformConnected => !IsConfigured && !IsXboxConfigured && !IsPsnConfigured;
+
+    /// <summary>
+    /// The user dismissed the first-run welcome with "Skip for now" (0.53.7).
+    /// </summary>
+    /// <remarks>
+    /// Owner decision, 15 August 2026: skipping is REMEMBERED. Showing the welcome on every
+    /// launch until something connects would nag anyone who just wants to look around an empty
+    /// app. This suppresses the AUTOMATIC appearance only; the manual entry point must always
+    /// work, or a skip becomes a trap.
+    /// </remarks>
+    public bool OnboardingSkipped { get; set; }
+
     public static int ClampUnlockBannerSeconds(int seconds) =>
         Math.Clamp(seconds, MinUnlockBannerSeconds, MaxUnlockBannerSeconds);
 

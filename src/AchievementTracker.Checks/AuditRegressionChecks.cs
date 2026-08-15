@@ -5336,6 +5336,43 @@ internal static partial class Program
         });
     }
 
+    // 0.53.7 — first-run onboarding, stage 1. The welcome appears on a fresh install and never
+    // nags: the owner chose on 15 August 2026 that "Skip for now" is REMEMBERED, because showing
+    // it every launch until something connects would badger anyone who just wants to look around
+    // an empty app.
+    //
+    // Driven through every combination, because the whole feature is one boolean rule and each
+    // arm is a different way of getting it wrong: showing it to someone already set up, nagging
+    // someone who skipped, or never showing it at all.
+    private static Task CheckWelcomeAppearsOnlyOnAFreshInstallAsync()
+    {
+        // A genuinely fresh install: nothing connected, nothing skipped.
+        var fresh = new AppSettings();
+        True(fresh.HasNoPlatformConnected);
+        True(MainViewModel.ShouldShowWelcome(fresh));
+
+        // Skipped once, so never offered automatically again.
+        var skipped = new AppSettings { OnboardingSkipped = true };
+        True(!MainViewModel.ShouldShowWelcome(skipped));
+
+        // Any ONE platform connected is enough to retire it. Checked per platform, because
+        // HasNoPlatformConnected reads three separate flags and dropping any one of them from
+        // the expression would still pass a Steam-only test.
+        var steam = new AppSettings { SteamId64 = "76561198000000001", ApiKeyProtected = "x" };
+        True(!steam.HasNoPlatformConnected);
+        True(!MainViewModel.ShouldShowWelcome(steam));
+
+        var xbox = new AppSettings { XboxXuid = "2500000000000000", XboxApiKeyProtected = "x" };
+        True(!xbox.HasNoPlatformConnected);
+        True(!MainViewModel.ShouldShowWelcome(xbox));
+
+        var psn = new AppSettings { PsnAccountId = "1234567890", PsnNpssoProtected = "x" };
+        True(!psn.HasNoPlatformConnected);
+        True(!MainViewModel.ShouldShowWelcome(psn));
+
+        return Task.CompletedTask;
+    }
+
     // 0.53.6 — the bug-report dialog points at GitHub issues (owner instruction, 15 August
     // 2026). It used to say "Please send this file to TheFeeN_", which was right while he was
     // the only recipient and wrong the moment anyone else could file one.

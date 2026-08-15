@@ -1,0 +1,62 @@
+<Window x:Class="AchievementTracker.App.Views.WelcomeWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Welcome to Achievement Tracker" Width="520" SizeToContent="Height"
+        WindowStartupLocation="CenterOwner" ResizeMode="NoResize" ShowInTaskbar="False"
+        Background="{DynamicResource BgPanel}">
+    <StackPanel Margin="26,22,26,20">
+
+        <TextBlock Text="Welcome to Achievement Tracker" Foreground="{DynamicResource TextPrimary}"
+                   FontSize="19" HorizontalAlignment="Center" />
+        <TextBlock Foreground="{DynamicResource TextMuted}" FontSize="13" TextWrapping="Wrap"
+                   TextAlignment="Center" Margin="0,6,0,18"
+                   Text="Which platform would you like to connect first? You can add the others straight after." />
+
+        <!-- One platform at a time (owner decision): meeting three credential systems at once
+             is what loses people. Adding another is offered only after the first succeeds. -->
+        <UniformGrid Columns="3" Margin="0,0,0,16">
+            <Button x:Name="SteamButton" Style="{StaticResource ActionButton}" Margin="0,0,4,0"
+                    Padding="8,12" Click="SteamButton_Click"
+                    AutomationProperties.Name="Connect Steam">
+                <StackPanel>
+                    <TextBlock Text="Steam" Foreground="{DynamicResource TextPrimary}"
+                               FontSize="13" HorizontalAlignment="Center" />
+                    <TextBlock Text="a free API key" Foreground="{DynamicResource TextMuted}"
+                               FontSize="11" HorizontalAlignment="Center" Margin="0,3,0,0" />
+                </StackPanel>
+            </Button>
+            <Button x:Name="XboxButton" Style="{StaticResource ActionButton}" Margin="4,0"
+                    Padding="8,12" Click="XboxButton_Click"
+                    AutomationProperties.Name="Connect Xbox">
+                <StackPanel>
+                    <TextBlock Text="Xbox" Foreground="{DynamicResource TextPrimary}"
+                               FontSize="13" HorizontalAlignment="Center" />
+                    <TextBlock Text="a free OpenXBL key" Foreground="{DynamicResource TextMuted}"
+                               FontSize="11" HorizontalAlignment="Center" Margin="0,3,0,0" />
+                </StackPanel>
+            </Button>
+            <Button x:Name="PsnButton" Style="{StaticResource ActionButton}" Margin="4,0,0,0"
+                    Padding="8,12" Click="PsnButton_Click"
+                    AutomationProperties.Name="Connect PlayStation">
+                <StackPanel>
+                    <TextBlock Text="PlayStation" Foreground="{DynamicResource TextPrimary}"
+                               FontSize="13" HorizontalAlignment="Center" />
+                    <TextBlock Text="a token from your browser" Foreground="{DynamicResource TextMuted}"
+                               FontSize="11" HorizontalAlignment="Center" Margin="0,3,0,0"
+                               TextWrapping="Wrap" TextAlignment="Center" />
+                </StackPanel>
+            </Button>
+        </UniformGrid>
+
+        <!-- Skip is on every screen and is REMEMBERED (owner decision). It must look like a
+             wall and never be one. -->
+        <Button x:Name="SkipButton" Style="{StaticResource ActionButton}" Padding="10,4"
+                HorizontalAlignment="Center" Click="SkipButton_Click"
+                AutomationProperties.Name="Skip setup for now"
+                Content="Skip for now" />
+        <TextBlock Foreground="{DynamicResource TextMuted}" FontSize="11" TextWrapping="Wrap"
+                   TextAlignment="Center" Margin="0,8,0,0"
+                   Text="You can set this up later from Settings at any time." />
+
+    </StackPanel>
+</Window>

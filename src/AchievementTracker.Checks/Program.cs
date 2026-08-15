@@ -372,6 +372,7 @@ internal static partial class Program
             ("A finished sync with failures raises a persistent banner naming both counts", CheckSteamSyncProblemBannerAsync),
             ("One Xbox title failing does not stop the others being watched", CheckXboxTitleFailureIsIsolatedAsync),
             ("The bug-report dialog points at GitHub issues and says to search the fault code", CheckBugReportDialogPointsAtIssuesAsync),
+            ("The welcome appears only on a fresh install and never after a skip", CheckWelcomeAppearsOnlyOnAFreshInstallAsync),
             ("A never-opened title with achievements records the schema's total, not a seal", CheckSteamSyncSchemaBacksNeverOpenedTitleAsync),
             ("A schema failure defers the no-achievements seal to the retry schedule", CheckSteamSyncSchemaFailureDefersSealAsync),
             ("Platform sync activity separates account and achievement timestamps", CheckSyncActivityTimestampsAsync),
