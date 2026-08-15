@@ -20,6 +20,14 @@ namespace AchievementTracker.App.Views;
 /// </summary>
 public partial class SettingsPanel : System.Windows.Controls.UserControl
 {
+    /// <summary>
+    /// Where the bug-report dialog sends people (owner instruction, 15 August 2026). Public
+    /// because the check pins the dialog against this exact value rather than a copy of the
+    /// string, so a typo in one place cannot pass by matching a typo in the other.
+    /// </summary>
+    public const string BugReportIssuesUrl =
+        "https://github.com/TheFeeN/AchievementTracker/issues";
+
     /// <summary>Raised when a button asks the host to close: true = saved-and-close.</summary>
     public event Action<bool>? CloseRequested;
 
@@ -289,8 +297,16 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
                 // Deliberately short (owner wording, 14 August 2026). The codes are in the file
                 // name and the report itself, so asking anyone to quote them is redundant, and
                 // the privacy summary lives in the report and the README rather than here.
-                "Please send this file to TheFeeN_, along with a brief description of what you " +
-                "were doing and what you saw.\n\n" +
+                //
+                // Points at GitHub from 0.53.6 (owner instruction, 15 August 2026). The search
+                // -first line is the whole value of the fault code: the same failure produces
+                // the same six characters on everyone's machine, so a matching open issue means
+                // adding to it rather than filing a duplicate. People he knows personally are
+                // told to send it to him directly instead, which needs no wording here.
+                "Please report this at " + BugReportIssuesUrl + " and attach this file, " +
+                "along with a brief description of what you were doing and what you saw.\n\n" +
+                "Search the issues for your fault code first: the same problem produces the " +
+                "same code for everyone, so it may already be reported.\n\n" +
                 "Open the diagnostics folder now?",
                 "Achievement Tracker — bug report ready",
                 MessageBoxButton.YesNo,

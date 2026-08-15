@@ -5336,6 +5336,38 @@ internal static partial class Program
         });
     }
 
+    // 0.53.6 — the bug-report dialog points at GitHub issues (owner instruction, 15 August
+    // 2026). It used to say "Please send this file to TheFeeN_", which was right while he was
+    // the only recipient and wrong the moment anyone else could file one.
+    //
+    // The search-first sentence is the load-bearing part, not decoration: the same failure
+    // produces the same six-character fault code on everyone's machine, so a user who searches
+    // before filing turns a duplicate report into a "me too" on the existing issue. Losing that
+    // line loses the entire benefit of having fault codes, and nothing else would notice.
+    private static Task CheckBugReportDialogPointsAtIssuesAsync()
+    {
+        var source = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
+            "src", "AchievementTracker.App", "Views", "SettingsPanel.xaml.cs"));
+
+        // The URL lives in one named constant, and the dialog uses THAT rather than its own
+        // copy: two hardcoded strings could drift apart and still both look right.
+        True(source.Contains(
+            "public const string BugReportIssuesUrl =\n        \"https://github.com/TheFeeN/AchievementTracker/issues\";",
+            StringComparison.Ordinal)
+            || source.Contains(
+            "public const string BugReportIssuesUrl =\r\n        \"https://github.com/TheFeeN/AchievementTracker/issues\";",
+            StringComparison.Ordinal));
+        True(source.Contains("\"Please report this at \" + BugReportIssuesUrl", StringComparison.Ordinal));
+
+        // The old personal instruction must be gone, not merely supplemented.
+        Equal(0, CountOf(source, "Please send this file to TheFeeN_"));
+
+        // And the fault-code search prompt must survive.
+        True(source.Contains("Search the issues for your fault code first", StringComparison.Ordinal));
+
+        return Task.CompletedTask;
+    }
+
     // 0.53.5 — Xbox per-title isolation. Until this, XboxWatcher.RefreshTitleAsync ran BARE
     // inside the active-titles loop with no try/catch of its own, so one title's failure escaped
     // to the loop's handler and ended the entire poll cycle: every other running game stopped
