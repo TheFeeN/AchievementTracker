@@ -5336,6 +5336,67 @@ internal static partial class Program
         });
     }
 
+    // Bug SDHJ9Z — reported by a friend of the owner on his FIRST Steam sync, 15 August 2026.
+    // He saw "Steam background sync stopped: Steam says this profile's game data is not public",
+    // and his profile was fine: the same diagnostics show a live 505-game library walk and
+    // 520-row achievement loads, one of them NINETEEN SECONDS before the refusal. Steam simply
+    // answers 403 "not public" for individual apps on a public profile, and the walk read that
+    // per-app answer as an account verdict — ending his entire first sync and telling him to fix
+    // a privacy setting that was already correct.
+    //
+    // Driven BOTH ways, because the whole fix is a distinction: a privacy 403 is per-game only
+    // when something else in the pass has already succeeded. With no corroborating success it
+    // still looks like a genuinely private profile and must still stop, or a real private profile
+    // would spend the entire library on refusals.
+    private static async Task CheckSteamPrivacyFailureIsPerGameWhenCorroboratedAsync()
+    {
+        // ARM 1 — a refusal AFTER a success is about that app. The walk carries on.
+        await WithCacheAsync(async cache =>
+        {
+            const string account = "76561198000000001";
+            cache.UpsertOwnedGames(account, [
+                new OwnedGame(1, "Reads fine", 0, null),
+                new OwnedGame(2, "Steam refuses this one", 0, null),
+                new OwnedGame(3, "Also reads fine", 0, null)]);
+
+            var handler = new SteamFixtureHandler(playerUnlocked: false) { PrivacyFailsForAppId = 2 };
+            string? paused = null;
+            await using var sync = new LibrarySyncService(
+                new SteamWebApiClient(new HttpClient(handler), "key"), cache, account,
+                new LibrarySyncOptions(TimeSpan.Zero, TimeSpan.Zero, 3) { MaxResumeAttempts = 0 });
+            sync.Paused += reason => paused = reason;
+            sync.Start([1, 2, 3]);
+            await WaitUntilAsync(() => !sync.IsRunning);
+
+            // Every game was attempted: game 3 proves the refusal did not end the walk.
+            Equal(3, handler.PlayerRequestCount);
+            // And nothing told the user their profile was private.
+            True(paused is null);
+        });
+
+        // ARM 2 — a refusal with NOTHING corroborating it still stops automatic sync.
+        await WithCacheAsync(async cache =>
+        {
+            const string account = "76561198000000001";
+            cache.UpsertOwnedGames(account, [
+                new OwnedGame(2, "Steam refuses this one", 0, null),
+                new OwnedGame(1, "Never reached", 0, null)]);
+
+            var handler = new SteamFixtureHandler(playerUnlocked: false) { PrivacyFailsForAppId = 2 };
+            string? paused = null;
+            await using var sync = new LibrarySyncService(
+                new SteamWebApiClient(new HttpClient(handler), "key"), cache, account,
+                new LibrarySyncOptions(TimeSpan.Zero, TimeSpan.Zero, 3) { MaxResumeAttempts = 0 });
+            sync.Paused += reason => paused = reason;
+            sync.Start([2, 1]);
+            await WaitUntilAsync(() => !sync.IsRunning);
+
+            // The walk stopped on the first game — the second was never asked for.
+            Equal(1, handler.PlayerRequestCount);
+            True(paused is not null && paused.Contains("not public", StringComparison.OrdinalIgnoreCase));
+        });
+    }
+
     // Lead 6 (audit 2026-07, verify phase; owner decision 12 August 2026 — record the schema's
     // total, no definitions): the seal's input conflates "this REQUEST has no stats" — a per-user
     // answer — with "this GAME has no achievements". Both prior guards (0.48.19's stored total,
@@ -9619,6 +9680,14 @@ internal sealed class SteamFixtureHandler(bool playerUnlocked) : HttpMessageHand
     // the real, routine shape behind CR-14 — not a malformed body.
     public volatile bool PlayerStatsMissing;
 
+    // Steam genuinely answers HTTP 403 with "Profile is not public" for a SINGLE app on a
+    // demonstrably public profile — bug SDHJ9Z (a friend's first sync, 15 August 2026), whose
+    // diagnostics show a live 505-game library walk and 520-row achievement loads either side of
+    // it. Setting this to an appid refuses that one game and serves every other normally, which
+    // is the exact shape that used to end the whole walk under an account-wide message.
+    // 0 disables it (no real appid is 0).
+    public volatile uint PrivacyFailsForAppId;
+
     protected override Task<HttpResponseMessage> SendAsync(
         HttpRequestMessage request, CancellationToken cancellationToken)
     {
@@ -9652,6 +9721,17 @@ internal sealed class SteamFixtureHandler(bool playerUnlocked) : HttpMessageHand
         else if (path.Contains("GetPlayerAchievements", StringComparison.OrdinalIgnoreCase))
         {
             Interlocked.Increment(ref PlayerRequestCount);
+            if (PrivacyFailsForAppId != 0 &&
+                request.RequestUri?.Query.Contains(
+                    $"appid={PrivacyFailsForAppId}", StringComparison.OrdinalIgnoreCase) == true)
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden)
+                {
+                    Content = new StringContent(
+                        """{"playerstats":{"success":false,"error":"Profile is not public"}}""",
+                        Encoding.UTF8, "application/json"),
+                });
+            }
             if (PlayerStatsMissing)
             {
                 body = """{"playerstats":{"success":false,"error":"Requested app has no stats"}}""";

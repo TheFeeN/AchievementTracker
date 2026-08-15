@@ -198,6 +198,9 @@ public sealed class LibrarySyncService : IAsyncDisposable
         TimeSpan? maxRetryAfter = null;
         var done = 0;
         var consecutiveFailures = 0;
+        // Games this pass has successfully read. This is the CORROBORATION that separates a
+        // per-app 403 from a genuinely private profile — see the privacy arm in the catch below.
+        var succeeded = 0;
         for (var index = 0; index < appIds.Count; index++)
         {
             if (ct.IsCancellationRequested)
@@ -210,6 +213,7 @@ public sealed class LibrarySyncService : IAsyncDisposable
                 var state = await _client.GetPlayerAchievementsAsync(_steamId64, appId, ct)
                     .ConfigureAwait(false);
                 consecutiveFailures = 0;
+                succeeded++;
                 var unlocked = state.Count(a => a.Unlocked);
                 var totalForEvent = state.Count;
                 if (state.Count > 0)
@@ -300,12 +304,33 @@ public sealed class LibrarySyncService : IAsyncDisposable
                 _diagnostics.WriteException(
                     "Steam", "LibrarySync.Game", ex,
                     severity: ex.IsTransient ? "Warning" : "Error");
-                if (ex.StopsAutomaticSync)
+                // ⚠ AUTHENTICATION is account-wide; PRIVACY IS NOT, and the old code treated
+                // them alike. Bug SDHJ9Z (a friend's FIRST sync, 15 August 2026) proved it:
+                // his diagnostics show a live 505-game library walk and 520-row achievement
+                // loads, then — nineteen seconds later — HTTP 403 "not public" for individual
+                // appids. Steam genuinely answers 403 for a single app on a public profile.
+                // One such app ended his entire first sync under a message telling him to fix
+                // a privacy setting that was already correct.
+                //
+                // The corroboration is free and already in hand: if ANY game in this pass has
+                // been read successfully, the profile is demonstrably public, so this 403 is a
+                // fact about THIS APP, not the account — fall through to the per-game arm,
+                // which marks it, queues a retry and lets the walk carry on. Only an
+                // UNCORROBORATED privacy failure still looks like a genuinely private profile,
+                // and only that still stops automatic sync.
+                //
+                // This is the third instance of one recurring class here — an answer about a
+                // single REQUEST recorded as a fact about a wider scope. See CR-14/0.48.18
+                // (per-response faults read as account-wide) and register item 3/0.52.54
+                // (IsNoStatsError reading a request answer as a fact about the GAME). The fix
+                // is the same every time: corroborate before generalising.
+                var privacyIsPerGame = ex.Kind == ApiFailureKind.Privacy && succeeded > 0;
+                if (ex.StopsAutomaticSync && !privacyIsPerGame)
                 {
-                    // Auth and privacy genuinely ARE account-wide: no other game can succeed
-                    // until the owner fixes the key or the profile, so ending the walk is
-                    // right. Stamp the attempt without counting it toward the per-game
-                    // auto-skip threshold — this game did nothing wrong.
+                    // Genuinely account-wide: no other game can succeed until the owner fixes
+                    // the key or the profile, so ending the walk is right. Stamp the attempt
+                    // without counting it toward the per-game auto-skip threshold — this game
+                    // did nothing wrong.
                     _cache.MarkSyncAttempt(_steamId64, appId);
                     Paused?.Invoke($"Steam background sync stopped: {ex.Message}");
                     return new PassResult(PassOutcome.HardStop, retry, lastError, maxRetryAfter);
