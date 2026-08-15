@@ -1,0 +1,43 @@
+name: Feature request
+description: Suggest something the app could do
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Worth knowing before you write: some things have already been investigated
+        and ruled out for reasons outside this app's control. Real-time PlayStation
+        trophy push, for example, is not possible because Sony exposes no such
+        channel to an app like this.
+
+        [`docs/RESEARCH-SUMMARY.md`](../blob/master/docs/RESEARCH-SUMMARY.md) lists
+        what has been looked into and how each one ended. A quick skim may save you
+        writing this up.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe the situation rather than the solution. What is awkward today?
+    validations:
+      required: true
+
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like the app to do about it?
+    validations:
+      required: false
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Which platform does this involve?
+      options:
+        - Steam
+        - Xbox
+        - PlayStation
+        - All of them
+        - Not platform-specific
+    validations:
+      required: true

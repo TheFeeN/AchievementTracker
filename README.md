@@ -156,6 +156,26 @@ All of them sit DPAPI-encrypted in
 `%APPDATA%\AchievementTracker\settings.json` - only your Windows account can
 decrypt them, and each credential is sent only to its corresponding service.
 
+---
+
+## Reporting a bug
+
+In the app, open **Settings → Diagnostics & bug reports → Create bug report**. It
+writes a file locally and makes no network request.
+
+Near the top of that file is a six-character **fault code**. The same failure
+produces the same code on everyone's machine, so **search the issues for your code
+first** - if it is already reported, adding what you know to that issue is more
+useful than a new one. Otherwise open a bug report and attach the file.
+
+That file is written to be safe to post publicly. It deliberately leaves out your
+credentials, account IDs, game names, Windows username and file paths, so you can
+attach the whole thing without exposing anything about yourself. Attach only the
+`bug-report-*.txt`, which already contains the recent diagnostic events.
+
+Anything involving credentials or data leaving your machine when it should not
+should go through private reporting instead. See [`SECURITY.md`](SECURITY.md).
+
 ## Project layout
 
 - `src/AchievementTracker.Core` - Steam, OpenXBL/Xbox, and Sony/PlayStation

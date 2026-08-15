@@ -1,0 +1,90 @@
+name: Bug report
+description: Something in the app is broken or behaving wrongly
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ### Please get a fault code first
+
+        In the app, open **Settings → Diagnostics & bug reports → Create bug report**.
+        It writes a file locally and makes no network request.
+
+        Near the top of that file is a six-character **fault code**. The same failure
+        produces the same code on everyone's machine, so **search this repository's
+        issues for your code before filing** — if it is already reported, add what you
+        know to that issue instead of opening a new one. That is far more useful than
+        a duplicate.
+
+        The report is written to be safe to post publicly: it deliberately excludes
+        your credentials, account IDs, game names, Windows username and file paths.
+
+  - type: input
+    id: fault-code
+    attributes:
+      label: Fault code
+      description: The six characters from the report. Put `none` if the app did not produce a report.
+      placeholder: "8AYGP6"
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      description: Shown at the top of the bug report file.
+      placeholder: "0.53.5"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Which platform is affected?
+      options:
+        - Steam
+        - Xbox
+        - PlayStation
+        - All of them
+        - Not platform-specific
+    validations:
+      required: true
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you were doing, and what the app did. If a message appeared, quote it exactly.
+      placeholder: |
+        I was syncing my Steam library for the first time. Part way through, a
+        message appeared saying my profile was not public, and syncing stopped.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect instead?
+    validations:
+      required: false
+
+  - type: textarea
+    id: report-file
+    attributes:
+      label: The bug report file
+      description: |
+        Drag the `bug-report-*.txt` file into this box to attach it. Attach that file
+        only — it already contains the recent diagnostic events, so there is no need to
+        send anything else from the diagnostics folder.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues for my fault code
+          required: true
+        - label: I am running the latest release
+          required: false
