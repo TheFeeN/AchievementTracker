@@ -39,3 +39,34 @@ artifacts/
 staged-build/
 friends-0.53.0/
 friends-*.zip
+
+# ---------------------------------------------------------------------------
+# Owner decision, 15 August 2026: the GitHub repository carries the APP ONLY.
+# The project records and the research/audit archive stay on this machine and
+# are never published. The files below are all PRESENT on disk and must remain
+# so -- they are the project's memory. They are untracked, not deleted.
+# `docs/RESEARCH-SUMMARY.md` is the published face of that archive: when a
+# research thread reaches a verdict, summarise it there.
+# ---------------------------------------------------------------------------
+/AGENTS.md
+/HANDOFF.md
+/RECAP.md
+/FeatureRequests.md
+/COMMITTED.md
+/SESSION.md
+/codexreview.md
+/codexappsuggestions.md
+/xbox-implementation-fixes-2026-07-12.diff
+
+# Everything under docs/ except the three files that ship with the app.
+/docs/*
+!/docs/THIRD-PARTY-NOTICES.md
+!/docs/RELEASE-README.md
+!/docs/RESEARCH-SUMMARY.md
+
+# Byte-identical duplicates of src/AchievementTracker.App/Assets/. The App's
+# copies are the ones the build uses; assets/ keeps only the source art and
+# the generator scripts.
+/assets/platform-psn.png
+/assets/platform-steam.png
+/assets/platform-xbox.png
