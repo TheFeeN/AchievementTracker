@@ -22,6 +22,11 @@ AchievementTracker-FullBackup-*.zip
 Thumbs.db
 Desktop.ini
 
+# Stray cache-database copies. A shell once treated a `--nologo` argument as an output
+# filename and two ~19 MB copies of the live cache DB were committed (0.51.30, 2 Aug 2026).
+# They carry the real account marker and the whole library, so they must never be tracked.
+/--nologo*
+
 artifacts/
 
 # Scratch build output, so agent builds never file-lock the copy TheFeeN_ is running
