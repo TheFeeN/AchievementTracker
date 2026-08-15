@@ -5336,6 +5336,86 @@ internal static partial class Program
         });
     }
 
+    // 0.53.11 — a selected game row carries the app's accent, not Windows' blue (owner request,
+    // 15 August 2026). The tint is DERIVED by ThemeManager so a custom accent follows it, rather
+    // than being a fixed colour that would strand anyone who retheme the app.
+    private static Task CheckSelectedGameRowUsesTheAccentAsync()
+    {
+        var app = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
+            "src", "AchievementTracker.App", "App.xaml"));
+        var main = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
+            "src", "AchievementTracker.App", "MainWindow.xaml"));
+        var theme = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
+            "src", "AchievementTracker.App", "ThemeManager.cs"));
+
+        // All three game lists use it, or one platform keeps the system blue.
+        Equal(3, CountOf(main, "ItemContainerStyle=\"{StaticResource GameListItem}\""));
+
+        // Selection paints the accent, and DynamicResource so a retheme reaches it.
+        True(app.Contains("Value=\"{DynamicResource AccentSelection}\"", StringComparison.Ordinal));
+        True(app.Contains("Value=\"{DynamicResource Accent}\"", StringComparison.Ordinal));
+
+        // The tint is re-derived whenever the accent changes; a literal-only brush would leave a
+        // custom accent showing the default orange selection.
+        True(theme.Contains("SetBrush(\"AccentSelection\"", StringComparison.Ordinal));
+        True(theme.Contains("Alpha(accent, SelectionAlpha)", StringComparison.Ordinal));
+
+        // Transparency lives in the BRUSH, never as Opacity on the row: Opacity on an ancestor
+        // fades the text inside it, which is the trap the unlock glow hit on 13 August 2026.
+        var style = app[app.IndexOf("<Style x:Key=\"GameListItem\"", StringComparison.Ordinal)..];
+        style = style[..style.IndexOf("</Style>", StringComparison.Ordinal)];
+        Equal(0, CountOf(style, "Opacity"));
+
+        return Task.CompletedTask;
+    }
+
+    // 0.53.11 — the Health page groups each platform's rows together (owner request,
+    // 15 August 2026: "keep each platform together, rather than spread out"). Credentials moved
+    // directly under Service status, and the two Xbox credentials became adjacent.
+    //
+    // Pinned because ORDER is the entire request and nothing else checked it: the existing
+    // Health check only asserts that a "Service status" header EXISTS, so every section could be
+    // shuffled back tomorrow and the suite would stay green.
+    private static Task CheckHealthKeepsEachPlatformTogetherAsync()
+    {
+        var settings = new AppSettings
+        {
+            SteamId64 = "76561198000000001",
+            ApiKeyProtected = "x",
+            XboxXuid = "xuid-1",
+            XboxApiKeyProtected = "x",
+            XboxLiveRefreshTokenProtected = "x",
+            PsnAccountId = "psn-1",
+            PsnNpssoProtected = "x",
+        };
+
+        return WithCacheAsync(cache =>
+        {
+            var lines = HealthReport.Build(settings, cache, rtaLine: null, steamProblemGames: 0,
+                health: new ServiceHealthTracker());
+            var labels = lines.Select(l => l.Label).ToList();
+
+            // Credentials sits directly after the Service status block, which ends on the last
+            // of its three service rows.
+            var lastService = labels.IndexOf("PlayStation Network");
+            var credentials = labels.IndexOf("Credentials");
+            True(lastService >= 0 && credentials == lastService + 1);
+
+            // ...and inside it, a platform's rows are adjacent: Steam, then BOTH Xbox
+            // credentials together, then PlayStation.
+            Equal("Steam API key", labels[credentials + 1]);
+            Equal("OpenXBL key", labels[credentials + 2]);
+            Equal("Xbox Live sign-in", labels[credentials + 3]);
+            Equal("PlayStation token", labels[credentials + 4]);
+
+            // The old layout put the PlayStation token BETWEEN the two Xbox rows, which is the
+            // spread-out shape this replaced.
+            True(labels.IndexOf("OpenXBL key") + 1 == labels.IndexOf("Xbox Live sign-in"));
+
+            return Task.CompletedTask;
+        });
+    }
+
     // 0.53.9 — the "add another platform" screen offered PlayStation TWICE after Steam and Xbox
     // were connected, and clicking the phantom one crashed the app.
     //

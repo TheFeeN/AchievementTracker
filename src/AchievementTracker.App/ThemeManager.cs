@@ -52,6 +52,13 @@ public static class ThemeManager
     public const double MutedSaturation = 0.55;
     public const byte MutedLighten = 26;
 
+    /// <summary>
+    /// How strongly the accent tints a selected game row. Chosen so the row reads as clearly
+    /// selected while its text keeps full contrast: a solid accent behind white text is far too
+    /// loud for a list you scan.
+    /// </summary>
+    public const byte SelectionAlpha = 90;
+
     /// <summary>Swaps the app-wide Accent brush. Returns false for an unparseable colour.</summary>
     public static bool TryApplyAccent(string? hex)
     {
@@ -62,6 +69,11 @@ public static class ThemeManager
             SetBrush("AccentProgressNew", Lighten(accent, NewProgressLighten));
             SetBrush("AccentVivid", Saturate(accent, VividSaturation, -VividDarken));
             SetBrush("AccentMuted", Saturate(accent, MutedSaturation, MutedLighten));
+            // The selected game row's fill (owner request, 15 August 2026: the selection was
+            // Windows' blue and should be the app's accent). Derived, not a fixed alpha on the
+            // element: putting Opacity on the row Border would fade its TEXT too, and a custom
+            // accent must carry through here exactly as it does everywhere else.
+            SetBrush("AccentSelection", Alpha(accent, SelectionAlpha));
             NativeTitleBar.ApplyToOpenWindows();
             return true;
         }
@@ -131,6 +143,13 @@ public static class ThemeManager
         (byte)Math.Min(255, c.R + amount),
         (byte)Math.Min(255, c.G + amount),
         (byte)Math.Min(255, c.B + amount));
+
+    /// <summary>
+    /// The same colour at a fixed alpha. Used for the selected row's fill, where the
+    /// transparency must live in the BRUSH: setting Opacity on the row's Border would fade the
+    /// text inside it too, which is the same trap the unlock glow hit on 13 August 2026.
+    /// </summary>
+    public static Color Alpha(Color c, byte alpha) => Color.FromArgb(alpha, c.R, c.G, c.B);
 
     /// <summary>
     /// Scales a colour's saturation about its own brightness, then shifts brightness.

@@ -375,6 +375,8 @@ internal static partial class Program
             ("The welcome appears only on a fresh install and never after a skip", CheckWelcomeAppearsOnlyOnAFreshInstallAsync),
             ("The setup wizard names every page a newcomer needs and themes its title bar", CheckWelcomeWizardStepsAndTitleBarAsync),
             ("Add another platform offers each remaining platform exactly once", CheckWelcomeOffersEachRemainingPlatformOnceAsync),
+            ("The Health page keeps each platform's rows together", CheckHealthKeepsEachPlatformTogetherAsync),
+            ("A selected game row carries the app accent, not the system blue", CheckSelectedGameRowUsesTheAccentAsync),
             ("A never-opened title with achievements records the schema's total, not a seal", CheckSteamSyncSchemaBacksNeverOpenedTitleAsync),
             ("A schema failure defers the no-achievements seal to the retry schedule", CheckSteamSyncSchemaFailureDefersSealAsync),
             ("Platform sync activity separates account and achievement timestamps", CheckSyncActivityTimestampsAsync),

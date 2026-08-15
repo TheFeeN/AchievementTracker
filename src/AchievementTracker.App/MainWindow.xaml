@@ -246,6 +246,7 @@
                                      ItemsSource="{Binding GamesView}"
                                      SelectedItem="{Binding SelectedGame}"
                                      ItemTemplate="{StaticResource GameRowTemplate}"
+                                     ItemContainerStyle="{StaticResource GameListItem}"
                                      HorizontalContentAlignment="Stretch"
                                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                      VirtualizingPanel.ScrollUnit="Pixel">
@@ -477,6 +478,7 @@
                                          ItemsSource="{Binding GamesView}"
                                          SelectedItem="{Binding SelectedGame}"
                                          ItemTemplate="{StaticResource GameRowTemplate}"
+                                     ItemContainerStyle="{StaticResource GameListItem}"
                                          HorizontalContentAlignment="Stretch"
                                          ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                          VirtualizingPanel.ScrollUnit="Pixel">
@@ -723,6 +725,7 @@
                                      ItemsSource="{Binding GamesView}"
                                      SelectedItem="{Binding SelectedGame}"
                                      ItemTemplate="{StaticResource GameRowTemplate}"
+                                     ItemContainerStyle="{StaticResource GameListItem}"
                                      HorizontalContentAlignment="Stretch"
                                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                      VirtualizingPanel.ScrollUnit="Pixel">

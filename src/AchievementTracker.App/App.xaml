@@ -290,6 +290,42 @@
                 </Setter>
             </Style>
 
+            <!-- The default ListBoxItem paints Windows' own blue behind a selected row, which
+                 has nothing to do with this app's palette (owner request, 15 August 2026). The
+                 selected row now carries the accent, and the AccentSelection brush is derived by
+                 ThemeManager so a custom accent follows automatically.
+                 Selected-and-unfocused keeps the SAME fill deliberately: clicking into the
+                 achievement pane must not make you lose track of which game you are looking at,
+                 which is exactly what the default style does by greying it out. -->
+            <SolidColorBrush x:Key="AccentSelection" Color="#5AF28C28" />
+
+            <Style x:Key="GameListItem" TargetType="ListBoxItem">
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ListBoxItem">
+                            <Border x:Name="Chrome" Background="Transparent" CornerRadius="5"
+                                    BorderBrush="Transparent" BorderThickness="1" Padding="0">
+                                <ContentPresenter />
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Chrome" Property="Background"
+                                            Value="{DynamicResource BgItem}" />
+                                </Trigger>
+                                <Trigger Property="IsSelected" Value="True">
+                                    <Setter TargetName="Chrome" Property="Background"
+                                            Value="{DynamicResource AccentSelection}" />
+                                    <Setter TargetName="Chrome" Property="BorderBrush"
+                                            Value="{DynamicResource Accent}" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
             <Style x:Key="PlainListItem" TargetType="ListBoxItem">
                 <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                 <Setter Property="Focusable" Value="False" />

@@ -78,6 +78,20 @@ public static class HealthReport
                 xboxRtaConnected) ?? "OK"));
         }
 
+        // Directly under Service status, and ordered Steam / OpenXBL / Xbox Live sign-in /
+        // PlayStation so a platform's entries sit together (owner request, 15 August 2026:
+        // "keep each platform together, rather than spread out"). The two Xbox credentials are
+        // adjacent for the same reason, even though the sign-in is the optional one.
+        Header("Credentials");
+        lines.Add(new HealthLine("Steam API key",
+            settings.ApiKeyProtected is null ? "absent" : "present"));
+        lines.Add(new HealthLine("OpenXBL key",
+            settings.XboxApiKeyProtected is null ? "absent" : "present"));
+        lines.Add(new HealthLine("Xbox Live sign-in",
+            settings.XboxLiveRefreshTokenProtected is null ? "absent" : "present"));
+        lines.Add(new HealthLine("PlayStation token",
+            settings.PsnNpssoProtected is null ? "absent" : "present"));
+
         Header("Xbox service");
         lines.Add(new HealthLine("OpenXBL balance", XboxRateLimit.Latest is { } rate
             ? $"{rate.Remaining:N0} calls left this hour"
@@ -108,16 +122,6 @@ public static class HealthReport
         lines.Add(new HealthLine("Steam problem games", steamProblemGames == 0
             ? "none"
             : $"{steamProblemGames} (Settings > Steam lists them)"));
-
-        Header("Credentials");
-        lines.Add(new HealthLine("Steam API key",
-            settings.ApiKeyProtected is null ? "absent" : "present"));
-        lines.Add(new HealthLine("OpenXBL key",
-            settings.XboxApiKeyProtected is null ? "absent" : "present"));
-        lines.Add(new HealthLine("PlayStation token",
-            settings.PsnNpssoProtected is null ? "absent" : "present"));
-        lines.Add(new HealthLine("Xbox Live sign-in",
-            settings.XboxLiveRefreshTokenProtected is null ? "absent" : "present"));
 
         Header("Recent failures");
         var failures = DiagnosticLog.Current.ReadRecentFailures(RecentFailureCount);
