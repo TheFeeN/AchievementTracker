@@ -84,7 +84,12 @@ if ($Zip) {
     # NOT $zip: PowerShell variable names are case-insensitive, so a local $zip IS the
     # [switch]$Zip parameter -- assigning a path to it throws a metadata error and leaves
     # the variable reading "True". Cost one confusing run to find.
-    $zipPath = Join-Path $root "$version.zip"
+    #
+    # Sits in publish\ NEXT TO its <version> folder, not inside it and not at the repo root
+    # (owner request, 15 August 2026: keep the root uncluttered). Inside the folder would be
+    # worse than untidy -- Compress-Archive would be writing into the very directory it is
+    # reading, so the zip would race to include itself.
+    $zipPath = Join-Path $root "publish\$version.zip"
     if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
     Compress-Archive -Path (Join-Path $out '*') -DestinationPath $zipPath -CompressionLevel Optimal
     Write-Host ""
