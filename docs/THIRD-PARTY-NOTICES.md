@@ -13,22 +13,22 @@ This file ships alongside the application. Please keep it with the executable.
 
 ### CommunityToolkit.Mvvm 8.4.2
 Copyright (c) .NET Foundation and Contributors.
-Licensed under the MIT Licence — see *MIT Licence text* below.
+Licensed under the MIT Licence, see *MIT Licence text* below.
 <https://github.com/CommunityToolkit/dotnet>
 
 ### Microsoft.Data.Sqlite 10.0.9
 Copyright (c) .NET Foundation and Contributors.
-Licensed under the MIT Licence — see *MIT Licence text* below.
+Licensed under the MIT Licence, see *MIT Licence text* below.
 <https://github.com/dotnet/efcore>
 
 ### System.Security.Cryptography.ProtectedData 10.0.9
 Copyright (c) .NET Foundation and Contributors.
-Licensed under the MIT Licence — see *MIT Licence text* below.
+Licensed under the MIT Licence, see *MIT Licence text* below.
 <https://github.com/dotnet/runtime>
 
 ### SQLitePCLRaw (bundle_e_sqlite3) 3.0.4
 Copyright (c) 2014–2021 SourceGear, LLC.
-Licensed under the Apache Licence, Version 2.0 — see *Apache Licence 2.0 text*
+Licensed under the Apache Licence, Version 2.0, see *Apache Licence 2.0 text*
 below.
 <https://github.com/ericsink/SQLitePCL.raw>
 
@@ -81,7 +81,7 @@ logo are trademarks of Sony Interactive Entertainment Inc.
 The platform logos included in this application, and all game names, icons,
 cover art, and achievement artwork it displays, are the property of their
 respective owners. They are used solely to identify the platforms and games
-being displayed — a descriptive use — and their inclusion implies no
+being displayed, a descriptive use, and their inclusion implies no
 affiliation with or endorsement by any rights holder. Game artwork is fetched
 at the time of display from the platform's own content delivery network and is
 not redistributed with this application.
