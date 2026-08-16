@@ -3724,7 +3724,9 @@ internal static partial class Program
             identity, "[DefaultDllImportSearchPaths(DllImportSearchPath.System32)]"));
 
         // The identity string is a taskbar pinning/grouping key — changing it
-        // between releases silently breaks the user's pinned entry.
+        // between releases silently breaks the user's pinned entry. Re-keyed ONCE,
+        // 16 August 2026, to match the project's published identity; the previous
+        // value must never come back.
         True(identity.Contains(@"""TheFeeN_.AchievementTracker""", StringComparison.Ordinal));
 
         // The identity must be claimed before the window is constructed.

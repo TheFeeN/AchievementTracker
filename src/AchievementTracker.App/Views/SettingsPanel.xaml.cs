@@ -65,6 +65,11 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
         // the Settings XAML is being constructed.
         UiScaleSlider.Maximum = AppSettings.MaxUiScalePercent;
         UiScaleSlider.Minimum = AppSettings.MinUiScalePercent;
+        // About tab. Same three-part shape MainWindow puts in the title bar, so the two can
+        // never disagree about which build is running.
+        var aboutVersion = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
+        AboutVersionText.Text =
+            $"v{aboutVersion?.Major}.{aboutVersion?.Minor}.{aboutVersion?.Build}";
         _settings = settings;
         SteamIdBox.Text = settings.SteamAccountInput ?? settings.SteamId64 ?? "";
         PollBox.Text = settings.PollIntervalSeconds.ToString();

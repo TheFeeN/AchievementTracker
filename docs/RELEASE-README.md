@@ -4,8 +4,14 @@ A Windows app that keeps your Steam, Xbox, and PlayStation achievements in one
 place - your whole library, what you have unlocked, what you are hunting, how
 long you have played, and a recap of every session.
 
-It is a personal hobby project, shared with friends. It is free, it has no ads,
-no accounts, and no servers of its own: everything it knows lives on your own PC.
+It is a personal hobby project. It is free software, it has no ads, no accounts,
+and no servers of its own: everything it knows lives on your own PC.
+
+It was written with heavy use of AI coding assistants, directed and reviewed by
+TheFeeN_. Every change was specified, tested and accepted by a person, but the
+code itself is largely AI written. The full source is public, so you can judge
+that for yourself before you connect an account:
+<https://github.com/TheFeeN/AchievementTracker>
 
 ---
 
@@ -139,7 +145,9 @@ working. Repeat the four steps to get a fresh one.
 
 ## Updating to a new version
 
-When you're sent a newer build, updating is just **replacing the file**:
+New builds are published at
+<https://github.com/TheFeeN/AchievementTracker/releases>. Updating is just
+**replacing the file**:
 
 1. **Close Achievement Tracker.** Windows won't let anything overwrite a running
    program, so this step isn't optional - the copy simply fails if it's open.
@@ -245,11 +253,19 @@ If it's something else, send a bug report. It takes one click:
 1. Open **Settings** → scroll to the bottom → **Create bug report**
 2. A box confirms the file was written. Say yes to open the folder, and the file
    will be there - `bug-report-8AYGP6-Y8SGZK-20260814-163256.txt`
-3. **Send that file to TheFeeN_**, along with a brief description of what you
-   were doing and what you saw.
+3. **Open an issue** at
+   <https://github.com/TheFeeN/AchievementTracker/issues> and attach that file,
+   along with a brief description of what you were doing and what you saw.
+
+Before you open a new one, **search the issues for your fault code** (the
+six-character code in the filename). The same failure produces the same code on
+everyone's machine, so if it is already reported, adding what you know to that
+issue is more useful than starting a second one.
 
 That's all you need to do - everything useful is inside the file, so there is
-nothing to copy out or type up.
+nothing to copy out or type up. Anything involving credentials, or data leaving
+your machine when it should not, should go through private reporting instead:
+**Security → Report a vulnerability** on the same repository.
 
 For the curious, the codes in the filename are: a **fault code** identifying the
 *failure itself* (so if two people hit the same crash, both reports carry the
@@ -276,9 +292,19 @@ personal and shouldn't be passed around.
 
 ## Licence and credits
 
-Copyright © 2026 TheFeeN_. All rights reserved. You are welcome to use this
-personally; please don't redistribute it - see `LICENSE` for the full terms and
-the reason.
+Copyright © 2026 TheFeeN_.
+
+Achievement Tracker is **free software** under the **GNU General Public License
+v3.0**. You may use it, study it, change it, and pass it on. If you pass on a
+changed version, it has to carry the same licence and its source has to be
+available too. The full terms are in `LICENSE.txt`, beside this file.
+
+**It is free and always will be. Nobody is authorised to sell it. If you paid
+anyone for this app, demand a refund.**
+
+There is **no warranty of any kind**. That includes the numbers it shows you (see
+"Honest caveats" above) and anything that happens to a gaming account you connect
+to it. The risk of connecting an account sits with you, the account holder.
 
 This app is **not affiliated with, endorsed, sponsored, or approved by** Valve,
 Microsoft, Sony, or OpenXBL. Steam, Xbox, and PlayStation are trademarks of

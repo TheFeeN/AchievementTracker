@@ -7,6 +7,16 @@ Releases carry a version like `0.53.0`. Builds between releases are numbered `0.
 `0.53.2` and so on: each is one self-contained change, tagged and kept, so a problem can
 always be traced to the build that introduced it.
 
+## Licence change, 16 August 2026 (`0.54.1`)
+
+Achievement Tracker is now **free software under the GNU General Public License v3.0**,
+and its full source is public. It was previously personal-use-only with no redistribution
+permitted. You may now use it, study it, change it, and pass it on, provided anything you
+pass on carries the same licence and its source is available too.
+
+It is free and always will be. Nobody is authorised to sell it. If you paid anyone for
+this app, demand a refund.
+
 ## In testing
 
 Present in the latest build and working as far as automated checks can tell, but not yet
@@ -24,6 +34,10 @@ verified in real use. Listed so you know they are there and can keep an eye on t
   unwatched for reasons that had nothing to do with them.
 - **Punctuation cleanup** (`0.53.10`). Em dashes removed from every message, label and
   tooltip in the app.
+- **An About page in Settings** (`0.54.1`). Names the app and the build you are running,
+  who made it, the licence, and a link to the source. It also states plainly that the app
+  was written with heavy use of AI coding assistants, so you can weigh that before
+  connecting an account.
 
 ## 0.54.0, 15 August 2026
 

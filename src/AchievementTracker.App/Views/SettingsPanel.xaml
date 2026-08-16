@@ -750,6 +750,75 @@
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>
+
+            <!-- Owner request, 16 August 2026, chosen from three mocked placements ahead of the
+                 repository going public. This is the app's only statement of authorship, licence
+                 and provenance, and the AI-disclosure paragraph is deliberately here rather than
+                 only in the README so a user who never opens GitHub still sees it. -->
+            <TabItem Header="About">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="20">
+                        <TextBlock Text="Achievement Tracker" FontSize="18" FontWeight="Bold"
+                                   Foreground="{StaticResource TextPrimary}" Margin="0,0,0,14" />
+
+                        <Grid Margin="0,0,0,16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="120" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <TextBlock Grid.Row="0" Grid.Column="0" Text="Version"
+                                       Foreground="{StaticResource TextMuted}" Margin="0,0,0,6" />
+                            <TextBlock Grid.Row="0" Grid.Column="1" x:Name="AboutVersionText"
+                                       AutomationProperties.Name="App version"
+                                       Foreground="{StaticResource TextPrimary}" Margin="0,0,0,6" />
+
+                            <TextBlock Grid.Row="1" Grid.Column="0" Text="Created by"
+                                       Foreground="{StaticResource TextMuted}" Margin="0,0,0,6" />
+                            <TextBlock Grid.Row="1" Grid.Column="1" Text="TheFeeN_" FontWeight="Bold"
+                                       Foreground="{DynamicResource Accent}" Margin="0,0,0,6" />
+
+                            <TextBlock Grid.Row="2" Grid.Column="0" Text="Licence"
+                                       Foreground="{StaticResource TextMuted}" Margin="0,0,0,6" />
+                            <TextBlock Grid.Row="2" Grid.Column="1" Margin="0,0,0,6"
+                                       Foreground="{StaticResource TextPrimary}">
+                                <Hyperlink NavigateUri="https://www.gnu.org/licenses/gpl-3.0.html"
+                                           RequestNavigate="Hyperlink_RequestNavigate"
+                                           Foreground="{DynamicResource Accent}">GNU General Public License v3.0</Hyperlink>
+                            </TextBlock>
+
+                            <TextBlock Grid.Row="3" Grid.Column="0" Text="Source code"
+                                       Foreground="{StaticResource TextMuted}" />
+                            <TextBlock Grid.Row="3" Grid.Column="1"
+                                       Foreground="{StaticResource TextPrimary}">
+                                <Hyperlink NavigateUri="https://github.com/TheFeeN/AchievementTracker"
+                                           RequestNavigate="Hyperlink_RequestNavigate"
+                                           Foreground="{DynamicResource Accent}">github.com/TheFeeN/AchievementTracker</Hyperlink>
+                            </TextBlock>
+                        </Grid>
+
+                        <Border Background="{DynamicResource BgItem}" BorderBrush="{DynamicResource BorderMuted}"
+                                BorderThickness="1" CornerRadius="4" Padding="12,10" Margin="0,0,0,14">
+                            <TextBlock Foreground="{StaticResource TextPrimary}" TextWrapping="Wrap"
+                                       Text="This is free software and always will be. Nobody is authorised to sell it. If you paid anyone for this app, demand a refund." />
+                        </Border>
+
+                        <TextBlock Text="How this was built" FontWeight="Bold"
+                                   Foreground="{StaticResource TextPrimary}" Margin="0,0,0,4" />
+                        <TextBlock Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,14"
+                                   Text="Written with heavy use of AI coding assistants, directed and reviewed by TheFeeN_. Every change was specified, tested and accepted by a person, but the code itself is largely AI written. The source is public so you can judge that for yourself." />
+
+                        <TextBlock Foreground="{StaticResource TextMuted}" TextWrapping="Wrap"
+                                   Text="Not affiliated with, endorsed by, or approved by Valve, Microsoft, Sony, or OpenXBL. Steam, Xbox, and PlayStation are trademarks of their respective owners. Full third-party licences ship beside the app in THIRD-PARTY-NOTICES.md." />
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
         </TabControl>
 
         <TextBlock Grid.Row="1" x:Name="ErrorText" Foreground="#FF8A8A"

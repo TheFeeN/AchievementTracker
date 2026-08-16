@@ -20,6 +20,13 @@ internal static class TaskbarIdentity
     /// Stable identity for this app. It must not change between releases — the
     /// taskbar keys pinning and grouping off this exact string.
     /// </summary>
+    /// <remarks>
+    /// Changed ONCE, 16 August 2026, on the owner's instruction, to match the project's
+    /// published identity. The documented cost was accepted knowingly: an existing pinned
+    /// taskbar shortcut carries the OLD id, so it stops grouping with the running window
+    /// until it is re-pinned. That affects only installs predating this build. Do not
+    /// change it again.
+    /// </remarks>
     internal const string AppUserModelId = "TheFeeN_.AchievementTracker";
 
     /// <summary>

@@ -9,6 +9,9 @@ unlocks, writes, or modifies anything on any platform.
 [`CHANGELOG.md`](CHANGELOG.md) lists what changed in each build, including what
 is present but still being tested.
 
+**Free software, GPL-3.0, and always will be.** It was built with heavy use of AI
+coding assistants; see [How this was built](#how-this-was-built).
+
 ---
 
 ## Features
@@ -252,6 +255,20 @@ dotnet run --project src/AchievementTracker.Checks
 
 ---
 
+## How this was built
+
+This app was written with heavy use of AI coding assistants, directed and
+reviewed by TheFeeN_. Every change was specified, tested and accepted by a
+person, but the code itself is largely AI written.
+
+That is worth saying plainly for two reasons. It sets expectations about the
+code you are reading if you came here to read it. And it lets you weigh the app
+accordingly before you connect an account to it, which is a fair thing to want to
+do. The source is public precisely so that judgement is yours to make rather than
+something you have to take on trust.
+
+---
+
 ## Credits
 
 Built on the work of others, with thanks.
@@ -299,4 +316,29 @@ project is not affiliated with or endorsed by Valve, Microsoft, Sony, or OpenXBL
 
 ## Licence
 
-Personal use. See [`LICENSE`](LICENSE).
+Achievement Tracker is free software under the
+[GNU General Public License v3.0](LICENSE). You may use it, study it, change it,
+and pass it on. If you distribute it, or anything derived from it, you must do so
+under the same licence and make your source available.
+
+Copyright (c) 2026 TheFeeN_.
+
+**This is free software and always will be. Nobody is authorised to sell it. If
+you paid anyone for this app, demand a refund.**
+
+### Two things the licence does not cover
+
+**Your platform accounts.** Achievement Tracker reads from Steam, Xbox and
+PlayStation using credentials you supply yourself, and some of that access uses
+interfaces those platforms do not publish for third-party use. You are
+responsible for your own use of your own accounts, and for complying with the
+terms of service of any platform you connect. Automated access may breach those
+terms. In practice the realistic consequence is a temporary rate limit, but the
+risk sits with the account holder, which is you, and not with the author.
+
+**Accuracy.** As the licence says at greater length, there is no warranty of any
+kind. That specifically includes any inaccuracy in the achievement, trophy or
+playtime figures the app shows you, and anything that happens to a gaming account
+you connect to it.
+
+The trademark and affiliation position is in [Credits](#credits) above.
