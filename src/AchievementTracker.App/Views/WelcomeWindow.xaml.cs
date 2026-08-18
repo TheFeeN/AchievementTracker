@@ -20,8 +20,15 @@ namespace AchievementTracker.App.Views;
 /// </list>
 /// <para>
 /// The step that justifies the feature is Steam's last one. It runs the real validation, so the
-/// app finally says "your key works, but your game details are private" at the moment the user
-/// can act on it. That silent failure is what makes an empty library look like a broken app.
+/// app can say "your key works, but Steam returned no games" at the moment the user can act on
+/// it. That silent failure is what makes an empty library look like a broken app.
+/// </para>
+/// <para>
+/// ⚠ That step only became true in 0.54.2. As shipped in 0.54.0 the validation called
+/// ResolveVanityURL and GetPlayerSummaries only, neither of which is affected by the Game
+/// details setting, so the privacy screen could not fire and this window reported
+/// "Connected as X" for precisely the account it was built to warn. The library probe in
+/// <see cref="PlatformSetup.ConnectSteamAsync"/> is what detects it; do not remove it.
 /// </para>
 /// </remarks>
 public partial class WelcomeWindow : Window

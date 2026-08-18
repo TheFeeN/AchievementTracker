@@ -38,6 +38,13 @@ verified in real use. Listed so you know they are there and can keep an eye on t
   who made it, the licence, and a link to the source. It also states plainly that the app
   was written with heavy use of AI coding assistants, so you can weigh that before
   connecting an account.
+- **Steam setup now detects private game details** (`0.54.2`). The last step of Steam setup
+  asks for your library, which is the only way to see that setting. If nothing comes back
+  it tells you your key works but Steam returned no games, and links straight to your
+  privacy page, instead of reporting a successful connection and leaving you with a library
+  that silently stays empty. **This was listed as a feature of `0.54.0` and did not work.**
+  Setup checked only your key and your profile, and neither of those is affected by the
+  Game details setting, so the warning it promised could never appear.
 
 ## 0.54.0, 15 August 2026
 

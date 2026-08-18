@@ -29,8 +29,14 @@ internal static class PlatformSetup
     /// <summary>Steam's privacy failure has a specific fix, and naming it is the whole point.</summary>
     internal const string SteamPrivacyUrl = "https://steamcommunity.com/my/edit/settings";
 
+    /// <param name="save">
+    /// Test seam. Production passes nothing and persists through <see cref="SettingsStore"/>;
+    /// checks pass their own so a wizard outcome can be asserted without touching the real
+    /// <c>settings.json</c>, and so "a refused connection saves nothing" is itself assertable.
+    /// </param>
     internal static async Task<SetupResult> ConnectSteamAsync(
-        AppSettings settings, HttpClient http, string apiKey, string accountInput)
+        AppSettings settings, HttpClient http, string apiKey, string accountInput,
+        Action<AppSettings>? save = null)
     {
         if (apiKey.Length == 0) return new SetupResult(false, "Enter your API key to continue.");
         if (accountInput.Length == 0) return new SetupResult(false, "Enter your profile link or SteamID64.");
@@ -41,17 +47,38 @@ internal static class PlatformSetup
             var steamId = await SteamIdResolver.ResolveAsync(client, accountInput);
             var summary = await client.GetPlayerSummaryAsync(steamId);
 
+            // The probe that makes this step worth having (0.54.2), and it is the only call here
+            // that can see the setting. Neither of the two above can: ResolveVanityURL and
+            // GetPlayerSummaries both answer normally for a profile whose Game details are
+            // private, and the summary parse never reads communityvisibilitystate. Steam signals
+            // that setting by answering GetOwnedGames 200 with NO games array (CR-11, 0.48.7) —
+            // never a 403 — so the Privacy catch below could not fire for it and the wizard
+            // reported success for exactly the account it exists to warn.
+            var games = await client.GetOwnedGamesAsync(steamId);
+            if (games.Count == 0)
+            {
+                // Deliberately NOT asserted as private: an empty answer is that setting or a
+                // genuinely empty account, and this endpoint cannot tell them apart (the same
+                // ambiguity CR-11 records). Naming the likely cause without claiming it is what
+                // the user can act on, and a key requires a purchase, so an empty library from a
+                // key-holding account is almost always the setting. Corroborate before
+                // generalising, the fourth instance of that lesson.
+                return new SetupResult(false,
+                    "Your key works, but Steam returned no games.",
+                    "That is what a private Game details setting looks like. Set it to Public, then try again.",
+                    SteamPrivacyUrl);
+            }
+
             ApplySteam(settings, apiKey, accountInput, steamId, summary);
-            SettingsStore.Save(settings);
+            (save ?? SettingsStore.Save)(settings);
             return new SetupResult(true,
                 $"Connected as {summary?.PersonaName ?? "your Steam account"}.");
         }
         catch (SteamApiException ex) when (ex.Kind == ApiFailureKind.Privacy)
         {
-            // The failure worth catching here: the key is fine, the profile is not public. The
-            // app has always been able to tell these apart and has never said so at the moment
-            // the user could act on it, which is what makes a silently empty library look like
-            // a broken app.
+            // Kept for the endpoints that DO report privacy as a 403 "not public" — the stats
+            // endpoints do, and the shared HTTP handler classifies them here. It is not what
+            // catches the case above, and treating it as such is what shipped a dead screen.
             return new SetupResult(false,
                 "Your key works, but your game details are private.",
                 "Achievements cannot load until that is public. Change it, then try again.",

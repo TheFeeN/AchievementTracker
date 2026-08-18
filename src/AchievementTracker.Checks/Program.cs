@@ -302,6 +302,8 @@ internal static partial class Program
             ("Steam repeated check failures auto-skip until a success revives", CheckSteamAutoSkipAsync),
             ("Steam checked-last-played migration backfills settled games", CheckCheckedLastPlayedMigrationAsync),
             ("Steam cache fallback retains failure provenance", CheckSteamFallbackProvenanceAsync),
+            ("Steam setup refuses a profile whose game details are private",
+                CheckSteamSetupDetectsPrivateGameDetailsAsync),
             ("Steam empty-but-successful response keeps the cached library visible", CheckSteamEmptyResponseKeepsLibraryAsync),
             ("Steam background sync opens its transient-failure circuit", CheckSteamSyncCircuitBreakerAsync),
             ("One unreadable Steam app cannot stop the whole library walk", CheckSteamSyncOneBadAppDoesNotStopWalkAsync),

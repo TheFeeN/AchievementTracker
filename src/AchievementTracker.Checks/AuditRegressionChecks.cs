@@ -4203,6 +4203,69 @@ internal static partial class Program
         });
     }
 
+    // 0.54.2, and what it pins is a shipped headline feature that never worked. 0.54.0's first-run
+    // wizard carried a "your key works, but your game details are private" screen that
+    // ConnectSteamAsync could not reach: it called ResolveVanityURL and GetPlayerSummaries only,
+    // and Steam answers BOTH normally for a private profile. It signals the Game details setting
+    // by returning GetOwnedGames 200 with no games array (CR-11, 0.48.7), never a 403, so the
+    // Privacy catch was unreachable and the wizard reported "Connected as X" for exactly the
+    // account it existed to warn. The library then loaded empty: the silent failure the feature
+    // was built to remove, shipped inside the feature that claimed to remove it.
+    //
+    // ⚠ This asserts at the WIZARD's own boundary on purpose, because the suite stayed green
+    // through the entire defect. Both nearby checks are aimed one layer away, which is the 0.53.9
+    // lesson repeating a third time: CheckSteamEmptyResponseKeepsLibraryAsync pins the PROVIDER's
+    // GetOwnedGames path, which the wizard never called, and the welcome-window check only asserts
+    // that the source text CONTAINS "PlatformSetup.SteamPrivacyUrl". Both were true before the fix
+    // and after it. Delete the probe from ConnectSteamAsync and the first block below goes red.
+    private static async Task CheckSteamSetupDetectsPrivateGameDetailsAsync()
+    {
+        const string steamId = "76561198000000001";
+        const string summaryBody =
+            """{"response":{"players":[{"steamid":"76561198000000001","personaname":"Test User"}]}}""";
+        // Exactly what Steam returns for a profile whose Game details are not public: HTTP 200, a
+        // well-formed body, and no games array. Indistinguishable from a genuinely empty account,
+        // which is why the message names the likely cause rather than asserting it.
+        const string privateGames = """{"response":{}}""";
+        const string populatedGames =
+            """{"response":{"game_count":1,"games":[{"appid":7,"name":"A Game","playtime_forever":5}]}}""";
+
+        // A 17-digit id resolves by regex with no request, so the only calls are the summary and
+        // the owned-games probe. Routing by path is what lets one answer succeed and the other not.
+        static HttpClient Serving(string gamesBody) => new(new PathRoutedJsonHandler(path =>
+            path.Contains("GetOwnedGames", StringComparison.OrdinalIgnoreCase)
+                ? gamesBody
+                : summaryBody));
+
+        var refusedSettings = new AppSettings();
+        var refusedSaves = 0;
+        var refused = await PlatformSetup.ConnectSteamAsync(
+            refusedSettings, Serving(privateGames), "valid-key", steamId, _ => refusedSaves++);
+
+        True(!refused.Connected);
+        True(refused.Headline.Contains("no games", StringComparison.OrdinalIgnoreCase));
+        True(refused.Detail?.Contains("Game details", StringComparison.OrdinalIgnoreCase) == true);
+        // The fix link is the point of the screen: it has to land on the privacy page.
+        Equal(PlatformSetup.SteamPrivacyUrl, refused.FixUrl);
+        // A refused connection must persist nothing, or the next launch starts half-configured.
+        Equal(0, refusedSaves);
+        True(refusedSettings.SteamId64 is null);
+
+        // ...and the ordinary case is untouched: a library that comes back still connects, still
+        // saves, and still greets the user by name. Without this arm the probe could "pass" by
+        // refusing everybody.
+        var okSettings = new AppSettings();
+        var okSaves = 0;
+        var ok = await PlatformSetup.ConnectSteamAsync(
+            okSettings, Serving(populatedGames), "valid-key", steamId, _ => okSaves++);
+
+        True(ok.Connected);
+        Equal(1, okSaves);
+        Equal(steamId, okSettings.SteamId64);
+        True(ok.Headline.Contains("Test User", StringComparison.Ordinal));
+        True(ok.FixUrl is null);
+    }
+
     // Owner request (21 July 2026, 0.43.9): clicking a previously viewed Steam game paints the
     // cached achievements instantly — matching the Xbox/PlayStation presentation — while the
     // live re-check still always runs and repaints when it returns. Core: the cached read
