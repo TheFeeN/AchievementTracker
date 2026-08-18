@@ -58,6 +58,11 @@ if (-not (Test-Path $exe)) { Write-Host "No exe produced." -ForegroundColor Red;
 Copy-Item (Join-Path $root 'docs\RELEASE-README.md')        (Join-Path $out 'README.md') -Force
 Copy-Item (Join-Path $root 'LICENSE')                       (Join-Path $out 'LICENSE.txt') -Force
 Copy-Item (Join-Path $root 'docs\THIRD-PARTY-NOTICES.md')   $out -Force
+# Owner-set 18 August 2026: the release notes on GitHub stay short and bulleted, and point here
+# for the detail. This is the repo's own CHANGELOG, copied rather than re-authored, deliberately:
+# a second hand-written account of the same changes would be a fourth place to keep true, and on
+# 18 August one false claim was found living in three of them at once.
+Copy-Item (Join-Path $root 'CHANGELOG.md')                  $out -Force
 
 $hash = (Get-FileHash $exe -Algorithm SHA256).Hash
 @"
