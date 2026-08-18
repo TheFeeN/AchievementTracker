@@ -53,9 +53,10 @@ verified in real use. Listed so you know they are there and can keep an eye on t
 - **First-run setup walks you through it.** A fresh install asks which platform to
   connect first, then steps through that one platform: short instructions with the page
   you need one click away, and the connection checked before it says it worked.
-- **Steam setup catches the silent one.** It now tells you when your key is working but
-  your game details are private, which is the setting that otherwise leaves your library
-  looking empty for no visible reason.
+- **Steam setup catches the silent one.** **This did not work in `0.54.0`. It is fixed in
+  `0.54.2`.** It was meant to tell you when your key works but your game details are
+  private. Setup checked only your key and your profile, and neither of those is affected
+  by that setting, so the warning it promised could never appear.
 - **Add another platform** is offered once the first is done, so you never meet three
   sign-ups at once, and platforms you have already connected drop out of the list.
 

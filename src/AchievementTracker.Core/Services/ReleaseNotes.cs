@@ -68,13 +68,22 @@ public static class ReleaseNotes
         // 79, 85, 86, 90, 91+92+93 as one, 95, 96), with his own wording used verbatim in
         // Features. "Still being tested" carries the work he could not confirm because he has
         // not seen it happen, disclosed rather than hidden on his instruction.
+        //
+        // ⚠ A second Features line was REMOVED on 18 August 2026 (0.54.3): "Steam setup now tells
+        // you when your key is working but 1 or more of your game details are private". It was his
+        // wording, and it described something 0.54.0 did not do — the wizard validated the key and
+        // the profile only, and neither call is affected by that setting, so the warning could not
+        // appear (the mechanism is recorded on PlatformSetup.ConnectSteamAsync). Leaving it here
+        // would tell a user upgrading that 0.54.0 gained a capability it never had. The working
+        // version arrived in 0.54.2 and belongs in the NEXT milestone's notes, once he confirms
+        // it: announcing an unconfirmed fix in the three main sections is what the confirmed-only
+        // rule exists to prevent.
         new ReleaseNote(
             "0.54.0",
             new DateOnly(2026, 8, 15),
             Features:
             [
                 "Setting up for the first time now walks you through the process: pick a platform, follow three short steps with the page you need one click away, and the app checks the connection before saying it worked.",
-                "Steam setup now tells you when your key is working but 1 or more of your game details are private, which is the setting that otherwise leaves your library silently empty.",
                 "Once a platform is fully set up you are offered to set up the others or skip any that you do not need.",
             ],
             Fixes:
