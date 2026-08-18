@@ -215,8 +215,12 @@ Two things worth knowing if you ever send a file for help:
 Please read these before connecting an account.
 
 **This uses interfaces the platforms don't publish for third-party use.** Steam's
-API is official and documented. The Xbox and PlayStation routes are not: they
-work by talking to the same endpoints the official apps use. That is how every
+API is official and documented. The other two are not. PlayStation works by
+talking to the same endpoints Sony's own app uses. Xbox uses both routes: your
+library and achievement data comes through OpenXBL, an independent third party,
+and if you turn on real-time unlocks the app also signs in with Microsoft
+directly and holds a connection open to Xbox Live's own endpoints, which are the
+ones the official apps use. That is how every
 tool of this kind works, and it has been stable for years, but it is worth
 saying plainly - automated access of this sort may sit outside those platforms'
 terms of service. The realistic worst case is a temporary rate limit. The risk,

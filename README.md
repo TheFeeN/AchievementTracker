@@ -114,10 +114,12 @@ anti-cheat systems act on.
 
 **This uses interfaces the platforms don't publish for third-party use.** Steam's
 API is official and documented. The other two are not. PlayStation works by
-talking to the same endpoints Sony's own app uses. Xbox is different again: it
-goes through **OpenXBL**, an independent third party, because Microsoft publishes
-no API for reading your own achievements, so your Xbox data is fetched through
-their servers rather than Microsoft's. That is how tools of this kind work, and it
+talking to the same endpoints Sony's own app uses. Xbox uses both: your library
+and achievement data is fetched through **OpenXBL**, an independent third party,
+because Microsoft publishes no API for reading your own achievements, and if you
+also turn on real-time unlocks, the app signs in with Microsoft directly and
+holds a connection open to Xbox Live's own endpoints, which are the ones the
+official apps use. That is how tools of this kind work, and it
 has been stable for years, but it is worth saying plainly, because automated
 access of this sort may sit outside those platforms' terms of service. The
 realistic worst case is a temporary rate limit, and the risk, such as it is, sits
