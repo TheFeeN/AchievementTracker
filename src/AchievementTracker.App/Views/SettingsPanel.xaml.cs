@@ -881,8 +881,7 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
         // The 0.45.5 backup-folder rule: a completed sign-in persists the moment it
         // succeeds — backing out of Settings without Save must not discard it. HasSaved
         // makes the main window reconfigure on close so the connection starts now.
-        SettingsStore.SetXboxLiveRefreshToken(_settings, dialog.RefreshToken);
-        _settings.XboxRtaWasConnected = true;
+        PlatformSetup.ApplyXboxRealtime(_settings, dialog.RefreshToken);
         SettingsStore.Save(_settings);
         HasSaved = true;
         UpdateXboxRtaStatus();

@@ -4266,6 +4266,56 @@ internal static partial class Program
         True(ok.FixUrl is null);
     }
 
+    // 0.54.4, and the SECOND first-run wizard step found to silently do nothing. The optional Xbox
+    // real-time sign-in showed Microsoft's device-code dialog, let the user approve it on their
+    // phone, and then threw the result away: MainWindow.OfferXboxRealtimeAsync never tested the
+    // dialog result, never read RefreshToken, never persisted and never saved. It also passed a
+    // null expected XUID, which disables XboxLiveAuth's wrong-account guard, since that comparison
+    // only runs when it is given something to compare against. Shipped in 0.53.8 and never worked;
+    // git log -S proves the method's body never contained a save.
+    //
+    // ⚠ Why it survived: the Settings copy of these writes WAS pinned (Program.cs, the
+    // "SettingsPanel.xaml.cs contains SetXboxLiveRefreshToken" assertion) and the wizard copy was
+    // not, so the suite proved the working path worked and said nothing about the broken one. The
+    // fix gives the writes ONE definition (PlatformSetup.ApplyXboxRealtime) and pins both the
+    // behaviour and the wizard's use of it. Revert either half and this goes red.
+    private static Task CheckWizardXboxRealtimeSignInPersistsAsync()
+    {
+        // Behaviour: a completed sign-in writes the token (DPAPI round-trip) and the flag that
+        // makes the "not connected" banner honest. Both, or the connection does not resume.
+        var settings = new AppSettings();
+        True(SettingsStore.TryGetXboxLiveRefreshToken(settings) is null);
+        True(!settings.XboxRtaWasConnected);
+
+        PlatformSetup.ApplyXboxRealtime(settings, "REFRESH-TOKEN-XYZ");
+
+        Equal("REFRESH-TOKEN-XYZ", SettingsStore.TryGetXboxLiveRefreshToken(settings));
+        True(settings.XboxRtaWasConnected);
+        // Never in the clear: the stored form must be the protected blob, not the secret.
+        True(settings.XboxLiveRefreshTokenProtected is not null);
+        True(!settings.XboxLiveRefreshTokenProtected!.Contains("REFRESH-TOKEN-XYZ", StringComparison.Ordinal));
+
+        // Wiring: the wizard must actually CALL it. This is the half that was missing, so assert
+        // it against the real source, scoped to the method rather than the whole file.
+        var mainWindow = File.ReadAllText(Path.Combine(
+            FindRepositoryRoot(), "src", "AchievementTracker.App", "MainWindow.xaml.cs"));
+        var offer = mainWindow[mainWindow.IndexOf(
+            "private Task OfferXboxRealtimeAsync", StringComparison.Ordinal)..];
+
+        True(offer.Contains("PlatformSetup.ApplyXboxRealtime(settings, dialog.RefreshToken)",
+            StringComparison.Ordinal));
+        True(offer.Contains("SettingsStore.Save(settings)", StringComparison.Ordinal));
+        // The result must be tested, or a cancelled dialog would persist a null token.
+        True(offer.Contains("dialog.ShowDialog() != true || dialog.RefreshToken is null",
+            StringComparison.Ordinal));
+        // The identity guard is only armed when the dialog is given the connected account's XUID.
+        True(mainWindow.Contains("new Views.XboxLiveConnectWindow(settings.XboxXuid)",
+            StringComparison.Ordinal));
+        // ...and the exact broken shape must never come back.
+        True(!mainWindow.Contains("XboxLiveConnectWindow(null)", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
     // Owner request (21 July 2026, 0.43.9): clicking a previously viewed Steam game paints the
     // cached achievements instantly — matching the Xbox/PlayStation presentation — while the
     // live re-check still always runs and repaints when it returns. Core: the cached read

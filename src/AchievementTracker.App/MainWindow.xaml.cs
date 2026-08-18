@@ -36,7 +36,10 @@ public partial class MainWindow : Window
         Core.Storage.AppSettings settings,
         Func<Views.WelcomeChoice, string, string, Task<SetupResult>> connect)
     {
-        var window = new Views.WelcomeWindow(settings, connect, OfferXboxRealtimeAsync) { Owner = this };
+        var window = new Views.WelcomeWindow(settings, connect, () => OfferXboxRealtimeAsync(settings))
+        {
+            Owner = this,
+        };
         window.ShowDialog();
         return Task.FromResult(window.Skipped ? Views.WelcomeChoice.Skipped : Views.WelcomeChoice.Steam);
     }
@@ -45,10 +48,25 @@ public partial class MainWindow : Window
     /// The optional Xbox real-time sign-in, offered on the Xbox path after the key works. Reuses
     /// the existing connect window rather than repeating Microsoft's device-code flow.
     /// </summary>
-    private Task OfferXboxRealtimeAsync()
+    /// <remarks>
+    /// ⚠ Until 0.54.4 this threw the result away. It showed the dialog and returned, never testing
+    /// the dialog result, never reading <c>RefreshToken</c>, never persisting and never saving, so
+    /// a user who completed Microsoft's device-code flow — opening microsoft.com/link on a phone
+    /// and approving it — got nothing stored and no indication of that. It also passed a null
+    /// expected XUID, which silently disables the wrong-Microsoft-account guard, because
+    /// <c>XboxLiveAuth</c> only enforces that comparison when it is given one to compare against.
+    /// <para>
+    /// Saving here is what makes the connection start: <c>MainViewModel.RunWelcomeAsync</c> reloads
+    /// from settings once the wizard closes, exactly as a Settings save does.
+    /// </para>
+    /// </remarks>
+    private Task OfferXboxRealtimeAsync(Core.Storage.AppSettings settings)
     {
-        var dialog = new Views.XboxLiveConnectWindow(null) { Owner = this };
-        dialog.ShowDialog();
+        var dialog = new Views.XboxLiveConnectWindow(settings.XboxXuid) { Owner = this };
+        if (dialog.ShowDialog() != true || dialog.RefreshToken is null) return Task.CompletedTask;
+
+        PlatformSetup.ApplyXboxRealtime(settings, dialog.RefreshToken);
+        Core.Storage.SettingsStore.Save(settings);
         return Task.CompletedTask;
     }
 

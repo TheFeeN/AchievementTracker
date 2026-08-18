@@ -38,6 +38,12 @@ verified in real use. Listed so you know they are there and can keep an eye on t
   who made it, the licence, and a link to the source. It also states plainly that the app
   was written with heavy use of AI coding assistants, so you can weigh that before
   connecting an account.
+- **The Xbox real-time sign-in offered during first-run setup now actually saves** (`0.54.4`).
+  If you connected Xbox through first-run setup and accepted the optional real-time unlocks, the
+  Microsoft sign-in you completed was discarded. Nothing was stored, so unlocks kept arriving on
+  the ordinary checks and nothing told you why. **This never worked, in any build from `0.53.8`
+  onward.** Setting it up from Settings, Xbox was always fine, and if you used the first-run step
+  you can simply connect again there.
 - **Steam setup now detects private game details** (`0.54.2`). The last step of Steam setup
   asks for your library, which is the only way to see that setting. If nothing comes back
   it tells you your key works but Steam returned no games, and links straight to your

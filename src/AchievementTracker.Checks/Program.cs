@@ -304,6 +304,8 @@ internal static partial class Program
             ("Steam cache fallback retains failure provenance", CheckSteamFallbackProvenanceAsync),
             ("Steam setup refuses a profile whose game details are private",
                 CheckSteamSetupDetectsPrivateGameDetailsAsync),
+            ("First-run Xbox real-time sign-in persists the token it just earned",
+                CheckWizardXboxRealtimeSignInPersistsAsync),
             ("Steam empty-but-successful response keeps the cached library visible", CheckSteamEmptyResponseKeepsLibraryAsync),
             ("Steam background sync opens its transient-failure circuit", CheckSteamSyncCircuitBreakerAsync),
             ("One unreadable Steam app cannot stop the whole library walk", CheckSteamSyncOneBadAppDoesNotStopWalkAsync),
@@ -12809,8 +12811,10 @@ internal static partial class Program
         var settingsWindow = File.ReadAllText(Path.Combine(
             root, "src", "AchievementTracker.App", "Views", "SettingsPanel.xaml.cs"));
         // The completed sign-in persists immediately (the 0.45.5 rule) and triggers the
-        // main-window reconfigure via HasSaved; disconnect is symmetric.
-        True(settingsWindow.Contains("SetXboxLiveRefreshToken(_settings, dialog.RefreshToken)",
+        // main-window reconfigure via HasSaved; disconnect is symmetric. The two writes moved
+        // behind PlatformSetup.ApplyXboxRealtime in 0.54.4, so the pin follows them: they existed
+        // twice, and the wizard's copy was empty. Same assertion, one layer of indirection.
+        True(settingsWindow.Contains("PlatformSetup.ApplyXboxRealtime(_settings, dialog.RefreshToken)",
             StringComparison.Ordinal));
         True(settingsWindow.Contains("XboxLiveConnectWindow(_settings.XboxXuid)", StringComparison.Ordinal));
         var connectRegion = settingsWindow[settingsWindow.IndexOf(
@@ -14690,7 +14694,17 @@ internal static partial class Program
             "XboxRtaTokenPersistence.cs"));
         True(tokenPersistence.Contains("settings.XboxRtaWasConnected = true;", StringComparison.Ordinal));
         var panel = File.ReadAllText(Path.Combine(root, "Views", "SettingsPanel.xaml.cs"));
-        True(panel.Contains("_settings.XboxRtaWasConnected = true;", StringComparison.Ordinal));
+        // The DEVICE-CODE proof path moved in 0.54.4, exactly as the rotation path moved in
+        // 0.51.61, and for a sharper reason: these two writes existed TWICE and the first-run
+        // wizard's copy was EMPTY, so a completed sign-in was discarded and real-time unlocks
+        // never started. They now have one home in PlatformSetup.ApplyXboxRealtime. This check
+        // caught the move, correctly; the assertion follows the behaviour to its new home rather
+        // than being dropped, and BOTH callers are pinned so neither can go hollow again.
+        var platformSetup = File.ReadAllText(Path.Combine(root, "PlatformSetup.cs"));
+        True(platformSetup.Contains("settings.XboxRtaWasConnected = true;", StringComparison.Ordinal));
+        True(panel.Contains("PlatformSetup.ApplyXboxRealtime(_settings, dialog.RefreshToken)",
+            StringComparison.Ordinal));
+        // Disconnect is unmoved and still clears the marker in the panel itself.
         True(panel.Contains("_settings.XboxRtaWasConnected = false;", StringComparison.Ordinal));
         return Task.CompletedTask;
     }

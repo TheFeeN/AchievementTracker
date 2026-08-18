@@ -151,6 +151,23 @@ internal static class PlatformSetup
         settings.XboxGamerscore = account?.Gamerscore;
     }
 
+    /// <summary>
+    /// What a completed Xbox real-time sign-in must write. Both callers save afterwards.
+    /// </summary>
+    /// <remarks>
+    /// ⚠ Extracted in 0.54.4 because this existed TWICE and one copy was empty. The first-run
+    /// wizard's <c>OfferXboxRealtimeAsync</c> showed Microsoft's device-code dialog, let the user
+    /// approve the sign-in on their phone, and then persisted nothing at all: no token, no flag,
+    /// no save. Real-time unlocks silently never started and the whole flow had to be repeated
+    /// from Settings. It shipped that way in 0.53.8 and was never right. One definition is the
+    /// point — a second copy is what made the first one's absence invisible.
+    /// </remarks>
+    internal static void ApplyXboxRealtime(AppSettings settings, string refreshToken)
+    {
+        SettingsStore.SetXboxLiveRefreshToken(settings, refreshToken);
+        settings.XboxRtaWasConnected = true;
+    }
+
     internal static void ApplyPsn(AppSettings settings, string npsso, Core.Psn.PsnAccount? account)
     {
         SettingsStore.SetPsnNpsso(settings, npsso);
