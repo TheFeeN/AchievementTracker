@@ -3,6 +3,10 @@
 **/obj/
 publish/
 publish-test/
+artifacts/
+.build-scratch/
+staged-build/
+friends-*/
 
 # IDE and user-local state
 .vs/
@@ -17,57 +21,18 @@ coverage/
 *.log
 local-backups/
 AchievementTracker-FullBackup-*.zip
+bug-reports/
 
 # OS metadata
 Thumbs.db
 Desktop.ini
 
-# Stray cache-database copies. A shell once treated a `--nologo` argument as an output
-# filename and two ~19 MB copies of the live cache DB were committed (0.51.30, 2 Aug 2026).
-# They carry the real account marker and the whole library, so they must never be tracked.
+# Local-only files
 /--nologo*
-
-artifacts/
-
-# Scratch build output, so agent builds never file-lock the copy TheFeeN_ is running
-# from bin/ while he plays (0.51.50 experiment). Must stay INSIDE the repo: the check
-# runner locates source files by walking up from its own assembly.
-.build-scratch/
-
-# Promoted candidate the DEBUG-only update button reads (0.51.52). Never the raw
-# .build-scratch output: verification deliberately builds broken code.
-staged-build/
-# Distribution artifacts. Release builds live in publish/<version>/ (owner-set
-# 15 August 2026 -- the folder is the bare version number, e.g. publish/0.53.1/),
-# which `publish/` above already covers. The retired friends-<version> convention
-# is kept here so an old folder cannot creep back in.
-friends-*/
-
-# Any zip at the repo root. Deliberately broad: a distribution zip is ~3 MB of
-# binary that git can neither delta nor compress, and once committed only a
-# history rewrite removes it. The repository has no zip that belongs in it.
 /*.zip
-
-# A local convenience shortcut for cutting a publish build by double-clicking
-# (owner request, 15 August 2026: kept off GitHub). tools\publish.ps1 is the real
-# entry point and IS published; this is just a wrapper so no path has to be typed.
 /Make Publish Build.cmd
 
-# Bug reports received from other people (owner request, 15 August 2026). Logs,
-# events.ndjson and bug-report-*.txt sent by a tester carry THEIR account
-# identifiers, library and timestamps -- never publish them. Kept here rather
-# than in the app's diagnostics folder because TrimOldReports prunes that one to
-# the newest five reports and would destroy a copy left there for safekeeping.
-bug-reports/
-
-# ---------------------------------------------------------------------------
-# Owner decision, 15 August 2026: the GitHub repository carries the APP ONLY.
-# The project records and the research/audit archive stay on this machine and
-# are never published. The files below are all PRESENT on disk and must remain
-# so -- they are the project's memory. They are untracked, not deleted.
-# `docs/RESEARCH-SUMMARY.md` is the published face of that archive: when a
-# research thread reaches a verdict, summarise it there.
-# ---------------------------------------------------------------------------
+# Project records
 /AGENTS.md
 /HANDOFF.md
 /RECAP.md
@@ -78,15 +43,13 @@ bug-reports/
 /codexappsuggestions.md
 /xbox-implementation-fixes-2026-07-12.diff
 
-# Everything under docs/ except the three files that ship with the app.
+# docs/, except what ships with the app
 /docs/*
 !/docs/THIRD-PARTY-NOTICES.md
 !/docs/RELEASE-README.md
 !/docs/RESEARCH-SUMMARY.md
 
-# Byte-identical duplicates of src/AchievementTracker.App/Assets/. The App's
-# copies are the ones the build uses; assets/ keeps only the source art and
-# the generator scripts.
+# Duplicate assets
 /assets/platform-psn.png
 /assets/platform-steam.png
 /assets/platform-xbox.png
