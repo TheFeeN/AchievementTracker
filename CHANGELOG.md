@@ -17,37 +17,50 @@ newest first. The notes on a GitHub release are a short summary of the same info
 
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
-Newest first, with the build each one arrived in shown in brackets.
+Newest first, with the build each one arrived in at the start of the line.
 
-- **The Xbox real-time sign-in offered during first-run setup now actually saves** (`0.54.4`).
+- (`0.54.4`) **The Xbox real-time sign-in offered during first-run setup now actually saves**
+
   If you connected Xbox through first-run setup and accepted the optional real-time unlocks, the
   Microsoft sign-in you completed was discarded. Nothing was stored, so unlocks kept arriving on
   the ordinary checks and nothing told you why. **This never worked, in any build from `0.53.8`
   onward.** Setting it up from Settings, Xbox was always fine, and if you used the first-run step
   you can simply connect again there.
-- **Steam setup now detects private game details** (`0.54.2`). The last step of Steam setup
-  asks for your library, which is the only way to see that setting. If nothing comes back
-  it tells you your key works but Steam returned no games, and links straight to your
-  privacy page, instead of reporting a successful connection and leaving you with a library
-  that silently stays empty. **This was listed as a feature of `0.54.0` and did not work.**
-  Setup checked only your key and your profile, and neither of those is affected by the
-  Game details setting, so the warning it promised could never appear.
-- **An About page in Settings** (`0.54.1`). Names the app and the build you are running,
-  who made it, the licence, and a link to the source. It also states plainly that the app
-  was written with heavy use of AI coding assistants, so you can weigh that before
-  connecting an account.
-- **Punctuation cleanup** (`0.53.10`). Em dashes removed from every message, label and
-  tooltip in the app.
-- **One Xbox title failing no longer stops the others being watched** (`0.53.5`). A
-  single problem game used to end the whole polling cycle, so other running games went
+
+- (`0.54.2`) **Steam setup now detects private game details**
+
+  The last step of Steam setup asks for your library, which is the only way to see that setting.
+  If nothing comes back it tells you your key works but Steam returned no games, and links
+  straight to your privacy page, instead of reporting a successful connection and leaving you
+  with a library that silently stays empty. **This was listed as a feature of `0.54.0` and did
+  not work.** Setup checked only your key and your profile, and neither of those is affected by
+  the Game details setting, so the warning it promised could never appear.
+
+- (`0.54.1`) **An About page in Settings**
+
+  Names the app and the build you are running, who made it, the licence, and a link to the
+  source. It also states plainly that the app was written with heavy use of AI coding
+  assistants, so you can weigh that before connecting an account.
+
+- (`0.53.10`) **Punctuation cleanup**
+
+  Em dashes removed from every message, label and tooltip in the app.
+
+- (`0.53.5`) **One Xbox title failing no longer stops the others being watched**
+
+  A single problem game used to end the whole polling cycle, so other running games went
   unwatched for reasons that had nothing to do with them.
-- **A sync that finishes with failures says so** (`0.53.4`). If games could not be
-  fetched, a message names how many failed and how many worked, and stays until you
-  dismiss it. The status bar keeps a running count. Steam only for now.
-- **One game Steam refuses no longer stops your whole library syncing** (`0.53.3`).
-  Steam sometimes declines to hand over a single game even when your profile is public.
-  That used to end the entire sync and report that your profile was private, which was
-  not true. The rest of your library now carries on and the awkward game is retried.
+
+- (`0.53.4`) **A sync that finishes with failures says so**
+
+  If games could not be fetched, a message names how many failed and how many worked, and stays
+  until you dismiss it. The status bar keeps a running count. Steam only for now.
+
+- (`0.53.3`) **One game Steam refuses no longer stops your whole library syncing**
+
+  Steam sometimes declines to hand over a single game even when your profile is public. That
+  used to end the entire sync and report that your profile was private, which was not true. The
+  rest of your library now carries on and the awkward game is retried.
 
 ## 0.54.1, 16 August 2026
 
