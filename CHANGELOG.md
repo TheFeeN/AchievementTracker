@@ -9,9 +9,65 @@ Releases carry a version like `0.53.0`. Builds between releases are numbered `0.
 `0.53.2` and so on: each is one self-contained change, tagged and kept, so a problem can
 always be traced to the build that introduced it.
 
-How to read this file: **In testing** is everything present in the latest build that has
-not yet been confirmed in real use. Below that, each released version has its own section,
-newest first. The notes on a GitHub release are a short summary of the same information.
+How to read this file. Work is gathered into **milestones**, like `0.54.0` and `0.53.0`.
+A milestone section lists what that release added, fixed and improved, and everything in
+one has been confirmed working. Between milestones there are ordinary builds, numbered
+`0.54.1`, `0.54.2` and so on. Work from those builds waits in one of the two sections
+below until the next milestone gathers it up: **Confirmed working** once it has been
+verified in real use, **In testing** until then. The notes on a GitHub release are a short
+summary of the same information.
+
+## Confirmed working
+
+Present in the latest build and confirmed working in real use, not just by the automated
+checks. You should not need to treat these as unproven, although anything can still go
+wrong and reports are always welcome. These will be folded into the next milestone.
+Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.54.1`) **An About page in Settings**
+
+  Names the app and the build you are running, who made it, the licence, and a link to the
+  source. It also states plainly that the app was written with heavy use of AI coding
+  assistants, so you can weigh that before connecting an account.
+
+- (`0.53.10`) **Punctuation cleanup**
+
+  Em dashes removed from every message, label and tooltip in the app.
+
+- (`0.52.78`) **A new build tells you what changed since your last one**
+
+  When you update, a what's-new box lists what is new since the version you were running,
+  including anything from updates you skipped. A first install shows nothing, because
+  nothing is new to someone who has never run it before.
+
+- (`0.52.77`) **Browse every session you have ever recorded**
+
+  The Recap tab has an Archive: your games down one side, that game's sessions down the
+  other, with a filter for Steam, Xbox, PlayStation or all three. Clicking a session shows
+  its card exactly as the strip does, so Export and Copy still work the same way.
+
+- (`0.52.75`) **Every play session is kept, and a Steam unlock keeps its note across a restart**
+
+  Session history is no longer trimmed to the most recent few. Separately, an achievement
+  spotted on your own PC before Steam's servers catch up keeps its "syncing to Steam" note
+  if you close and reopen the app, and clears it once Steam agrees rather than on a guess.
+
+- (`0.52.74`) **The PlayStation status line stops repeating the game you already selected**
+
+  When the game you are playing is also the one you have selected, the status bar drops the
+  name and keeps the state, so the name is not on screen three times. Select something else
+  and the name comes back.
+
+- (`0.52.73`) **The Xbox status line stops repeating the game you already selected**
+
+  The same change for Xbox. A game whose name contains a colon also stops rendering two of
+  them.
+
+- (`0.52.71`) **Xbox settling stops as soon as the change is confirmed**
+
+  After you launch or quit a game, the app checked quickly for a fixed two minutes. It now
+  stops as soon as Xbox confirms the change, usually within one or two checks, and keeps
+  the two minute limit only as a backstop for when Xbox never catches up.
 
 ## In testing
 
@@ -36,16 +92,6 @@ Newest first, with the build each one arrived in at the start of the line.
   not work.** Setup checked only your key and your profile, and neither of those is affected by
   the Game details setting, so the warning it promised could never appear.
 
-- (`0.54.1`) **An About page in Settings**
-
-  Names the app and the build you are running, who made it, the licence, and a link to the
-  source. It also states plainly that the app was written with heavy use of AI coding
-  assistants, so you can weigh that before connecting an account.
-
-- (`0.53.10`) **Punctuation cleanup**
-
-  Em dashes removed from every message, label and tooltip in the app.
-
 - (`0.53.5`) **One Xbox title failing no longer stops the others being watched**
 
   A single problem game used to end the whole polling cycle, so other running games went
@@ -62,17 +108,25 @@ Newest first, with the build each one arrived in at the start of the line.
   used to end the entire sync and report that your profile was private, which was not true. The
   rest of your library now carries on and the awkward game is retried.
 
-## 0.54.1, 16 August 2026
+- (`0.52.72`) **Xbox backs off when its real-time connection keeps being refused**
 
-**Licence change.** Achievement Tracker is now **free software under the GNU General
-Public License v3.0**, and its full source is public. It was previously personal-use-only
-with no redistribution permitted. You may now use it, study it, change it, and pass it on,
-provided anything you pass on carries the same licence and its source is available too.
+  If Xbox repeatedly refuses the real-time presence connection, the app now waits longer
+  between attempts, spacing them out to 5, 10, 15 and then 30 minutes, instead of retrying
+  every five minutes indefinitely. An accepted connection resets it. Nothing about this is
+  visible when things are healthy; it exists to stop a bad spell wasting your hourly Xbox
+  request allowance.
+
+## Licence change (build `0.54.1`, 16 August 2026)
+
+Achievement Tracker is now **free software under the GNU General Public License v3.0**,
+and its full source is public. It was previously personal-use-only with no redistribution
+permitted. You may now use it, study it, change it, and pass it on, provided anything you
+pass on carries the same licence and its source is available too.
 
 It is free and always will be. Nobody is authorised to sell it. If you paid anyone for
 this app, demand a refund.
 
-## 0.54.0, 15 August 2026
+## Milestone `0.54.0`, 15 August 2026
 
 ### Features
 
@@ -103,7 +157,7 @@ this app, demand a refund.
 - The what's-new dialog now also lists anything in the build that is still being tested,
   rather than showing only finished work.
 
-## 0.53.0, 14 August 2026
+## Milestone `0.53.0`, 14 August 2026
 
 ### Features
 
@@ -129,7 +183,7 @@ this app, demand a refund.
 - Recap headlines read naturally: "3 Achievements worth 600 G", matched across card and
   digest.
 
-## 0.52.0, 6 August 2026
+## Milestone `0.52.0`, 6 August 2026
 
 ### Features
 
