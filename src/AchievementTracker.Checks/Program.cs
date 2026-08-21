@@ -184,6 +184,7 @@ internal static partial class Program
             ("PSN pending checkpoint survives watcher restart", CheckPsnPendingCheckpointRestartAsync),
             ("The PSN fast lane cannot brand a complete title partial", CheckPsnFastLaneKeepsDefsCompleteAsync),
             ("PSN presence failures back off, dedupe, and honor RetryAfter", CheckPsnPresenceBackoffAsync),
+            ("One PSN read that stops naming the game never ends the session", CheckPsnWatcherHoldsUnconfirmedStopAsync),
             ("PSN cancellation does not consume a pending checkpoint", CheckPsnCancelledCheckpointRestartAsync),
             ("Xbox cache is isolated by XUID", CheckAccountScopedCacheAsync),
             ("Watcher suppresses historical unlocks and detects new ones", CheckWatcherBaselineAsync),
@@ -1265,17 +1266,87 @@ internal static partial class Program
         // run loop; the streak increments in the failure catch and resets on success.
         var watcherSrc = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
             "src", "AchievementTracker.Core", "Psn", "PsnWatcher.cs"));
+        // Re-indented by 0.54.6, which lifted this call into a `presenceDue` local so an
+        // unconfirmed stop can share the same guarded poll. The pin still asserts what it
+        // always did: the cadence consults the rule with the live streak.
         True(watcherSrc.Contains(
-            "PresenceRetryDelay(\n                        _options.PresenceInterval,",
+            "PresenceRetryDelay(\n                    _options.PresenceInterval,",
             StringComparison.Ordinal) ||
             watcherSrc.Contains(
-            "PresenceRetryDelay(\r\n                        _options.PresenceInterval,",
+            "PresenceRetryDelay(\r\n                    _options.PresenceInterval,",
             StringComparison.Ordinal));
         True(watcherSrc.Contains(
             "var streak = Interlocked.Increment(ref _presenceFailureStreak);",
             StringComparison.Ordinal));
         True(watcherSrc.Contains(
             "Interlocked.Exchange(ref _presenceFailureStreak, 0)", StringComparison.Ordinal));
+    }
+
+    // CONFIRM BEFORE BELIEVING A QUIT, the PlayStation half (owner-directed 21 Aug 2026,
+    // the same evening the Xbox twin was diagnosed live against his Black Ops 6 session).
+    // PsnViewModel.OnPresenceChanged acted on ONE presence read that stopped naming the
+    // game: the now-playing banner and the tracking line cleared, the fast lane lost its
+    // target, and the session recorder was told the game had stopped, so it went dormant
+    // and published a recap card for a session still in progress. Nothing corroborated
+    // that sample, and Sony's presence is as capable of a momentary blank as Microsoft's.
+    //
+    // The rule is the Xbox one, adapted: PlayStation reports ONE title rather than a set,
+    // so the whole record is held or none of it is. Unlike Xbox there is no cadence half —
+    // the presence poll is a flat 30 s whether or not a game is running.
+    //
+    // The source is SCRIPTED rather than flipped mid-run, which is what makes the exact
+    // published sequence assertable instead of a race against a 5 ms cadence.
+    //
+    // Deliberate breaks, one at a time: publish the raw read instead of the hold (reads 3
+    // and 5 reach subscribers as stops); never set _endUnconfirmed (every read is held and
+    // the real stop at read 6 never publishes); clear _lastPlayingPresence on the first
+    // unconfirmed read (the hold cannot repeat, so read 5 publishes a stop immediately).
+    private static async Task CheckPsnWatcherHoldsUnconfirmedStopAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            static PsnPresence Playing() => new(true, "PS5", "PPSA01234_00", "Game", null);
+            static PsnPresence Blank() => new(true, "PS5", null, null, null);
+
+            // Reads:      1 P   2 P   3 N      4 P   5 N      6 N   7 N   8 N
+            // Published:  1 P   2 P   3 P held 4 P   5 P held 6 N   7 N   8 N
+            var source = new ScriptedPresencePsnSource(
+                [Playing(), Playing(), Blank(), Playing(), Blank(), Blank(), Blank(), Blank()]);
+            await using var watcher = new PsnWatcher(
+                source, cache, "acct", () => 0, FastLaneOptions());
+            var published = new ConcurrentQueue<PsnPresence>();
+            watcher.PresenceChanged += p => published.Enqueue(p);
+            watcher.Start();
+
+            await WaitForConditionAsync(
+                () => published.Count >= 8, "eight presence publications");
+
+            var names = published.Take(8).Select(p => p.GameName ?? "").ToArray();
+            // Reads 3 and 5 claimed nothing was running while the game was still on.
+            // Neither reached a subscriber: each was held, and the read after it proved
+            // the claim wrong, so no banner cleared and no session ever went dormant.
+            Equal("Game", names[0]);
+            Equal("Game", names[1]);
+            Equal("Game", names[2]);
+            Equal("Game", names[3]);
+            Equal("Game", names[4]);
+            // Read 6 agreed with read 5. Two reads in a row is what a stop has to look
+            // like, and once published the lane stops holding anything.
+            Equal("", names[5]);
+            Equal("", names[6]);
+            Equal("", names[7]);
+        });
+
+        // The confirming read is armed for the next tick, but ONLY while the lane is
+        // healthy: a failing presence endpoint must fall back to the psn-3 backoff ladder
+        // rather than be retried every five seconds by a standing confirm.
+        var watcherSrc = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
+            "src", "AchievementTracker.Core", "Psn", "PsnWatcher.cs"));
+        True(watcherSrc.Contains(
+            "var confirmDue = Volatile.Read(ref _presenceConfirmPending) == 1",
+            StringComparison.Ordinal));
+        True(watcherSrc.Contains(
+            "&& Volatile.Read(ref _presenceFailureStreak) == 0;", StringComparison.Ordinal));
     }
 
     // Audit 2026-08 `psn-1` (Tier 4 item 24, fixed 14 August 2026): the 15 s fast lane
@@ -15645,6 +15716,44 @@ internal sealed class FakePsnSource : AchievementTracker.Core.Psn.IPsnDataSource
         return Task.FromResult(new AchievementTracker.Core.Psn.PsnSnapshot(
             npCommunicationId, defs, state, DateTimeOffset.UtcNow));
     }
+}
+
+/// <summary>
+/// A source whose presence answers are SCRIPTED, so a check can pin the exact sequence the
+/// watcher publishes instead of racing its cadence by flipping a flag mid-run. The last
+/// entry repeats for every later read. Everything except presence is inert.
+/// </summary>
+internal sealed class ScriptedPresencePsnSource(
+    IReadOnlyList<AchievementTracker.Core.Psn.PsnPresence> script)
+    : AchievementTracker.Core.Psn.IPsnDataSource
+{
+    private int _index = -1;
+    public int PresenceCalls;
+
+    public Task<AchievementTracker.Core.Psn.PsnAccount> GetAccountAsync(CancellationToken ct = default) =>
+        Task.FromResult(new AchievementTracker.Core.Psn.PsnAccount("acct", "Player"));
+
+    public Task<AchievementTracker.Core.Psn.PsnPresence> GetPresenceAsync(
+        string accountId, CancellationToken ct = default)
+    {
+        var index = Interlocked.Increment(ref _index);
+        Interlocked.Increment(ref PresenceCalls);
+        return Task.FromResult(script[Math.Min(index, script.Count - 1)]);
+    }
+
+    public Task<IReadOnlyList<AchievementTracker.Core.Psn.PsnGame>> GetTrophyTitlesAsync(
+        int maxTitles = int.MaxValue, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<AchievementTracker.Core.Psn.PsnGame>>([]);
+
+    public Task<IReadOnlyList<AchievementTracker.Core.Psn.PsnPlayedTitle>> GetPlayedTitlesAsync(
+        CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<AchievementTracker.Core.Psn.PsnPlayedTitle>>([]);
+
+    public Task<AchievementTracker.Core.Psn.PsnSnapshot> GetTrophiesAsync(
+        string npCommunicationId, string npServiceName, CancellationToken ct = default) =>
+        Task.FromResult(new AchievementTracker.Core.Psn.PsnSnapshot(
+            npCommunicationId, [], new Dictionary<int, AchievementTracker.Core.Psn.PsnTrophyState>(),
+            DateTimeOffset.UtcNow));
 }
 
 /// <summary>A source whose PRESENCE lane fails on demand while everything else is benign —

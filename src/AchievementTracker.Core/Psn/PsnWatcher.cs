@@ -249,10 +249,18 @@ public sealed class PsnWatcher : IAsyncDisposable
                 // Presence on its own faster cadence (owner-chosen 30 s): game-start
                 // detection must not wait for the heavier trophy-activity interval.
                 // Failures stretch the next look (psn-3); a success snaps it back.
-                if (now - lastPresencePoll >= PresenceRetryDelay(
-                        _options.PresenceInterval,
-                        Volatile.Read(ref _presenceFailureStreak),
-                        _lastPresenceRetryAfter))
+                var presenceDue = now - lastPresencePoll >= PresenceRetryDelay(
+                    _options.PresenceInterval,
+                    Volatile.Read(ref _presenceFailureStreak),
+                    _lastPresenceRetryAfter);
+                // An unconfirmed stop is settled on the NEXT tick rather than a full
+                // presence interval later — but only while the lane is healthy, so a
+                // confirm can never turn a failing endpoint into a five-second retry
+                // loop. On a failure the streak suppresses this, the ordinary backoff
+                // takes over, and the flag stays armed until a read actually succeeds.
+                var confirmDue = Volatile.Read(ref _presenceConfirmPending) == 1
+                    && Volatile.Read(ref _presenceFailureStreak) == 0;
+                if (presenceDue || confirmDue)
                 {
                     lastPresencePoll = now;
                     await PollPresenceAsync(ct).ConfigureAwait(false);
@@ -426,7 +434,11 @@ public sealed class PsnWatcher : IAsyncDisposable
                     "PlayStation", "Watcher.Presence", "Presence lane recovered.");
             }
             _lastPresenceRetryAfter = null;
-            PresenceChanged?.Invoke(presence);
+            // The sticky confirm is cleared only after a read SUCCEEDS, so a failure in
+            // the retry band can never lose the corroboration this hold is waiting for
+            // (the Xbox U-POKELOST rule, applied here for the same reason).
+            Volatile.Write(ref _presenceConfirmPending, 0);
+            PresenceChanged?.Invoke(HoldUnconfirmedEnd(presence));
         }
         catch (PsnApiException ex) when (ex.Unauthorized)
         {
@@ -448,6 +460,79 @@ public sealed class PsnWatcher : IAsyncDisposable
     }
 
     private TimeSpan? _lastPresenceRetryAfter;
+
+    /// <summary>The last presence read that actually NAMED a game, or null.</summary>
+    private PsnPresence? _lastPlayingPresence;
+
+    /// <summary>A read has claimed the game stopped and nothing has corroborated it yet.</summary>
+    private bool _endUnconfirmed;
+
+    /// <summary>
+    /// Set when a hold begins: the loop takes its next presence look on the very next tick
+    /// instead of waiting out <see cref="PsnWatcherOptions.PresenceInterval"/>, so the claim
+    /// is settled in about five seconds either way. Cleared only after a read succeeds.
+    /// </summary>
+    private int _presenceConfirmPending;
+
+    /// <summary>
+    /// CONFIRM BEFORE BELIEVING A QUIT, the PlayStation half (owner-directed 21 Aug 2026,
+    /// after the Xbox defect it mirrors was diagnosed the same evening).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>The defect.</b> A single presence read that came back not playing ended a live
+    /// session outright: <c>PsnViewModel.OnPresenceChanged</c> cleared the now-playing
+    /// banner and the tracking line, dropped the fast lane's target, and reported
+    /// <c>(null, null)</c> to the session recorder, which then went dormant and published a
+    /// recap card for a session still in progress. Nothing corroborated that sample, and
+    /// Sony's presence is exactly as capable of a momentary blank as Microsoft's.
+    /// </para>
+    /// <para>
+    /// <b>The rule.</b> The first read that stops naming a held game is a CLAIM: the held
+    /// presence is republished unchanged, a confirming read is armed for the next tick, and
+    /// nothing downstream learns of a quit. Only a second read that also declines to name
+    /// it publishes the stop. At most ONE extra request per transition — the flag is set
+    /// once per hold, and the confirm either restores the game or ends it.
+    /// </para>
+    /// <para>
+    /// Retention, not fabrication: what is republished is a presence Sony really sent. The
+    /// Xbox twin (<c>XboxWatcher.HoldUnconfirmedEnds</c>) holds per title because Xbox
+    /// reports a SET; PlayStation reports one title, so the whole record is held or none of
+    /// it is. Unlike Xbox there is no cadence half to fix here — the PlayStation presence
+    /// poll is a flat 30 s whether or not anything is running, so a wrong state was already
+    /// bounded at one interval rather than the five minutes Xbox could sit at.
+    /// </para>
+    /// </remarks>
+    private PsnPresence HoldUnconfirmedEnd(PsnPresence read)
+    {
+        var playing = read.IsOnline && !string.IsNullOrWhiteSpace(read.GameName);
+        if (playing)
+        {
+            if (_endUnconfirmed)
+            {
+                _diagnostics.WriteNote("PlayStation", "Watcher.Presence",
+                    $"{read.GameName}: named again on the next read — the gap was a "
+                    + "flicker and no stop was published");
+            }
+            _endUnconfirmed = false;
+            _lastPlayingPresence = read;
+            return read;
+        }
+
+        if (_lastPlayingPresence is { } held && !_endUnconfirmed)
+        {
+            _endUnconfirmed = true;
+            Volatile.Write(ref _presenceConfirmPending, 1);
+            _diagnostics.WriteNote("PlayStation", "Watcher.Presence",
+                $"{held.GameName}: a presence read stopped naming it — held pending one "
+                + "confirming read before any stop is published");
+            return held;
+        }
+
+        _endUnconfirmed = false;
+        _lastPlayingPresence = null;
+        return read;
+    }
 
     private async Task<bool> RefreshTitleAsync(PsnGame title, bool notifyNewUnlocks, CancellationToken ct)
     {
