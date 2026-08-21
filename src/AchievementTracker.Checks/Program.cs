@@ -458,6 +458,8 @@ internal static partial class Program
             ("A presence channel that cannot connect is visible in diagnostics", CheckPresenceConnectFailuresAreLoggedAsync),
             ("The failure list cannot eat a concurrent diagnostic write", CheckFailureListReaderNeverBlocksWriterAsync),
             ("A confirmed transition ends the settling window early; a stale one keeps it", CheckXboxWatcherSettleStopsOnFlipAsync),
+            ("One presence read that omits a running title never ends the session", CheckXboxWatcherHoldsUnconfirmedDisappearanceAsync),
+            ("A second read that agrees the title is gone is what publishes the quit", CheckXboxWatcherConfirmsQuitOnSecondReadAsync),
             ("The refusal recycler backs off 5-10-15-30 and resets on acceptance", CheckPresenceRecycleBackoffLadderAsync),
             ("The tracking line drops the running game's name only while it is selected", CheckTrackingLineDropsSelectedNameAsync),
             ("The PlayStation tracking line drops the name only while its game is selected", CheckPsnTrackingLineDropsSelectedNameAsync),
@@ -10596,9 +10598,146 @@ internal static partial class Program
             clock.Advance(TimeSpan.FromSeconds(30));
             await clock.PumpAsync();                       // T=105: the flip lands
             Equal(5, Volatile.Read(ref source.PresenceCalls));
+            // Since the false-quit fix (0.54.5) a disappearance is a CLAIM: this read
+            // closed the attention window, and separately armed ONE confirming read on
+            // the next tick before any quit may be published. The assertion follows the
+            // behaviour (the 0.51.61 precedent) — what this leg proves is that the
+            // window closed, which is why what follows is a single 5 s confirm and not
+            // the 30 s settling cadence.
+            clock.Advance(TimeSpan.FromSeconds(5));
+            await clock.PumpAsync();                       // T=110: the disappearance confirm
+            Equal(6, Volatile.Read(ref source.PresenceCalls));
             clock.Advance(TimeSpan.FromSeconds(30));
-            await clock.PumpAsync();                       // T=135: closed — no follow-up
-            Equal(5, Volatile.Read(ref source.PresenceCalls));
+            await clock.PumpAsync();                       // T=140: closed — no follow-up
+            Equal(6, Volatile.Read(ref source.PresenceCalls));
+        });
+    }
+
+    // THE FALSE-QUIT HOLD (owner-reported 21 Aug 2026, mid-session, playing Black Ops 6).
+    // ONE OpenXBL presence read came back naming no active title while the game was still
+    // running, and the watcher acted on that single sample: the title left the active set,
+    // the view model cleared the now-playing banner, the tab dot and the tracking line, the
+    // session recorder was told the game had stopped, and ~90 s later a recap card for a
+    // session that had NOT ended was published. The compounding harm was the cadence — an
+    // empty active set selects PresenceSafetyInterval over the 60 s quit guarantor, so the
+    // app stopped looking for five minutes at the exact moment it was wrong (his log:
+    // 20:44:10 to 20:49:11, and the session's visible timer restarted from zero).
+    //
+    // A disappearance is therefore a CLAIM now. The first read that omits a tracked title
+    // holds it, arms the sticky confirm so the next tick re-reads, and publishes nothing;
+    // only a second read that agrees ends it. This leg is the flicker: the title comes back
+    // and no subscriber ever saw a quit.
+    //
+    // Deliberate breaks, one at a time: drop the EndUnconfirmed guard in the ended sweep
+    // (the empty read ends the title immediately); drop HoldUnconfirmedEnds (the watcher
+    // holds internally but every subscriber still receives the empty read — the defect in
+    // full, and the reason the hold cannot live in the view model); stop arming
+    // _confirmPending (the confirm is not taken at T=65 and the flicker persists to the
+    // base cadence).
+    private static async Task CheckXboxWatcherHoldsUnconfirmedDisappearanceAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            var running = new XboxPresence(true, [new XboxActiveTitle("game-a", "Game A", "PC")]);
+            var source = new FakeXboxSource { CurrentPresence = running };
+            var options = new XboxWatcherOptions(
+                TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(60),
+                TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(45), TimeSpan.FromSeconds(1))
+            {
+                PresenceSafetyInterval = TimeSpan.FromMinutes(5),
+                PushPresenceReadsPerHour = 100,
+            };
+            using var clock = new DeterministicWatcherClock();
+            var published = new ConcurrentQueue<XboxPresence>();
+            await using var watcher = new XboxWatcher(source, cache, "account", () => 0, options,
+                utcNow: clock.UtcNow, delay: clock.DelayAsync,
+                presenceRtaHealthy: () => true);
+            watcher.PresenceChanged += p => published.Enqueue(p);
+            watcher.Start();
+
+            await clock.WaitParkedAsync();
+            Equal(1, Volatile.Read(ref source.PresenceCalls));
+            Equal("game-a", published.Last().ActiveTitleId);
+
+            // The flicker: the service stops naming the game while it is still running.
+            source.CurrentPresence = new XboxPresence(true, []);
+            clock.Advance(TimeSpan.FromSeconds(60));
+            await clock.PumpAsync();                       // T=60: the base read comes back empty
+            Equal(2, Volatile.Read(ref source.PresenceCalls));
+            // Held, not believed — and the live-session cadence is kept, so the recovery
+            // read is one tick away rather than one safety interval.
+            Equal("game-a", published.Last().ActiveTitleId);
+            Equal(XboxPresenceCadenceReason.Playing, watcher.PresenceCadence.Reason);
+
+            source.CurrentPresence = running;
+            clock.Advance(TimeSpan.FromSeconds(5));
+            await clock.PumpAsync();                       // T=65: the armed confirm sees it back
+            Equal(3, Volatile.Read(ref source.PresenceCalls));
+            Equal("game-a", published.Last().ActiveTitleId);
+
+            // The point of the whole rule: nothing downstream ever saw a quit, so no
+            // banner cleared, no session went dormant and no recap card was composed.
+            True(published.All(p => p.ActiveTitles.Count > 0));
+        });
+    }
+
+    // The other half of the confirm rule: a REAL quit must still be believed, promptly.
+    // The second read agreeing is what publishes it, which costs one extra presence read
+    // and about one tick of latency — far inside FinalRefreshDelay, so the final catch-up
+    // refresh and the recap are unchanged in every way the owner can see.
+    //
+    // Deliberate breaks: make the hold permanent (the quit is never published and the
+    // session runs forever); clear EndUnconfirmed on any read rather than only on a read
+    // that REPORTS the title (the second empty read re-holds instead of confirming, same
+    // symptom); relax the cadence while an end is unconfirmed (T=65 stops being a read at
+    // all, because the loop has already stood down to the safety interval).
+    private static async Task CheckXboxWatcherConfirmsQuitOnSecondReadAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            var source = new FakeXboxSource
+            {
+                CurrentPresence = new XboxPresence(true,
+                    [new XboxActiveTitle("game-a", "Game A", "PC")]),
+            };
+            var options = new XboxWatcherOptions(
+                TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(60),
+                TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(45), TimeSpan.FromSeconds(1))
+            {
+                PresenceSafetyInterval = TimeSpan.FromMinutes(5),
+                PushPresenceReadsPerHour = 100,
+            };
+            using var clock = new DeterministicWatcherClock();
+            var published = new ConcurrentQueue<XboxPresence>();
+            await using var watcher = new XboxWatcher(source, cache, "account", () => 0, options,
+                utcNow: clock.UtcNow, delay: clock.DelayAsync,
+                presenceRtaHealthy: () => true);
+            watcher.PresenceChanged += p => published.Enqueue(p);
+            watcher.Start();
+
+            await clock.WaitParkedAsync();
+            Equal(1, Volatile.Read(ref source.PresenceCalls));
+
+            source.CurrentPresence = new XboxPresence(true, []);
+            clock.Advance(TimeSpan.FromSeconds(60));
+            await clock.PumpAsync();                       // T=60: first empty read — held
+            Equal(2, Volatile.Read(ref source.PresenceCalls));
+            Equal("game-a", published.Last().ActiveTitleId);
+
+            clock.Advance(TimeSpan.FromSeconds(5));
+            await clock.PumpAsync();                       // T=65: the confirm agrees
+            Equal(3, Volatile.Read(ref source.PresenceCalls));
+            Equal(0, published.Last().ActiveTitles.Count);
+
+            // Only once the quit is CONFIRMED does the loop stand down to the idle
+            // safety poll — the guarantor is never surrendered on an unconfirmed claim.
+            clock.Advance(TimeSpan.FromSeconds(5));
+            await clock.PumpAsync();                       // T=70
+            Equal(XboxPresenceCadenceReason.Idle, watcher.PresenceCadence.Reason);
+            Equal(3, Volatile.Read(ref source.PresenceCalls));
+            clock.Advance(TimeSpan.FromSeconds(60));
+            await clock.PumpAsync();                       // T=130: quiet until the safety interval
+            Equal(3, Volatile.Read(ref source.PresenceCalls));
         });
     }
 

@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.54.4`, 18 August 2026.**
+**Latest build: `0.54.5`, 21 August 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -74,6 +74,17 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.54.5`) **A brief hiccup in Xbox presence no longer looks like you quit the game**
+
+  Xbox sometimes reports that nothing is running while a game is still open. The app used to
+  believe that on the spot: the now playing banner, the tab dot and the tracking line all
+  cleared, the play timer stopped and later restarted from zero, and a session summary could
+  appear for a session you were still in the middle of. It also went quiet at the same moment,
+  because with nothing apparently running it drops to its five minute idle check, so it could
+  stay wrong for five minutes. A game vanishing from a presence check is now only a claim: the
+  app looks again within seconds and accepts that you stopped only when a second check agrees.
+  Really quitting a game is noticed about five seconds later than before.
 
 - (`0.54.4`) **The Xbox real-time sign-in offered during first-run setup now actually saves**
 

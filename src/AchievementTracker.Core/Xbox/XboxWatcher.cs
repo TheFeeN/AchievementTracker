@@ -46,6 +46,20 @@ public sealed class XboxWatcher : IAsyncDisposable
         public HashSet<string> KnownUnlocked { get; } = new(StringComparer.OrdinalIgnoreCase);
         public DateTimeOffset LastPoll { get; set; } = DateTimeOffset.MinValue;
         public bool BaselineEstablished { get; set; }
+
+        /// <summary>
+        /// The title exactly as the most recent read that DID report it described it.
+        /// A held, unconfirmed disappearance republishes this record rather than
+        /// synthesising one.
+        /// </summary>
+        public XboxActiveTitle? LastSeen { get; set; }
+
+        /// <summary>
+        /// One presence read has failed to report this title and nothing has
+        /// corroborated that yet. The title stays tracked, published and polled until a
+        /// second read agrees — see the confirm rule in the presence pass.
+        /// </summary>
+        public bool EndUnconfirmed { get; set; }
     }
 
     public XboxWatcher(IXboxDataSource source, CacheDb cache, string xuid,
@@ -151,6 +165,38 @@ public sealed class XboxWatcher : IAsyncDisposable
             presence.ActiveTitles
                 .Select(t => $"{t.TitleId}:{t.DeviceType}")
                 .OrderBy(x => x, StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// The presence answer as the watcher currently BELIEVES it, which differs from the
+    /// read only while a disappearance is unconfirmed: each held title is re-attached
+    /// exactly as the last read that reported it described it.
+    /// </summary>
+    /// <remarks>
+    /// Retention, not fabrication — the record republished is one the service really
+    /// sent, and it is dropped the moment a second read corroborates the absence. Without
+    /// this the hold would protect the watcher's own polling and cadence while every
+    /// subscriber downstream (the now-playing banner, the tab dot, the session recorder,
+    /// both RTA layers) still saw the empty read and acted on the quit anyway, which is
+    /// the whole defect. The common path allocates nothing: with nothing held, the read
+    /// is returned unchanged. <c>Online</c> is passed through untouched — a held title is
+    /// a claim about the TITLE, and nothing licenses claiming the account is online.
+    /// </remarks>
+    private static XboxPresence HoldUnconfirmedEnds(
+        XboxPresence read, Dictionary<string, WatchedTitle> tracked)
+    {
+        List<XboxActiveTitle>? held = null;
+        foreach (var (titleId, watch) in tracked)
+        {
+            if (!watch.EndUnconfirmed || watch.LastSeen is not { } last) continue;
+            if (read.ActiveTitles.Any(t =>
+                    t.TitleId.Equals(titleId, StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+            (held ??= []).Add(last);
+        }
+        return held is null ? read : read with { ActiveTitles = [.. read.ActiveTitles, .. held] };
+    }
 
     /// <summary>
     /// Raised once when automatic sync stops because only the user can fix the
@@ -384,11 +430,63 @@ public sealed class XboxWatcher : IAsyncDisposable
                         .Select(t => t.TitleId)
                         .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-                    foreach (var endedTitle in activeTitles.Keys
-                                 .Where(id => !reportedIds.Contains(id)).ToList())
+                    // A held title that is REPORTED again was never gone: the read that
+                    // omitted it flickered, and because the hold kept it in this set no
+                    // quit was ever published for it. Cleared before the ended sweep so
+                    // one read can never both revive and confirm the same title.
+                    foreach (var revived in reportedIds)
                     {
-                        finalRefreshes[endedTitle] = now + _options.FinalRefreshDelay;
-                        activeTitles.Remove(endedTitle);
+                        if (!activeTitles.TryGetValue(revived, out var held)
+                            || !held.EndUnconfirmed)
+                        {
+                            continue;
+                        }
+                        held.EndUnconfirmed = false;
+                        _diagnostics.WriteNote("Xbox", "Presence.Confirm",
+                            $"{revived}: reported again on the next read — the "
+                            + "disappearance was a flicker and no quit was published");
+                    }
+
+                    // CONFIRM BEFORE BELIEVING A QUIT (owner-reported 21 Aug 2026, playing
+                    // Black Ops 6). One presence read came back with no active title while
+                    // the game was still running, and this sweep acted on that single
+                    // sample: the title left activeTitles, the view model cleared the
+                    // now-playing banner, the tab dot and the status line, the session
+                    // recorder was told the game had stopped, and ~90 s later a recap card
+                    // for a session that had not ended was published. Worse, an empty
+                    // activeTitles selects PresenceSafetyInterval over the 60 s quit
+                    // guarantor below, so the app stopped looking for FIVE MINUTES at the
+                    // exact moment it was wrong — measured 20:44:10 to 20:49:11 in his log.
+                    //
+                    // So a disappearance is now a CLAIM, not a fact. The first read that
+                    // omits an active title only marks it, holds it in this set and arms
+                    // the sticky confirm so the next tick re-reads; the title ends only
+                    // when a second read also omits it. Holding it is what keeps the base
+                    // cadence at PresenceInterval too, so even a deferred confirm bounds
+                    // the wrong state at 60 s instead of 5 minutes.
+                    //
+                    // Cost of a REAL quit: one extra presence read and ~5 s of latency,
+                    // well inside FinalRefreshDelay, so the final catch-up refresh and
+                    // the recap timing are unchanged in every way the owner can see. The
+                    // confirm read is charged to the push ceiling deliberately — that
+                    // ceiling meters reads taken EARLIER than the base cadence, which is
+                    // exactly what this is, and a spent ceiling degrades to the 60 s poll
+                    // rather than bypassing the meter.
+                    foreach (var ended in activeTitles
+                                 .Where(pair => !reportedIds.Contains(pair.Key)).ToList())
+                    {
+                        if (!ended.Value.EndUnconfirmed)
+                        {
+                            ended.Value.EndUnconfirmed = true;
+                            Interlocked.Exchange(ref _confirmPending, 1);
+                            _diagnostics.WriteNote("Xbox", "Presence.Confirm",
+                                $"{ended.Key}: absent from a presence read while tracked — "
+                                + "held pending one confirming read before any quit is "
+                                + "published");
+                            continue;
+                        }
+                        finalRefreshes[ended.Key] = now + _options.FinalRefreshDelay;
+                        activeTitles.Remove(ended.Key);
                     }
 
                     foreach (var startedTitle in reportedIds.Where(id => !activeTitles.ContainsKey(id)))
@@ -398,7 +496,15 @@ public sealed class XboxWatcher : IAsyncDisposable
                         activeTitles[startedTitle] = watch;
                     }
 
-                    PresenceChanged?.Invoke(presence);
+                    // Remember each title exactly as the service just described it: a hold
+                    // republishes THAT record, never a synthesised one.
+                    foreach (var title in presence.ActiveTitles)
+                    {
+                        if (activeTitles.TryGetValue(title.TitleId, out var watch))
+                            watch.LastSeen = title;
+                    }
+
+                    PresenceChanged?.Invoke(HoldUnconfirmedEnds(presence, activeTitles));
                 }
 
                 if (IsPaused) continue;
