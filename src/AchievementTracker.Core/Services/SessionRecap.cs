@@ -271,6 +271,51 @@ public sealed class SessionRecorder
     }
 
     /// <summary>
+    /// Re-identifies a held session without ending it (0.54.8). A no-op unless the platform's
+    /// session is keyed by <paramref name="fromKey"/>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// PlayStation presence names a game by its store id (CUSA/PPSA) while the library keys it
+    /// by its trophy set (NPWR), and the two are joined by a name match against the library
+    /// rows. A title Sony has not listed yet has no row, so its session starts under the
+    /// presence id; when the activity poll lists it a minute later the matched key changes,
+    /// and <see cref="Observe"/> — which can only read a changed key as a DIFFERENT game —
+    /// ended the stub (a false "stopped tracking") and started a new session late, with the
+    /// trophies earned in between folded into its baseline (owner-reported 22 August 2026:
+    /// the PlayStation shape of the Xbox defect <c>0.54.7</c> closed).
+    /// </para>
+    /// <para>
+    /// Everything about the session survives the re-key: its start, its banked time, whether
+    /// it is active, dormant or suspended, and a baseline already taken. Only a MISSING
+    /// baseline is filled, from the new key, because the new key is the first one the library
+    /// can answer for — the same late-adoption rule as the same-game path, applied at the
+    /// moment an answer first exists.
+    /// </para>
+    /// </remarks>
+    public void Rekey(string platform, string fromKey, string toKey, string? gameName,
+        Func<string, SessionSnapshot?> snapshotOf)
+    {
+        ArgumentNullException.ThrowIfNull(snapshotOf);
+        lock (_gate)
+        {
+            if (!_active.TryGetValue(platform, out var held)
+                || !held.GameKey.Equals(fromKey, StringComparison.Ordinal)
+                || toKey.Equals(fromKey, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _active[platform] = held with
+            {
+                GameKey = toKey,
+                GameName = gameName ?? held.GameName,
+                Baseline = held.Baseline ?? snapshotOf(toKey),
+            };
+        }
+    }
+
+    /// <summary>
     /// Reports a platform's current active game (null = nothing running). Idempotent while
     /// the game is unchanged. Returns a finished recap when a session has genuinely ended —
     /// which, with a resume window, may be several calls after the game disappeared.

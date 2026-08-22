@@ -149,6 +149,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         // latch while there was no row to show; releasing it lets the re-report that follows
         // open the game as any other session start would.
         Xbox.LibraryRowDiscovered = key => ReleaseAutoOpenLatch("Xbox", key);
+        // 0.54.8: a PlayStation session that started under the presence id (no trophy row
+        // yet) is re-identified, not ended, when its NPWR row appears.
+        Psn.ActiveGameRekeyed = (from, to, name) => RekeySession("PlayStation", from, to, name);
         // U-TIMERRUNSON (owner decision 9 Aug 2026, "hide + suspend the recorder"): a
         // KNOWN tracking suspension — pause via reconfigure, Xbox terminal auth — stops
         // the session clock without fabricating a quit, so the header line hides at once
@@ -1937,6 +1940,18 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
 
         AnnounceQuietEndings();
         MaybeAutoOpen(platform, gameKey);
+        PersistSessions();
+    }
+
+    /// <summary>
+    /// Re-keys a held session without ending it (0.54.8); see
+    /// <see cref="SessionRecorder.Rekey"/>. The auto-open latch is deliberately left on the
+    /// old key: the report that follows carries the new one, so it fires again now that
+    /// there is a row to show — the outcome the Xbox latch release produces by hand.
+    /// </summary>
+    private void RekeySession(string platform, string fromKey, string toKey, string? gameName)
+    {
+        Sessions.Rekey(platform, fromKey, toKey, gameName, key => SnapshotFor(platform, key));
         PersistSessions();
     }
 

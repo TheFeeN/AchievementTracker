@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.54.7`, 22 August 2026.**
+**Latest build: `0.54.8`, 22 August 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -74,6 +74,15 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.54.8`) **A PlayStation game you play for the first time keeps one session**
+
+  The PlayStation side already added a new game to the list within about a minute of Sony
+  listing it, but the session that had started before that was treated as a different game
+  once the real entry appeared: a "Stopped tracking" note for a game you were still playing,
+  followed by a fresh session that started late and left out any trophies earned in the
+  meantime. The session now carries straight over to the real entry, keeping its start time
+  and counting trophies from when it began.
 
 - (`0.54.7`) **An Xbox game you play for the first time shows up at once, and its session summary counts everything**
 

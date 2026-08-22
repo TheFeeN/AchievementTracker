@@ -27,6 +27,9 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
     private readonly ProgressBaselines _progressBaselines = new();
     private string? _activePresenceTitleId;
     private string? _activePresenceGameName;
+    // The key the session recorder was last given (null when idle), so a stub session keyed
+    // by a presence id can be recognised when its trophy row appears (0.54.8).
+    private string? _sessionKeyReported;
     private string? _activePresencePlatform;
     private readonly Dictionary<string, PsnTrophyCounts> _earnedByTitle =
         new(StringComparer.OrdinalIgnoreCase);
@@ -616,6 +619,8 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
                 unobtainable.TryGetValue(game.NpCommunicationId, out var u) ? u : 0;
             Games.Add(item);
         }
+        // A manual Sync or the startup load can be what first lists a running title.
+        ReconcileStubSession();
     }
 
     private void LoadCachedLibraryWhilePaused()
@@ -977,9 +982,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
         // where possible — presence ids (CUSA/PPSA) never match NPWR, so the
         // name+platform matcher supplies the identity the library actually uses.
         var matched = IsGameRunning ? FindActivePresenceGame() : null;
-        ActiveGameObserved?.Invoke(
-            matched?.NpCommunicationId ?? (IsGameRunning ? _activePresenceTitleId : null),
-            matched?.Name ?? _activePresenceGameName);
+        ReportActiveGame(matched);
 
         // The fast lane's target (owner-approved 1 August 2026): the same matched row,
         // snapshotted into a reference-typed field the watcher thread can read safely.
@@ -987,6 +990,49 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
         _fastPollTarget = matched is not null
             ? new FastPollTarget(matched.NpCommunicationId, matched.NpServiceName)
             : null;
+    }
+
+    /// <summary>
+    /// Reports the active game to the session recorder under the key the library uses, and
+    /// re-keys a session that started under the presence id first (0.54.8).
+    /// </summary>
+    /// <remarks>
+    /// A title Sony has not listed yet has no trophy row, so its session starts under the
+    /// presence id (CUSA/PPSA). When the activity poll lists it — usually within a minute —
+    /// the matcher answers with its NPWR row, and reporting that key cold read to the recorder
+    /// as a DIFFERENT game: the stub ended with a false "stopped tracking", a new session
+    /// started late, and the trophies earned in between were folded into its baseline (the
+    /// PlayStation shape of the Xbox defect 0.54.7 closed, owner-reported 22 August 2026).
+    /// The re-key keeps the start and the clock and fills the baseline from the row; the
+    /// same-game report that follows is then an ordinary heartbeat.
+    /// </remarks>
+    private void ReportActiveGame(PsnGameItemViewModel? matched)
+    {
+        var key = matched?.NpCommunicationId ?? (IsGameRunning ? _activePresenceTitleId : null);
+        var name = matched?.Name ?? _activePresenceGameName;
+        if (matched is not null && key is not null && _sessionKeyReported is { } prior
+            && !prior.Equals(key, StringComparison.Ordinal)
+            && prior.Equals(_activePresenceTitleId, StringComparison.OrdinalIgnoreCase))
+        {
+            ActiveGameRekeyed?.Invoke(prior, key, name);
+        }
+        ActiveGameObserved?.Invoke(key, name);
+        _sessionKeyReported = key;
+    }
+
+    /// <summary>
+    /// After the library changed: a session still keyed by its presence id re-keys the moment
+    /// a row matches, rather than at the next presence tick (0.54.8). A no-op in every other
+    /// state, so every list rebuild calls it for free.
+    /// </summary>
+    private void ReconcileStubSession()
+    {
+        if (!IsGameRunning || _sessionKeyReported is not { } prior
+            || !prior.Equals(_activePresenceTitleId, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+        if (FindActivePresenceGame() is { } matched) ReportActiveGame(matched);
     }
 
     /// <summary>Presence-matched active title for the watcher's fast lane; reference
@@ -1018,6 +1064,13 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
     internal Action<string?, string?>? ActiveGameObserved { get; set; }
 
     /// <summary>
+    /// MainViewModel's re-key hook (0.54.8): (fromKey, toKey, name). Raised BEFORE the
+    /// <see cref="ActiveGameObserved"/> report that carries the new key, for a session that
+    /// started under the presence id because its trophy row did not exist yet.
+    /// </summary>
+    internal Action<string, string, string?>? ActiveGameRekeyed { get; set; }
+
+    /// <summary>
     /// MainViewModel's recorder-suspension hook (`U-TIMERRUNSON`, owner decision
     /// 9 Aug 2026): raised when this platform KNOWS its tracking stopped — the reconfigure
     /// tear-down, which is how the auto-sync pause arrives. Deliberately NOT
@@ -1033,6 +1086,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
         _activePresenceTitleId = null;
         _activePresenceGameName = null;
         _activePresencePlatform = null;
+        _sessionKeyReported = null;
         _nowPlayingGate.Reset();
         IsGameRunning = false;
         CurrentlyPlayingText = "";
@@ -1186,6 +1240,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
         // whenever the list changes so the lane engages within one poll of matchability.
         if (IsGameRunning)
         {
+            ReconcileStubSession();
             var matched = FindActivePresenceGame();
             _fastPollTarget = matched is not null
                 ? new FastPollTarget(matched.NpCommunicationId, matched.NpServiceName)

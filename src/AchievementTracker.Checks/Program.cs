@@ -470,6 +470,8 @@ internal static partial class Program
             ("An update announces only what changed since the version last run", CheckWhatsNewAsync),
             ("A first-ever Xbox title joins the library from its first achievement snapshot", CheckXboxUnlistedTitleJoinsLibraryAsync),
             ("A first-ever Xbox title's session baseline is its first snapshot, not a later sync", CheckXboxUnlistedTitleSessionBaselineAsync),
+            ("A session keyed by a presence id is re-keyed to its trophy row, not ended", CheckSessionRecorderRekeyAsync),
+            ("A first-ever PlayStation title keeps one session once the activity poll lists it", CheckPsnUnlistedTitleRekeysSessionAsync),
         };
 
         foreach (var check in checks)
@@ -15550,6 +15552,115 @@ internal static partial class Program
         Equal(2, vm.Xbox.Games.Single().AchievementUnlocked);
         Equal(new SessionSnapshot(0, 3, 0), vm.Sessions.CurrentSession("Xbox")!.Baseline!);
         Equal(2, opened.Count);
+    });
+
+    // 0.54.8: the PlayStation shape of the 0.54.7 defect. A title Sony has not listed yet
+    // starts its session under the presence id (CUSA/PPSA); when its trophy row appears the
+    // library key (NPWR) is what the matcher answers, and Observe can only read a changed key
+    // as a different game — the stub ended with a false "stopped tracking" and a new session
+    // started late with the trophies earned meanwhile folded into its baseline. Rekey keeps
+    // the session and fills the missing baseline from the row.
+    //
+    // Deliberate breaks: make Rekey a no-op (the key stays PPSA1 and the NPWR report ends
+    // it); drop the baseline fill (the "before" stays null and the card counts 0).
+    private static Task CheckSessionRecorderRekeyAsync()
+    {
+        var recorder = new SessionRecorder();
+        var t0 = new DateTimeOffset(2026, 8, 22, 20, 0, 0, TimeSpan.Zero);
+        var rows = new Dictionary<string, SessionSnapshot>(StringComparer.Ordinal);
+        SessionSnapshot? Snap(string key) => rows.TryGetValue(key, out var s) ? s : null;
+
+        // Presence names the game before the library can: the session is keyed by the
+        // presence id with nothing to baseline.
+        True(recorder.Observe("PlayStation", "PPSA1", "New Game", Snap, t0) is null);
+        True(recorder.CurrentSession("PlayStation")!.Baseline is null);
+
+        // The row appears with the trophies earned so far; the session is re-identified.
+        rows["NPWR1"] = new SessionSnapshot(0, 40, null, HasPlatinum: false);
+        recorder.Rekey("PlayStation", "PPSA1", "NPWR1", "New Game", Snap);
+        var rekeyed = recorder.CurrentSession("PlayStation")!;
+        Equal("NPWR1", rekeyed.GameKey);
+        Equal("New Game", rekeyed.GameName);
+        Equal(t0, rekeyed.StartedAt);
+        Equal(new SessionSnapshot(0, 40, null, HasPlatinum: false), rekeyed.Baseline!);
+
+        // The NPWR report that follows is the same game: no card, no quiet ending, same start.
+        True(recorder.Observe("PlayStation", "NPWR1", "New Game", Snap, t0.AddMinutes(20)) is null);
+        Equal(0, recorder.DrainQuietEndings().Count);
+        Equal(t0, recorder.CurrentSession("PlayStation")!.StartedAt);
+
+        // Ending the session counts from the row's FIRST state, at the original start.
+        rows["NPWR1"] = new SessionSnapshot(3, 40, null, HasPlatinum: false);
+        var recap = recorder.Observe("PlayStation", null, null, Snap, t0.AddMinutes(30))!;
+        Equal(3, recap.UnlocksEarned);
+        Equal(t0, recap.StartedAt);
+        Equal(0d, recap.CompletionBefore);
+
+        // Guards: a key the platform does not hold is ignored; a baseline already taken is
+        // kept; a null name keeps the old one.
+        recorder.Observe("Xbox", "t1", "Halo", Snap, t0);
+        recorder.Rekey("Xbox", "t-other", "t2", "Halo", Snap);
+        Equal("t1", recorder.CurrentSession("Xbox")!.GameKey);
+        rows["t1"] = new SessionSnapshot(5, 10, 50);
+        recorder.Observe("Xbox", "t1", "Halo", Snap, t0.AddMinutes(1)); // late adoption takes 5/10
+        rows["t2"] = new SessionSnapshot(9, 10, 90);
+        recorder.Rekey("Xbox", "t1", "t2", null, Snap);
+        var kept = recorder.CurrentSession("Xbox")!;
+        Equal("t2", kept.GameKey);
+        Equal("Halo", kept.GameName);
+        Equal(new SessionSnapshot(5, 10, 50), kept.Baseline!);
+        return Task.CompletedTask;
+    }
+
+    // The wiring for 0.54.8, driven through the real view models: presence names a title the
+    // library has not listed; the activity poll lists it; the recorder's session keeps its
+    // start, is keyed by the row and baselined from it; and nothing is announced as having
+    // stopped. A manual Sync reaching the same row takes the same path (ReplaceGames).
+    //
+    // Deliberate breaks: drop the ActiveGameRekeyed invoke in ReportActiveGame (a new session
+    // starts, StartedAt moves, a "Stopped tracking" toast fires); drop ReconcileStubSession
+    // from OnTitlesRefreshed (the re-key waits for the next presence tick — here, forever).
+    private static Task CheckPsnUnlistedTitleRekeysSessionAsync() => RunOnStaAsync(() =>
+    {
+        var vm = new MainViewModel();
+        vm.NowPlayingToastPresenter = static (_, _, _, _) => { };
+        vm.Psn.NowPlayingToastPresenter = static (_, _, _, _) => { };
+        var stopped = new List<string>();
+        vm.SessionEndedToastPresenter = (name, _, _, _) => stopped.Add(name);
+        var rekeys = new List<string>();
+        var wired = vm.Psn.ActiveGameRekeyed!;
+        vm.Psn.ActiveGameRekeyed = (from, to, name) =>
+        {
+            rekeys.Add($"{from}>{to}|{name}");
+            wired(from, to, name);
+        };
+
+        vm.Psn.OnPresenceChanged(new PsnPresence(true, "PS5", "PPSA1", "New Game", null));
+        var started = vm.Sessions.CurrentSession("PlayStation")!;
+        Equal("PPSA1", started.GameKey);
+        True(started.Baseline is null);
+
+        vm.Psn.OnTitlesRefreshed([new PsnGame("NPWR1", "trophy2", "New Game", null, "PS5",
+            DateTimeOffset.UtcNow, 0, PsnTrophyCounts.Zero, new PsnTrophyCounts(30, 8, 1, 1))]);
+        Equal(1, rekeys.Count);
+        Equal("PPSA1>NPWR1|New Game", rekeys[0]);
+        var rekeyed = vm.Sessions.CurrentSession("PlayStation")!;
+        Equal("NPWR1", rekeyed.GameKey);
+        Equal(started.StartedAt, rekeyed.StartedAt);
+        Equal(new SessionSnapshot(0, 40, null, false), rekeyed.Baseline!);
+        Equal(0, stopped.Count);
+
+        // The next presence tick is the same game: no second re-key, same session.
+        vm.Psn.OnPresenceChanged(new PsnPresence(true, "PS5", "PPSA1", "New Game", null));
+        Equal(1, rekeys.Count);
+        Equal("NPWR1", vm.Sessions.CurrentSession("PlayStation")!.GameKey);
+        Equal(started.StartedAt, vm.Sessions.CurrentSession("PlayStation")!.StartedAt);
+        Equal(0, stopped.Count);
+
+        // A different unlisted game starting is still a different game.
+        vm.Psn.OnPresenceChanged(new PsnPresence(true, "PS5", "PPSA2", "Other Game", null));
+        Equal(1, rekeys.Count);
+        Equal("PPSA2", vm.Sessions.CurrentSession("PlayStation")!.GameKey);
     });
 
     /// <summary>Three achievements worth 10/20/30 G, the first <paramref name="unlocked"/> achieved.</summary>
