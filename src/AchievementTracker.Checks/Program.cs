@@ -1669,6 +1669,9 @@ internal static partial class Program
         // trimmed, case-insensitive — and a real game on a mobile device matches nothing.
         True(XboxCompanionTitles.Matches("328178078", null));
         True(XboxCompanionTitles.Matches("999999", "  xbox app "));
+        // 0.54.9 (owner report, 22 August 2026): the Xbox Insider Hub, id and name.
+        True(XboxCompanionTitles.Matches("1941660886", null));
+        True(XboxCompanionTitles.Matches("999999", "xbox insider hub"));
         True(!XboxCompanionTitles.Matches("999999", "Halo Infinite"));
         True(!XboxCompanionTitles.Matches(null, null));
         True(!XboxCompanionTitles.Matches("999999", "Xbox Apple")); // exact, not prefix

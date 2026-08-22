@@ -7,6 +7,9 @@ namespace AchievementTracker.Core.Xbox;
 /// (owner report, 7 August 2026: "it's not even a game"). Sessions on these titles
 /// are dropped at the presence boundary exactly like hidden device types: no banner,
 /// no session, no recap, no achievement polling. The account's online flag survives.
+/// The Xbox Insider Hub joined the list on 22 August 2026 (owner report: "just an app
+/// with no achievements or anything like that") after "Now playing: Xbox Insider Hub
+/// on Xbox Series X" appeared in the banner with a session behind it.
 /// </summary>
 /// <remarks>
 /// Filtering is by TITLE, deliberately not by device type: a cloud session played
@@ -16,17 +19,18 @@ namespace AchievementTracker.Core.Xbox;
 public static class XboxCompanionTitles
 {
     /// <summary>
-    /// Known companion-app title ids. 328178078 is the Xbox mobile app, captured
-    /// verbatim from the owner's own presence session (7 August 2026, iOS).
+    /// Known companion-app title ids, each captured verbatim from the owner's own presence
+    /// sessions: 328178078 is the Xbox mobile app (7 August 2026, iOS); 1941660886 is the
+    /// Xbox Insider Hub (22 August 2026, Xbox Series X).
     /// </summary>
-    public static readonly IReadOnlyCollection<string> TitleIds = ["328178078"];
+    public static readonly IReadOnlyCollection<string> TitleIds = ["328178078", "1941660886"];
 
     /// <summary>
     /// Exact-name fallback for app builds whose title id differs (Android/store
     /// variants report their own ids). Exact, trimmed, case-insensitive match only —
-    /// no real game carries this precise name.
+    /// no real game carries these precise names.
     /// </summary>
-    public static readonly IReadOnlyCollection<string> Names = ["Xbox App"];
+    public static readonly IReadOnlyCollection<string> Names = ["Xbox App", "Xbox Insider Hub"];
 
     public static bool Matches(string? titleId, string? name) =>
         (titleId is not null

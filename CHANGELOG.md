@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.54.8`, 22 August 2026.**
+**Latest build: `0.54.9`, 22 August 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -74,6 +74,12 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.54.9`) **The Xbox Insider Hub no longer shows up as a game you are playing**
+
+  Like the Xbox mobile app before it, the Insider Hub is an app with no achievements, so
+  opening it no longer puts a now playing banner up, starts a session or leaves a session
+  summary behind.
 
 - (`0.54.8`) **A PlayStation game you play for the first time keeps one session**
 
