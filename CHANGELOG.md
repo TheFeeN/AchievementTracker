@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.54.6`, 21 August 2026.**
+**Latest build: `0.54.7`, 22 August 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -74,6 +74,17 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.54.7`) **An Xbox game you play for the first time shows up at once, and its session summary counts everything**
+
+  An Xbox game the app had never seen before did not appear in the list until you pressed
+  Sync, even though it was being tracked and its achievements were being recorded from the
+  first minute. Worse, the session summary took its starting point from the moment the game
+  finally appeared in the list, so the unlocks earned before that were left out: a first
+  session of 53 minutes and 11 achievements was summarised as 5. The game now joins the list
+  the moment the app first reads its achievements, a few seconds after it starts, named as
+  Xbox reports it, with its artwork arriving on the next sync, and the summary counts from
+  that first read.
 
 - (`0.54.6`) **The same fix for PlayStation**
 

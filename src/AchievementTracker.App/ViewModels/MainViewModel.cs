@@ -145,6 +145,10 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         // thread through the VMs' own RunOnUi presence wrapping.
         Xbox.ActiveGameObserved = (key, name) => ObserveSession("Xbox", key, name);
         Psn.ActiveGameObserved = (key, name) => ObserveSession("PlayStation", key, name);
+        // 0.54.7: a title that joins the library from its first snapshot took the auto-open
+        // latch while there was no row to show; releasing it lets the re-report that follows
+        // open the game as any other session start would.
+        Xbox.LibraryRowDiscovered = key => ReleaseAutoOpenLatch("Xbox", key);
         // U-TIMERRUNSON (owner decision 9 Aug 2026, "hide + suspend the recorder"): a
         // KNOWN tracking suspension — pause via reconfigure, Xbox terminal auth — stops
         // the session clock without fabricating a quit, so the header line hides at once
@@ -1974,6 +1978,20 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         // suddenly yank the view to a game that started an hour ago.
         _autoOpened[platform] = gameKey;
         if (_settings.AutoOpenTrackedGame) AutoOpenRequested?.Invoke(platform, gameKey);
+    }
+
+    /// <summary>
+    /// Re-arms <see cref="MaybeAutoOpen"/> for a game whose latch was taken before the
+    /// platform could show it (0.54.7). Only that game's latch: a different game having
+    /// started since must keep its own.
+    /// </summary>
+    private void ReleaseAutoOpenLatch(string platform, string gameKey)
+    {
+        if (_autoOpened.TryGetValue(platform, out var latched)
+            && string.Equals(latched, gameKey, StringComparison.Ordinal))
+        {
+            _autoOpened.Remove(platform);
+        }
     }
 
     /// <summary>

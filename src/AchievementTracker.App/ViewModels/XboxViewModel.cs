@@ -40,6 +40,11 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
     private string? _activeTitleName;
     private int _activeTitleCount = 1;
     private readonly HashSet<string> _activeTitleIds = new(StringComparer.OrdinalIgnoreCase);
+    // Name per active title exactly as presence last described it (0.54.7). Presence is the
+    // ONLY name source for a title the synced title history has not listed yet — the
+    // achievement snapshot that follows seconds later carries no name at all — so it is kept
+    // here for DiscoverTitle to build the row from.
+    private readonly Dictionary<string, string> _presenceNames = new(StringComparer.OrdinalIgnoreCase);
     // Session memo for NeedsRefetch's flag-only reason (verify-xbox-cache finding 3, 0.48.33):
     // titles already re-fetched this process because their defs_complete flag reads 0. Cleared
     // on reconfigure so an account switch cannot inherit another account's throttle.
@@ -1526,6 +1531,8 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
     internal void OnPresenceChanged(XboxPresence presence)
     {
         MarkAccountRefreshed();
+        RememberPresenceNames(presence);
+        DiscoverUnlistedTitles(presence);
         AdvanceActiveTitleActivity(presence);
         if (presence.ActiveTitles.Count > 0)
         {
@@ -1615,6 +1622,14 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
     internal Action<string?, string?>? ActiveGameObserved { get; set; }
 
     /// <summary>
+    /// MainViewModel's hook (0.54.7): a title was just added to the library from its first
+    /// achievement snapshot rather than from title history (the argument is the title id).
+    /// The auto-open latch was taken while there was no row to show; this is what lets it
+    /// fire again on the re-report that follows.
+    /// </summary>
+    internal Action<string>? LibraryRowDiscovered { get; set; }
+
+    /// <summary>
     /// MainViewModel's recorder-suspension hook (`U-TIMERRUNSON`, owner decision
     /// 9 Aug 2026): raised when this platform KNOWS its tracking stopped — a reconfigure
     /// tear-down (which is how the auto-sync pause arrives) or a terminal auth failure —
@@ -1650,12 +1665,113 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
             !presence.ActiveTitles.Any(t => t.TitleId.Equals(id, StringComparison.OrdinalIgnoreCase)));
     }
 
+    private void RememberPresenceNames(XboxPresence presence)
+    {
+        foreach (var title in presence.ActiveTitles)
+        {
+            if (!string.IsNullOrWhiteSpace(title.Name)) _presenceNames[title.TitleId] = title.Name.Trim();
+        }
+    }
+
+    /// <summary>
+    /// A named running title with no library row but a cached snapshot gets its row from the
+    /// cache (0.54.7): the restart case — the watcher saved its snapshot in an earlier run and
+    /// no sync has happened since — and the cloud-gaming case where the snapshot arrived
+    /// before the name did. Nothing is fetched here; the watcher's own poll is the source.
+    /// Runs BEFORE the recorder is told, so the baseline is taken on the very first report.
+    /// </summary>
+    private void DiscoverUnlistedTitles(XboxPresence presence)
+    {
+        if (_cache is null || _settings.XboxXuid is not { } xuid) return;
+        foreach (var title in presence.ActiveTitles)
+        {
+            if (!_presenceNames.ContainsKey(title.TitleId)) continue;
+            if (Games.Any(g => g.TitleId.Equals(title.TitleId, StringComparison.OrdinalIgnoreCase))) continue;
+            if (_cache.TryLoadXboxSnapshot(xuid, title.TitleId) is { } cached) DiscoverTitle(title.TitleId, cached);
+        }
+    }
+
+    /// <summary>
+    /// Adds a library row for a title the synced title history has not listed yet, built from
+    /// its first achievement snapshot and the name presence gave it (owner-reported 22 August
+    /// 2026, Microsoft Bubble). Returns the new row, or null when nothing honest can be built:
+    /// no name yet, a snapshot with no definitions, or a row that already exists.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>The defect.</b> <c>xbox_games_v2</c> rows were written by title-history sync ALONE
+    /// (startup and the Sync button), while the watcher tracks and polls a title from its first
+    /// presence read. A game played for the first time was therefore invisible in the list until
+    /// a sync — and, the costly half, <c>MainViewModel.SnapshotFor</c> reads this list, so the
+    /// session recorder took a NULL baseline and the 0.51.5 late-adoption rule filled it from
+    /// whatever the row said when the sync finally created it: fifteen minutes and six unlocks
+    /// into his session, so the card read 5 of 11 unlocks and 190 of 390 G.
+    /// </para>
+    /// <para>
+    /// <b>Why the snapshot and not the presence read.</b> The counts must be the title's real
+    /// state, never a placeholder: a 0/0 row would make a previously-played game on a fresh
+    /// install read as starting from nothing. The first snapshot arrives in the same watcher tick
+    /// as the presence read (a new watch polls immediately), so the row exists within seconds,
+    /// and the caller re-reports the session so the baseline is taken from it at once.
+    /// </para>
+    /// <para>
+    /// The Steam precedent is <c>MainViewModel.ResolveUnknownGameAsync</c> (0.52.2): an unknown
+    /// running app id gets a provisional row the library APIs have not caught up with. As there,
+    /// the row is persisted so it survives a restart, and the next title-history sync merges over
+    /// it — the upsert keeps the service's name, its icon and the larger of each count, which is
+    /// exactly what a provisional row wants. Artwork is not fetched: presence carries none and the
+    /// next sync brings it. Nothing here spends the request budget.
+    /// </para>
+    /// </remarks>
+    [SuppressMessage("Design", "CA1031", Justification =
+        "Persisting the provisional row is fail-soft: a cache fault must not cost the list its row or the watcher its event chain; it is logged and the next sync writes the row anyway.")]
+    private XboxGameItemViewModel? DiscoverTitle(string titleId, XboxSnapshot snapshot)
+    {
+        if (snapshot.Defs.Count == 0) return null;
+        if (!_presenceNames.TryGetValue(titleId, out var name)) return null;
+        if (Games.Any(g => g.TitleId.Equals(titleId, StringComparison.OrdinalIgnoreCase))) return null;
+
+        var achieved = new HashSet<string>(
+            snapshot.PlayerState.Values.Where(s => s.Unlocked).Select(s => s.Key),
+            StringComparer.OrdinalIgnoreCase);
+        var game = new XboxGame(
+            titleId, name, IconUrl: null, LastPlayed: PresenceNow(),
+            AchUnlocked: achieved.Count, AchTotal: snapshot.Defs.Count,
+            ScoreEarned: snapshot.Defs.Where(d => achieved.Contains($"{d.Scid}:{d.Id}")).Sum(d => d.Gamerscore),
+            ScoreTotal: snapshot.Defs.Sum(d => d.Gamerscore))
+        { DefsComplete = snapshot.IsComplete };
+
+        if (_cache is not null && _settings.XboxXuid is { } xuid)
+        {
+            try
+            {
+                _cache.UpsertXboxGames(xuid, [game]);
+            }
+            catch (Exception ex)
+            {
+                DiagnosticLog.Current.WriteException("Xbox", "Library.Discover", ex, severity: "Warning");
+            }
+        }
+
+        var row = new XboxGameItemViewModel(game);
+        Games.Add(row);
+        // Logged because REST presence reads are not (the 0.54.5 lesson): this line is the
+        // evidence that a title reached the list from a snapshot rather than a sync.
+        DiagnosticLog.Current.WriteNote("Xbox", "Library.Discover",
+            $"{titleId} ({name}) added from its first achievement snapshot: "
+            + $"{game.AchUnlocked}/{game.AchTotal}, {game.ScoreEarned} of {game.ScoreTotal} G; "
+            + "not yet in the synced title history");
+        LibraryRowDiscovered?.Invoke(titleId);
+        return row;
+    }
+
     internal void ClearPresenceForReconfigure()
     {
         _activeTitleId = null;
         _activeTitleName = null;
         _activeTitleCount = 1;
         _activeTitleIds.Clear();
+        _presenceNames.Clear();
         _nowPlayingGate.Reset();
         IsGameRunning = false;
         CurrentlyPlayingText = "";
@@ -1815,12 +1931,31 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         // snapshot's lower count must not drag the summary beneath its own rows.
         var unlocked = snapshot.PlayerState.Values.Count(s => s.Unlocked);
         var row = Games.FirstOrDefault(g => g.TitleId == snapshot.TitleId);
+        // 0.54.7: a title the synced title history has not listed yet gets its row HERE,
+        // from this first snapshot — see DiscoverTitle for the defect that closes.
+        var discovered = false;
+        if (row is null && DiscoverTitle(snapshot.TitleId, snapshot) is { } created)
+        {
+            row = created;
+            discovered = true;
+        }
         row?.SetCounts(Math.Max(unlocked, row.AchievementUnlocked),
             Math.Max(snapshot.Defs.Count, row.AchievementTotal));
         // CR-12 §8.5c: mirror what this same snapshot writes to defs_complete, so the row and
         // the store cannot disagree about whether the total is exact. Deliberately NOT
         // monotonic — the mark must clear when a clean response arrives.
         if (row is not null) row.DefinitionsComplete = snapshot.IsComplete;
+        // The session for a discovered title started before its row existed, so the recorder
+        // holds a NULL baseline. Re-report it now: the same-game path adopts the baseline late
+        // (0.51.5) from the row just built, at THIS moment's counts, instead of at the next
+        // presence tick — or, before 0.54.7, whenever a manual sync finally created the row,
+        // with every unlock earned in between already counted into the "before".
+        if (discovered && _activeTitleId is { } active
+            && active.Equals(snapshot.TitleId, StringComparison.OrdinalIgnoreCase)
+            && _activeTitleName is { Length: > 0 })
+        {
+            ActiveGameObserved?.Invoke(_activeTitleId, _activeTitleName);
+        }
 
         if (SelectedGame?.TitleId != snapshot.TitleId || Achievements.Count == 0) return;
 

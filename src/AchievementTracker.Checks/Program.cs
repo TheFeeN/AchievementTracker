@@ -468,6 +468,8 @@ internal static partial class Program
             ("A locally detected unlock's caveat survives a restart until Steam confirms", CheckProvisionalCaveatSurvivesRestartAsync),
             ("The recap archive is two-pane with a platform filter and shares the card area", CheckRecapArchiveViewAsync),
             ("An update announces only what changed since the version last run", CheckWhatsNewAsync),
+            ("A first-ever Xbox title joins the library from its first achievement snapshot", CheckXboxUnlistedTitleJoinsLibraryAsync),
+            ("A first-ever Xbox title's session baseline is its first snapshot, not a later sync", CheckXboxUnlistedTitleSessionBaselineAsync),
         };
 
         foreach (var check in checks)
@@ -15412,6 +15414,160 @@ internal static partial class Program
         var mainVm = File.ReadAllText(Path.Combine(vmRoot, "MainViewModel.cs"));
         True(mainVm.Contains("xboxRtaConnected: Xbox.IsRtaConnectedForHealth",
             StringComparison.Ordinal));
+    }
+
+    // 0.54.7 (owner-reported 22 August 2026, Microsoft Bubble): a title played for the first
+    // time is tracked and polled from its first presence read, but its LIBRARY ROW was only
+    // ever written by title-history sync, so it was missing from the list until a manual
+    // Sync — and MainViewModel.SnapshotFor reads that list, so the session recorder baselined
+    // the game fifteen minutes late with six unlocks already counted in. The row now comes
+    // from the first achievement snapshot, named by presence, persisted, and the recorder is
+    // re-reported at once so the baseline is taken from it.
+    //
+    // Deliberate breaks, one at a time: drop the DiscoverTitle call in OnStateRefreshed (no
+    // row, no persistence); drop the re-report (the second observation never comes); drop
+    // the cached-snapshot discovery in OnPresenceChanged (the restart leg reds); skip the
+    // upsert (the persisted-row assertions red).
+    private static Task CheckXboxUnlistedTitleJoinsLibraryAsync() => RunOnDispatcherAsync(async () =>
+    {
+        await WithCacheAsync(async cache =>
+        {
+            const string xuid = "446655";
+            var now = new DateTimeOffset(2026, 8, 22, 17, 36, 11, TimeSpan.Zero);
+            var settings = new AppSettings { XboxXuid = xuid, XboxAutoSyncPaused = true };
+            var observed = new List<string>();
+            var discovered = new List<string>();
+            await using (var xbox = new XboxViewModel
+            {
+                NowPlayingToastPresenter = static (_, _, _, _) => { },
+                PresenceNow = () => now,
+            })
+            {
+                await xbox.InitializeAsync(settings, cache);
+                xbox.ActiveGameObserved = (key, name) => observed.Add($"{key}|{name}");
+                xbox.LibraryRowDiscovered = discovered.Add;
+
+                // Presence names the title first; there is nothing honest to build a row from yet.
+                xbox.OnPresenceChanged(new XboxPresence(true, [new XboxActiveTitle("t-new", "New Game", "PC")]));
+                Equal(0, xbox.Games.Count);
+                Equal(1, observed.Count);
+                Equal("t-new|New Game", observed[0]);
+
+                // The first snapshot builds the row: presence name, snapshot counts and score,
+                // now as last played so it sorts to the top, persisted for the next start.
+                xbox.OnStateRefreshed(UnlistedSnapshot("t-new", unlocked: 1));
+                var row = xbox.Games.Single();
+                Equal("t-new", row.TitleId);
+                Equal("New Game", row.Name);
+                Equal(1, row.AchievementUnlocked);
+                Equal(3, row.AchievementTotal);
+                Equal(10, row.ScoreEarned);
+                Equal(60, row.ScoreTotal);
+                Equal(now.ToUnixTimeSeconds(), row.LastPlayedUnix);
+                Equal(1, discovered.Count);
+                Equal("t-new", discovered[0]);
+                // …and the recorder is told again, so the baseline comes from this row NOW.
+                Equal(2, observed.Count);
+                Equal("t-new|New Game", observed[1]);
+                var stored = cache.GetXboxGames(xuid).Single(g => g.TitleId == "t-new");
+                Equal("New Game", stored.Name);
+                Equal(1, stored.AchUnlocked);
+                Equal(3, stored.AchTotal);
+                Equal(10, stored.ScoreEarned);
+                Equal(60, stored.ScoreTotal);
+
+                // A later snapshot for the same title is an ordinary update: no second row,
+                // no second re-report.
+                xbox.OnStateRefreshed(UnlistedSnapshot("t-new", unlocked: 2));
+                Equal(1, xbox.Games.Count);
+                Equal(2, row.AchievementUnlocked);
+                Equal(2, observed.Count);
+                Equal(1, discovered.Count);
+
+                // No name, no row: a snapshot for a title presence never named (the
+                // cloud-gaming blank) adds nothing rather than a "Title 123" placeholder.
+                xbox.OnStateRefreshed(UnlistedSnapshot("t-nameless", unlocked: 0));
+                Equal(1, xbox.Games.Count);
+            }
+
+            // Restart leg: the watcher saved this title's snapshot in an earlier run and no
+            // sync has happened since. The first presence read that names it rebuilds the row
+            // from the cache BEFORE the recorder is told, so the baseline is taken on the very
+            // first report.
+            cache.SaveXboxSnapshot(xuid, UnlistedSnapshot("t-cached", unlocked: 1));
+            await using (var again = new XboxViewModel
+            {
+                NowPlayingToastPresenter = static (_, _, _, _) => { },
+                PresenceNow = () => now,
+            })
+            {
+                await again.InitializeAsync(settings, cache);
+                var rowsWhenObserved = -1;
+                again.ActiveGameObserved = (_, _) =>
+                    rowsWhenObserved = again.Games.Count(g => g.TitleId == "t-cached");
+                again.OnPresenceChanged(new XboxPresence(true, [new XboxActiveTitle("t-cached", "Cached Game", "Xbox")]));
+                Equal(1, rowsWhenObserved);
+                var restored = again.Games.Single(g => g.TitleId == "t-cached");
+                Equal("Cached Game", restored.Name);
+                Equal(1, restored.AchievementUnlocked);
+                Equal(3, restored.AchievementTotal);
+            }
+        });
+    });
+
+    // The half of 0.54.7 that was wrong on his card, driven through the real MainViewModel
+    // wiring: the recorder's baseline for a first-ever title is the FIRST snapshot's counts,
+    // taken the moment the row exists, and it never moves after — the "before" is the
+    // earliest state actually observed. The auto-open latch, taken while nothing could be
+    // shown, fires again once the row exists.
+    //
+    // Deliberate breaks: drop the re-report in OnStateRefreshed (the baseline stays null —
+    // here forever, in the app until the next presence tick); make DiscoverTitle return null
+    // (same); drop ReleaseAutoOpenLatch (the second open never fires).
+    private static Task CheckXboxUnlistedTitleSessionBaselineAsync() => RunOnStaAsync(() =>
+    {
+        var vm = new MainViewModel();
+        vm.NowPlayingToastPresenter = static (_, _, _, _) => { };
+        vm.Xbox.NowPlayingToastPresenter = static (_, _, _, _) => { };
+        var opened = new List<string>();
+        vm.AutoOpenRequested += (platform, key) => opened.Add($"{platform}:{key}");
+
+        vm.Xbox.OnPresenceChanged(new XboxPresence(true, [new XboxActiveTitle("t-new", "New Game", "PC")]));
+        var started = vm.Sessions.CurrentSession("Xbox")!;
+        Equal("t-new", started.GameKey);
+        True(started.Baseline is null); // nothing to snapshot yet — the state that used to last until a sync
+        Equal(1, opened.Count);
+
+        vm.Xbox.OnStateRefreshed(UnlistedSnapshot("t-new", unlocked: 0));
+        var baselined = vm.Sessions.CurrentSession("Xbox")!;
+        Equal(started.StartedAt, baselined.StartedAt);
+        Equal(new SessionSnapshot(0, 3, 0), baselined.Baseline!);
+        Equal(2, opened.Count);
+        Equal("Xbox:t-new", opened[1]);
+
+        // Unlocks earned after that do not move the "before".
+        vm.Xbox.OnStateRefreshed(UnlistedSnapshot("t-new", unlocked: 2));
+        Equal(2, vm.Xbox.Games.Single().AchievementUnlocked);
+        Equal(new SessionSnapshot(0, 3, 0), vm.Sessions.CurrentSession("Xbox")!.Baseline!);
+        Equal(2, opened.Count);
+    });
+
+    /// <summary>Three achievements worth 10/20/30 G, the first <paramref name="unlocked"/> achieved.</summary>
+    private static XboxSnapshot UnlistedSnapshot(string titleId, int unlocked)
+    {
+        static XboxAchievementDef Def(string id, int score) =>
+            new(id, "scid", "Achievement " + id, "d", "l", false, "", score, null);
+        static XboxAchievementState State(string id, bool achieved) =>
+            new(id, "scid", achieved ? "achieved" : "notStarted", null, null, null);
+        return new XboxSnapshot(titleId,
+            [Def("1", 10), Def("2", 20), Def("3", 30)],
+            new Dictionary<string, XboxAchievementState>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["scid:1"] = State("1", unlocked >= 1),
+                ["scid:2"] = State("2", unlocked >= 2),
+                ["scid:3"] = State("3", unlocked >= 3),
+            },
+            DateTimeOffset.UtcNow);
     }
 
     private static void Equal<T>(T expected, T actual)
