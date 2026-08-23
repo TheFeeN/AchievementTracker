@@ -436,9 +436,16 @@ public partial class MainWindow : Window
             // EVERY overlay must exempt ITSELF, or it blocks its own buttons. Owner-reported
             // 4 August 2026, minutes after the themed confirm shipped: the dialog appeared but
             // neither button could be clicked, while Esc still worked — mouse hit-testing was
-            // off, the keyboard was not, which is the exact signature of this line. Only one
-            // overlay is ever visible at a time, so exempting both is safe.
-            if (child == SettingsOverlay || child == ConfirmOverlay) continue;
+            // off, the keyboard was not, which is the exact signature of this line.
+            //
+            // ⚠ WhatsNewOverlay joined the list on 23 August 2026, and it broke the old
+            // "only one overlay is ever visible at a time" assumption that made this safe.
+            // Settings, About now has a button that re-opens the what's-new dialog, so it is
+            // raised WHILE the settings drawer is up. That is fine: it sits at ZIndex 30 above
+            // the drawer, and its own full-window scrim swallows the mouse, so the drawer
+            // underneath cannot be clicked through it. Without this line the dialog would
+            // appear over the drawer with a dead "Got it" button — the exact 4 August bug.
+            if (child == SettingsOverlay || child == ConfirmOverlay || child == WhatsNewOverlay) continue;
             child.IsHitTestVisible = !blocked;
             if (blocked)
             {

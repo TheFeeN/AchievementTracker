@@ -94,6 +94,20 @@ public sealed class AppSettings
     public string? LastSeenVersion { get; set; }
 
     /// <summary>
+    /// The version that was running BEFORE the current one, so the what's-new dialog can be
+    /// re-opened later and show exactly what it showed at the update (owner request, 23 August
+    /// 2026: <i>"show them what they saw so it stay consistent incase they want to recheck
+    /// anything"</i>).
+    /// </summary>
+    /// <remarks>
+    /// Without this the replay would be impossible after the fact: <see cref="LastSeenVersion"/>
+    /// is overwritten by the update itself, so by the time anyone presses the button the range
+    /// it was shown for is gone. Absent on settings written by an older build, which reads as
+    /// "no replay available yet" and falls back to the running build's own notes.
+    /// </remarks>
+    public string? PreviousSeenVersion { get; set; }
+
+    /// <summary>
     /// Opens the session recap at full size by itself when one arrives (owner decision,
     /// 2 August 2026). OPT-IN and off by default: the Recap tab and its unseen dot are the
     /// quiet route, and a window that appears on its own can land while the owner is in

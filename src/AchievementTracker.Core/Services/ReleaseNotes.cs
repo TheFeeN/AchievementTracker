@@ -1,38 +1,93 @@
 namespace AchievementTracker.Core.Services;
 
 /// <summary>
-/// One release's owner-written, friend-facing notes. The three lists are the owner's
-/// chosen shape (14 August 2026): what is new, what was broken and is not any more, and
-/// — behind an expander — the changes that are neither, such as something merely getting
-/// faster. His words: <i>"maybe have an expand part which does list some significant
-/// updates such as 'improved response time of achievements from steam' which is not really
-/// a bug, but it was more optimised"</i>.
+/// One line of a release's notes, and whether the owner has confirmed it working in real use.
 /// </summary>
+/// <remarks>
+/// <para>
+/// <b>Owner decision, 23 August 2026.</b> This REPLACES the separate "still being tested" list
+/// that shipped from 15 August. His reason for moving the state onto the item: <i>"when we add
+/// something new to the build it should always go into the 'new features' as it is a new feature
+/// and could be missed in the 'still in testing'"</i>. So an item lives in the section it really
+/// belongs to for life, and carries this flag while it is unproven.
+/// </para>
+/// <para>
+/// <b>What confirming an item now means:</b> clearing this flag, not moving the item. That is
+/// what makes double-listing impossible. Under the old shape an item was disclosed in one
+/// release's testing list and then RE-LISTED under Fixes in the milestone that gathered it, so a
+/// reader whose range spanned both saw the same sentence twice, once as unproven and once as
+/// finished. Nothing moves any more, so nothing can appear twice.
+/// </para>
+/// </remarks>
+public sealed record NoteItem(string Text, bool InTesting = false);
+
+/// <summary>
+/// One release's owner-written, friend-facing notes: what is new, what was broken and is not
+/// any more, and the changes that are neither, such as something merely getting faster. His
+/// words (14 August 2026): <i>"maybe have an expand part which does list some significant
+/// updates such as 'improved response time of achievements from steam' which is not really a
+/// bug, but it was more optimised"</i>.
+/// </summary>
+/// <remarks>
+/// The expander that sentence asked for is GONE as of 23 August 2026, on his instruction:
+/// <i>"I'd prefer the stuff in testing or improved to not be behind an expander tbh, mainly
+/// because it might get skipped or someone may not view it"</i>. The three sections are all
+/// visible; only the grouping survives from the original decision.
+/// </remarks>
 public sealed record ReleaseNote(
     string Version,
     DateOnly Date,
-    IReadOnlyList<string> Features,
-    IReadOnlyList<string> Fixes,
-    IReadOnlyList<string> Improvements,
-    IReadOnlyList<string>? InTesting = null)
+    IReadOnlyList<NoteItem> Features,
+    IReadOnlyList<NoteItem> Fixes,
+    IReadOnlyList<NoteItem> Improvements)
 {
-    /// <summary>True when the expander has anything to show.</summary>
+    /// <summary>Every line in this release, whichever section it sits in.</summary>
+    public IEnumerable<NoteItem> AllItems => Features.Concat(Fixes).Concat(Improvements);
+
+    /// <summary>The lines in this release the owner has not confirmed working yet.</summary>
+    public IEnumerable<NoteItem> Unconfirmed => AllItems.Where(item => item.InTesting);
+}
+
+/// <summary>
+/// One dialog's worth of notes: everything that changed across the range being shown, pooled
+/// into its sections, plus the unproven work carried over from builds the reader already had.
+/// </summary>
+/// <remarks>
+/// <b>Why the range is pooled rather than shown per release (owner decision, 23 August 2026).</b>
+/// The dialog used to render one headed block per version. His objection: <i>"those build numbers
+/// are in the changelog.md already... anyone using it would just go 'ok this is new' not 'this was
+/// new from 0.54.5' if you get me?"</i> The version a change arrived in is attribution, and
+/// attribution lives in CHANGELOG.md, which ships beside the exe. What the reader wants here is
+/// one list of what is new to them.
+/// </remarks>
+public sealed record MergedNotes(
+    IReadOnlyList<NoteItem> Features,
+    IReadOnlyList<NoteItem> Fixes,
+    IReadOnlyList<NoteItem> Improvements,
+    IReadOnlyList<NoteItem> EarlierTesting)
+{
+    public bool HasFeatures => Features.Count > 0;
+
+    public bool HasFixes => Fixes.Count > 0;
+
     public bool HasImprovements => Improvements.Count > 0;
 
     /// <summary>
-    /// Work that is in this build but has not been verified in real use yet.
+    /// Unproven work from builds the reader ALREADY had, so it never falls out of view.
     /// </summary>
     /// <remarks>
-    /// Owner decision, 15 August 2026. The other three sections are drawn from his CONFIRMED
-    /// set only, which is what keeps them trustworthy, but that rule was quietly hiding real
-    /// fixes that people were already running: <i>"Make sure they are in the patch notes though
-    /// for anyone to see. Whether it be 'in testing' or not."</i> Disclosing them under an
-    /// honest heading beats both hiding them and claiming them as finished. Optional, so a
-    /// release with nothing unverified simply omits the section.
+    /// This section exists because of a hole the owner spotted on 23 August 2026: <i>"this about
+    /// button is new, i don't confirm it, then the next build where would this show as it's no
+    /// longer a new feature since the last build, but it is still in testing?"</i> The three
+    /// sections above are scoped to the RANGE, so an unconfirmed item silently disappears the
+    /// moment a newer build arrives — while still being the exact thing he needs tested. This is
+    /// scoped to the BUILD instead, and deliberately excludes anything already shown above, so
+    /// nothing is listed twice in one dialog.
     /// </remarks>
-    public IReadOnlyList<string> Testing => InTesting ?? [];
+    public bool HasEarlierTesting => EarlierTesting.Count > 0;
 
-    public bool HasTesting => Testing.Count > 0;
+    public bool IsEmpty =>
+        !HasFeatures && !HasFixes && !HasImprovements && !HasEarlierTesting;
 }
 
 /// <summary>
@@ -48,26 +103,175 @@ public sealed record ReleaseNote(
 /// cannot be forgotten — they are part of the change that ships them.
 /// </para>
 /// <para>
-/// <b>Milestone granularity, deliberately.</b> Entries are written per MILESTONE, not per
-/// candidate: the owner runs numbered candidates all day, but the people he shares with only
-/// ever receive milestone builds, and a list of seventy candidate lines describes nothing
-/// they can act on. The content of each entry is agreed with him at the roll (his proposal,
-/// 14 August 2026: <i>"when we do a milestone we can go through a list of what stuff should
-/// go into what section"</i>).
+/// <b>⚠ PER-BUILD granularity since 23 August 2026, and the premise that changed.</b> Entries
+/// used to be written per MILESTONE, on the recorded premise that <i>"the people he shares with
+/// only ever receive milestone builds"</i>. That premise is now false: he shares numbered `.x`
+/// candidates directly (`publish\0.54.9.zip`, made by him on 23 August for exactly that), and a
+/// shared build whose what's-new box is silent tells the person running it nothing true about
+/// what they have. Every build he SHARES gets an entry. Builds he never hands to anyone do not
+/// need one.
+/// </para>
+/// <para>
+/// <b>He confirms the content at the publish build.</b> Standing rule, 23 August 2026: <i>"Every
+/// publish build i ask you to make, please ask me if we should update the 'what's new' and then i
+/// will confirm if we should and what should go it in"</i>. "Leave it as is for now" is a valid
+/// answer, because he is often just testing. Never add an entry without asking him.
 /// </para>
 /// </remarks>
 public static class ReleaseNotes
 {
     /// <summary>
-    /// Every published release, newest first. Add an entry as part of the milestone roll,
-    /// after agreeing its three sections with the owner.
+    /// The ask under the carried-over testing list. His wording, 23 August 2026, chosen over
+    /// three alternatives; the point of the section is that someone tells him when one fails.
+    /// </summary>
+    public const string TestingAsk = "Please report any of these if they don't work.";
+
+    /// <summary>
+    /// Every build worth announcing, newest first. Add an entry as part of the build that ships
+    /// the work, with its content confirmed by the owner at the publish build.
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
-        // 0.54.0 — the confirmed set only in the three main sections (In Testing numbers 76, 78,
-        // 79, 85, 86, 90, 91+92+93 as one, 95, 96), with his own wording used verbatim in
-        // Features. "Still being tested" carries the work he could not confirm because he has
-        // not seen it happen, disclosed rather than hidden on his instruction.
+        // 0.54.10 — the what's-new rebuild itself. Every line is marked unproven because he has
+        // not tested it yet, which is the rule doing exactly what it exists for: the build that
+        // introduces the marker is the first build to wear it.
+        new ReleaseNote(
+            "0.54.10",
+            new DateOnly(2026, 8, 23),
+            Features:
+            [
+                new NoteItem("A What's new button on the About page in Settings opens this list again whenever you want.", InTesting: true),
+                new NoteItem("What's new now gathers everything since your last build into one list, instead of a separate block for each version.", InTesting: true),
+            ],
+            Fixes: [],
+            Improvements:
+            [
+                new NoteItem("Nothing is hidden behind a drop-down any more, and anything still being tested says so under its own line.", InTesting: true),
+            ]),
+
+        // 0.54.9 — 0.54.2: the candidates since the 0.54.0 milestone, each one a build he has
+        // shared or could share. Wording lifted from CHANGELOG.md, which is the account he has
+        // already approved; the two surfaces must not drift into two different stories.
+        new ReleaseNote(
+            "0.54.9",
+            new DateOnly(2026, 8, 22),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("The Xbox Insider Hub no longer shows up as a game you are playing.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.54.8",
+            new DateOnly(2026, 8, 22),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("A PlayStation game you play for the first time keeps one session, instead of stopping and starting again when it appears in your list.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.54.7",
+            new DateOnly(2026, 8, 22),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("An Xbox game you play for the first time shows up at once, and its session summary counts everything you earned.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.54.6",
+            new DateOnly(2026, 8, 21),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("A brief hiccup in PlayStation presence no longer looks like you quit the game.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.54.5",
+            new DateOnly(2026, 8, 21),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("A brief hiccup in Xbox presence no longer looks like you quit the game, so a session summary can no longer appear while you are still playing.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.54.4",
+            new DateOnly(2026, 8, 18),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("The Xbox real-time sign-in offered during first-run setup now actually saves. It never worked, in any build from 0.53.8 onward.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.54.2",
+            new DateOnly(2026, 8, 18),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("Steam setup now detects private game details, and links straight to your privacy page instead of reporting a working connection and leaving your library empty.", InTesting: true),
+            ],
+            Improvements: []),
+
+        // 0.54.1 — his own request, and one of the eight confirmations riding since the milestone.
+        // NO marker: he has confirmed it in real use.
+        new ReleaseNote(
+            "0.54.1",
+            new DateOnly(2026, 8, 16),
+            Features:
+            [
+                new NoteItem("An About page in Settings names the app and the build you are running, who made it, the licence, and a link to the source."),
+            ],
+            Fixes: [],
+            Improvements: []),
+
+        // 0.53.10 — 0.53.3: the four items that used to live in the 0.54.0 entry's testing list.
+        // They were MOVED here on 23 August 2026, to the builds they actually arrived in, because
+        // an item now lives in exactly one entry. 0.53.10 is confirmed (register item 94); the
+        // other three are not.
+        new ReleaseNote(
+            "0.53.10",
+            new DateOnly(2026, 8, 15),
+            Features: [],
+            Fixes: [],
+            Improvements:
+            [
+                new NoteItem("Punctuation tidied across every message, label and tooltip in the app."),
+            ]),
+        new ReleaseNote(
+            "0.53.5",
+            new DateOnly(2026, 8, 14),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("One Xbox game failing no longer stops the others being watched.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.53.4",
+            new DateOnly(2026, 8, 14),
+            Features:
+            [
+                new NoteItem("A sync that finishes with games it could not fetch now says how many failed and how many worked.", InTesting: true),
+            ],
+            Fixes: [],
+            Improvements: []),
+        new ReleaseNote(
+            "0.53.3",
+            new DateOnly(2026, 8, 14),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("One game Steam refuses to hand over no longer stops your whole library syncing, and no longer says your profile is private when it is not.", InTesting: true),
+            ],
+            Improvements: []),
+
+        // 0.54.0 — the milestone. Its "still being tested" list was REMOVED on 23 August 2026 and
+        // its four items now sit in the 0.53.3, 0.53.4, 0.53.5 and 0.53.10 entries above, one item
+        // to one entry. Nothing else about this entry changed.
         //
         // ⚠ A second Features line was REMOVED on 18 August 2026 (0.54.3): "Steam setup now tells
         // you when your key is working but 1 or more of your game details are private". It was his
@@ -75,91 +279,81 @@ public static class ReleaseNotes
         // the profile only, and neither call is affected by that setting, so the warning could not
         // appear (the mechanism is recorded on PlatformSetup.ConnectSteamAsync). Leaving it here
         // would tell a user upgrading that 0.54.0 gained a capability it never had. The working
-        // version arrived in 0.54.2 and belongs in the NEXT milestone's notes, once he confirms
-        // it: announcing an unconfirmed fix in the three main sections is what the confirmed-only
-        // rule exists to prevent.
+        // version arrived in 0.54.2 and has its own entry above.
         new ReleaseNote(
             "0.54.0",
             new DateOnly(2026, 8, 15),
             Features:
             [
-                "Setting up for the first time now walks you through the process: pick a platform, follow three short steps with the page you need one click away, and the app checks the connection before saying it worked.",
-                "Once a platform is fully set up you are offered to set up the others or skip any that you do not need.",
+                new NoteItem("Setting up for the first time now walks you through the process: pick a platform, follow three short steps with the page you need one click away, and the app checks the connection before saying it worked."),
+                new NoteItem("Once a platform is fully set up you are offered to set up the others or skip any that you do not need."),
             ],
             Fixes:
             [
-                "Clicking a game selects it on the first click. Clearing the orange new-achievement highlight moved to a double-click or a right click.",
-                "Hovering a game now visibly responds, so you can see which row you are about to click.",
+                new NoteItem("Clicking a game selects it on the first click. Clearing the orange new-achievement highlight moved to a double-click or a right click."),
+                new NoteItem("Hovering a game now visibly responds, so you can see which row you are about to click."),
             ],
             Improvements:
             [
-                "A selected game is highlighted in your accent colour instead of the system blue.",
-                "Settings, Health keeps each platform's rows together, so a platform's key and sign-in sit side by side.",
-                "Bug reports are easier to send: the app points you at the issue tracker and tells you to search your fault code first, since the same problem produces the same code for everyone.",
-            ],
-            InTesting:
-            [
-                "One game Steam refuses to hand over no longer stops your whole library syncing, and no longer says your profile is private when it is not.",
-                "A sync that finishes with games it could not fetch now says how many failed and how many worked.",
-                "One Xbox game failing no longer stops the others being watched.",
-                "Punctuation tidied across every message in the app.",
+                new NoteItem("A selected game is highlighted in your accent colour instead of the system blue."),
+                new NoteItem("Settings, Health keeps each platform's rows together, so a platform's key and sign-in sit side by side."),
+                new NoteItem("Bug reports are easier to send: the app points you at the issue tracker and tells you to search your fault code first, since the same problem produces the same code for everyone."),
             ]),
 
         // 0.53.0 — drafted from the owner's CONFIRMED feature set only and approved by him
-        // verbatim on 14 August 2026; unconfirmed work shipped in this build waits for the
-        // 0.54.0 entry, per his framing ("a milestone with all the stuff i confirmed").
+        // verbatim on 14 August 2026.
         new ReleaseNote(
             "0.53.0",
             new DateOnly(2026, 8, 14),
             Features:
             [
-                "Your total play time and a live session timer sit beside each game's Refresh button.",
-                "Xbox game launches and quits are detected the moment they happen, pushed by Xbox rather than waiting for the next check.",
-                "The Xbox tooltip and the Health page tell you which real-time layer is covering you.",
-                "Bug reports carry a fault code, so two people hitting the same problem produce the same code.",
+                new NoteItem("Your total play time and a live session timer sit beside each game's Refresh button."),
+                new NoteItem("Xbox game launches and quits are detected the moment they happen, pushed by Xbox rather than waiting for the next check."),
+                new NoteItem("The Xbox tooltip and the Health page tell you which real-time layer is covering you."),
+                new NoteItem("Bug reports carry a fault code, so two people hitting the same problem produce the same code."),
             ],
             Fixes:
             [
-                "The Xbox mobile app no longer shows up as a game you are playing.",
-                "The taskbar button shows the right icon and name.",
-                "A brand-new Steam game the library APIs haven't listed yet is named properly.",
-                "A recap adopts its game's real name and DLC batch name when they arrive late.",
-                "Saving settings no longer records a false failure.",
+                new NoteItem("The Xbox mobile app no longer shows up as a game you are playing."),
+                new NoteItem("The taskbar button shows the right icon and name."),
+                new NoteItem("A brand-new Steam game the library APIs haven't listed yet is named properly."),
+                new NoteItem("A recap adopts its game's real name and DLC batch name when they arrive late."),
+                new NoteItem("Saving settings no longer records a false failure."),
             ],
             Improvements:
             [
-                "Idle and AFK Xbox checks cost a fraction of the API calls they used to.",
-                "A brand-new game's achievement icons arrive in seconds instead of a minute.",
-                "Recap headlines read naturally: \"3 Achievements worth 600 G\", matched across card and digest.",
+                new NoteItem("Idle and AFK Xbox checks cost a fraction of the API calls they used to."),
+                new NoteItem("A brand-new game's achievement icons arrive in seconds instead of a minute."),
+                new NoteItem("Recap headlines read naturally: \"3 Achievements worth 600 G\", matched across card and digest."),
             ]),
         new ReleaseNote(
             "0.52.0",
             new DateOnly(2026, 8, 6),
             Features:
             [
-                "PlayStation trophies now appear within seconds of earning them, not minutes.",
-                "A session recap when you stop playing: what you unlocked, how long you played, and how it compares.",
-                "The Recap tab keeps a short history, so a recap you missed is still there later.",
-                "A Stats calendar showing every day you have unlocked something.",
-                "A \"While you were away\" digest covering anything earned while the app was closed.",
-                "A Health page in Settings reporting the state of each connection, without contacting anything.",
+                new NoteItem("PlayStation trophies now appear within seconds of earning them, not minutes."),
+                new NoteItem("A session recap when you stop playing: what you unlocked, how long you played, and how it compares."),
+                new NoteItem("The Recap tab keeps a short history, so a recap you missed is still there later."),
+                new NoteItem("A Stats calendar showing every day you have unlocked something."),
+                new NoteItem("A \"While you were away\" digest covering anything earned while the app was closed."),
+                new NoteItem("A Health page in Settings reporting the state of each connection, without contacting anything."),
             ],
             Fixes:
             [
-                "Play time no longer rounds minutes away: 45 min stays 45 min.",
-                "A restored session card is complete as soon as the app starts, instead of filling in late.",
-                "Recap images export correctly instead of clipping at the edge.",
+                new NoteItem("Play time no longer rounds minutes away: 45 min stays 45 min."),
+                new NoteItem("A restored session card is complete as soon as the app starts, instead of filling in late."),
+                new NoteItem("Recap images export correctly instead of clipping at the edge."),
             ],
             Improvements:
             [
-                "Live Xbox unlocks move your Gamerscore immediately rather than at the next check.",
-                "Xbox presence checks run three times more often while real-time unlocks are covering your games, and stand down when they are not.",
-                "Content groups show their own completion counts.",
+                new NoteItem("Live Xbox unlocks move your Gamerscore immediately rather than at the next check."),
+                new NoteItem("Xbox presence checks run three times more often while real-time unlocks are covering your games, and stand down when they are not."),
+                new NoteItem("Content groups show their own completion counts."),
             ]),
     ];
 
     /// <summary>
-    /// The notes a launch should show, newest first — every release AFTER the version last
+    /// The releases a launch should announce, newest first — every release AFTER the version last
     /// run, up to and including the version running now.
     /// </summary>
     /// <remarks>
@@ -192,6 +386,72 @@ public static class ReleaseNotes
 
         return [.. due.OrderByDescending(entry => entry.Parsed).Select(entry => entry.Note)];
     }
+
+    /// <summary>
+    /// One dialog's content: the range pooled into its three sections, plus the unproven work
+    /// from builds the reader already had.
+    /// </summary>
+    /// <remarks>
+    /// The carried-over list is scoped to entries at or below <paramref name="lastSeenVersion"/>,
+    /// which is precisely "in their build, but not shown above", so an item cannot appear twice.
+    /// </remarks>
+    public static MergedNotes Merge(
+        IReadOnlyList<ReleaseNote> notes, string? lastSeenVersion, string? currentVersion)
+    {
+        ArgumentNullException.ThrowIfNull(notes);
+        var due = Since(notes, lastSeenVersion, currentVersion);
+        return Pool(due, EarlierUnconfirmed(notes, lastSeenVersion));
+    }
+
+    /// <summary>
+    /// The same dialog for someone with no recorded previous version — a first install asking to
+    /// see it from the About page. The running build's own entry is the range, so the button is
+    /// never dead, and everything unproven below it is still carried.
+    /// </summary>
+    public static MergedNotes MergeCurrentBuild(
+        IReadOnlyList<ReleaseNote> notes, string? currentVersion)
+    {
+        ArgumentNullException.ThrowIfNull(notes);
+        if (!TryParse(currentVersion, out var current)) return Pool([], []);
+
+        var own = new List<ReleaseNote>();
+        var earlier = new List<(Version Parsed, NoteItem Item)>();
+        foreach (var note in notes)
+        {
+            if (!TryParse(note.Version, out var version)) continue;
+            if (version == current) own.Add(note);
+            else if (version < current) earlier.AddRange(note.Unconfirmed.Select(item => (version, item)));
+        }
+
+        return Pool(own, [.. earlier.OrderByDescending(e => e.Parsed).Select(e => e.Item)]);
+    }
+
+    /// <summary>
+    /// Unproven items from builds at or below <paramref name="lastSeenVersion"/>, newest first.
+    /// </summary>
+    private static IReadOnlyList<NoteItem> EarlierUnconfirmed(
+        IReadOnlyList<ReleaseNote> notes, string? lastSeenVersion)
+    {
+        if (!TryParse(lastSeenVersion, out var lastSeen)) return [];
+
+        var carried = new List<(Version Parsed, NoteItem Item)>();
+        foreach (var note in notes)
+        {
+            if (!TryParse(note.Version, out var version)) continue;
+            if (version > lastSeen) continue;
+            carried.AddRange(note.Unconfirmed.Select(item => (version, item)));
+        }
+
+        return [.. carried.OrderByDescending(entry => entry.Parsed).Select(entry => entry.Item)];
+    }
+
+    private static MergedNotes Pool(
+        IReadOnlyList<ReleaseNote> due, IReadOnlyList<NoteItem> earlierTesting) =>
+        new(
+            [.. due.SelectMany(note => note.Features)],
+            [.. due.SelectMany(note => note.Fixes)],
+            [.. due.SelectMany(note => note.Improvements)],
+            earlierTesting);
 
     /// <summary>
     /// The line above the notes. Names both ends when the previous version is known, because

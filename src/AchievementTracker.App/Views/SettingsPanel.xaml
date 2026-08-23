@@ -775,9 +775,23 @@
 
                             <TextBlock Grid.Row="0" Grid.Column="0" Text="Version"
                                        Foreground="{StaticResource TextMuted}" Margin="0,0,0,6" />
-                            <TextBlock Grid.Row="0" Grid.Column="1" x:Name="AboutVersionText"
-                                       AutomationProperties.Name="App version"
-                                       Foreground="{StaticResource TextPrimary}" Margin="0,0,0,6" />
+                            <!-- The button sits BESIDE the version it describes (placement 4 of
+                                 three mocks, owner's pick, 23 August 2026): this row is where
+                                 someone already looks when they are wondering what they are
+                                 running. It re-opens the same dialog the update showed, rebuilt
+                                 from the stored previous version. -->
+                            <StackPanel Grid.Row="0" Grid.Column="1" Orientation="Horizontal"
+                                        Margin="0,0,0,6">
+                                <TextBlock x:Name="AboutVersionText"
+                                           AutomationProperties.Name="App version"
+                                           VerticalAlignment="Center"
+                                           Foreground="{StaticResource TextPrimary}" />
+                                <Button x:Name="ShowWhatsNewButton" Content="What's new"
+                                        Style="{StaticResource ActionButton}" Padding="10,3"
+                                        Margin="12,0,0,0" FontSize="11.5"
+                                        Click="ShowWhatsNewButton_Click"
+                                        ToolTip="Show what changed when you updated to this build" />
+                            </StackPanel>
 
                             <TextBlock Grid.Row="1" Grid.Column="0" Text="Created by"
                                        Foreground="{StaticResource TextMuted}" Margin="0,0,0,6" />

@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.54.9`, 22 August 2026.**
+**Latest build: `0.54.10`, 23 August 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -74,6 +74,19 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.54.10`) **What's new is one list, hides nothing, and can be opened again whenever you want**
+
+  The box that appears after an update used to show a separate block for each version you had
+  skipped, and folded two of its four sections away behind drop-downs. It now gathers everything
+  since your last build into a single list, shows every section openly, and puts a short note
+  under anything that has not been confirmed working yet. Work that is still unproven from builds
+  you already had is carried in a section of its own, so it does not quietly disappear the moment
+  a newer build arrives.
+
+  Settings, About also gains a What's new button that opens the same list again, showing exactly
+  what you were shown when you updated. It is there so you can go back and check what is still
+  being tested, and say so if one of them does not work.
 
 - (`0.54.9`) **The Xbox Insider Hub no longer shows up as a game you are playing**
 

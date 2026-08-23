@@ -48,17 +48,26 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
     private readonly Func<IReadOnlyList<HealthLine>>? _healthReport;
     private readonly Func<string>? _cacheIntegrityCheck;
 
+    /// <summary>
+    /// Re-opens the what's-new dialog from the About tab (owner request, 23 August 2026). Null
+    /// in the checks and anywhere the panel is hosted without a main window, which simply leaves
+    /// the button inert rather than throwing.
+    /// </summary>
+    private readonly Action? _showWhatsNew;
+
     public SettingsPanel(
         AppSettings settings,
         Func<IReadOnlyList<SteamUnresolvedGame>>? listUnresolvedSteamGames = null,
         Action<uint, bool>? setSteamAchievementSkip = null,
         Func<IReadOnlyList<HealthLine>>? healthReport = null,
-        Func<string>? cacheIntegrityCheck = null)
+        Func<string>? cacheIntegrityCheck = null,
+        Action? showWhatsNew = null)
     {
         _listUnresolvedSteamGames = listUnresolvedSteamGames;
         _setSteamAchievementSkip = setSteamAchievementSkip;
         _healthReport = healthReport;
         _cacheIntegrityCheck = cacheIntegrityCheck;
+        _showWhatsNew = showWhatsNew;
         InitializeComponent();
         // WPF's Slider starts with Maximum=10. Set the shared maximum before
         // raising Minimum to 100, otherwise RangeBase rejects the range while
@@ -908,6 +917,18 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
         SaveButton.IsEnabled = !busy;
         SaveButton.Content = busy ? "Testing…" : "Test & Save";
     }
+
+    /// <summary>
+    /// Shows the what's-new dialog again, on the About tab's button.
+    /// </summary>
+    /// <remarks>
+    /// The drawer stays open behind it. The dialog is a root overlay of the main window at a
+    /// higher ZIndex, exempted from the drawer's input block in
+    /// <c>MainWindow.SetBackgroundBlocked</c>, so it renders above the drawer with working
+    /// buttons. Closing it with "Got it" returns to Settings exactly where they left it, which
+    /// is why this does not close the drawer first: doing so would throw away any unsaved edits.
+    /// </remarks>
+    private void ShowWhatsNewButton_Click(object sender, RoutedEventArgs e) => _showWhatsNew?.Invoke();
 
     private void Hyperlink_RequestNavigate(object sender, RequestNavigateEventArgs e)
     {

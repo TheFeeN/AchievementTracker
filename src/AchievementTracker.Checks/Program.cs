@@ -468,6 +468,9 @@ internal static partial class Program
             ("A locally detected unlock's caveat survives a restart until Steam confirms", CheckProvisionalCaveatSurvivesRestartAsync),
             ("The recap archive is two-pane with a platform filter and shares the card area", CheckRecapArchiveViewAsync),
             ("An update announces only what changed since the version last run", CheckWhatsNewAsync),
+            ("The what's-new dialog pools a range and carries unproven work forward", CheckWhatsNewMergeAsync),
+            ("Settings, About re-opens the what's-new dialog on the range it showed", CheckWhatsNewReplayAsync),
+            ("The what's-new dialog hides nothing and marks unproven items", CheckWhatsNewMarkupAsync),
             ("A first-ever Xbox title joins the library from its first achievement snapshot", CheckXboxUnlistedTitleJoinsLibraryAsync),
             ("A first-ever Xbox title's session baseline is its first snapshot, not a later sync", CheckXboxUnlistedTitleSessionBaselineAsync),
             ("A session keyed by a presence id is re-keyed to its trophy row, not ended", CheckSessionRecorderRekeyAsync),
@@ -8657,8 +8660,7 @@ internal static partial class Program
 
     // The "what's new" dialog the owner asked for on 14 August 2026, for the builds he
     // shares with friends: a first launch on a new version says what changed since the
-    // version they were last running — new features, then fixes, then an expander for the
-    // rest. Placement was mocked and he picked the centred dialog.
+    // version they were last running.
     //
     // The rules that matter are the ones about staying SILENT, because a release-notes box
     // that appears when it should not is worse than one that never appears: a first install
@@ -8672,7 +8674,10 @@ internal static partial class Program
     private static Task CheckWhatsNewAsync() => RunOnStaAsync(() =>
     {
         static ReleaseNote Note(string version, params string[] features) =>
-            new(version, new DateOnly(2026, 8, 1), features, ["a fix"], ["an improvement"]);
+            new(version, new DateOnly(2026, 8, 1),
+                [.. features.Select(text => new NoteItem(text))],
+                [new NoteItem("a fix")],
+                [new NoteItem("an improvement")]);
 
         List<ReleaseNote> notes =
         [
@@ -8701,10 +8706,6 @@ internal static partial class Program
         // A published build stamps "0.52.78+<hash>"; the hash must not break the ordering.
         Equal(1, ReleaseNotes.Since(notes, "0.52.0", "0.53.0+abc123").Count);
 
-        // The expander only exists when there is something behind it.
-        True(Note("1.0.0", "f").HasImprovements);
-        True(!new ReleaseNote("1.0.0", new DateOnly(2026, 8, 1), ["f"], [], []).HasImprovements);
-
         // The shipped changelog is well-formed and ordered newest-first, so a real upgrade
         // finds it — this fails if an entry is ever added with a malformed version.
         True(ReleaseNotes.All.Count > 0);
@@ -8730,15 +8731,17 @@ internal static partial class Program
         updated.ConfigureSettingsForChecks(upgraded);
         updated.OpenWhatsNewIfDue("0.52.0", enabled: true);
         True(updated.IsWhatsNewOpen);
-        Equal(1, updated.WhatsNewEntries.Count);
-        Equal("0.52.0", updated.WhatsNewEntries[0].Version);
+        True(updated.WhatsNewFeatures.Count > 0);
         True(updated.WhatsNewLede.Contains("0.51.0", StringComparison.Ordinal));
         Equal("0.52.0", upgraded.LastSeenVersion);
 
-        // Dismissal closes it and empties the list; the version stays recorded.
+        // Dismissal closes it and empties every list; the version stays recorded.
         updated.DismissWhatsNew();
         True(!updated.IsWhatsNewOpen);
-        Equal(0, updated.WhatsNewEntries.Count);
+        Equal(0, updated.WhatsNewFeatures.Count);
+        Equal(0, updated.WhatsNewFixes.Count);
+        Equal(0, updated.WhatsNewImprovements.Count);
+        Equal(0, updated.WhatsNewEarlierTesting.Count);
         Equal("0.52.0", upgraded.LastSeenVersion);
 
         // The Debug gate: due, but disabled — silent, and STILL records the version, so his
@@ -8749,32 +8752,6 @@ internal static partial class Program
         debugRun.OpenWhatsNewIfDue("0.52.0", enabled: false);
         True(!debugRun.IsWhatsNewOpen);
         Equal("0.52.0", debugSettings.LastSeenVersion);
-
-        // Presentation (0.53.1, owner feedback on the dialog's first live showing: "use
-        // bullet points for each point"): every note list renders through a hanging-indent
-        // bullet template — sliced to the what's-new overlay so the pins cannot be
-        // satisfied by bullets elsewhere in the window.
-        var xaml = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
-            "src", "AchievementTracker.App", "MainWindow.xaml"));
-        var overlayAt = xaml.IndexOf("Text=\"What's new\"", StringComparison.Ordinal);
-        True(overlayAt >= 0);
-        // NOT the Got-it button as the end anchor: DockPanel children are written in dock
-        // order, so the bottom-docked button PRECEDES the ScrollViewer holding the
-        // templates. The next overlay's x:Name is the honest end of this one.
-        var overlayEnd = xaml.IndexOf("x:Name=\"ConfirmOverlay\"", overlayAt, StringComparison.Ordinal);
-        True(overlayEnd > overlayAt);
-        var overlay = xaml[overlayAt..overlayEnd];
-        // Four sections since 0.54.0: Features, Fixes, "Also improved", and "still being
-        // tested". The fourth exists because the other three are drawn from the owner's
-        // CONFIRMED set only, which was quietly hiding real fixes people were already running.
-        Equal(4, overlay.Split("<TextBlock Text=\"•\"").Length - 1);
-        True(overlay.Contains("still being tested", StringComparison.OrdinalIgnoreCase));
-        True(overlay.Contains("{Binding Testing}", StringComparison.Ordinal));
-
-        // ...and it is hidden when a release has nothing unverified, so it never shows an
-        // empty heading.
-        True(!new ReleaseNote("1.0.0", new DateOnly(2026, 8, 1), ["f"], [], []).HasTesting);
-        True(new ReleaseNote("1.0.0", new DateOnly(2026, 8, 1), ["f"], [], [], ["t"]).HasTesting);
 
         // Wiring: startup passes the gate constant rather than a hard-coded true, and the
         // constant is FALSE in Debug — the owner asked not to see this in his own builds.
@@ -8789,6 +8766,239 @@ internal static partial class Program
                 StringComparison.Ordinal);
         }
         True(gate >= 0);
+    });
+
+    // The 23 August 2026 rebuild of the dialog. Three owner decisions are pinned here, each
+    // of which reverses something that shipped earlier, so the reasons are worth stating:
+    //
+    //  1. The range is POOLED into one list instead of a headed block per release. His words:
+    //     "those build numbers are in the changelog.md already... anyone using it would just
+    //     go 'ok this is new' not 'this was new from 0.54.5'".
+    //  2. An item carries its own unproven flag instead of living in a separate testing LIST,
+    //     because a new feature relegated to that list "could be missed". Confirming an item
+    //     clears the flag rather than moving the item, which is what makes it impossible for
+    //     one sentence to appear twice in one dialog.
+    //  3. Unproven work from builds the reader ALREADY had is carried into its own section.
+    //     This closes the hole he spotted: the three sections above are scoped to the range,
+    //     so an unconfirmed item would vanish the moment a newer build arrived, "no longer a
+    //     new feature since the last build, but it is still in testing".
+    //
+    // Deliberate breaks: pool only the newest release in the range; scope the carried list to
+    // the whole catalogue so an in-range item appears twice; drop the flag from the carried
+    // filter so confirmed work is listed as unproven.
+    private static Task CheckWhatsNewMergeAsync() => RunOnStaAsync(() =>
+    {
+        List<ReleaseNote> notes =
+        [
+            new("0.54.2", new DateOnly(2026, 8, 20),
+                [new NoteItem("newest feature", InTesting: true)], [], []),
+            new("0.54.1", new DateOnly(2026, 8, 19),
+                [], [new NoteItem("middle fix")], []),
+            new("0.54.0", new DateOnly(2026, 8, 18),
+                [], [new NoteItem("old unproven fix", InTesting: true)],
+                [new NoteItem("old confirmed improvement")]),
+        ];
+
+        // The whole range pools into one set of sections, newest release first.
+        var merged = ReleaseNotes.Merge(notes, "0.54.0", "0.54.2");
+        Equal(1, merged.Features.Count);
+        Equal("newest feature", merged.Features[0].Text);
+        Equal(1, merged.Fixes.Count);
+        Equal("middle fix", merged.Fixes[0].Text);
+        True(merged.HasFeatures && merged.HasFixes && !merged.HasImprovements);
+        True(!merged.IsEmpty);
+
+        // The item's own flag rides with it, which is what draws the "Needs further testing"
+        // sub-bullet — the range item is unproven, and nothing had to move for it to say so.
+        True(merged.Features[0].InTesting);
+        True(!merged.Fixes[0].InTesting);
+
+        // Carried forward: the unproven fix from 0.54.0, which the reader already had, and
+        // NOT the confirmed improvement beside it.
+        Equal(1, merged.EarlierTesting.Count);
+        Equal("old unproven fix", merged.EarlierTesting[0].Text);
+        True(merged.HasEarlierTesting);
+
+        // ⚠ THE ONE THAT MATTERS: nothing appears in both halves. The carried list is scoped
+        // to builds at or below the last-seen version, so an item shown in a section above can
+        // never be repeated below it.
+        var shown = merged.Features.Concat(merged.Fixes).Concat(merged.Improvements)
+            .Select(item => item.Text).ToList();
+        True(!merged.EarlierTesting.Any(item => shown.Contains(item.Text, StringComparer.Ordinal)));
+
+        // A reader who skipped nothing still gets the carried list, because being up to date
+        // says nothing about whether the work has been confirmed.
+        var quiet = ReleaseNotes.Merge(notes, "0.54.2", "0.54.2");
+        True(!quiet.HasFeatures && !quiet.HasFixes);
+        Equal(2, quiet.EarlierTesting.Count);
+        True(!quiet.IsEmpty);
+
+        // The About-button fallback for someone with no stored previous version: the running
+        // build's OWN entry, plus everything unproven below it. Never a dead button.
+        var fallback = ReleaseNotes.MergeCurrentBuild(notes, "0.54.2");
+        Equal(1, fallback.Features.Count);
+        Equal("newest feature", fallback.Features[0].Text);
+        Equal(1, fallback.EarlierTesting.Count);
+        Equal("old unproven fix", fallback.EarlierTesting[0].Text);
+
+        // A build with no entry at all, and no unproven work under it, is honestly empty
+        // rather than a box of nothing.
+        True(ReleaseNotes.MergeCurrentBuild([], "0.54.2").IsEmpty);
+        True(ReleaseNotes.MergeCurrentBuild(notes, "not-a-version").IsEmpty);
+
+        // The shipped catalogue obeys the one-entry-per-item rule: no sentence appears in two
+        // different releases. This is the check that would catch a milestone re-listing work
+        // it already shipped, which is exactly what the promotion rule replaced.
+        var seen = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var note in ReleaseNotes.All)
+        {
+            foreach (var item in note.AllItems)
+            {
+                True(!seen.ContainsKey(item.Text));
+                seen[item.Text] = note.Version;
+            }
+        }
+    });
+
+    // Settings, About gained a button that re-opens the dialog (owner request, 23 August
+    // 2026). Its purpose is not nostalgia: "mainly so they can see what is 'in testing' so
+    // they can help me confirm if something is working or if it breaks etc." That is why it
+    // replays the SAME range the update showed rather than just the running build's notes,
+    // and why the previous version has to be banked at the update — LastSeenVersion is
+    // overwritten by the update itself, so by the time the button is pressed the range it was
+    // shown for is otherwise gone.
+    //
+    // Deliberate breaks: stop banking the previous version; replay the running build instead
+    // of the stored range; drop the overlay from the drawer's input exemption.
+    private static Task CheckWhatsNewReplayAsync() => RunOnStaAsync(() =>
+    {
+        // The update banks the version it replaced, and only when it really changes.
+        var settings = new AppSettings { LastSeenVersion = "0.54.0" };
+        var vm = new MainViewModel();
+        vm.ConfigureSettingsForChecks(settings);
+        vm.OpenWhatsNewIfDue("0.54.1", enabled: false);
+        Equal("0.54.1", settings.LastSeenVersion);
+        Equal("0.54.0", settings.PreviousSeenVersion);
+
+        // A relaunch of the same version must NOT overwrite the banked range, or the button
+        // would lose what it is meant to replay the moment the app is opened twice.
+        vm.OpenWhatsNewIfDue("0.54.1", enabled: false);
+        Equal("0.54.0", settings.PreviousSeenVersion);
+
+        // The button opens the dialog on that stored range, lede and all.
+        var replay = new MainViewModel();
+        replay.ConfigureSettingsForChecks(new AppSettings
+        {
+            LastSeenVersion = "0.54.1",
+            PreviousSeenVersion = "0.52.0",
+        });
+        replay.ShowWhatsNewAgain();
+        True(replay.IsWhatsNewOpen);
+        True(replay.WhatsNewLede.Contains("since 0.52.0", StringComparison.Ordinal));
+
+        // Settings written before this shipped have no banked version: the button still opens
+        // and shows the running build rather than doing nothing.
+        var fresh = new MainViewModel();
+        fresh.ConfigureSettingsForChecks(new AppSettings { LastSeenVersion = "0.54.1" });
+        fresh.ShowWhatsNewAgain();
+        True(fresh.IsWhatsNewOpen);
+        True(!fresh.WhatsNewLede.Contains("since", StringComparison.Ordinal));
+
+        var root = FindRepositoryRoot();
+
+        // The About tab's button sits BESIDE the version it describes (his pick from three
+        // mocked placements), and is wired to the panel's handler.
+        var panel = File.ReadAllText(Path.Combine(root,
+            "src", "AchievementTracker.App", "Views", "SettingsPanel.xaml"));
+        var aboutAt = panel.IndexOf("<TabItem Header=\"About\">", StringComparison.Ordinal);
+        True(aboutAt >= 0);
+        var about = panel[aboutAt..];
+        var versionAt = about.IndexOf("x:Name=\"AboutVersionText\"", StringComparison.Ordinal);
+        var buttonAt = about.IndexOf("x:Name=\"ShowWhatsNewButton\"", StringComparison.Ordinal);
+        True(versionAt >= 0 && buttonAt > versionAt);
+        // Same row, not merely the same tab: a placement pinned only by "somewhere in About"
+        // would pass with the button at the bottom, which is the placement he rejected.
+        True(about.IndexOf("</StackPanel>", versionAt, StringComparison.Ordinal) > buttonAt);
+        True(about.Contains("Click=\"ShowWhatsNewButton_Click\"", StringComparison.Ordinal));
+
+        // The panel forwards to the view model, and the view model hands it the replay.
+        var code = File.ReadAllText(Path.Combine(root,
+            "src", "AchievementTracker.App", "Views", "SettingsPanel.xaml.cs"));
+        True(code.Contains("_showWhatsNew?.Invoke()", StringComparison.Ordinal));
+        var main = File.ReadAllText(Path.Combine(root,
+            "src", "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
+        True(main.Contains("showWhatsNew: ShowWhatsNewAgain", StringComparison.Ordinal));
+
+        // ⚠ The overlay MUST be exempt from the drawer's input block. The button is pressed
+        // while the settings drawer is open, and the drawer turns off hit-testing on every
+        // other root child — without this the dialog appears over the drawer with a dead
+        // "Got it" button, which is the 4 August 2026 bug in a new place.
+        var window = File.ReadAllText(Path.Combine(root,
+            "src", "AchievementTracker.App", "MainWindow.xaml.cs"));
+        True(window.Contains(
+            "child == SettingsOverlay || child == ConfirmOverlay || child == WhatsNewOverlay",
+            StringComparison.Ordinal));
+    });
+
+    // The dialog's markup, pinned to the shape the owner picked from rendered mocks on
+    // 23 August 2026: nothing collapsed, sections labelled, and the unproven marker sitting
+    // under its own item as a sub-bullet ("a bulletpoint is more to the right under the above
+    // point saying needs further more testing").
+    //
+    // Deliberate breaks: put either list back behind an Expander; drop a section label; bind
+    // the marker to something other than the item's own flag.
+    private static Task CheckWhatsNewMarkupAsync() => RunOnStaAsync(() =>
+    {
+        var xaml = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
+            "src", "AchievementTracker.App", "MainWindow.xaml"));
+        var overlayAt = xaml.IndexOf("Text=\"What's new\"", StringComparison.Ordinal);
+        True(overlayAt >= 0);
+        // NOT the Got-it button as the end anchor: DockPanel children are written in dock
+        // order, so the bottom-docked button PRECEDES the ScrollViewer holding the
+        // templates. The next overlay's x:Name is the honest end of this one.
+        var overlayEnd = xaml.IndexOf("x:Name=\"ConfirmOverlay\"", overlayAt, StringComparison.Ordinal);
+        True(overlayEnd > overlayAt);
+        var overlay = xaml[overlayAt..overlayEnd];
+
+        // NOTHING is collapsed. This is the pin that reverses the 14 and 15 August decisions,
+        // on his reason: "it might get skipped or someone may not view it".
+        True(!overlay.Contains("<Expander", StringComparison.Ordinal));
+
+        // Four labelled sections, each shown only when it has something in it.
+        True(overlay.Contains("Text=\"New features\"", StringComparison.Ordinal));
+        True(overlay.Contains("Text=\"Fixed\"", StringComparison.Ordinal));
+        True(overlay.Contains("Text=\"Minor improvements\"", StringComparison.Ordinal));
+        True(overlay.Contains("Text=\"Still in testing from earlier builds\"", StringComparison.Ordinal));
+        True(overlay.Contains("{Binding HasWhatsNewFeatures", StringComparison.Ordinal));
+        True(overlay.Contains("{Binding HasWhatsNewFixes", StringComparison.Ordinal));
+        True(overlay.Contains("{Binding HasWhatsNewImprovements", StringComparison.Ordinal));
+        True(overlay.Contains("{Binding HasWhatsNewEarlierTesting", StringComparison.Ordinal));
+
+        // The marker is driven by the ITEM's flag, so it can never disagree with the data.
+        True(overlay.Contains("Text=\"Needs further testing\"", StringComparison.Ordinal));
+        True(overlay.Contains("{Binding InTesting, Converter={StaticResource BoolToVis}}",
+            StringComparison.Ordinal));
+
+        // The ask is bound from the one place it is written, not retyped into the markup.
+        True(overlay.Contains("{Binding WhatsNewTestingAsk", StringComparison.Ordinal));
+
+        // The permanent route back, beside "Got it". It is deliberately NOT a note item: a note
+        // belongs to one build's range and scrolls out of view forever once that range passes,
+        // whereas the button it points at is permanent, so its signpost has to be too.
+        True(overlay.Contains("using the What's new button there", StringComparison.Ordinal));
+        var gotItAt = overlay.IndexOf("Content=\"Got it\"", StringComparison.Ordinal);
+        var hintAt = overlay.IndexOf("You can read this list again", StringComparison.Ordinal);
+        True(gotItAt >= 0 && hintAt >= 0);
+        True(overlay.LastIndexOf("<DockPanel DockPanel.Dock=\"Bottom\"", gotItAt, StringComparison.Ordinal) >= 0);
+        True(ReleaseNotes.TestingAsk.Contains("report", StringComparison.OrdinalIgnoreCase));
+
+        // Two bullet templates: the item, and the plain one the carried list uses. The
+        // carried section must NOT repeat the marker on every line — the heading says it.
+        Equal(2, overlay.Split("Text=\"&#8226;\"").Length - 1);
+        var carriedAt = overlay.IndexOf("x:Key=\"WhatsNewCarriedItem\"", StringComparison.Ordinal);
+        var carriedEnd = overlay.IndexOf("</DataTemplate>", carriedAt, StringComparison.Ordinal);
+        True(carriedAt >= 0 && carriedEnd > carriedAt);
+        True(!overlay[carriedAt..carriedEnd].Contains("Needs further testing", StringComparison.Ordinal));
     });
 
     private static async Task CheckPresenceConnectFailuresAreLoggedAsync()

@@ -1876,7 +1876,7 @@
              Sections are his: New features, then Fixed, then an EXPANDER for the changes
              that are neither ("improved response time… not really a bug, but more
              optimised"), collapsed so the list stays short by default. -->
-        <Grid Grid.Row="0" Grid.RowSpan="3" Panel.ZIndex="30"
+        <Grid x:Name="WhatsNewOverlay" Grid.Row="0" Grid.RowSpan="3" Panel.ZIndex="30"
               Visibility="{Binding IsWhatsNewOpen, Converter={StaticResource BoolToVis}}">
             <Border Background="#A0000000" />
             <Border MaxWidth="520" MaxHeight="560" VerticalAlignment="Center" HorizontalAlignment="Center"
@@ -1889,116 +1889,132 @@
                     <TextBlock DockPanel.Dock="Top" Text="{Binding WhatsNewLede}" FontSize="12"
                                TextWrapping="Wrap" Margin="0,3,0,14"
                                Foreground="{StaticResource TextMuted}" />
-                    <Button DockPanel.Dock="Bottom" Content="Got it" HorizontalAlignment="Right"
-                            Style="{StaticResource ActionButton}" MinWidth="90" Margin="0,16,0,0"
-                            IsDefault="True" IsCancel="True" Click="WhatsNewDismiss_Click" />
+                    <!-- The route back, stated permanently rather than only in the notes of
+                         the build that added it (owner request, 23 August 2026). A note line
+                         scrolls out of the range it belongs to; this does not, so someone who
+                         updates six builds later still knows where the button is. -->
+                    <DockPanel DockPanel.Dock="Bottom" Margin="0,16,0,0">
+                        <Button DockPanel.Dock="Right" Content="Got it"
+                                Style="{StaticResource ActionButton}" MinWidth="90"
+                                VerticalAlignment="Bottom"
+                                IsDefault="True" IsCancel="True" Click="WhatsNewDismiss_Click" />
+                        <TextBlock Text="You can read this list again any time from Settings, About, using the What's new button there."
+                                   TextWrapping="Wrap" VerticalAlignment="Center" FontSize="11.5"
+                                   Margin="0,0,12,0" Foreground="{StaticResource TextMuted}" />
+                    </DockPanel>
+                    <!-- Pooled, not one block per release (owner decision, 23 August 2026):
+                         "those build numbers are in the changelog.md already... anyone using it
+                         would just go 'ok this is new' not 'this was new from 0.54.5'". Nothing
+                         is behind an expander any more either, on the same day's instruction:
+                         "it might get skipped or someone may not view it". -->
                     <ScrollViewer VerticalScrollBarVisibility="Auto">
-                        <ItemsControl ItemsSource="{Binding WhatsNewEntries}">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <StackPanel Margin="0,0,0,14">
-                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,7">
-                                            <TextBlock Text="{Binding Version}" FontSize="13" FontWeight="Bold"
+                        <StackPanel>
+                            <StackPanel.Resources>
+                                <!-- 0.53.1, owner feedback on the dialog's first live showing:
+                                     "make it a bit clearer when a new point starts. So use
+                                     bullet points". Two-column grid, not a prefix character:
+                                     the hanging indent keeps a WRAPPED line aligned under its
+                                     own text, so a bullet always means a new point.
+                                     The sub-bullet beneath is the 23 August marker, his own
+                                     shape: "a bulletpoint is more to the right under the above
+                                     point saying needs further more testing". It appears only
+                                     while the item is unconfirmed; confirming an item clears the
+                                     flag and the line simply stops rendering. -->
+                                <DataTemplate x:Key="WhatsNewItem">
+                                    <StackPanel Margin="0,0,0,5">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="14" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="&#8226;" FontSize="12.5" LineHeight="18"
                                                        Foreground="{DynamicResource Accent}" />
-                                            <TextBlock Text="{Binding Date, StringFormat='{}{0:d MMMM yyyy}'}"
-                                                       FontSize="11" Margin="9,1,0,0"
+                                            <TextBlock Grid.Column="1" Text="{Binding Text}" TextWrapping="Wrap"
+                                                       FontSize="12.5" LineHeight="18"
+                                                       Foreground="{StaticResource TextPrimary}" />
+                                        </Grid>
+                                        <Grid Margin="24,2,0,3"
+                                              Visibility="{Binding InTesting, Converter={StaticResource BoolToVis}}">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="12" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="&#8211;" FontSize="11.5" LineHeight="16"
                                                        Foreground="{StaticResource TextMuted}" />
-                                        </StackPanel>
-
-                                        <!-- 0.53.1, owner feedback on the dialog's first live showing:
-                                             "make it a bit clearer when a new point starts. So use
-                                             bullet points". Two-column grid, not a prefix character:
-                                             the hanging indent keeps a WRAPPED line aligned under its
-                                             own text, so a bullet always means a new point. -->
-                                        <ItemsControl ItemsSource="{Binding Features}" Margin="0,0,0,4">
-                                            <ItemsControl.ItemTemplate>
-                                                <DataTemplate>
-                                                    <Grid Margin="0,0,0,4">
-                                                        <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="14" />
-                                                            <ColumnDefinition Width="*" />
-                                                        </Grid.ColumnDefinitions>
-                                                        <TextBlock Text="•" FontSize="12.5" LineHeight="18"
-                                                                   Foreground="{DynamicResource Accent}" />
-                                                        <TextBlock Grid.Column="1" Text="{Binding}" TextWrapping="Wrap"
-                                                                   FontSize="12.5" LineHeight="18"
-                                                                   Foreground="{StaticResource TextPrimary}" />
-                                                    </Grid>
-                                                </DataTemplate>
-                                            </ItemsControl.ItemTemplate>
-                                        </ItemsControl>
-
-                                        <ItemsControl ItemsSource="{Binding Fixes}">
-                                            <ItemsControl.ItemTemplate>
-                                                <DataTemplate>
-                                                    <Grid Margin="0,0,0,4">
-                                                        <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="14" />
-                                                            <ColumnDefinition Width="*" />
-                                                        </Grid.ColumnDefinitions>
-                                                        <TextBlock Text="•" FontSize="12.5" LineHeight="18"
-                                                                   Foreground="{DynamicResource Accent}" />
-                                                        <TextBlock Grid.Column="1" Text="{Binding}" TextWrapping="Wrap"
-                                                                   FontSize="12.5" LineHeight="18"
-                                                                   Foreground="{StaticResource TextPrimary}" />
-                                                    </Grid>
-                                                </DataTemplate>
-                                            </ItemsControl.ItemTemplate>
-                                        </ItemsControl>
-
-                                        <Expander Header="Also improved" Margin="0,6,0,0"
-                                                  Foreground="{StaticResource TextMuted}"
-                                                  Visibility="{Binding HasImprovements, Converter={StaticResource BoolToVis}}">
-                                            <ItemsControl ItemsSource="{Binding Improvements}" Margin="0,6,0,0">
-                                                <ItemsControl.ItemTemplate>
-                                                    <DataTemplate>
-                                                        <Grid Margin="0,0,0,4">
-                                                            <Grid.ColumnDefinitions>
-                                                                <ColumnDefinition Width="14" />
-                                                                <ColumnDefinition Width="*" />
-                                                            </Grid.ColumnDefinitions>
-                                                            <TextBlock Text="•" FontSize="12" LineHeight="17"
-                                                                       Foreground="{StaticResource TextMuted}" />
-                                                            <TextBlock Grid.Column="1" Text="{Binding}" TextWrapping="Wrap"
-                                                                       FontSize="12" LineHeight="17"
-                                                                       Foreground="{StaticResource TextMuted}" />
-                                                        </Grid>
-                                                    </DataTemplate>
-                                                </ItemsControl.ItemTemplate>
-                                            </ItemsControl>
-                                        </Expander>
-
-                                        <!-- Shipped but not verified in real use yet (owner
-                                             decision, 15 August 2026). Collapsed like "Also
-                                             improved" so it never competes with the finished
-                                             work, but present, because people are already
-                                             running this and deserve to know what to watch. -->
-                                        <Expander Header="Also in this build, still being tested"
-                                                  Margin="0,6,0,0"
-                                                  Foreground="{StaticResource TextMuted}"
-                                                  Visibility="{Binding HasTesting, Converter={StaticResource BoolToVis}}">
-                                            <ItemsControl ItemsSource="{Binding Testing}" Margin="0,6,0,0">
-                                                <ItemsControl.ItemTemplate>
-                                                    <DataTemplate>
-                                                        <Grid Margin="0,0,0,4">
-                                                            <Grid.ColumnDefinitions>
-                                                                <ColumnDefinition Width="14" />
-                                                                <ColumnDefinition Width="*" />
-                                                            </Grid.ColumnDefinitions>
-                                                            <TextBlock Text="•" FontSize="12" LineHeight="17"
-                                                                       Foreground="{StaticResource TextMuted}" />
-                                                            <TextBlock Grid.Column="1" Text="{Binding}" TextWrapping="Wrap"
-                                                                       FontSize="12" LineHeight="17"
-                                                                       Foreground="{StaticResource TextMuted}" />
-                                                        </Grid>
-                                                    </DataTemplate>
-                                                </ItemsControl.ItemTemplate>
-                                            </ItemsControl>
-                                        </Expander>
+                                            <TextBlock Grid.Column="1" Text="Needs further testing"
+                                                       TextWrapping="Wrap" FontSize="11.5" LineHeight="16"
+                                                       Foreground="{StaticResource TextMuted}" />
+                                        </Grid>
                                     </StackPanel>
                                 </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
+
+                                <!-- The carried-over list needs no per-item marker: the whole
+                                     section is unconfirmed work, and repeating it on every line
+                                     would be noise. -->
+                                <DataTemplate x:Key="WhatsNewCarriedItem">
+                                    <Grid Margin="0,0,0,4">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="14" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="&#8226;" FontSize="12" LineHeight="17"
+                                                   Foreground="{StaticResource TextMuted}" />
+                                        <TextBlock Grid.Column="1" Text="{Binding Text}" TextWrapping="Wrap"
+                                                   FontSize="12" LineHeight="17"
+                                                   Foreground="{StaticResource TextMuted}" />
+                                    </Grid>
+                                </DataTemplate>
+                            </StackPanel.Resources>
+
+                            <TextBlock Text="New features" FontSize="12" FontWeight="Bold" Margin="0,0,0,6"
+                                       Foreground="{DynamicResource Accent}"
+                                       Visibility="{Binding HasWhatsNewFeatures, Converter={StaticResource BoolToVis}}" />
+                            <ItemsControl ItemsSource="{Binding WhatsNewFeatures}" Margin="0,0,0,8"
+                                          ItemTemplate="{StaticResource WhatsNewItem}" />
+
+                            <TextBlock Text="Fixed" FontSize="12" FontWeight="Bold" Margin="0,0,0,6"
+                                       Foreground="{DynamicResource Accent}"
+                                       Visibility="{Binding HasWhatsNewFixes, Converter={StaticResource BoolToVis}}" />
+                            <ItemsControl ItemsSource="{Binding WhatsNewFixes}" Margin="0,0,0,8"
+                                          ItemTemplate="{StaticResource WhatsNewItem}" />
+
+                            <!-- "Also improved" until 23 August 2026. The "Also" was doing the
+                                 expander's job, and the expander is gone; his replacement wording
+                                 covers the same ground ("sped up syncing", "optimised
+                                 performance") without claiming a feature or a fix. -->
+                            <TextBlock Text="Minor improvements" FontSize="12" FontWeight="Bold" Margin="0,0,0,6"
+                                       Foreground="{StaticResource TextMuted}"
+                                       Visibility="{Binding HasWhatsNewImprovements, Converter={StaticResource BoolToVis}}" />
+                            <ItemsControl ItemsSource="{Binding WhatsNewImprovements}" Margin="0,0,0,8"
+                                          ItemTemplate="{StaticResource WhatsNewItem}" />
+
+                            <!-- Unproven work from builds they ALREADY had. It exists because the
+                                 three sections above are scoped to the range, so an unconfirmed
+                                 item would vanish the moment a newer build arrived while still
+                                 being the thing that needs testing (his catch, 23 August 2026).
+                                 Highlighted rather than tucked away, on the same instruction. -->
+                            <Border Background="{DynamicResource BgItem}" BorderBrush="{DynamicResource Accent}"
+                                    BorderThickness="2,0,0,0" Padding="13,10,10,10" Margin="0,4,0,0"
+                                    Visibility="{Binding HasWhatsNewEarlierTesting, Converter={StaticResource BoolToVis}}">
+                                <StackPanel>
+                                    <TextBlock Text="Still in testing from earlier builds" FontSize="12"
+                                               FontWeight="Bold" Margin="0,0,0,7" TextWrapping="Wrap"
+                                               Foreground="{StaticResource TextPrimary}" />
+                                    <ItemsControl ItemsSource="{Binding WhatsNewEarlierTesting}"
+                                                  ItemTemplate="{StaticResource WhatsNewCarriedItem}" />
+                                    <TextBlock Text="{Binding WhatsNewTestingAsk, Mode=OneTime}" FontSize="11.5"
+                                               TextWrapping="Wrap" Margin="0,7,0,0"
+                                               Foreground="{StaticResource TextMuted}" />
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Only reachable from the About button: an update with nothing to
+                                 say never opens the dialog at all. Better than a dead button. -->
+                            <TextBlock Text="Nothing new to show for the build you are running."
+                                       FontSize="12.5" TextWrapping="Wrap"
+                                       Foreground="{StaticResource TextMuted}"
+                                       Visibility="{Binding IsWhatsNewEmpty, Converter={StaticResource BoolToVis}}" />
+                        </StackPanel>
                     </ScrollViewer>
                 </DockPanel>
             </Border>

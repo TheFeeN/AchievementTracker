@@ -829,7 +829,8 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         var panel = new Views.SettingsPanel(
             _settings, ListUnresolvedSteamGames, SetSteamAchievementSkip,
             healthReport: BuildHealthReport,
-            cacheIntegrityCheck: () => _cache?.RunIntegrityCheck() ?? "no cache open");
+            cacheIntegrityCheck: () => _cache?.RunIntegrityCheck() ?? "no cache open",
+            showWhatsNew: ShowWhatsNewAgain);
         var saved = await host(panel);
         if (!saved && !panel.HasSaved) return;
 
@@ -1645,8 +1646,47 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     internal const bool AutoShowWhatsNew = true;
 #endif
 
-    /// <summary>The releases this launch should announce, newest first; empty closes the dialog.</summary>
-    public ObservableCollection<Core.Services.ReleaseNote> WhatsNewEntries { get; } = [];
+    /// <summary>What is new in the range being shown, pooled across every build in it.</summary>
+    /// <remarks>
+    /// Four collections rather than one list of releases: the dialog stopped rendering a headed
+    /// block per version on 23 August 2026, on the owner's objection that the build number is
+    /// attribution the reader does not want (<i>"anyone using it would just go 'ok this is new'
+    /// not 'this was new from 0.54.5'"</i>). CHANGELOG.md keeps the attribution.
+    /// </remarks>
+    public ObservableCollection<Core.Services.NoteItem> WhatsNewFeatures { get; } = [];
+
+    public ObservableCollection<Core.Services.NoteItem> WhatsNewFixes { get; } = [];
+
+    public ObservableCollection<Core.Services.NoteItem> WhatsNewImprovements { get; } = [];
+
+    /// <summary>
+    /// Unproven work from builds the reader ALREADY had, so an item cannot fall out of view the
+    /// moment a newer build arrives while still being the thing that needs testing.
+    /// </summary>
+    public ObservableCollection<Core.Services.NoteItem> WhatsNewEarlierTesting { get; } = [];
+
+    /// <summary>The ask under the carried-over list; bound rather than duplicated in XAML.</summary>
+    public static string WhatsNewTestingAsk => Core.Services.ReleaseNotes.TestingAsk;
+
+    [ObservableProperty]
+    private bool hasWhatsNewFeatures;
+
+    [ObservableProperty]
+    private bool hasWhatsNewFixes;
+
+    [ObservableProperty]
+    private bool hasWhatsNewImprovements;
+
+    [ObservableProperty]
+    private bool hasWhatsNewEarlierTesting;
+
+    /// <summary>
+    /// True when the dialog was opened by hand and there is genuinely nothing to list, so the
+    /// About button says so instead of showing an empty box. It can never be true on an update,
+    /// because an update with nothing to say does not open the dialog at all.
+    /// </summary>
+    [ObservableProperty]
+    private bool isWhatsNewEmpty;
 
     [ObservableProperty]
     private bool isWhatsNewOpen;
@@ -1673,27 +1713,89 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         RecordSeenVersion(currentVersion);
         if (!enabled) return;
 
-        var due = Core.Services.ReleaseNotes.Since(
+        var merged = Core.Services.ReleaseNotes.Merge(
             Core.Services.ReleaseNotes.All, lastSeen, currentVersion);
-        if (due.Count == 0) return;
+        if (merged.IsEmpty) return;
 
-        WhatsNewEntries.Clear();
-        foreach (var note in due) WhatsNewEntries.Add(note);
-        WhatsNewLede = Core.Services.ReleaseNotes.Lede(lastSeen, currentVersion);
+        Present(merged, Core.Services.ReleaseNotes.Lede(lastSeen, currentVersion));
+    }
+
+    /// <summary>
+    /// Re-opens the dialog on demand from Settings, About (owner request, 23 August 2026).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Shows the SAME range the update showed, rebuilt from the stored previous version, because
+    /// that is what he asked for: <i>"show them what they saw so it stay consistent incase they
+    /// want to recheck anything or mainly so they can see what is 'in testing' so they can help me
+    /// confirm if something is working or if it breaks etc."</i>
+    /// </para>
+    /// <para>
+    /// Falls back to the running build's own notes when there is no stored previous version — a
+    /// first install, or settings written before 0.54.10 — so the button is never dead. If even
+    /// that is empty it opens and says so, which is still an answer.
+    /// </para>
+    /// </remarks>
+    public void ShowWhatsNewAgain()
+    {
+        var current = RunningVersion();
+        var previous = _settings.PreviousSeenVersion;
+
+        var merged = Core.Services.ReleaseNotes.Merge(
+            Core.Services.ReleaseNotes.All, previous, current);
+        var lede = Core.Services.ReleaseNotes.Lede(previous, current);
+        if (merged.IsEmpty)
+        {
+            merged = Core.Services.ReleaseNotes.MergeCurrentBuild(
+                Core.Services.ReleaseNotes.All, current);
+            lede = Core.Services.ReleaseNotes.Lede(null, current);
+        }
+
+        Present(merged, lede);
+    }
+
+    private void Present(Core.Services.MergedNotes merged, string lede)
+    {
+        Fill(WhatsNewFeatures, merged.Features);
+        Fill(WhatsNewFixes, merged.Fixes);
+        Fill(WhatsNewImprovements, merged.Improvements);
+        Fill(WhatsNewEarlierTesting, merged.EarlierTesting);
+
+        HasWhatsNewFeatures = merged.HasFeatures;
+        HasWhatsNewFixes = merged.HasFixes;
+        HasWhatsNewImprovements = merged.HasImprovements;
+        HasWhatsNewEarlierTesting = merged.HasEarlierTesting;
+        IsWhatsNewEmpty = merged.IsEmpty;
+
+        WhatsNewLede = lede;
         IsWhatsNewOpen = true;
+    }
+
+    private static void Fill(
+        ObservableCollection<Core.Services.NoteItem> target,
+        IReadOnlyList<Core.Services.NoteItem> items)
+    {
+        target.Clear();
+        foreach (var item in items) target.Add(item);
     }
 
     /// <summary>Dismisses the dialog. The version was already recorded when it opened.</summary>
     public void DismissWhatsNew()
     {
         IsWhatsNewOpen = false;
-        WhatsNewEntries.Clear();
+        WhatsNewFeatures.Clear();
+        WhatsNewFixes.Clear();
+        WhatsNewImprovements.Clear();
+        WhatsNewEarlierTesting.Clear();
     }
 
     private void RecordSeenVersion(string? currentVersion)
     {
         if (string.IsNullOrWhiteSpace(currentVersion)) return;
         if (string.Equals(_settings.LastSeenVersion, currentVersion, StringComparison.Ordinal)) return;
+        // Bank the version being replaced BEFORE overwriting it: this is the only moment the
+        // range the dialog was shown for still exists, and the About button replays it later.
+        _settings.PreviousSeenVersion = _settings.LastSeenVersion;
         _settings.LastSeenVersion = currentVersion;
         try
         {
