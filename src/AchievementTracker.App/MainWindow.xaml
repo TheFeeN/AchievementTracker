@@ -1997,14 +1997,24 @@
                                     BorderThickness="2,0,0,0" Padding="13,10,10,10" Margin="0,4,0,0"
                                     Visibility="{Binding HasWhatsNewEarlierTesting, Converter={StaticResource BoolToVis}}">
                                 <StackPanel>
-                                    <TextBlock Text="Still in testing from earlier builds" FontSize="12"
-                                               FontWeight="Bold" Margin="0,0,0,7" TextWrapping="Wrap"
+                                    <!-- "from earlier builds" dropped on his instruction: the
+                                         items here are from earlier builds by construction, and
+                                         the range items above already carry their own markers,
+                                         so the qualifier bought nothing. -->
+                                    <TextBlock Text="Still in testing" FontSize="12"
+                                               FontWeight="Bold" Margin="0,0,0,5" TextWrapping="Wrap"
                                                Foreground="{StaticResource TextPrimary}" />
+                                    <!-- ABOVE the list, in the accent, at body size. It sat below
+                                         ten items in muted 11.5px, which is the least-read spot on
+                                         the card; his words were "can we make this text more
+                                         noticeable". Position is most of the fix — it is now read
+                                         BEFORE the things it is asking about. -->
+                                    <TextBlock Text="{Binding WhatsNewTestingAsk, Mode=OneTime}"
+                                               FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap"
+                                               Margin="0,0,0,9"
+                                               Foreground="{DynamicResource Accent}" />
                                     <ItemsControl ItemsSource="{Binding WhatsNewEarlierTesting}"
                                                   ItemTemplate="{StaticResource WhatsNewCarriedItem}" />
-                                    <TextBlock Text="{Binding WhatsNewTestingAsk, Mode=OneTime}" FontSize="11.5"
-                                               TextWrapping="Wrap" Margin="0,7,0,0"
-                                               Foreground="{StaticResource TextMuted}" />
                                 </StackPanel>
                             </Border>
 

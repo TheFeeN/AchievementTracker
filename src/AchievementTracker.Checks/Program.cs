@@ -8968,7 +8968,7 @@ internal static partial class Program
         True(overlay.Contains("Text=\"New features\"", StringComparison.Ordinal));
         True(overlay.Contains("Text=\"Fixed\"", StringComparison.Ordinal));
         True(overlay.Contains("Text=\"Minor improvements\"", StringComparison.Ordinal));
-        True(overlay.Contains("Text=\"Still in testing from earlier builds\"", StringComparison.Ordinal));
+        True(overlay.Contains("Text=\"Still in testing\"", StringComparison.Ordinal));
         True(overlay.Contains("{Binding HasWhatsNewFeatures", StringComparison.Ordinal));
         True(overlay.Contains("{Binding HasWhatsNewFixes", StringComparison.Ordinal));
         True(overlay.Contains("{Binding HasWhatsNewImprovements", StringComparison.Ordinal));
@@ -8981,6 +8981,16 @@ internal static partial class Program
 
         // The ask is bound from the one place it is written, not retyped into the markup.
         True(overlay.Contains("{Binding WhatsNewTestingAsk", StringComparison.Ordinal));
+
+        // ⚠ It must sit ABOVE the list, not below it (owner instruction, 23 August 2026). Below
+        // ten items is the least-read spot on the card, and "more noticeable" was the whole
+        // request. Pinned by ORDER, because styling alone would still pass if it drifted back
+        // under the items.
+        var testingHeadingAt = overlay.IndexOf("Text=\"Still in testing\"", StringComparison.Ordinal);
+        var askAt = overlay.IndexOf("{Binding WhatsNewTestingAsk", StringComparison.Ordinal);
+        var carriedListAt = overlay.IndexOf(
+            "ItemsSource=\"{Binding WhatsNewEarlierTesting}\"", StringComparison.Ordinal);
+        True(testingHeadingAt >= 0 && askAt > testingHeadingAt && carriedListAt > askAt);
 
         // The permanent route back, beside "Got it". It is deliberately NOT a note item: a note
         // belongs to one build's range and scrolls out of view forever once that range passes,

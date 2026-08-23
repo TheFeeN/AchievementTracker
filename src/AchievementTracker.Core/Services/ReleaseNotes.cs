@@ -121,10 +121,19 @@ public sealed record MergedNotes(
 public static class ReleaseNotes
 {
     /// <summary>
-    /// The ask under the carried-over testing list. His wording, 23 August 2026, chosen over
-    /// three alternatives; the point of the section is that someone tells him when one fails.
+    /// The ask ABOVE the carried-over testing list. The point of the section is that someone
+    /// tells him when one of these misbehaves.
     /// </summary>
-    public const string TestingAsk = "Please report any of these if they don't work.";
+    /// <remarks>
+    /// Wording settled 23 August 2026 across three passes, and the last one is his: it was
+    /// "Please report any of these if they don't work", and he replaced it because
+    /// <i>"they may work, but have bugs or issues with them"</i> — a working feature with a bug
+    /// in it was exactly the case the old sentence told people not to report. An earlier draft
+    /// of his said "report any of the below issues", which was dropped because the listed items
+    /// are not issues; calling them that would tell a reader the list was known problems in
+    /// their build.
+    /// </remarks>
+    public const string TestingAsk = "Please report any bugs you find with these.";
 
     /// <summary>
     /// Every build worth announcing, newest first. Add an entry as part of the build that ships
@@ -140,13 +149,13 @@ public static class ReleaseNotes
             new DateOnly(2026, 8, 23),
             Features:
             [
-                new NoteItem("A What's new button on the About page in Settings opens this list again whenever you want.", InTesting: true),
-                new NoteItem("What's new now gathers everything since your last build into one list, instead of a separate block for each version.", InTesting: true),
+                new NoteItem("A What's new button on the About page in Settings opens this list again whenever you want."),
+                new NoteItem("What's new now gathers everything since your last build into one list, instead of a separate block for each version."),
             ],
             Fixes: [],
             Improvements:
             [
-                new NoteItem("Nothing is hidden behind a drop-down any more, and anything still being tested says so under its own line.", InTesting: true),
+                new NoteItem("Nothing is hidden behind a drop-down any more, and anything still being tested says so under its own line."),
             ]),
 
         // 0.54.9 — 0.54.2: the candidates since the 0.54.0 milestone, each one a build he has
@@ -158,7 +167,7 @@ public static class ReleaseNotes
             Features: [],
             Fixes:
             [
-                new NoteItem("The Xbox Insider Hub no longer shows up as a game you are playing.", InTesting: true),
+                new NoteItem("The Xbox Insider Hub no longer shows up as a game you are playing."),
             ],
             Improvements: []),
         new ReleaseNote(
