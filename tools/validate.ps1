@@ -16,11 +16,27 @@ $ErrorActionPreference = 'Continue'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
-# A running instance file-locks build output (standing rule: close it, never force-kill).
-$app = Get-Process AchievementTracker.App -ErrorAction SilentlyContinue
-if ($app) {
-    Write-Host "AchievementTracker.App is running (PID $($app.Id)). Close it gracefully first." -ForegroundColor Red
-    exit 1
+# A running instance file-locks build output ONLY if it is running FROM that output. The two
+# builds below write to src\**\bin\, so an instance launched from there would make them fail;
+# one launched from publish\<version>\ or anywhere else locks nothing this script touches, and
+# the owner keeps his publish build open through builds by design (owner-set 14 August 2026,
+# reaffirmed 23 August: "if i'm running a publish.exe build then this is fine"). Until
+# 23 August this gate refused on the process NAME alone and sent him to close an app that was
+# in nobody's way. Standing rule unchanged: when it IS in the way, he closes it; never force-kill.
+$buildOutput = Join-Path $root 'src'
+foreach ($app in @(Get-Process AchievementTracker.App -ErrorAction SilentlyContinue)) {
+    $path = $app.Path
+    if (-not $path) {
+        # An elevated or otherwise unreadable process: we cannot tell where it runs from, and a
+        # wrong guess costs a confusing mid-ladder failure, so refuse and say why.
+        Write-Host "AchievementTracker.App is running (PID $($app.Id)) and its path cannot be read. Close it gracefully first." -ForegroundColor Red
+        exit 1
+    }
+    if ($path.StartsWith($buildOutput, [System.StringComparison]::OrdinalIgnoreCase)) {
+        Write-Host "AchievementTracker.App is running FROM the build output (PID $($app.Id), $path). Close it gracefully first." -ForegroundColor Red
+        exit 1
+    }
+    Write-Host "Note: AchievementTracker.App is running (PID $($app.Id), $path). That is fine here -- nothing below writes to that folder." -ForegroundColor DarkGray
 }
 
 function Invoke-Gate {
