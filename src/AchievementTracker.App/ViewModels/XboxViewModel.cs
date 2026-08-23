@@ -38,6 +38,9 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
     // Kept alongside the id so an RTA coverage change can repaint the status line without waiting
     // for the next presence tick to hand them over again.
     private string? _activeTitleName;
+    // The device presence reports for the active title ("Xbox360", "Scarlett", ...). Kept for
+    // ReconcileUnmatchedSession, which refuses to re-key anything that is not a 360 title.
+    private string? _activeTitleDeviceType;
     private int _activeTitleCount = 1;
     private readonly HashSet<string> _activeTitleIds = new(StringComparer.OrdinalIgnoreCase);
     // Name per active title exactly as presence last described it (0.54.7). Presence is the
@@ -45,6 +48,15 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
     // achievement snapshot that follows seconds later carries no name at all — so it is kept
     // here for DiscoverTitle to build the row from.
     private readonly Dictionary<string, string> _presenceNames = new(StringComparer.OrdinalIgnoreCase);
+    // Presence title id -> the library row's title id, for a title the two services key
+    // DIFFERENTLY (0.54.12). Owner-reported 23 August 2026 and proven from his cache: Zuma, a
+    // backwards-compatible Xbox 360 title, is `1007468375` in presence and `1480656879` in the
+    // library, so the session opened under an id that matches no row and its recap card rendered
+    // an empty "All time" block. Populated ONLY by an unambiguous name match; once a title is in
+    // here every later report carries the library id, so the recorder never sees the session
+    // flip back to the presence id and read it as a different game.
+    private readonly Dictionary<string, string> _libraryKeyForPresence =
+        new(StringComparer.OrdinalIgnoreCase);
     // Session memo for NeedsRefetch's flag-only reason (verify-xbox-cache finding 3, 0.48.33):
     // titles already re-fetched this process because their defs_complete flag reads 0. Cleared
     // on reconfigure so an account switch cannot inherit another account's throttle.
@@ -1092,7 +1104,21 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
                 unobtainable.TryGetValue(game.TitleId, out var u) ? u : 0;
             Games.Add(item);
         }
+
+        // The row may have arrived in THIS rebuild (a title-history sync is how a
+        // differently-keyed title first appears), so reconcile now rather than waiting up to a
+        // minute for the next presence tick. The re-report is what moves the recorder over.
+        if (ReconcileUnmatchedSession())
+            ActiveGameObserved?.Invoke(SessionKeyFor(_activeTitleId), _activeTitleName);
     }
+
+    /// <summary>
+    /// Reloads the library from the cache exactly as a paused auto-sync does. A checks seam:
+    /// a title-history sync landing MID-SESSION is the path 0.54.12 reconciles on, and
+    /// <see cref="ReconfigureAsync"/> cannot stand in for it because it clears presence first,
+    /// which is precisely the state the reconciliation needs.
+    /// </summary>
+    internal void ReloadCachedLibraryForChecks() => LoadCachedLibraryWhilePaused();
 
     private void LoadCachedLibraryWhilePaused()
     {
@@ -1539,6 +1565,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
             var primary = presence.ActiveTitles[0];
             var titleId = primary.TitleId;
             _activeTitleId = titleId;
+            _activeTitleDeviceType = primary.DeviceType;
             _activeTitleCount = presence.ActiveTitles.Count;
             var row = Games.FirstOrDefault(g =>
                 g.TitleId.Equals(titleId, StringComparison.OrdinalIgnoreCase));
@@ -1601,6 +1628,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
             _nowPlayingGate.ShouldToast(null); // nothing playing: re-arm for the next session
             _activeTitleId = null;
             _activeTitleName = null;
+            _activeTitleDeviceType = null;
             _activeTitleCount = 1;
             IsGameRunning = false;
             CurrentlyPlayingText = "";
@@ -1611,15 +1639,95 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
             if (XboxPollStatus.IsTrackingLine(StatusMessage)) StatusMessage = NeutralStatusLine();
         }
 
+        // Re-key BEFORE reporting, so the report below already carries the library id and the
+        // recorder never sees two keys for one game (the 0.54.8 ordering, on the Xbox side).
+        ReconcileUnmatchedSession();
+
         // The session recorder (0.50.8) observes every presence report; the
         // recorder itself is idempotent while the active title is unchanged.
         // (The unresolved-name branch above reported (null, null) and returned —
         // a session starts only once the game has a real name.)
-        ActiveGameObserved?.Invoke(_activeTitleId, _activeTitleName);
+        ActiveGameObserved?.Invoke(SessionKeyFor(_activeTitleId), _activeTitleName);
     }
 
     /// <summary>MainViewModel's session-recorder hook (0.50.8): (gameKey, name), nulls when idle.</summary>
     internal Action<string?, string?>? ActiveGameObserved { get; set; }
+
+    /// <summary>
+    /// MainViewModel's hook (0.54.12): (fromKey, toKey, name). A session that opened under a
+    /// presence id the library does not use is carried across to the row's id.
+    /// </summary>
+    internal Action<string, string, string?>? ActiveGameRekeyed { get; set; }
+
+    /// <summary>
+    /// The key the session recorder should see for a presence title id: the library row's id
+    /// once we have matched one, otherwise the presence id unchanged.
+    /// </summary>
+    private string? SessionKeyFor(string? titleId) =>
+        titleId is not null && _libraryKeyForPresence.TryGetValue(titleId, out var mapped)
+            ? mapped
+            : titleId;
+
+    /// <summary>
+    /// Carries a session opened under a presence id across to the library row that is really
+    /// the same game, when the two services key it differently (0.54.12).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>Why a NAME match and not an id lookup.</b> There is no id to look up: nothing was ever
+    /// stored under the presence id — no row, no definitions, no unlock history, verified
+    /// read-only against his live cache on 23 August 2026. The only thing the two services agree
+    /// on for such a title is what it is called, and presence is the one source that names it
+    /// while it is running.
+    /// </para>
+    /// <para>
+    /// <b>Deliberately timid, three ways.</b> It refuses unless EXACTLY ONE row carries that
+    /// name: two candidates mean we know nothing, and inventing a link would attach a session to
+    /// the wrong game — strictly worse than the empty card this exists to fix. It refuses when a
+    /// row already exists under the presence id, which is the ordinary case for every modern
+    /// title. And it refuses unless presence reports the title on an <c>Xbox360</c> device,
+    /// because the dual-id shape is a backwards-compatibility artefact and nothing else: a
+    /// MODERN title played for the first time has no row yet either (the 0.54.7 case), and if it
+    /// happened to share its exact name with a title already in the library — the Xbox and
+    /// Windows editions of one game often do — a name-only match would hand its live session to
+    /// that other row and then watch 0.54.7 create a second row beside it. The device gate
+    /// closes that entirely. A 360 title whose presence omits the device is left alone, which
+    /// costs an empty card, not a wrong one.
+    /// </para>
+    /// <para>
+    /// Returns true only when it actually re-keyed, so callers that are not a presence report
+    /// know whether to re-report.
+    /// </para>
+    /// </remarks>
+    /// <summary>The literal OpenXBL device string for a backwards-compatible 360 title.</summary>
+    internal static bool IsXbox360Device(string? deviceType) =>
+        deviceType is not null
+        && deviceType.Trim().Equals("Xbox360", StringComparison.OrdinalIgnoreCase);
+
+    private bool ReconcileUnmatchedSession()
+    {
+        if (_activeTitleId is not { } presenceId) return false;
+        if (_activeTitleName is not { Length: > 0 } presenceName) return false;
+        if (!IsXbox360Device(_activeTitleDeviceType)) return false;
+        if (_libraryKeyForPresence.ContainsKey(presenceId)) return false;
+        if (Games.Any(g => g.TitleId.Equals(presenceId, StringComparison.OrdinalIgnoreCase)))
+            return false;
+
+        XboxGameItemViewModel? match = null;
+        foreach (var game in Games)
+        {
+            if (!game.Name.Trim().Equals(presenceName.Trim(), StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (match is not null) return false;
+            match = game;
+        }
+
+        if (match is null) return false;
+
+        _libraryKeyForPresence[presenceId] = match.TitleId;
+        ActiveGameRekeyed?.Invoke(presenceId, match.TitleId, match.Name);
+        return true;
+    }
 
     /// <summary>
     /// MainViewModel's hook (0.54.7): a title was just added to the library from its first
@@ -1769,9 +1877,11 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
     {
         _activeTitleId = null;
         _activeTitleName = null;
+        _activeTitleDeviceType = null;
         _activeTitleCount = 1;
         _activeTitleIds.Clear();
         _presenceNames.Clear();
+        _libraryKeyForPresence.Clear();
         _nowPlayingGate.Reset();
         IsGameRunning = false;
         CurrentlyPlayingText = "";
@@ -1954,7 +2064,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
             && active.Equals(snapshot.TitleId, StringComparison.OrdinalIgnoreCase)
             && _activeTitleName is { Length: > 0 })
         {
-            ActiveGameObserved?.Invoke(_activeTitleId, _activeTitleName);
+            ActiveGameObserved?.Invoke(SessionKeyFor(_activeTitleId), _activeTitleName);
         }
 
         if (SelectedGame?.TitleId != snapshot.TitleId || Achievements.Count == 0) return;

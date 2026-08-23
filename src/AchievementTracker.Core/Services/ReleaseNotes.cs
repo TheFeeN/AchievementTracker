@@ -141,6 +141,19 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.54.12 — the Xbox 360 recap fix, its own build by his decision ("they are different
+        // and i would like to keep things separate"). Marked unproven: he has not yet seen a
+        // 360 title's card come out whole.
+        new ReleaseNote(
+            "0.54.12",
+            new DateOnly(2026, 8, 23),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("The session summary for an Xbox 360 game now shows its all-time achievements and Gamerscore, instead of an empty panel.", InTesting: true),
+            ],
+            Improvements: []),
+
         // 0.54.10 — the what's-new rebuild itself. Every line is marked unproven because he has
         // not tested it yet, which is the rule doing exactly what it exists for: the build that
         // introduces the marker is the first build to wear it.

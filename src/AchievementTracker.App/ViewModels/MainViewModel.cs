@@ -152,6 +152,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         // 0.54.8: a PlayStation session that started under the presence id (no trophy row
         // yet) is re-identified, not ended, when its NPWR row appears.
         Psn.ActiveGameRekeyed = (from, to, name) => RekeySession("PlayStation", from, to, name);
+        Xbox.ActiveGameRekeyed = (from, to, name) => RekeySession("Xbox", from, to, name);
         // U-TIMERRUNSON (owner decision 9 Aug 2026, "hide + suspend the recorder"): a
         // KNOWN tracking suspension — pause via reconfigure, Xbox terminal auth — stops
         // the session clock without fabricating a quit, so the header line hides at once

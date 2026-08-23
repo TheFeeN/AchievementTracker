@@ -471,6 +471,7 @@ internal static partial class Program
             ("The what's-new dialog pools a range and carries unproven work forward", CheckWhatsNewMergeAsync),
             ("Settings, About re-opens the what's-new dialog on the range it showed", CheckWhatsNewReplayAsync),
             ("The what's-new dialog hides nothing and marks unproven items", CheckWhatsNewMarkupAsync),
+            ("An Xbox session opened under a presence id re-keys to its library row", CheckXboxSessionRekeysToLibraryRowAsync),
             ("A first-ever Xbox title joins the library from its first achievement snapshot", CheckXboxUnlistedTitleJoinsLibraryAsync),
             ("A first-ever Xbox title's session baseline is its first snapshot, not a later sync", CheckXboxUnlistedTitleSessionBaselineAsync),
             ("A session keyed by a presence id is re-keyed to its trophy row, not ended", CheckSessionRecorderRekeyAsync),
@@ -15653,6 +15654,224 @@ internal static partial class Program
     // row, no persistence); drop the re-report (the second observation never comes); drop
     // the cached-snapshot discovery in OnPresenceChanged (the restart leg reds); skip the
     // upsert (the persisted-row assertions red).
+    // A backwards-compatible Xbox 360 title is keyed DIFFERENTLY by presence and by the
+    // library, so a session opened from presence matches no row and its recap card renders an
+    // empty "All time" block (owner-reported 23 August 2026, proven read-only from his cache:
+    // Zuma is 1007468375 in presence and 1480656879 in the library, and NOTHING at all —
+    // no row, no definitions, no unlock history — was ever stored under the presence id).
+    //
+    // This is 0.54.8's PlayStation move on the Xbox side: carry the session across to the
+    // row's id. The match is by NAME because there is no id to look up, and it is deliberately
+    // timid — exactly one candidate or it refuses, since attaching a session to the WRONG game
+    // is worse than the empty card it fixes.
+    //
+    // Deliberate breaks: re-key on an ambiguous name; keep reporting the presence id after the
+    // re-key; skip the reconciliation when the library rebuilds; drop the device gate.
+    private static Task CheckXboxSessionRekeysToLibraryRowAsync() => RunOnDispatcherAsync(async () =>
+    {
+        await WithCacheAsync(async cache =>
+        {
+            const string xuid = "446655";
+            var now = new DateTimeOffset(2026, 8, 23, 13, 13, 36, TimeSpan.Zero);
+            var settings = new AppSettings { XboxXuid = xuid, XboxAutoSyncPaused = true };
+
+            // The library knows this game under its modern id. Presence will name it under the
+            // 360 one, exactly as his cache shows.
+            cache.UpsertXboxGames(xuid,
+            [
+                new XboxGame("lib-zuma", "Zuma", null, now, 0, 12, 0, 200),
+                new XboxGame("lib-other", "Palworld", null, now, 4, 75, 400, 2820),
+            ]);
+
+            var observed = new List<string>();
+            var rekeyed = new List<string>();
+            await using (var xbox = new XboxViewModel
+            {
+                NowPlayingToastPresenter = static (_, _, _, _) => { },
+                PresenceNow = () => now,
+            })
+            {
+                await xbox.InitializeAsync(settings, cache);
+                // The library is loaded explicitly: InitializeAsync only loads it when the
+                // account is fully configured with a key, which these checks deliberately are not.
+                xbox.ReloadCachedLibraryForChecks();
+                xbox.ActiveGameObserved = (key, name) => observed.Add($"{key}|{name}");
+                xbox.ActiveGameRekeyed = (from, to, name) => rekeyed.Add($"{from}->{to}|{name}");
+
+                // Presence names it under the id the library does not use.
+                xbox.OnPresenceChanged(new XboxPresence(
+                    true, [new XboxActiveTitle("x360-zuma", "Zuma", "Xbox360")]));
+
+                // Re-keyed once, and the report that followed already carried the library id —
+                // the recorder never sees the presence id, so it never reads two games.
+                Equal(1, rekeyed.Count);
+                Equal("x360-zuma->lib-zuma|Zuma", rekeyed[0]);
+                Equal(1, observed.Count);
+                Equal("lib-zuma|Zuma", observed[0]);
+
+                // Every later report stays on the library id. Reporting the presence id again
+                // would end the session and start another, which is the whole defect.
+                xbox.OnPresenceChanged(new XboxPresence(
+                    true, [new XboxActiveTitle("x360-zuma", "Zuma", "Xbox360")]));
+                Equal(1, rekeyed.Count);
+                Equal("lib-zuma|Zuma", observed[^1]);
+                True(!observed.Any(entry => entry.StartsWith("x360-zuma", StringComparison.Ordinal)));
+            }
+
+            // A title the library DOES key the same way is untouched: no re-key at all.
+            var plainObserved = new List<string>();
+            var plainRekeyed = new List<string>();
+            await using (var xbox = new XboxViewModel
+            {
+                NowPlayingToastPresenter = static (_, _, _, _) => { },
+                PresenceNow = () => now,
+            })
+            {
+                await xbox.InitializeAsync(settings, cache);
+                xbox.ReloadCachedLibraryForChecks();
+                xbox.ActiveGameObserved = (key, name) => plainObserved.Add($"{key}|{name}");
+                xbox.ActiveGameRekeyed = (from, to, name) => plainRekeyed.Add($"{from}->{to}");
+                xbox.OnPresenceChanged(new XboxPresence(
+                    true, [new XboxActiveTitle("lib-other", "Palworld", "XboxSeriesX")]));
+                Equal(0, plainRekeyed.Count);
+                Equal("lib-other|Palworld", plainObserved.Single());
+            }
+        });
+
+        // A MODERN first-ever title that happens to share its exact name with a row already in
+        // the library (the Xbox and Windows editions of one game often do) must NOT be re-keyed:
+        // it is a different game, and 0.54.7 will build its own row seconds later. The device
+        // gate is what tells it apart from the 360 case above.
+        await WithCacheAsync(async cache =>
+        {
+            const string xuid = "446655";
+            var now = new DateTimeOffset(2026, 8, 23, 13, 13, 36, TimeSpan.Zero);
+            var settings = new AppSettings { XboxXuid = xuid, XboxAutoSyncPaused = true };
+            cache.UpsertXboxGames(xuid,
+                [new XboxGame("lib-xbox-edition", "Dead Island 2", null, now, 9, 59, 90, 1340)]);
+
+            var observed = new List<string>();
+            var rekeyed = new List<string>();
+            await using var xbox = new XboxViewModel
+            {
+                NowPlayingToastPresenter = static (_, _, _, _) => { },
+                PresenceNow = () => now,
+            };
+            await xbox.InitializeAsync(settings, cache);
+            xbox.ReloadCachedLibraryForChecks();
+            xbox.ActiveGameObserved = (key, name) => observed.Add($"{key}|{name}");
+            xbox.ActiveGameRekeyed = (from, to, name) => rekeyed.Add($"{from}->{to}");
+            xbox.OnPresenceChanged(new XboxPresence(
+                true, [new XboxActiveTitle("windows-edition", "Dead Island 2", "WindowsOneCore")]));
+            Equal(0, rekeyed.Count);
+            Equal("windows-edition|Dead Island 2", observed.Single());
+            True(XboxViewModel.IsXbox360Device("Xbox360"));
+            True(XboxViewModel.IsXbox360Device(" xbox360 "));
+            True(!XboxViewModel.IsXbox360Device("Scarlett"));
+            True(!XboxViewModel.IsXbox360Device(null));
+        });
+
+        // A 360 title the library DOES key the same way must be left exactly where it is. This
+        // is the leg that reaches the row-exists refusal, and it took two tries to write: the
+        // modern-title leg above is refused by the device gate first, and a first draft of this
+        // one gave the title's own row the SAME name as the other row, so the ambiguity guard
+        // refused it anyway and injection #6 (drop the row-exists check) still reddened nothing.
+        // The own row therefore carries a different rendering of the name, as the sync and
+        // presence really can disagree on, so that ONLY the row-exists check stands between the
+        // session and the wrong game.
+        await WithCacheAsync(async cache =>
+        {
+            const string xuid = "446655";
+            var now = new DateTimeOffset(2026, 8, 23, 13, 13, 36, TimeSpan.Zero);
+            var settings = new AppSettings { XboxXuid = xuid, XboxAutoSyncPaused = true };
+            cache.UpsertXboxGames(xuid,
+            [
+                new XboxGame("x360-legendary", "Legendary: The Box", null, now, 3, 40, 60, 1000),
+                new XboxGame("lib-other-legendary", "Legendary", null, now, 0, 40, 0, 1000),
+            ]);
+
+            var observed = new List<string>();
+            var rekeyed = new List<string>();
+            await using var xbox = new XboxViewModel
+            {
+                NowPlayingToastPresenter = static (_, _, _, _) => { },
+                PresenceNow = () => now,
+            };
+            await xbox.InitializeAsync(settings, cache);
+            xbox.ReloadCachedLibraryForChecks();
+            xbox.ActiveGameObserved = (key, name) => observed.Add($"{key}|{name}");
+            xbox.ActiveGameRekeyed = (from, to, name) => rekeyed.Add($"{from}->{to}");
+            xbox.OnPresenceChanged(new XboxPresence(
+                true, [new XboxActiveTitle("x360-legendary", "Legendary", "Xbox360")]));
+            Equal(0, rekeyed.Count);
+            Equal("x360-legendary|Legendary", observed.Single());
+        });
+
+        // AMBIGUITY: two rows carry the name, so we know nothing and must do nothing. Guessing
+        // here would attach a live session to the wrong game.
+        await WithCacheAsync(async cache =>
+        {
+            const string xuid = "446655";
+            var now = new DateTimeOffset(2026, 8, 23, 13, 13, 36, TimeSpan.Zero);
+            var settings = new AppSettings { XboxXuid = xuid, XboxAutoSyncPaused = true };
+            cache.UpsertXboxGames(xuid,
+            [
+                new XboxGame("lib-a", "Zuma", null, now, 0, 12, 0, 200),
+                new XboxGame("lib-b", "Zuma", null, now, 0, 12, 0, 200),
+            ]);
+
+            var observed = new List<string>();
+            var rekeyed = new List<string>();
+            await using var xbox = new XboxViewModel
+            {
+                NowPlayingToastPresenter = static (_, _, _, _) => { },
+                PresenceNow = () => now,
+            };
+            await xbox.InitializeAsync(settings, cache);
+            xbox.ReloadCachedLibraryForChecks();
+            xbox.ActiveGameObserved = (key, name) => observed.Add($"{key}|{name}");
+            xbox.ActiveGameRekeyed = (from, to, name) => rekeyed.Add($"{from}->{to}");
+            xbox.OnPresenceChanged(new XboxPresence(
+                true, [new XboxActiveTitle("x360-zuma", "Zuma", "Xbox360")]));
+            Equal(0, rekeyed.Count);
+            Equal("x360-zuma|Zuma", observed.Single());
+        });
+
+        // THE REAL-WORLD ORDER: presence first, the row arrives later on a title-history sync.
+        // The re-key must fire from the library rebuild, not wait for the next presence tick.
+        await WithCacheAsync(async cache =>
+        {
+            const string xuid = "446655";
+            var now = new DateTimeOffset(2026, 8, 23, 13, 13, 36, TimeSpan.Zero);
+            var settings = new AppSettings { XboxXuid = xuid, XboxAutoSyncPaused = true };
+
+            var observed = new List<string>();
+            var rekeyed = new List<string>();
+            await using var xbox = new XboxViewModel
+            {
+                NowPlayingToastPresenter = static (_, _, _, _) => { },
+                PresenceNow = () => now,
+            };
+            await xbox.InitializeAsync(settings, cache);
+            xbox.ActiveGameObserved = (key, name) => observed.Add($"{key}|{name}");
+            xbox.ActiveGameRekeyed = (from, to, name) => rekeyed.Add($"{from}->{to}|{name}");
+
+            // Nothing in the library yet: the session opens under the presence id, correctly.
+            xbox.OnPresenceChanged(new XboxPresence(
+                true, [new XboxActiveTitle("x360-zuma", "Zuma", "Xbox360")]));
+            Equal(0, rekeyed.Count);
+            Equal("x360-zuma|Zuma", observed.Single());
+
+            // The sync lists it under the library's own id.
+            cache.UpsertXboxGames(xuid, [new XboxGame("lib-zuma", "Zuma", null, now, 0, 12, 0, 200)]);
+            xbox.ReloadCachedLibraryForChecks();
+
+            Equal(1, rekeyed.Count);
+            Equal("x360-zuma->lib-zuma|Zuma", rekeyed[0]);
+            Equal("lib-zuma|Zuma", observed[^1]);
+        });
+    });
+
     private static Task CheckXboxUnlistedTitleJoinsLibraryAsync() => RunOnDispatcherAsync(async () =>
     {
         await WithCacheAsync(async cache =>

@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.54.11`, 23 August 2026.**
+**Latest build: `0.54.12`, 23 August 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -74,6 +74,15 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.54.12`) **An Xbox 360 game's session summary is no longer half empty**
+
+  A backwards-compatible Xbox 360 game is known by two different numbers: one when the console
+  says what you are playing, another in your library. The session was recorded under the first
+  and the summary looked for the second, so the card showed how long you played and nothing else.
+  No all-time achievements, no Gamerscore, no artwork. The session is now carried across to the
+  library's own entry the moment it appears, keeping its start and its clock, so the card is
+  complete. This applies only to Xbox 360 games; nothing changes for anything else.
 
 - (`0.54.11`) **The what's new box asks for bug reports where you will actually read it**
 
