@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.54.14`, 23 August 2026.**
+**Latest build: `0.54.15`, 23 August 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -74,6 +74,15 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.54.15`) **Older Xbox 360 session summaries are whole again**
+
+  `0.54.12` fixed the empty summary for an Xbox 360 game, but only for sessions recorded from
+  then on. A summary saved before it still carried the console's number for the game rather
+  than the library's, so it kept coming up with no all-time achievements, no Gamerscore and no
+  artwork. When a saved summary's number matches nothing, the app now looks the game up by its
+  name instead, provided exactly one game in your library has that name. Nothing stored is
+  changed.
 
 - (`0.54.14`) **A first-time game's session summary no longer calls itself Xbox 360 when it is not**
 

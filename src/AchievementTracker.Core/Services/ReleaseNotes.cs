@@ -155,6 +155,17 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.54.15 — the same 360 fix reaching recaps saved before it. NO marker, his call.
+        new ReleaseNote(
+            "0.54.15",
+            new DateOnly(2026, 8, 23),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("A session summary saved for an Xbox 360 game before the last fix now shows its all-time achievements and Gamerscore too."),
+            ],
+            Improvements: []),
+
         // 0.54.14 — the card's generation label, his call at the build: marked unproven until a
         // first-ever modern title's card reads "Xbox".
         new ReleaseNote(

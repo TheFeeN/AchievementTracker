@@ -474,6 +474,7 @@ internal static partial class Program
             ("An Xbox session opened under a presence id re-keys to its library row", CheckXboxSessionRekeysToLibraryRowAsync),
             ("A first-ever Xbox title joins the library from its first achievement snapshot", CheckXboxUnlistedTitleJoinsLibraryAsync),
             ("The recap card's Xbox generation comes from the device presence reported", CheckXboxCardGenerationLabelAsync),
+            ("A recap stored under a presence id finds its library row by name", CheckXboxCardFallsBackToRowByNameAsync),
             ("A first-ever Xbox title's session baseline is its first snapshot, not a later sync", CheckXboxUnlistedTitleSessionBaselineAsync),
             ("A session keyed by a presence id is re-keyed to its trophy row, not ended", CheckSessionRecorderRekeyAsync),
             ("A first-ever PlayStation title keeps one session once the activity poll lists it", CheckPsnUnlistedTitleRekeysSessionAsync),
@@ -15999,6 +16000,52 @@ internal static partial class Program
     //
     // Deliberate breaks: ignore the device and use the proxy alone; treat every known device as
     // modern (a real 360 title then reads Xbox).
+    // A recap saved before 0.54.12 under a presence id the library does not use rebuilt its
+    // card by that id on every heal, found no row, and rendered an empty "All time" block
+    // (owner-reported 23 August 2026 on 0.54.14, the Zuma recap stored at 13:13). The card
+    // builder now falls back to the ONE row whose name exactly matches the recap's game name;
+    // two or none, and the block stays honestly empty. The stored key is never rewritten.
+    //
+    // Deliberate breaks: remove the fallback; accept an ambiguous name.
+    private static Task CheckXboxCardFallsBackToRowByNameAsync() => RunOnStaAsync(() =>
+    {
+        var vm = new MainViewModel();
+        vm.NowPlayingToastPresenter = static (_, _, _, _) => { };
+        vm.Xbox.NowPlayingToastPresenter = static (_, _, _, _) => { };
+
+        // The library holds Zuma under its own id, built the 0.54.7 way.
+        vm.Xbox.OnPresenceChanged(new XboxPresence(true, [new XboxActiveTitle("lib-zuma", "Zuma", "Xbox360")]));
+        vm.Xbox.OnStateRefreshed(UnlistedSnapshot("lib-zuma", unlocked: 1));
+        Equal(1, vm.Xbox.Games.Count);
+
+        static SessionRecap Stored(string key, string name) => new("Xbox", name,
+            DateTimeOffset.FromUnixTimeSeconds(1_787_490_816),
+            DateTimeOffset.FromUnixTimeSeconds(1_787_492_318),
+            UnlocksEarned: 0, ScoreEarned: null, CompletionBefore: 0, CompletionAfter: 0)
+        { GameKey = key };
+
+        // A recap stored under the PRESENCE id: the card finds the row by name and is whole.
+        var healed = vm.BuildSessionCardForChecks(Stored("x360-zuma", "Zuma"));
+        Equal(3, healed.Lifetime.Total);
+        Equal(1, healed.Lifetime.Unlocked);
+        True(healed.Lifetime.ScoreTotal is 60);
+
+        // A recap under the library id is untouched by the fallback: the direct lookup wins.
+        var direct = vm.BuildSessionCardForChecks(Stored("lib-zuma", "Zuma"));
+        Equal(3, direct.Lifetime.Total);
+
+        // No row carries the name (the game was hidden from the account): honestly empty.
+        var gone = vm.BuildSessionCardForChecks(Stored("x360-gone", "Dead Island Retro Revenge"));
+        Equal(0, gone.Lifetime.Total);
+
+        // Two rows carry the name: we do not know, so nothing is claimed.
+        vm.Xbox.OnPresenceChanged(new XboxPresence(true, [new XboxActiveTitle("lib-zuma-2", "Zuma", "Xbox360")]));
+        vm.Xbox.OnStateRefreshed(UnlistedSnapshot("lib-zuma-2", unlocked: 0));
+        Equal(2, vm.Xbox.Games.Count);
+        var ambiguous = vm.BuildSessionCardForChecks(Stored("x360-zuma", "Zuma"));
+        Equal(0, ambiguous.Lifetime.Total);
+    });
+
     private static Task CheckXboxCardGenerationLabelAsync() => RunOnStaAsync(() =>
     {
         var vm = new MainViewModel();

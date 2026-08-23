@@ -2486,6 +2486,42 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         _ => _settings.PsnAccountId,
     };
 
+    /// <summary>
+    /// The row for a recap stored under a key the library does not use, found by name
+    /// (0.54.15). Null unless EXACTLY ONE row carries the recap's game name.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 0.54.12 re-keys a LIVE session to its library row the moment the two are matched, but a
+    /// recap saved BEFORE that fix keeps the presence id it was stored with, and every heal
+    /// rebuilt its card by that id, found nothing, and rendered the "All time" heading over an
+    /// empty block (owner-reported 23 August 2026: <i>"The Zuma recap is still broken btw"</i>,
+    /// on 0.54.14, for a recap stored at 13:13 under <c>1007468375</c> while the library holds
+    /// Zuma as <c>1480656879</c>).
+    /// </para>
+    /// <para>
+    /// Read-only on purpose: the stored key is left alone, so the archive still files the recap
+    /// under the id it was saved with. Rewriting keys in bulk is a migration, and that belongs
+    /// to the archive rework he has queued, not to a card builder. Two rows with the name means
+    /// we do not know, and an empty block is honest where a wrong game's figures are not.
+    /// </para>
+    /// </remarks>
+    private XboxGameItemViewModel? XboxRowByExactName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return null;
+        var wanted = name.Trim();
+        XboxGameItemViewModel? match = null;
+        foreach (var game in Xbox.Games)
+        {
+            if (!game.Name.Trim().Equals(wanted, StringComparison.OrdinalIgnoreCase)) continue;
+            if (match is not null) return null;
+            match = game;
+        }
+        return match;
+    }
+
+    internal SessionCardData BuildSessionCardForChecks(SessionRecap recap) => BuildSessionCard(recap);
+
     private SessionCardData BuildSessionCard(SessionRecap recap)
     {
         var key = recap.GameKey;
@@ -2522,7 +2558,8 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                 };
             case "Xbox":
                 var xboxRow = Xbox.Games.FirstOrDefault(g =>
-                    g.TitleId.Equals(key, StringComparison.OrdinalIgnoreCase));
+                    g.TitleId.Equals(key, StringComparison.OrdinalIgnoreCase))
+                    ?? XboxRowByExactName(recap.GameName);
                 return new SessionCardData(recap, Xbox.Gamertag,
                     new SessionCardLifetime(
                         xboxRow?.AchievementUnlocked ?? 0, xboxRow?.AchievementTotal ?? 0,
