@@ -2584,10 +2584,12 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     /// by then the stats fetch has filled playtime for everything modern.
     /// </para>
     /// </remarks>
-    internal string XboxGenerationLabel(string key, XboxGameItemViewModel? row)
+    internal string XboxGenerationLabel(string? key, XboxGameItemViewModel? row)
     {
-        var device = Xbox.PresenceDeviceFor(key);
-        if (device is not null)
+        // The key can be null for a recap whose game_key was never recorded; presence has
+        // nothing to say about such a card, so it falls through to the proxy like any other
+        // title presence has not named.
+        if (key is not null && Xbox.PresenceDeviceFor(key) is { } device)
             return XboxViewModel.IsXbox360Device(device) ? "Xbox 360" : "Xbox";
         return row is { PlaytimeMinutes: null } ? "Xbox 360" : "Xbox";
     }
