@@ -155,6 +155,18 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.54.14 — the card's generation label, his call at the build: marked unproven until a
+        // first-ever modern title's card reads "Xbox".
+        new ReleaseNote(
+            "0.54.14",
+            new DateOnly(2026, 8, 23),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("A game you play for the first time is no longer labelled Xbox 360 on its session summary when it is not one.", InTesting: true),
+            ],
+            Improvements: []),
+
         // 0.54.13 — the relaunch defect in 0.54.10's own launch gate. NO marker, his call: "i will
         // test it by opening the app a few times, and if it works then it's all good".
         new ReleaseNote(

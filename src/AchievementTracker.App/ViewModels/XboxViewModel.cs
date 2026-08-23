@@ -57,6 +57,12 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
     // flip back to the presence id and read it as a different game.
     private readonly Dictionary<string, string> _libraryKeyForPresence =
         new(StringComparer.OrdinalIgnoreCase);
+    // Device per title exactly as presence last reported it (0.54.14): "Xbox360",
+    // "WindowsOneCore", "Scarlett", ... It is the one honest generation signal the app ever sees,
+    // and the recap card's "Xbox 360" / "Xbox" line reads it in preference to the playtime
+    // proxy, which mislabelled a first-ever PC title as Xbox 360 (owner-reported 23 August
+    // 2026: a fresh row has no playtime because the stats fetch has not met it yet).
+    private readonly Dictionary<string, string> _presenceDevices = new(StringComparer.OrdinalIgnoreCase);
     // Session memo for NeedsRefetch's flag-only reason (verify-xbox-cache finding 3, 0.48.33):
     // titles already re-fetched this process because their defs_complete flag reads 0. Cleared
     // on reconfigure so an account switch cannot inherit another account's throttle.
@@ -1699,6 +1705,13 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
     /// know whether to re-report.
     /// </para>
     /// </remarks>
+    /// <summary>
+    /// The device presence last reported for a title, by library or presence id, or null when
+    /// presence has never named it this process (a card healed at startup, for instance).
+    /// </summary>
+    internal string? PresenceDeviceFor(string titleId) =>
+        _presenceDevices.TryGetValue(titleId, out var device) ? device : null;
+
     /// <summary>The literal OpenXBL device string for a backwards-compatible 360 title.</summary>
     internal static bool IsXbox360Device(string? deviceType) =>
         deviceType is not null
@@ -1725,6 +1738,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         if (match is null) return false;
 
         _libraryKeyForPresence[presenceId] = match.TitleId;
+        if (_presenceDevices.TryGetValue(presenceId, out var device)) _presenceDevices[match.TitleId] = device;
         ActiveGameRekeyed?.Invoke(presenceId, match.TitleId, match.Name);
         return true;
     }
@@ -1778,6 +1792,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         foreach (var title in presence.ActiveTitles)
         {
             if (!string.IsNullOrWhiteSpace(title.Name)) _presenceNames[title.TitleId] = title.Name.Trim();
+            if (!string.IsNullOrWhiteSpace(title.DeviceType)) _presenceDevices[title.TitleId] = title.DeviceType.Trim();
         }
     }
 
@@ -1882,6 +1897,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         _activeTitleIds.Clear();
         _presenceNames.Clear();
         _libraryKeyForPresence.Clear();
+        _presenceDevices.Clear();
         _nowPlayingGate.Reset();
         IsGameRunning = false;
         CurrentlyPlayingText = "";

@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.54.13`, 23 August 2026.**
+**Latest build: `0.54.14`, 23 August 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -74,6 +74,14 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.54.14`) **A first-time game's session summary no longer calls itself Xbox 360 when it is not**
+
+  The summary decided between Xbox and Xbox 360 by whether the game had any recorded play time,
+  and a game you had just played for the first time never does until the next sync. So the
+  first card for a brand-new game said Xbox 360 whatever it was, including one played on PC.
+  The console or PC that reported you playing is now used instead, and the play-time guess is
+  kept only for a card rebuilt after a restart, where it is reliable.
 
 - (`0.54.13`) **The what's new box no longer reappears every time you open the same build**
 

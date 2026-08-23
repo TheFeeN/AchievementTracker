@@ -2537,7 +2537,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                     // the ring can be withheld. A row we cannot find claims nothing either way.
                     CompletionIsLowerBound: xboxRow is { DefinitionsComplete: false })
                 {
-                    PlatformLabel = XboxGenerationLabel(xboxRow),
+                    PlatformLabel = XboxGenerationLabel(key, xboxRow),
                 };
             default:
                 var psnRow = Psn.Games.FirstOrDefault(g =>
@@ -2567,17 +2567,30 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     /// "Xbox 360" or "Xbox" for the card's attribution line (owner request, 2 August 2026).
     /// </summary>
     /// <remarks>
-    /// <b>This is a HEURISTIC and can be wrong.</b> Nothing in the cache records an Xbox
-    /// generation. The one signal already stored is the behaviour <c>XboxGame</c> documents:
-    /// the stats service silently omits Xbox 360-era titles, so a null playtime correlates
-    /// with 360 — but a modern title the stats fetch has simply never covered looks the same.
-    /// The exact answer exists at FETCH time (<c>OpenXblClient</c> knows when it fell back to
-    /// the x360 route) and would need persisting to be trustworthy; that is a schema change,
-    /// so it waits for one that is already happening. Until then the label is a best effort
-    /// and the owner has been told so.
+    /// <para>
+    /// <b>The device presence reported is the answer when we have it (0.54.14).</b> Presence
+    /// names the device for every running title — <c>Xbox360</c> for a backwards-compatible
+    /// title, <c>WindowsOneCore</c> for PC, <c>Scarlett</c> for the Series X — and nothing else
+    /// the app sees is as direct. It is per process, not persisted, so a card healed at startup
+    /// has no device and falls through to the proxy below.
+    /// </para>
+    /// <para>
+    /// <b>The proxy, and why it was wrong on its own.</b> The stats service silently omits Xbox
+    /// 360-era titles, so a null playtime correlates with 360 — but a row the stats fetch has
+    /// simply never met looks identical, and since 0.54.7 every first-ever title IS such a row:
+    /// its first card said "Xbox 360" for a PC session of Pigeon Simulator (owner-reported
+    /// 23 August 2026, <i>"It was played on PC"</i>). The proxy is now only the fallback, and it
+    /// is right in the fallback's one real case, a 360 title seen again after a restart, because
+    /// by then the stats fetch has filled playtime for everything modern.
+    /// </para>
     /// </remarks>
-    private static string XboxGenerationLabel(XboxGameItemViewModel? row) =>
-        row is { PlaytimeMinutes: null } ? "Xbox 360" : "Xbox";
+    internal string XboxGenerationLabel(string key, XboxGameItemViewModel? row)
+    {
+        var device = Xbox.PresenceDeviceFor(key);
+        if (device is not null)
+            return XboxViewModel.IsXbox360Device(device) ? "Xbox 360" : "Xbox";
+        return row is { PlaytimeMinutes: null } ? "Xbox 360" : "Xbox";
+    }
 
     /// <summary>
     /// The small library icon for a session's game, for the recap toast.

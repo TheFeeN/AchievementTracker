@@ -473,6 +473,7 @@ internal static partial class Program
             ("The what's-new dialog hides nothing and marks unproven items", CheckWhatsNewMarkupAsync),
             ("An Xbox session opened under a presence id re-keys to its library row", CheckXboxSessionRekeysToLibraryRowAsync),
             ("A first-ever Xbox title joins the library from its first achievement snapshot", CheckXboxUnlistedTitleJoinsLibraryAsync),
+            ("The recap card's Xbox generation comes from the device presence reported", CheckXboxCardGenerationLabelAsync),
             ("A first-ever Xbox title's session baseline is its first snapshot, not a later sync", CheckXboxUnlistedTitleSessionBaselineAsync),
             ("A session keyed by a presence id is re-keyed to its trophy row, not ended", CheckSessionRecorderRekeyAsync),
             ("A first-ever PlayStation title keeps one session once the activity poll lists it", CheckPsnUnlistedTitleRekeysSessionAsync),
@@ -15990,6 +15991,42 @@ internal static partial class Program
     // Deliberate breaks: drop the re-report in OnStateRefreshed (the baseline stays null —
     // here forever, in the app until the next presence tick); make DiscoverTitle return null
     // (same); drop ReleaseAutoOpenLatch (the second open never fires).
+    // The recap card's "Xbox 360" / "Xbox" line was decided by whether the row had any playtime,
+    // and a freshly discovered row never does, so every first-ever modern title was labelled
+    // Xbox 360 on its first card (owner-reported 23 August 2026: Pigeon Simulator, played on PC,
+    // carded as Xbox 360). The device presence reports is the real signal and is now preferred;
+    // the playtime proxy is only the fallback for a title presence has not named this process.
+    //
+    // Deliberate breaks: ignore the device and use the proxy alone; treat every known device as
+    // modern (a real 360 title then reads Xbox).
+    private static Task CheckXboxCardGenerationLabelAsync() => RunOnStaAsync(() =>
+    {
+        var vm = new MainViewModel();
+        vm.NowPlayingToastPresenter = static (_, _, _, _) => { };
+        vm.Xbox.NowPlayingToastPresenter = static (_, _, _, _) => { };
+
+        // A first-ever title on PC: no playtime yet, and the proxy alone would say Xbox 360.
+        vm.Xbox.OnPresenceChanged(new XboxPresence(true, [new XboxActiveTitle("t-pc", "Pigeon Simulator", "WindowsOneCore")]));
+        vm.Xbox.OnStateRefreshed(UnlistedSnapshot("t-pc", unlocked: 2));
+        var pcRow = vm.Xbox.Games.Single(g => g.TitleId == "t-pc");
+        True(pcRow.PlaytimeMinutes is null);
+        Equal("Xbox", vm.XboxGenerationLabel("t-pc", pcRow));
+
+        // A real 360 title, also without playtime: the device says so and the label agrees.
+        vm.Xbox.OnPresenceChanged(new XboxPresence(true, [new XboxActiveTitle("t-360", "Zuma", "Xbox360")]));
+        vm.Xbox.OnStateRefreshed(UnlistedSnapshot("t-360", unlocked: 0));
+        var legacyRow = vm.Xbox.Games.Single(g => g.TitleId == "t-360");
+        Equal("Xbox 360", vm.XboxGenerationLabel("t-360", legacyRow));
+
+        // The Series X, for completeness: modern.
+        vm.Xbox.OnPresenceChanged(new XboxPresence(true, [new XboxActiveTitle("t-sx", "Palworld", "Scarlett")]));
+        Equal("Xbox", vm.XboxGenerationLabel("t-sx", null));
+
+        // No device known (a card healed at startup): the proxy decides, exactly as before.
+        Equal("Xbox 360", vm.XboxGenerationLabel("t-unseen", pcRow));
+        True(vm.Xbox.PresenceDeviceFor("t-unseen") is null);
+    });
+
     private static Task CheckXboxUnlistedTitleSessionBaselineAsync() => RunOnStaAsync(() =>
     {
         var vm = new MainViewModel();
