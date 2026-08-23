@@ -1716,7 +1716,10 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
 
         var merged = Core.Services.ReleaseNotes.Merge(
             Core.Services.ReleaseNotes.All, lastSeen, currentVersion);
-        if (merged.IsEmpty) return;
+        // HasNewWork, NOT !IsEmpty: the carried testing list is build-scoped, so it is non-empty
+        // on a same-version relaunch too, and gating on it re-opened the dialog on every launch
+        // of 0.54.10 (owner-reported 23 August 2026).
+        if (!merged.HasNewWork) return;
 
         Present(merged, Core.Services.ReleaseNotes.Lede(lastSeen, currentVersion));
     }

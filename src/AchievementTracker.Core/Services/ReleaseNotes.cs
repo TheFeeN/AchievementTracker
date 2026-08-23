@@ -86,8 +86,22 @@ public sealed record MergedNotes(
     /// </remarks>
     public bool HasEarlierTesting => EarlierTesting.Count > 0;
 
-    public bool IsEmpty =>
-        !HasFeatures && !HasFixes && !HasImprovements && !HasEarlierTesting;
+    /// <summary>
+    /// True when the RANGE itself contains work — the only thing that justifies interrupting
+    /// a launch.
+    /// </summary>
+    /// <remarks>
+    /// ⚠ This is not <see cref="IsEmpty"/> negated, and 0.54.10 shipped with that confusion:
+    /// its launch gate tested <c>IsEmpty</c>, and because the carried testing list is scoped to
+    /// the BUILD rather than the range, a relaunch of the same version — range empty, carried
+    /// list full — opened the dialog every single time. Owner-reported 23 August 2026: <i>"when
+    /// i reopen the same version it shows the whats new pop up again"</i>. The launch gate now
+    /// tests this; the carried list alone never interrupts anyone, and is always one click away
+    /// on the About page.
+    /// </remarks>
+    public bool HasNewWork => HasFeatures || HasFixes || HasImprovements;
+
+    public bool IsEmpty => !HasNewWork && !HasEarlierTesting;
 }
 
 /// <summary>
@@ -141,6 +155,18 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.54.13 — the relaunch defect in 0.54.10's own launch gate. NO marker, his call: "i will
+        // test it by opening the app a few times, and if it works then it's all good".
+        new ReleaseNote(
+            "0.54.13",
+            new DateOnly(2026, 8, 23),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("The what's new box no longer reappears every time you open the same build."),
+            ],
+            Improvements: []),
+
         // 0.54.12 — the Xbox 360 recap fix, its own build by his decision ("they are different
         // and i would like to keep things separate"). Marked unproven: he has not yet seen a
         // 360 title's card come out whole.

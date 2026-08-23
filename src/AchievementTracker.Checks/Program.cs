@@ -8671,7 +8671,8 @@ internal static partial class Program
     //
     // Deliberate breaks, one at a time: return every note regardless of the last-seen
     // version; drop the first-install guard; drop the enabled gate; stop recording the
-    // running version (the update would re-announce itself forever).
+    // running version (the update would re-announce itself forever); gate the launch on
+    // !IsEmpty instead of HasNewWork (the 0.54.10 relaunch defect).
     private static Task CheckWhatsNewAsync() => RunOnStaAsync(() =>
     {
         static ReleaseNote Note(string version, params string[] features) =>
@@ -8744,6 +8745,27 @@ internal static partial class Program
         Equal(0, updated.WhatsNewImprovements.Count);
         Equal(0, updated.WhatsNewEarlierTesting.Count);
         Equal("0.52.0", upgraded.LastSeenVersion);
+
+        // ⚠ A relaunch of the SAME version is silent — through the real view model and the real
+        // catalogue. 0.54.10's gate tested "anything to show" instead of "anything new", and
+        // the carried testing list is build-scoped, so it showed on every launch (owner-reported
+        // 23 August 2026). The pure Since() assertion above could never catch this; only the
+        // merged shape can.
+        var relaunch = new MainViewModel();
+        var relaunchSettings = new AppSettings { LastSeenVersion = "0.54.10" };
+        relaunch.ConfigureSettingsForChecks(relaunchSettings);
+        relaunch.OpenWhatsNewIfDue("0.54.10", enabled: true);
+        True(!relaunch.IsWhatsNewOpen);
+        // ...and so is a downgrade, for the same reason.
+        var downgrade = new MainViewModel();
+        downgrade.ConfigureSettingsForChecks(new AppSettings { LastSeenVersion = "0.54.11" });
+        downgrade.OpenWhatsNewIfDue("0.54.10", enabled: true);
+        True(!downgrade.IsWhatsNewOpen);
+        // The merge itself still carries the testing list for that relaunch: the button shows
+        // it, the launch does not.
+        var sameVersion = ReleaseNotes.Merge(ReleaseNotes.All, "0.54.10", "0.54.10");
+        True(!sameVersion.HasNewWork);
+        True(sameVersion.HasEarlierTesting);
 
         // The Debug gate: due, but disabled — silent, and STILL records the version, so his
         // own candidate launches never queue up an announcement for later.

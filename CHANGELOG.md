@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.54.12`, 23 August 2026.**
+**Latest build: `0.54.13`, 23 August 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -74,6 +74,14 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.54.13`) **The what's new box no longer reappears every time you open the same build**
+
+  In `0.54.10` to `0.54.12` the box came back on every launch, not just the first one after
+  an update. The launch was checking whether there was anything at all to show, and the list
+  of things still being tested always is, so it never stayed quiet. It now opens only when
+  the build you have just moved to actually changed something. The still-in-testing list is
+  unaffected and is always available from the What's new button on the About page.
 
 - (`0.54.12`) **An Xbox 360 game's session summary is no longer half empty**
 
