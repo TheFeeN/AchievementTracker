@@ -40,4 +40,16 @@ public static class SteamAchievementsStatus
         // worth keeping, so the bar honestly shows nothing rather than repeating the screen.
         return "";
     }
+
+    /// <summary>
+    /// Local mode's unknown-state line (0.54.16, owner decision 28 August 2026): the game has
+    /// a full achievement list from the public schema but no local Steam data exists on this
+    /// PC, so the rows render in the ordinary locked style while the truth is "unknown" —
+    /// this line is what keeps that presentation honest.
+    /// </summary>
+    public static string LocalUnknownLine(string gameName)
+    {
+        ArgumentNullException.ThrowIfNull(gameName);
+        return $"{gameName}: progress unknown until it's played on this PC — showing its achievement list.";
+    }
 }

@@ -155,6 +155,19 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.54.16 — Steam local mode (owner request, 28 August 2026, from his friend's
+        // Friends Only profile leaving the list empty). Marked unproven: nobody with a
+        // non-public profile has run it yet.
+        new ReleaseNote(
+            "0.54.16",
+            new DateOnly(2026, 8, 28),
+            Features:
+            [
+                new NoteItem("If your Steam profile's game details aren't public, a new option in Settings reads your achievements from the Steam client on this PC instead, so your games and unlocks work without changing your privacy settings.", InTesting: true),
+            ],
+            Fixes: [],
+            Improvements: []),
+
         // 0.54.15 — the same 360 fix reaching recaps saved before it. NO marker, his call.
         new ReleaseNote(
             "0.54.15",
@@ -247,7 +260,9 @@ public static class ReleaseNotes
             Features: [],
             Fixes:
             [
-                new NoteItem("An Xbox game you play for the first time shows up at once, and its session summary counts everything you earned.", InTesting: true),
+                // Marker cleared 28 August 2026: register item 102 was CONFIRMED on 23 August
+                // (the queued next-candidate task from that close, done here).
+                new NoteItem("An Xbox game you play for the first time shows up at once, and its session summary counts everything you earned."),
             ],
             Improvements: []),
         new ReleaseNote(

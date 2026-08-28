@@ -779,6 +779,34 @@ public sealed class CacheDb
     }
 
     /// <summary>
+    /// Local mode's schema-only record (0.54.16): stores the game's authoritative total while
+    /// saying nothing about the player's unlocked count. <c>ach_unlocked</c> deliberately stays
+    /// untouched — the column has been nullable since v2, and NULL is the honest value when no
+    /// local Steam data for the game exists on this PC: a 0 would claim a fact the app cannot
+    /// know, because unlocks may exist on another device the local files never saw. The stamps
+    /// mirror a successful check so <c>LibrarySyncPlanner.ShouldSync</c> re-visits the game only
+    /// when it is next played — which is also the only event that can create local data here.
+    /// </summary>
+    public void UpdateGameTotalOnly(string accountId, uint appId, int total)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            UPDATE steam_games_v2 SET
+                ach_total = $total,
+                ach_synced = $now, ach_attempted = $now,
+                ach_fail_count = 0, ach_skip_reason = NULL,
+                ach_checked_last_played = last_played
+            WHERE account_id = $account AND app_id = $id
+            """;
+        cmd.Parameters.AddWithValue("$total", total);
+        cmd.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$id", (long)appId);
+        cmd.ExecuteNonQuery();
+    }
+
+    /// <summary>
     /// Records a background player-state check that came back carrying NO achievements.
     /// </summary>
     /// <remarks>
@@ -983,7 +1011,10 @@ public sealed class CacheDb
                 reader.IsDBNull(5) ? 0 : reader.GetInt64(5),
                 reader.IsDBNull(6) ? null : reader.GetInt64(6),
                 !reader.IsDBNull(7),
-                !reader.IsDBNull(8) && reader.GetInt64(8) != 0);
+                !reader.IsDBNull(8) && reader.GetInt64(8) != 0,
+                // ach_unlocked NULL beside a known total is local mode's schema-only record
+                // (UpdateGameTotalOnly): the total is fact, the unlocked count is unknown.
+                UnlockedKnown: !reader.IsDBNull(1));
         }
         return info;
     }

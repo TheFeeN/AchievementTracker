@@ -44,6 +44,7 @@ public sealed class LibrarySyncService : IAsyncDisposable
     private readonly LibrarySyncOptions _options;
     private readonly SteamProvisionalUnlocks _provisionalUnlocks;
     private readonly DiagnosticLog _diagnostics;
+    private readonly SteamLocalSource? _localSource;
     private CancellationTokenSource? _cts;
     private Task? _run;
 
@@ -53,7 +54,8 @@ public sealed class LibrarySyncService : IAsyncDisposable
         string steamId64,
         LibrarySyncOptions? options = null,
         SteamProvisionalUnlocks? provisionalUnlocks = null,
-        DiagnosticLog? diagnostics = null)
+        DiagnosticLog? diagnostics = null,
+        SteamLocalSource? localSource = null)
     {
         _client = client;
         _cache = cache;
@@ -61,6 +63,7 @@ public sealed class LibrarySyncService : IAsyncDisposable
         _options = options ?? LibrarySyncOptions.Default;
         _provisionalUnlocks = provisionalUnlocks ?? new SteamProvisionalUnlocks();
         _diagnostics = diagnostics ?? DiagnosticLog.Current;
+        _localSource = localSource;
     }
 
     /// <summary>appId, unlocked, total (total 0 = game has no achievements, or the answer
@@ -70,6 +73,15 @@ public sealed class LibrarySyncService : IAsyncDisposable
 
     /// <summary>The player state already fetched for a background count sync.</summary>
     public event Action<uint, IReadOnlyList<PlayerAchievement>>? StateRefreshed;
+
+    /// <summary>
+    /// Local mode only (0.54.16): a game's schema total was learned, but no local Steam data
+    /// exists for it on this PC, so the unlocked count is honestly unknown. Deliberately a
+    /// separate event from <see cref="GameSynced"/> — its consumer MAXes an unlocked count
+    /// onto the row, and any number here would fabricate a zero the account may contradict
+    /// on another device. appId, total.
+    /// </summary>
+    public event Action<uint, int>? GameTotalDiscovered;
 
     /// <summary>done, queued.</summary>
     public event Action<int, int>? ProgressChanged;
@@ -208,6 +220,60 @@ public sealed class LibrarySyncService : IAsyncDisposable
 
             var appId = appIds[index];
             var spacing = _options.CallSpacing;
+
+            // LOCAL MODE (0.54.16): the whole game is handled by SyncLocalGameAsync — the
+            // player endpoint below is the very call the profile's privacy setting refuses.
+            // The tail (progress, spacing) and the failure taxonomy are mirrored from the
+            // API arm, with one deliberate difference: a Privacy failure can NEVER stop the
+            // local walk, because the walk makes no privacy-gated calls — only a rejected
+            // API key (Authentication, which the schema endpoint still needs) is account-wide.
+            if (_localSource is not null)
+            {
+                try
+                {
+                    await SyncLocalGameAsync(appId, ct).ConfigureAwait(false);
+                    consecutiveFailures = 0;
+                    succeeded++;
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    return new PassResult(PassOutcome.HardStop, retry, lastError, maxRetryAfter);
+                }
+                catch (SteamApiException ex)
+                {
+                    _diagnostics.WriteException(
+                        "Steam", "LibrarySync.Game", ex,
+                        severity: ex.IsTransient ? "Warning" : "Error");
+                    if (ex.Kind == ApiFailureKind.Authentication)
+                    {
+                        _cache.MarkSyncAttempt(_steamId64, appId);
+                        Paused?.Invoke($"Steam background sync stopped: {ex.Message}");
+                        return new PassResult(PassOutcome.HardStop, retry, lastError, maxRetryAfter);
+                    }
+                    _cache.MarkSyncFailure(_steamId64, appId);
+                    lastError = ex.Message;
+                    consecutiveFailures++;
+                    retry.Add(appId);
+                    if (ex.RetryAfter is { } localRetryAfter &&
+                        (maxRetryAfter is null || localRetryAfter > maxRetryAfter))
+                        maxRetryAfter = localRetryAfter;
+                    if (consecutiveFailures >= _options.ConsecutiveFailureLimit)
+                    {
+                        for (var j = index + 1; j < appIds.Count; j++) retry.Add(appIds[j]);
+                        return new PassResult(PassOutcome.CircuitOpen, retry, lastError, maxRetryAfter);
+                    }
+                    spacing = ex.RetryAfter ?? _options.ErrorSpacing;
+                }
+                done++;
+                ProgressChanged?.Invoke(done, appIds.Count);
+                try { await Task.Delay(spacing, ct).ConfigureAwait(false); }
+                catch (OperationCanceledException)
+                {
+                    return new PassResult(PassOutcome.HardStop, retry, lastError, maxRetryAfter);
+                }
+                continue;
+            }
+
             try
             {
                 var state = await _client.GetPlayerAchievementsAsync(_steamId64, appId, ct)
@@ -383,6 +449,56 @@ public sealed class LibrarySyncService : IAsyncDisposable
             }
         }
         return new PassResult(PassOutcome.Completed, retry, lastError, maxRetryAfter);
+    }
+
+    /// <summary>
+    /// One game's local-mode check (0.54.16): the total and definitions come from the public
+    /// per-game schema, the player's state from this PC's Steam client files, and the player
+    /// endpoint is never called — it is the thing the profile's privacy setting refuses.
+    /// A game with local data persists through the same monotonic merge as a live response
+    /// and reports GameSynced/StateRefreshed; one without persists the schema total over an
+    /// untouched (NULL) unlocked count and reports GameTotalDiscovered, so the row can say
+    /// "? / N" instead of claiming a zero. Unlock HISTORY is deliberately not seeded from
+    /// local files (owner decision, 28 August 2026): the feed accrues from live play onward.
+    /// </summary>
+    private async Task SyncLocalGameAsync(uint appId, CancellationToken ct)
+    {
+        var defs = await _client.GetSchemaForGameAsync(appId, ct).ConfigureAwait(false);
+        if (defs.Count == 0)
+        {
+            // The schema is the user-independent record: the game has no achievements
+            // (the CR-15 guard inside still refuses when stored evidence contradicts it).
+            _cache.RecordEmptyPlayerStateCheck(_steamId64, appId);
+            GameSynced?.Invoke(appId, 0, 0);
+            return;
+        }
+
+        var localState = _localSource!.TryReadState(appId);
+        var state = localState ?? [];
+        // Defs (and any state) persist through the same monotonic merge as a live save;
+        // the schema's count is then assigned as the authoritative total, because the
+        // local files may list fewer rows than the game has.
+        _cache.SaveSnapshot(_steamId64, new GameAchievementSnapshot(
+            appId, defs,
+            state.ToDictionary(a => a.ApiName, StringComparer.OrdinalIgnoreCase),
+            new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase),
+            DateTimeOffset.UtcNow));
+        if (localState is null)
+        {
+            _cache.UpdateGameTotalOnly(_steamId64, appId, defs.Count);
+            GameTotalDiscovered?.Invoke(appId, defs.Count);
+            return;
+        }
+
+        var unlocked = state.Count(a => a.Unlocked);
+        _cache.UpdateGameCounts(_steamId64, appId, unlocked, defs.Count);
+        // The librarycache carries real display text; storing it fill-only is what lets
+        // the unlock history name a game whose schema entry is ever incomplete.
+        _cache.FillMissingAchievementNames(_steamId64, appId, state);
+        // Local files showing an unlock is the only confirmation this mode can ever have.
+        _provisionalUnlocks.Confirm(appId, state);
+        StateRefreshed?.Invoke(appId, state);
+        GameSynced?.Invoke(appId, unlocked, defs.Count);
     }
 
     private static string Describe(TimeSpan span)

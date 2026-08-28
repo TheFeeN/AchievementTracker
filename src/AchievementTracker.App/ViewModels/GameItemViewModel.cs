@@ -79,6 +79,11 @@ public partial class GameItemViewModel : ObservableObject
     {
         null => "…",
         0 => "No achievements",
+        // Local mode's schema-only state (0.54.16): the total is fact (public schema), the
+        // player's count is genuinely unknown — no local Steam data for the game exists on
+        // this PC, and unlocks may live on another device. "?" over a fabricated 0.
+        _ when AchievementUnlocked is null =>
+            $"🏆 ? / {AchievementTotal} · not tracked on this PC yet",
         _ => $"🏆 {AchievementUnlocked ?? 0} / {AchievementTotal}" + EffectivelyComplete.Suffix(
             AchievementUnlocked ?? 0, AchievementTotal.Value, UnobtainableLockedCount),
     };
@@ -94,20 +99,34 @@ public partial class GameItemViewModel : ObservableObject
 
     // "Closest to 100%" sort keys (owner request, 22 July 2026). Same member names on
     // all three platforms' game rows so GameListSort can drive any of the lists.
-    /// <summary>0 = in progress, 1 = counts not confirmed, 2 = completed (bottom block).</summary>
-    public int CompletionSortBucket => IsCompleted ? 2 : AchievementTotal is > 0 ? 0 : 1;
+    /// <summary>0 = in progress, 1 = counts not confirmed, 2 = completed (bottom block).
+    /// A known total with an UNKNOWN unlocked count (local mode's schema-only state) is
+    /// bucket 1: ranking it as 0% progress would be a claim, not a fact.</summary>
+    public int CompletionSortBucket =>
+        IsCompleted ? 2 : AchievementTotal is > 0 && AchievementUnlocked is not null ? 0 : 1;
 
-    public int CompletionRemaining => AchievementTotal is int total and > 0
-        ? Math.Max(0, total - (AchievementUnlocked ?? 0))
+    public int CompletionRemaining => AchievementTotal is int total and > 0 && AchievementUnlocked is not null
+        ? Math.Max(0, total - AchievementUnlocked.Value)
         : int.MaxValue;
 
-    public double CompletionFraction => AchievementTotal is int t and > 0
-        ? (double)(AchievementUnlocked ?? 0) / t
+    public double CompletionFraction => AchievementTotal is int t and > 0 && AchievementUnlocked is not null
+        ? (double)AchievementUnlocked.Value / t
         : -1;
 
     public void SetCounts(int unlocked, int total)
     {
         AchievementUnlocked = unlocked;
+        AchievementTotal = total;
+    }
+
+    /// <summary>
+    /// Local mode's schema-only state (0.54.16): the game's total is known from the public
+    /// schema, but no local Steam data exists on this PC, so the unlocked count is honestly
+    /// unknown rather than zero. Renders as "? / N · not tracked on this PC yet".
+    /// </summary>
+    public void SetTotalOnly(int total)
+    {
+        AchievementUnlocked = null;
         AchievementTotal = total;
     }
 

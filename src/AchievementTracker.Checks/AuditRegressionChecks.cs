@@ -6472,12 +6472,12 @@ internal static partial class Program
         True(mergeAt >= 0 && rawConfirm < mergeAt);
         var mainVm = File.ReadAllText(Path.Combine(
             FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
+        // 0.54.16 widened the construction with the local-mode source; the pin's subject
+        // is unchanged — the view model must hand the provider the SHARED provisional
+        // store (not a fresh one), or the raw-boundary confirm retires nothing.
         True(mainVm.Contains(
-            "new SteamAchievementProvider(\n            _client, _cache!, _settings.SteamId64!, _provisionalSteamUnlocks);",
-            StringComparison.Ordinal)
-            || mainVm.Contains(
-                "_client, _cache!, _settings.SteamId64!, _provisionalSteamUnlocks);",
-                StringComparison.Ordinal));
+            "_client, _cache!, _settings.SteamId64!, _provisionalSteamUnlocks, localSource);",
+            StringComparison.Ordinal));
     }
 
     // CR-14 (audit 2026-07 finding #1): the Steam unlock watcher used to stop on ANY non-transient
@@ -10183,6 +10183,10 @@ internal sealed class SteamFixtureHandler(bool playerUnlocked) : HttpMessageHand
 {
     public int PlayerRequestCount;
 
+    // Local mode (0.54.16) must never touch the community pages — they sit behind the
+    // same privacy wall as the player endpoint — so its checks pin this at zero.
+    public int CommunityRequestCount;
+
     // The schema is the per-game, user-independent record: 0.52.54's corroboration consults it
     // before sealing a title with no stored evidence, and these three members let checks pin all
     // sides of that decision — how often it is paid (the count), a game that genuinely has no
@@ -10218,6 +10222,7 @@ internal sealed class SteamFixtureHandler(bool playerUnlocked) : HttpMessageHand
         string mediaType;
         if (request.RequestUri?.Host.Equals("steamcommunity.com", StringComparison.OrdinalIgnoreCase) == true)
         {
+            Interlocked.Increment(ref CommunityRequestCount);
             body = "<html></html>";
             mediaType = "text/html";
         }

@@ -8,6 +8,7 @@ using System.Text.Json;
 using AchievementTracker.App;
 using AchievementTracker.App.ViewModels;
 using AchievementTracker.Core.Models;
+using AchievementTracker.Core.Providers;
 using AchievementTracker.Core.Psn;
 using AchievementTracker.Core.Services;
 using AchievementTracker.Core.Steam;
@@ -478,6 +479,11 @@ internal static partial class Program
             ("A first-ever Xbox title's session baseline is its first snapshot, not a later sync", CheckXboxUnlistedTitleSessionBaselineAsync),
             ("A session keyed by a presence id is re-keyed to its trophy row, not ended", CheckSessionRecorderRekeyAsync),
             ("A first-ever PlayStation title keeps one session once the activity poll lists it", CheckPsnUnlistedTitleRekeysSessionAsync),
+            ("Steam local files merge into one state with real unlock times", CheckSteamLocalDataMergeAsync),
+            ("Steam local mode builds its snapshot without the player endpoint", CheckSteamLocalModeProviderAsync),
+            ("The local-mode library walk fills counts and leaves unknown rows honest", CheckSteamLocalModeSyncWalkAsync),
+            ("A local-mode unlock is authoritative, with no provisional caveat", CheckSteamLocalModeWatcherAuthoritativeAsync),
+            ("An unknown-state row reads ? / N and is never downgraded from known counts", CheckSteamLocalUnknownRowPresentationAsync),
         };
 
         foreach (var check in checks)
@@ -16227,6 +16233,283 @@ internal static partial class Program
                 ["scid:3"] = State("3", unlocked >= 3),
             },
             DateTimeOffset.UtcNow);
+    }
+
+    // ---- Steam local mode (0.54.16, owner request 28 August 2026) ----------------------
+    // The Web API refuses GetPlayerAchievements for any profile whose "Game details"
+    // privacy setting is not Public — no key bypasses it. Local mode reads the Steam
+    // client's own files instead; these checks pin its four load-bearing promises:
+    // the merge is truthful (null = "this PC knows nothing", never a fabricated zero),
+    // the privacy-walled endpoints are NEVER called, the cache distinguishes a known
+    // zero from an unknown count, and a local unlock is authoritative with no caveat.
+
+    private static string WriteLocalSteamFixture(out LocalSteamPaths paths, bool oneAchieved)
+    {
+        var dir = Path.Combine(
+            Path.GetTempPath(), $"AchievementTracker-localmode-{Guid.NewGuid():N}");
+        var libraryCache = Path.Combine(dir, "librarycache");
+        var statsDir = Path.Combine(dir, "appcache", "stats");
+        Directory.CreateDirectory(libraryCache);
+        Directory.CreateDirectory(statsDir);
+        File.WriteAllText(Path.Combine(libraryCache, "42.json"), oneAchieved
+            ? """{"a":[{"strID":"one","bAchieved":true,"rtUnlocked":1700000000,"strName":"One","strDescription":"D1"},{"strID":"two","bAchieved":false}]}"""
+            : """{"a":[{"strID":"one","bAchieved":false},{"strID":"two","bAchieved":false}]}""");
+        File.WriteAllText(Path.Combine(libraryCache, "achievement_progress.json"), "{}");
+        File.WriteAllText(Path.Combine(dir, "stats_log.txt"), "");
+        paths = new LocalSteamPaths(dir, libraryCache, Path.Combine(dir, "stats_log.txt"));
+        return dir;
+    }
+
+    private static Task CheckSteamLocalDataMergeAsync()
+    {
+        const string account = "76561198000000001"; // short account id 39734273
+        var dir = WriteLocalSteamFixture(out var paths, oneAchieved: true);
+        try
+        {
+            // The binary stat store contributes an unlock the librarycache does not carry.
+            var statsDir = Path.Combine(dir, "appcache", "stats");
+            File.WriteAllBytes(Path.Combine(statsDir, "UserGameStatsSchema_42.bin"),
+                UserGameStatsSchemaFixture());
+            File.WriteAllBytes(Path.Combine(statsDir, "UserGameStats_39734273_42.bin"),
+                UserGameStatsFixture(thirtyAchieved: true));
+
+            var source = new SteamLocalSource(account, _ => paths);
+            var state = source.TryReadState(42);
+            True(state is not null);
+            Equal(3, state!.Count);
+            var one = state.Single(a => a.ApiName == "one");
+            True(one.Unlocked);
+            Equal(DateTimeOffset.FromUnixTimeSeconds(1_700_000_000), one.UnlockTime!.Value);
+            Equal("One", one.DisplayName);
+            True(!state.Single(a => a.ApiName == "two").Unlocked);
+            // From the bin store alone: achieved, no stored time.
+            True(state.Single(a => a.ApiName == "zero_bit").Unlocked);
+            True(state.Single(a => a.ApiName == "zero_bit").UnlockTime is null);
+
+            // No source knows the game: null, distinct from an empty account.
+            True(source.TryReadState(43) is null);
+            // Steam not located at all: null, not a throw.
+            True(new SteamLocalSource(account, _ => null).TryReadState(42) is null);
+            return Task.CompletedTask;
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    private static async Task CheckSteamLocalModeProviderAsync()
+    {
+        const string account = "76561198000000001";
+        var dir = WriteLocalSteamFixture(out var paths, oneAchieved: true);
+        try
+        {
+            await WithCacheAsync(async cache =>
+            {
+                cache.UpsertOwnedGames(account, [
+                    new OwnedGame(42, "Played Here", 0, null),
+                    new OwnedGame(43, "Elsewhere Only", 0, null)]);
+                var handler = new SteamFixtureHandler(playerUnlocked: false);
+                var provisional = new SteamProvisionalUnlocks();
+                provisional.Mark(42, "one", DateTimeOffset.UtcNow);
+                var provider = new SteamAchievementProvider(
+                    new SteamWebApiClient(new HttpClient(handler), "key"), cache, account,
+                    provisional, new SteamLocalSource(account, _ => paths));
+
+                // A game this PC has data for: live snapshot, real state, real time.
+                var result = await provider.GetGameAchievementsAsync(42);
+                True(result.IsLive);
+                Equal(1, result.Value.Defs.Count);
+                True(result.Value.PlayerState["one"].Unlocked);
+                Equal(DateTimeOffset.FromUnixTimeSeconds(1_700_000_000),
+                    result.Value.PlayerState["one"].UnlockTime!.Value);
+                // Local evidence is this mode's only confirmation: the marker retired.
+                True(!provisional.IsPending(42, "one"));
+
+                // A game with no local data: complete defs, EMPTY state, and the cache
+                // records the total over an untouched unlocked count.
+                var unknown = await provider.GetGameAchievementsAsync(43);
+                True(unknown.IsLive);
+                Equal(1, unknown.Value.Defs.Count);
+                Equal(0, unknown.Value.PlayerState.Count);
+
+                var info = cache.GetGameSyncInfo(account);
+                True(info[42].UnlockedKnown);
+                Equal(1, info[42].Unlocked);
+                Equal(1, info[42].Total);
+                True(!info[43].UnlockedKnown);
+                Equal(1, info[43].Total);
+
+                // The watcher's poll seam reads the same files.
+                Equal(1, (await provider.GetPlayerStateAsync(42)).Count(a => a.Unlocked));
+                Equal(0, (await provider.GetPlayerStateAsync(43)).Count);
+
+                // The privacy-walled endpoints were never touched.
+                Equal(0, handler.PlayerRequestCount);
+                Equal(0, handler.CommunityRequestCount);
+                True(handler.SchemaRequestCount >= 2);
+            });
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    private static async Task CheckSteamLocalModeSyncWalkAsync()
+    {
+        const string account = "76561198000000001";
+        var dir = WriteLocalSteamFixture(out var paths, oneAchieved: true);
+        try
+        {
+            await WithCacheAsync(async cache =>
+            {
+                cache.UpsertOwnedGames(account, [
+                    new OwnedGame(42, "Played Here", 0, null),
+                    new OwnedGame(43, "Elsewhere Only", 0, null)]);
+                var handler = new SteamFixtureHandler(playerUnlocked: false);
+                await using var sync = new LibrarySyncService(
+                    new SteamWebApiClient(new HttpClient(handler), "key"), cache, account,
+                    new LibrarySyncOptions(TimeSpan.Zero, TimeSpan.Zero, 3),
+                    localSource: new SteamLocalSource(account, _ => paths));
+                var synced = new List<(uint App, int Unlocked, int Total)>();
+                var discovered = new List<(uint App, int Total)>();
+                (int Succeeded, int Failed, int Total)? finished = null;
+                sync.GameSynced += (id, unlocked, total) => synced.Add((id, unlocked, total));
+                sync.GameTotalDiscovered += (id, total) => discovered.Add((id, total));
+                sync.Finished += (s, f, t) => finished = (s, f, t);
+                sync.Start([42, 43]);
+                await WaitUntilAsync(() => !sync.IsRunning);
+
+                Equal((42u, 1, 1), synced.Single());
+                Equal((43u, 1), discovered.Single());
+                Equal((2, 0, 2), finished!.Value);
+
+                var info = cache.GetGameSyncInfo(account);
+                True(info[42].UnlockedKnown);
+                Equal(1, info[42].Unlocked);
+                True(!info[43].UnlockedKnown);
+                Equal(1, info[43].Total);
+                // Defs cached for both, so the pane paints instantly offline.
+                Equal(1, cache.TryLoadSnapshot(account, 42)!.Defs.Count);
+                Equal(1, cache.TryLoadSnapshot(account, 43)!.Defs.Count);
+
+                // History is NOT seeded from local files (owner decision, 28 August 2026):
+                // recording this unlock now must be NEW, proving the walk left history alone.
+                True(cache.RecordUnlock(account, 42, "one", DateTimeOffset.UtcNow));
+
+                Equal(0, handler.PlayerRequestCount);
+                Equal(0, handler.CommunityRequestCount);
+            });
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    private static async Task CheckSteamLocalModeWatcherAuthoritativeAsync()
+    {
+        const string account = "76561198000000001";
+        const uint appId = 42;
+        var dir = WriteLocalSteamFixture(out var paths, oneAchieved: false);
+        try
+        {
+            await WithCacheAsync(async cache =>
+            {
+                cache.UpsertOwnedGames(account, [new OwnedGame(appId, "Game", 0, null)]);
+                var handler = new SteamFixtureHandler(playerUnlocked: false);
+                var provisional = new SteamProvisionalUnlocks();
+                var provider = new SteamAchievementProvider(
+                    new SteamWebApiClient(new HttpClient(handler), "key"), cache, account,
+                    provisional, new SteamLocalSource(account, _ => paths));
+                var options = new UnlockWatcherOptions(
+                    TimeSpan.FromSeconds(1), TimeSpan.Zero, TimeSpan.FromHours(1),
+                    TimeSpan.FromHours(1), TimeSpan.FromSeconds(1), LocalReadAttempts: 200);
+                using var clock = new DeterministicWatcherClock();
+                await using var watcher = new UnlockWatcher(
+                    provider, () => 3600, account, provisional, runningAppId: () => appId,
+                    options: options, locateLocalFiles: _ => paths,
+                    utcNow: clock.UtcNow, delay: clock.DelayAsync);
+
+                var confirmed = new System.Collections.Concurrent.ConcurrentQueue<UnlockedAchievement>();
+                var provisionalRaised = 0;
+                var unlockedTask = new TaskCompletionSource<UnlockedAchievement>(
+                    TaskCreationOptions.RunContinuationsAsynchronously);
+                watcher.AchievementUnlocked += u =>
+                {
+                    confirmed.Enqueue(u);
+                    unlockedTask.TrySetResult(u);
+                };
+                watcher.AchievementProvisionallyUnlocked += _ =>
+                    Interlocked.Increment(ref provisionalRaised);
+                watcher.Start();
+
+                // Iteration 1: the local-mode snapshot seeds the baseline (nothing unlocked).
+                await clock.WaitParkedAsync();
+
+                // The unlock lands in the librarycache; the watcher must announce it as an
+                // ordinary CONFIRMED unlock, backdated to the stored time — no caveat, no
+                // provisional marker, and nothing for an API that can never answer.
+                var appCache = Path.Combine(dir, "librarycache", "42.json");
+                File.WriteAllText(appCache,
+                    """{"a":[{"strID":"one","bAchieved":true,"rtUnlocked":1700000000,"strName":"One"},{"strID":"two","bAchieved":false}]}""");
+                File.SetLastWriteTimeUtc(appCache, DateTime.UtcNow.AddSeconds(5));
+                await clock.PumpAsync();
+
+                var raised = await unlockedTask.Task.WaitAsync(TimeSpan.FromSeconds(3));
+                Equal("one", raised.Def.ApiName);
+                Equal(DateTimeOffset.FromUnixTimeSeconds(1_700_000_000), raised.UnlockTime);
+                Equal(0, provisionalRaised);
+                True(!provisional.HasPending(appId));
+                // Durable history was written by the confirmed path: a re-record is not new.
+                True(!cache.RecordUnlock(account, appId, "one", DateTimeOffset.UtcNow));
+
+                // Further ticks re-read the same files; the announcement must not repeat.
+                await clock.PumpAsync();
+                await clock.PumpAsync();
+                Equal(1, confirmed.Count);
+
+                // The privacy-walled endpoints were never touched at any point.
+                Equal(0, handler.PlayerRequestCount);
+                Equal(0, handler.CommunityRequestCount);
+            });
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    private static Task CheckSteamLocalUnknownRowPresentationAsync()
+    {
+        var unknown = new GameItemViewModel(new OwnedGame(42, "Elsewhere Only", 0, null));
+        unknown.SetTotalOnly(54);
+        Equal("🏆 ? / 54 · not tracked on this PC yet", unknown.AchievementText);
+        True(unknown.HasAchievements);          // the achievements-only filter keeps it
+        True(!unknown.HasNoAchievements);
+        Equal(1, unknown.CompletionSortBucket); // "counts not confirmed", never 0% progress
+        Equal(int.MaxValue, unknown.CompletionRemaining);
+        Equal(-1d, unknown.CompletionFraction);
+
+        // Real counts arriving later replace the unknown shape completely.
+        unknown.SetCounts(5, 54);
+        Equal("🏆 5 / 54", unknown.AchievementText);
+        Equal(0, unknown.CompletionSortBucket);
+
+        // The view model's downgrade guard: a row carrying counts is better evidence
+        // than a schema-only discovery and must never fall back to "? / N".
+        var vm = new MainViewModel();
+        var known = new GameItemViewModel(new OwnedGame(1, "Known", 0, null));
+        known.SetCounts(5, 54);
+        var fresh = new GameItemViewModel(new OwnedGame(2, "Fresh", 0, null));
+        vm.Games.Add(known);
+        vm.Games.Add(fresh);
+        vm.OnGameTotalDiscovered(1, 60);
+        Equal("🏆 5 / 54", known.AchievementText);
+        vm.OnGameTotalDiscovered(2, 60);
+        Equal("🏆 ? / 60 · not tracked on this PC yet", fresh.AchievementText);
+        return Task.CompletedTask;
     }
 
     private static void Equal<T>(T expected, T actual)

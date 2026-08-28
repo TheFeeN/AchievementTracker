@@ -437,6 +437,16 @@
                             </StackPanel>
                         </CheckBox>
 
+                        <CheckBox x:Name="SteamLocalModeBox" Margin="0,0,0,14"
+                                  Foreground="{StaticResource TextPrimary}"
+                                  AutomationProperties.Name="My game details aren't public, use local Steam data">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="My game details aren't public — use local Steam data" />
+                                <TextBlock Style="{StaticResource HelpGlyph}"
+                                           ToolTip="Reads your achievements from the Steam client on this PC instead of the Steam Web API, which only answers when a profile's Game details privacy setting is Public. Unlocks earned on another PC or Steam Deck can't be seen this way, and a game never played on this PC shows its achievement list without your progress until you play it here." />
+                            </StackPanel>
+                        </CheckBox>
+
                         <!-- OWNER LAYOUT RULE (20 July 2026): this problem-games section stays
                              the LAST item in the Steam tab. Insert any future Steam setting
                              ABOVE it, unless TheFeeN_ explicitly asks for something below it. -->

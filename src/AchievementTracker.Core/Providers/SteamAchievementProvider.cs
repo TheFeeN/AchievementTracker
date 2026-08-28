@@ -14,17 +14,28 @@ public sealed class SteamAchievementProvider : IAchievementProvider
     private readonly SteamWebApiClient _client;
     private readonly string _steamId64;
     private readonly Services.SteamProvisionalUnlocks? _provisionalUnlocks;
+    private readonly SteamLocalSource? _localSource;
 
     public SteamAchievementProvider(SteamWebApiClient client, CacheDb cache, string steamId64,
-        Services.SteamProvisionalUnlocks? provisionalUnlocks = null)
+        Services.SteamProvisionalUnlocks? provisionalUnlocks = null,
+        SteamLocalSource? localSource = null)
     {
         _client = client;
         Cache = cache;
         _steamId64 = steamId64;
         _provisionalUnlocks = provisionalUnlocks;
+        _localSource = localSource;
     }
 
     public string PlatformId => "steam";
+
+    /// <summary>
+    /// Local mode (0.54.16): player state comes from this PC's Steam client files because
+    /// the profile's game details are not public; the player endpoint and the community
+    /// pages are never called. Definitions and rarity still come from the two public
+    /// per-game endpoints.
+    /// </summary>
+    public bool LocalMode => _localSource is not null;
 
     public CacheDb Cache { get; }
 
@@ -77,6 +88,9 @@ public sealed class SteamAchievementProvider : IAchievementProvider
 
     public async Task<ProviderResult<GameAchievementSnapshot>> GetGameAchievementsAsync(uint appId, CancellationToken ct = default)
     {
+        if (_localSource is not null)
+            return await GetLocalGameAchievementsAsync(appId, ct).ConfigureAwait(false);
+
         try
         {
             var schemaTask = _client.GetSchemaForGameAsync(appId, ct);
@@ -154,6 +168,67 @@ public sealed class SteamAchievementProvider : IAchievementProvider
     }
 
     /// <summary>
+    /// Local mode's snapshot (0.54.16): definitions and rarity from the two public per-game
+    /// endpoints, state from this PC's Steam client files. The player endpoint and the
+    /// community scrape sit behind the profile's privacy wall and are never called. A game
+    /// with no local data returns a complete snapshot with EMPTY state — the pane renders
+    /// the listed achievements in the ordinary locked style and the caller says progress is
+    /// unknown (owner decision, 28 August 2026) — while a game with data returns the account
+    /// truth this PC holds, persisted through the same monotonic merge as a live response,
+    /// with the schema's count as the authoritative total (local files may list fewer).
+    /// </summary>
+    private async Task<ProviderResult<GameAchievementSnapshot>> GetLocalGameAchievementsAsync(
+        uint appId, CancellationToken ct)
+    {
+        try
+        {
+            var schemaTask = _client.GetSchemaForGameAsync(appId, ct);
+            var percentTask = _client.GetGlobalPercentagesAsync(appId, ct);
+            await Task.WhenAll(schemaTask, percentTask).ConfigureAwait(false);
+            var defs = schemaTask.Result;
+
+            var localState = _localSource!.TryReadState(appId);
+            var state = (localState ?? [])
+                .ToDictionary(a => a.ApiName, StringComparer.OrdinalIgnoreCase);
+            var snapshot = new GameAchievementSnapshot(
+                appId, defs, state, percentTask.Result, DateTimeOffset.UtcNow);
+
+            // Local files showing the unlock is the only confirmation this mode can ever
+            // have — it retires a caveat left over from an API-mode session.
+            if (localState is not null)
+                _provisionalUnlocks?.Confirm(appId, localState);
+
+            if (defs.Count > 0)
+            {
+                Cache.SaveSnapshot(_steamId64, snapshot);
+                if (localState is not null)
+                    Cache.UpdateGameCounts(_steamId64, appId,
+                        localState.Count(a => a.Unlocked), defs.Count);
+                else
+                    Cache.UpdateGameTotalOnly(_steamId64, appId, defs.Count);
+                // The persisted view carries the monotonic merge — an unlock cached from an
+                // earlier public-profile sync survives a local read that no longer sees it.
+                if (Cache.TryLoadSnapshot(_steamId64, appId) is { } persisted)
+                    snapshot = persisted with
+                    {
+                        FetchedAt = snapshot.FetchedAt,
+                        IsComplete = snapshot.IsComplete,
+                    };
+            }
+            return new ProviderResult<GameAchievementSnapshot>(snapshot, DataProvenance.Live);
+        }
+        catch (SteamApiException ex)
+        {
+            var cached = Cache.TryLoadSnapshot(_steamId64, appId);
+            if (cached is not null)
+                return new ProviderResult<GameAchievementSnapshot>(cached, DataProvenance.CacheFallback, ex);
+            throw new SteamApiException(
+                "Could not load achievements from Steam and nothing is cached for this game yet.",
+                ex.Kind, ex.RetryAfter, ex);
+        }
+    }
+
+    /// <summary>
     /// Cached snapshot for the instant first paint (owner request, 21 July 2026): lets the
     /// Steam view match Xbox/PlayStation presentation. Null when the game was never synced.
     /// Purely a read — no freshness stamp, no API traffic.
@@ -168,11 +243,18 @@ public sealed class SteamAchievementProvider : IAchievementProvider
     /// </summary>
     public Task<IReadOnlyDictionary<string, string>> GetHiddenAchievementDetailsAsync(
         uint appId, CancellationToken ct = default) =>
-        CommunityHiddenDetails.FetchAsync(_client.Http, _steamId64, appId, ct);
+        LocalMode
+            // The community page sits behind the same privacy wall as the player API.
+            ? Task.FromResult<IReadOnlyDictionary<string, string>>(new Dictionary<string, string>())
+            : CommunityHiddenDetails.FetchAsync(_client.Http, _steamId64, appId, ct);
 
-    /// <summary>Lightweight poll of just the player's locked/unlocked state (used by the unlock watcher).</summary>
+    /// <summary>Lightweight poll of just the player's locked/unlocked state (used by the unlock
+    /// watcher). Local mode reads this PC's Steam client files instead — an empty list means
+    /// "nothing known locally", which the watcher's monotonic baseline handling absorbs.</summary>
     public Task<IReadOnlyList<PlayerAchievement>> GetPlayerStateAsync(uint appId, CancellationToken ct = default) =>
-        _client.GetPlayerAchievementsAsync(_steamId64, appId, ct);
+        _localSource is { } local
+            ? Task.FromResult(local.TryReadState(appId) ?? (IReadOnlyList<PlayerAchievement>)[])
+            : _client.GetPlayerAchievementsAsync(_steamId64, appId, ct);
 
     /// <summary>
     /// Reloads the Steam Community progress counters without refetching schema, rarity, or unlock
@@ -182,6 +264,8 @@ public sealed class SteamAchievementProvider : IAchievementProvider
     public async Task<IReadOnlyList<AchievementProgress>> GetGameProgressAsync(
         uint appId, IReadOnlyList<AchievementDef> defs, CancellationToken ct = default)
     {
+        // Local mode: the community page is behind the privacy wall — no counters exist.
+        if (LocalMode) return [];
         var progress = await CommunityProgress.FetchAsync(_client.Http, _steamId64, appId, ct)
             .ConfigureAwait(false);
         return MatchProgress(defs, progress);

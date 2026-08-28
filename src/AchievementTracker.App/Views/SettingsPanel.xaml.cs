@@ -112,6 +112,7 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
         SteamOnlyAchievementsBox.IsChecked = settings.SteamShowOnlyAchievementGames;
         SteamHideInactiveBox.IsChecked = settings.SteamHideInactiveGames;
         SteamShowHiddenNamesBox.IsChecked = settings.SteamShowHiddenNames;
+        SteamLocalModeBox.IsChecked = settings.SteamLocalMode;
         BackupFolderBox.Text = settings.BackupFolder ?? "";
         ScreenshotFolderBox.Text = settings.ScreenshotFolder ?? "";
         SessionResumeSlider.Value = AppSettings.ClampSessionResumeMinutes(settings.SessionResumeMinutes);
@@ -837,6 +838,7 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
         _settings.SteamShowOnlyAchievementGames = SteamOnlyAchievementsBox.IsChecked == true;
         _settings.SteamHideInactiveGames = SteamHideInactiveBox.IsChecked == true;
         _settings.SteamShowHiddenNames = SteamShowHiddenNamesBox.IsChecked == true;
+        _settings.SteamLocalMode = SteamLocalModeBox.IsChecked == true;
         _settings.BackupFolder = string.IsNullOrWhiteSpace(BackupFolderBox.Text)
             ? null
             : BackupFolderBox.Text.Trim();

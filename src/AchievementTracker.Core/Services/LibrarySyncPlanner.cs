@@ -18,7 +18,7 @@ namespace AchievementTracker.Core.Services;
 public readonly record struct SteamGameSyncInfo(
     int Unlocked, int? Total, long SyncedAt, long AttemptedAt,
     long LastPlayed = 0, long? CheckedLastPlayed = null, bool Skipped = false,
-    bool NeedsNames = false);
+    bool NeedsNames = false, bool UnlockedKnown = true);
 
 /// <summary>
 /// Decides which games the background library sync should re-check. Games with

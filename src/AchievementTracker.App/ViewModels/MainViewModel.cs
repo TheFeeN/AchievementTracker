@@ -565,15 +565,23 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         _latestSteamStateAppId = null;
         _latestSteamState = null;
         _client = new SteamWebApiClient(App.Http, apiKey);
+        // Local mode (0.54.16): state comes from the Steam client's own files on this PC
+        // because the profile's game details are not public and the player endpoints
+        // would refuse. Built here so the provider, walk, and watcher share one source.
+        var localSource = _settings.SteamLocalMode
+            ? new SteamLocalSource(_settings.SteamId64!)
+            : null;
         _provider = new SteamAchievementProvider(
-            _client, _cache!, _settings.SteamId64!, _provisionalSteamUnlocks);
+            _client, _cache!, _settings.SteamId64!, _provisionalSteamUnlocks, localSource);
         PersonaName = _settings.PersonaName ?? "";
         IsConfigured = true;
         AttachProvisionalStore();
 
         _syncService = new LibrarySyncService(
-            _client, _cache!, _settings.SteamId64!, provisionalUnlocks: _provisionalSteamUnlocks);
+            _client, _cache!, _settings.SteamId64!, provisionalUnlocks: _provisionalSteamUnlocks,
+            localSource: localSource);
         _syncService.GameSynced += (id, unlocked, total) => RunOnUi(() => OnGameSynced(id, unlocked, total));
+        _syncService.GameTotalDiscovered += (id, total) => RunOnUi(() => OnGameTotalDiscovered(id, total));
         // The background sync only raises StateRefreshed after a successful live fetch.
         _syncService.StateRefreshed += (id, state) => RunOnUi(() => OnStateRefreshed(id, state, DataProvenance.Live));
         _syncService.ProgressChanged += (done, queued) => RunOnUi(() => OnSyncProgress(done, queued));
@@ -939,7 +947,10 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                 foreach (var game in Games)
                 {
                     if (counts.TryGetValue(game.AppId, out var c) && c.Total is { } total)
-                        game.SetCounts(c.Unlocked, total);
+                    {
+                        if (c.UnlockedKnown) game.SetCounts(c.Unlocked, total);
+                        else game.SetTotalOnly(total);
+                    }
                     game.HasUnseenContentBatch = unseenBatches.Contains(game.AppId);
                     game.UnobtainableLockedCount =
                         unobtainable.TryGetValue(game.AppId, out var u) ? u : 0;
@@ -1080,9 +1091,21 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             // misclassification one layer up; this caller was never brought across.
             if (result.IsLive)
             {
-                game.SetCounts(UnlockedCount, TotalCount);
-                if (TotalCount == 0)
-                    _cache?.UpdateGameCounts(_settings.SteamId64!, game.AppId, 0, 0);
+                if (_settings.SteamLocalMode && snapshot.PlayerState.Count == 0 && TotalCount > 0)
+                {
+                    // Local mode, no local data (0.54.16): the pane rendered the schema's
+                    // rows in the locked style, but the truth is UNKNOWN — never move the
+                    // row on it. A row with no counts keeps its honest "? / N"; one already
+                    // carrying counts from better evidence keeps them.
+                    if (game.AchievementUnlocked is null)
+                        game.SetTotalOnly(Math.Max(TotalCount, game.AchievementTotal ?? 0));
+                }
+                else
+                {
+                    game.SetCounts(UnlockedCount, TotalCount);
+                    if (TotalCount == 0)
+                        _cache?.UpdateGameCounts(_settings.SteamId64!, game.AppId, 0, 0);
+                }
             }
             else if (TotalCount > 0)
             {
@@ -1106,8 +1129,11 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             // Wording lives in Core so it can be checked on outcomes rather than grepped —
             // the inline form was CHK-M9, and restoring the name-and-counts prefix the owner
             // asked to be removed left the suite green twice.
-            StatusMessage = SteamAchievementsStatus.Line(
-                result.IsLive, snapshot.Defs.Count, game.Name, result.Failure?.Message);
+            StatusMessage = _settings.SteamLocalMode && result.IsLive &&
+                            snapshot.Defs.Count > 0 && snapshot.PlayerState.Count == 0
+                ? SteamAchievementsStatus.LocalUnknownLine(game.Name)
+                : SteamAchievementsStatus.Line(
+                    result.IsLive, snapshot.Defs.Count, game.Name, result.Failure?.Message);
             DiagnosticLog.Current.WritePerf("Steam", "Achievements.Load", perf.Elapsed,
                 $"{Achievements.Count} rows, live={result.IsLive}");
         }
@@ -3165,7 +3191,12 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         {
             var known = info.TryGetValue(game.AppId, out var i);
             if (known && i.Total is { } total)
-                game.SetCounts(i.Unlocked, total);
+            {
+                // Local mode's schema-only rows carry a known total over an honestly
+                // unknown unlocked count — "? / N", never a fabricated zero.
+                if (i.UnlockedKnown) game.SetCounts(i.Unlocked, total);
+                else game.SetTotalOnly(total);
+            }
             if (LibrarySyncPlanner.ShouldSync(known ? i : null, now))
                 needsSync.Add(game.AppId);
         }
@@ -3188,6 +3219,24 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         // open, art-gapped game, adopt the icons now — free, and instant when Valve's
         // ~1.5 h icon clock happens to land during an ordinary sync.
         if (appId == _artHealAppId) TryAdoptSelectedArt();
+    }
+
+    /// <summary>
+    /// Local mode only (0.54.16): the walk learned a game's schema total but this PC holds no
+    /// local data for it. Only a row with no known unlocked count adopts the schema-only
+    /// "? / N" shape — a row already carrying counts (an earlier public-era sync, or live
+    /// session state) is better evidence and must never be downgraded to unknown.
+    /// </summary>
+    // Internal for checks (the OnStateRefreshed precedent): the downgrade guard is the
+    // whole contract, and driving it directly pins it without standing up a live walk.
+    internal void OnGameTotalDiscovered(uint appId, int total)
+    {
+        MarkSteamAchievementsRefreshed();
+        if (Games.FirstOrDefault(g => g.AppId == appId) is { } game &&
+            game.AchievementUnlocked is null)
+        {
+            game.SetTotalOnly(Math.Max(total, game.AchievementTotal ?? 0));
+        }
     }
 
     private void OnSyncProgress(int done, int queued)

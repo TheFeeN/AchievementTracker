@@ -270,7 +270,8 @@ public sealed class UnlockWatcher : IAsyncDisposable
 
                         if (snapshot.Defs.Count > 0)
                         {
-                            var mode = paths is not null ? "local + API" : "API polling";
+                            var mode = _provider.LocalMode ? "local Steam data"
+                                : paths is not null ? "local + API" : "API polling";
                             StatusChanged?.Invoke(
                                 $"Watching for unlocks ({unlockedBaseline.Count}/{snapshot.Defs.Count} so far, {mode}).");
                         }
@@ -380,8 +381,11 @@ public sealed class UnlockWatcher : IAsyncDisposable
                         // Steam's local files do not contain per-achievement counters. They provide
                         // the low-latency activity signal; the Community page remains the numeric
                         // source. A one-minute fallback also catches games that emit no usable signal.
-                        var progressDue = now - lastProgressRefresh >= _options.ProgressFallbackInterval;
-                        var progressTriggered = forceProgressRefresh &&
+                        // LOCAL MODE: the community page sits behind the same privacy wall as the
+                        // player API, so the scrape is pointless traffic — skipped outright.
+                        var progressDue = !_provider.LocalMode &&
+                                          now - lastProgressRefresh >= _options.ProgressFallbackInterval;
+                        var progressTriggered = !_provider.LocalMode && forceProgressRefresh &&
                                                 now - lastProgressRefresh >= _options.MinProgressRefreshSpacing;
                         if (progressDue || progressTriggered)
                         {
@@ -536,6 +540,30 @@ public sealed class UnlockWatcher : IAsyncDisposable
         DateTimeOffset unlockedAt,
         HashSet<string> provisional)
     {
+        // LOCAL MODE (0.54.16): the local files ARE the source of truth — the Web API can
+        // never confirm this unlock (the profile's game details are not public), so a
+        // detection records durable history and raises the ordinary confirmed unlock, with
+        // no provisional caveat that nothing could ever retire. The `provisional` set still
+        // dedupes the re-read window, and durable history still gates the notification.
+        if (_provider.LocalMode)
+        {
+            bool isNew;
+            try
+            {
+                isNew = _provider.Cache.RecordUnlock(_steamId64, appId, apiName, unlockedAt);
+            }
+            catch
+            {
+                // Allow a later local rewrite to deliver the notification if the
+                // atomic persistence failed.
+                provisional.Remove(apiName);
+                throw;
+            }
+            if (isNew)
+                AchievementUnlocked?.Invoke(new UnlockedAchievement(appId, def, unlockedAt));
+            return;
+        }
+
         bool isNewUnlock;
         try
         {

@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.54.15`, 23 August 2026.**
+**Latest build: `0.54.16`, 28 August 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -74,6 +74,17 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.54.16`) **Steam works without public game details**
+
+  The Steam Web API refuses to share achievements unless a profile's "Game details" privacy
+  setting is Public, so the app showed an empty library for anyone unwilling to change it. A
+  new option in Settings, "My game details aren't public", reads your achievements from the
+  Steam client on this PC instead: your games list fills in, unlocks pop as you earn them with
+  their real times, and the achievement lists come from Steam's public per-game data. What one
+  PC cannot know stays honest: a game never played on this machine shows "? /" and "not tracked
+  on this PC yet" rather than claiming zero, and unlocks earned on another PC or Steam Deck are
+  only picked up once the game is played here.
 
 - (`0.54.15`) **Older Xbox 360 session summaries are whole again**
 

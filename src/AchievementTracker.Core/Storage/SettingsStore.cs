@@ -196,6 +196,17 @@ public sealed class AppSettings
     /// <summary>Show hidden Steam achievements' real names; descriptions stay click-to-reveal.</summary>
     public bool SteamShowHiddenNames { get; set; }
 
+    /// <summary>
+    /// Steam local mode (owner request, 28 August 2026): read achievement state from the Steam
+    /// client's own local files instead of the Web API's player endpoints, for profiles whose
+    /// "Game details" privacy setting is not Public. The Web API enforces that wall for
+    /// GetPlayerAchievements no matter whose key asks; the local librarycache JSON and binary
+    /// stat store carry the same account's state with real unlock times and no privacy gate.
+    /// Definitions still come from the public per-game schema endpoint. Off by default —
+    /// the Web API is authoritative when the profile allows it.
+    /// </summary>
+    public bool SteamLocalMode { get; set; }
+
     /// <summary>Accent colour hex (e.g. "#F28C28"). Null = app default.</summary>
     public string? AccentColor { get; set; }
 
