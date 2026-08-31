@@ -2,8 +2,12 @@ namespace AchievementTracker.Core.Models;
 
 /// <summary>
 /// The fixed owner-authored achievement/trophy flag set (v12 pair, owner-approved
-/// 31 July 2026; docs/V12-FLAGS-GOALS-PLAN.md). Deliberately closed: "Missable"
-/// was offered and not selected, and free-text notes are a later follow-up.
+/// 31 July 2026; docs/V12-FLAGS-GOALS-PLAN.md). The set stays closed, but the
+/// owner reopened the vocabulary on 31 August 2026 for the tag-filter feature:
+/// Campaign, Multiplayer and the previously-declined Missable joined. Campaign
+/// is an explicit tag by his decision — untagged does NOT mean campaign. Flags
+/// survive an unlock (his reversal, same day: a tag stays useful when a friend
+/// asks how an achievement is earned). Free-text notes remain a later follow-up.
 /// The storage layer enforces membership because the flag column carries no
 /// CHECK constraint (the content_batches.source precedent).
 /// </summary>
@@ -12,11 +16,15 @@ public static class AchievementFlags
     public const string Unobtainable = "unobtainable";
     public const string Coop = "coop";
     public const string Glitched = "glitched";
+    public const string Campaign = "campaign";
+    public const string Multiplayer = "multiplayer";
+    public const string Missable = "missable";
 
-    public static readonly IReadOnlyList<string> All = [Unobtainable, Coop, Glitched];
+    public static readonly IReadOnlyList<string> All =
+        [Unobtainable, Coop, Glitched, Campaign, Multiplayer, Missable];
 
     public static bool IsKnown(string flag) =>
-        flag is Unobtainable or Coop or Glitched;
+        flag is Unobtainable or Coop or Glitched or Campaign or Multiplayer or Missable;
 }
 
 /// <summary>

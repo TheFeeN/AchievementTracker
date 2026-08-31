@@ -33,6 +33,9 @@ coding assistants; see [How this was built](#how-this-was-built).
 - **Pin.** Keep the ones you are chasing at the top of the list.
 - **Find guide.** Opens a Google search for that achievement, using the game and
   achievement names. Handy for the ones whose description is still hidden.
+- **Tag.** Right-click an achievement to mark it Campaign, Co-op, Multiplayer,
+  Missable, Glitched or Unobtainable, then filter any game's list to just the
+  tags you pick. Tags are your own notes and stay after an unlock.
 - **Reveal.** Click a hidden achievement to see what it is, on any platform,
   without unlocking it.
 
@@ -70,9 +73,9 @@ coding assistants; see [How this was built](#how-this-was-built).
 - **While you were away.** A digest of anything earned with the app closed.
 
 **Honest about awkward cases**
-- **Flag the awkward ones.** Mark achievements as unobtainable, co-op, or
-  glitched. A game whose only remaining ones are unobtainable reads as
-  effectively complete.
+- **Flag the awkward ones.** The same tags cover the broken cases: glitched and
+  unobtainable. A game whose only remaining achievements are unobtainable reads
+  as effectively complete.
 - **Partial syncs say so.** A Steam sync that could not fetch everything tells you
   how many games it missed and how many are fine. Xbox and PlayStation say a
   response was incomplete, without the counts.

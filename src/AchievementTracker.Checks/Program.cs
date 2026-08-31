@@ -204,6 +204,9 @@ internal static partial class Program
             ("Unobtainable-locked counts join each platform's real identity keys", CheckUnobtainableLockedCountsAsync),
             ("The effectively-complete courtesy is display-only on every game row", CheckEffectivelyCompleteCourtesyAsync),
             ("Flag badges, menu, and per-platform routing are wired", CheckFlagWiringAsync),
+            ("The tag vocabulary is the six owner-approved tags", CheckTagVocabularyAsync),
+            ("The tag filter unions ticked chips and honours All, Untagged and Reset", CheckTagFilterSemanticsAsync),
+            ("The tag filter is wired into every pane, popup and badge", CheckTagFilterWiringAsync),
             ("Goal progress math refuses lower bounds and ends deadlines quietly", CheckGoalProgressMathAsync),
             ("Goals evaluate from the cache and stamp completion once", CheckGoalEvaluationAsync),
             ("The Stats goals section and dialog are wired", CheckGoalsWiringAsync),
@@ -14521,6 +14524,11 @@ internal static partial class Program
             Equal(2, steam["ach_1"].Count);
             True(!steam["ACH_1"].Contains(AchievementFlags.Coop));
 
+            // The 31 August 2026 vocabulary rides the same storage untouched.
+            cache.SetSteamFlag("acct", 42, "ACH_1", AchievementFlags.Multiplayer, set: true);
+            True(cache.GetSteamFlags("acct", 42)["ach_1"].Contains(AchievementFlags.Multiplayer));
+            cache.SetSteamFlag("acct", 42, "ACH_1", AchievementFlags.Multiplayer, set: false);
+
             // Account and game scoping: nothing leaks across either key.
             Equal(0, cache.GetSteamFlags("other", 42).Count);
             Equal(0, cache.GetSteamFlags("acct", 43).Count);
@@ -14540,11 +14548,12 @@ internal static partial class Program
             Equal(0, cache.GetPsnFlags("acct", "NPWR00001_00").Count);
 
             // The flag set is closed: an unknown category throws instead of
-            // silently minting a new one ("Missable" was offered and not chosen).
+            // silently minting a new one. ("missable" was this check's unknown
+            // until 31 August 2026, when the owner adopted it into the set.)
             ArgumentException? unknown = null;
             try
             {
-                cache.SetSteamFlag("acct", 42, "ACH_1", "missable", set: true);
+                cache.SetSteamFlag("acct", 42, "ACH_1", "speedrun", set: true);
             }
             catch (ArgumentException ex)
             {
@@ -14847,6 +14856,154 @@ internal static partial class Program
         True(psnSource.Contains(
             "_cache.SetPsnFlag(_settings.PsnAccountId, SelectedGame.NpCommunicationId, trophyId, flag, next)",
             StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
+    // The tag vocabulary (owner-reopened 31 August 2026): six tags, still a
+    // closed set, and the row view model must speak every one of them so no
+    // future tag can be stored without a badge/filter surface behind it.
+    private static Task CheckTagVocabularyAsync()
+    {
+        Equal(6, AchievementFlags.All.Count);
+        True(AchievementFlags.IsKnown(AchievementFlags.Unobtainable));
+        True(AchievementFlags.IsKnown(AchievementFlags.Coop));
+        True(AchievementFlags.IsKnown(AchievementFlags.Glitched));
+        True(AchievementFlags.IsKnown(AchievementFlags.Campaign));
+        True(AchievementFlags.IsKnown(AchievementFlags.Multiplayer));
+        True(AchievementFlags.IsKnown(AchievementFlags.Missable));
+        True(!AchievementFlags.IsKnown("speedrun"));
+        True(!AchievementFlags.IsKnown(""));
+        True(!AchievementFlags.IsKnown("Coop"));  // storage keys are exact-case
+
+        // The live-filter registration list covers the whole vocabulary, and
+        // every tag flips the row's HasAnyFlag (the Untagged chip's source).
+        Equal(AchievementFlags.All.Count, AchievementItemViewModel.FlagPropertyNames.Count);
+        var row = new AchievementItemViewModel(
+            "ACH_1", "Name", "Desc", false, "", "", null,
+            unlocked: false, unlockTime: null,
+            progressCurrent: null, progressTarget: null,
+            gamerscore: null, isPinnable: true);
+        True(!row.HasAnyFlag);
+        foreach (var flag in AchievementFlags.All)
+        {
+            row.SetFlagState(flag, true);
+            True(row.HasFlag(flag));
+            True(row.HasAnyFlag);
+            row.SetFlagState(flag, false);
+            True(!row.HasAnyFlag);
+        }
+        return Task.CompletedTask;
+    }
+
+    // The tag filter's contract (owner design 31 August 2026): nothing ticked
+    // means All; ticked chips are a union; Untagged matches only flagless rows;
+    // the All command clears the selection; Reset (the game-switch path) clears
+    // silently. Pins get no exemption — a pinned row that fails Matches is out.
+    private static Task CheckTagFilterSemanticsAsync()
+    {
+        static AchievementItemViewModel Row(bool pinned = false)
+        {
+            var row = new AchievementItemViewModel(
+                "ACH_1", "Name", "Desc", false, "", "", null,
+                unlocked: false, unlockTime: null,
+                progressCurrent: null, progressTarget: null,
+                gamerscore: null, isPinnable: true);
+            row.IsPinned = pinned;
+            return row;
+        }
+
+        var filter = new TagFilterViewModel();
+        var raised = 0;
+        filter.Changed += () => raised++;
+
+        var coop = Row();
+        coop.SetFlagState(AchievementFlags.Coop, true);
+        var multiplayer = Row();
+        multiplayer.SetFlagState(AchievementFlags.Multiplayer, true);
+        var untaggedPinned = Row(pinned: true);
+
+        // Default: All — everything passes, and the button face says so.
+        True(filter.IsAll);
+        Equal("🏷 Tags: All ▾", filter.ButtonText);
+        True(filter.Matches(coop) && filter.Matches(multiplayer) && filter.Matches(untaggedPinned));
+
+        // One chip: only its rows pass; the pinned untagged row is hidden too.
+        TagChipViewModel Chip(string? flag) =>
+            filter.Chips.First(c => c.Flag == flag);
+        Chip(AchievementFlags.Coop).IsSelected = true;
+        Equal(1, raised);
+        True(!filter.IsAll);
+        Equal("🏷 Tags: Co-op ▾", filter.ButtonText);
+        True(filter.Matches(coop));
+        True(!filter.Matches(multiplayer));
+        True(!filter.Matches(untaggedPinned));
+
+        // Two chips: a union, and the button face summarises.
+        Chip(AchievementFlags.Multiplayer).IsSelected = true;
+        Equal(2, raised);
+        Equal("🏷 Tags: Co-op +1 ▾", filter.ButtonText);
+        True(filter.Matches(coop) && filter.Matches(multiplayer));
+        True(!filter.Matches(untaggedPinned));
+
+        // Untagged joins the union and is the only chip the flagless row passes.
+        Chip(null).IsSelected = true;
+        Equal(3, raised);
+        True(filter.Matches(untaggedPinned));
+
+        // The All command clears the selection and notifies once.
+        filter.SelectAllCommand.Execute(null);
+        Equal(4, raised);
+        True(filter.IsAll);
+        True(filter.Matches(coop) && filter.Matches(multiplayer) && filter.Matches(untaggedPinned));
+
+        // Reset (the game-switch path) clears silently — the pane reloads anyway.
+        Chip(AchievementFlags.Missable).IsSelected = true;
+        Equal(5, raised);
+        filter.Reset();
+        Equal(5, raised);
+        True(filter.IsAll);
+        return Task.CompletedTask;
+    }
+
+    // The tag filter's wiring (0.54.17): every pane's predicate consults it AND
+    // search AND the state radios, every pane registers the flag properties for
+    // live re-evaluation, every game switch resets it, and the XAML carries the
+    // button, popup, new badges and new menu entries — all three platforms.
+    private static Task CheckTagFilterWiringAsync()
+    {
+        var root = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        foreach (var name in new[] { "MainViewModel.cs", "XboxViewModel.cs", "PsnViewModel.cs" })
+        {
+            var source = File.ReadAllText(Path.Combine(root, "ViewModels", name));
+            True(source.Contains(
+                "stateMatches && TagFilter.Matches(item) && AchievementTextFilter.Matches(",
+                StringComparison.Ordinal));
+            True(source.Contains("TagFilter.Changed += () => AchievementsView.Refresh()",
+                StringComparison.Ordinal));
+            True(source.Contains("TagFilter.Reset()", StringComparison.Ordinal));
+            True(source.Contains(
+                "foreach (var flagProperty in AchievementItemViewModel.FlagPropertyNames)",
+                StringComparison.Ordinal));
+        }
+
+        // The new tags mirror the original three: badge + menu checkmark in the
+        // shared row template, one routed command each.
+        var xaml = File.ReadAllText(Path.Combine(root, "App.xaml"));
+        Equal(2, xaml.Split("IsFlaggedCampaign").Length - 1);
+        Equal(2, xaml.Split("IsFlaggedMultiplayer").Length - 1);
+        Equal(2, xaml.Split("IsFlaggedMissable").Length - 1);
+        Equal(1, xaml.Split("FlagCampaignCommand").Length - 1);
+        Equal(1, xaml.Split("FlagMultiplayerCommand").Length - 1);
+        Equal(1, xaml.Split("FlagMissableCommand").Length - 1);
+        True(xaml.Contains("x:Key=\"TagFilterPopupTemplate\"", StringComparison.Ordinal));
+
+        // One button + one overlay popup per platform pane, sharing the handler.
+        var window = File.ReadAllText(Path.Combine(root, "MainWindow.xaml"));
+        Equal(3, window.Split("{StaticResource TagFilterPopupTemplate}").Length - 1);
+        Equal(3, window.Split("OnOpenTagFilter").Length - 1);
+        Equal(3, window.Split("TagFilter.ButtonText").Length - 1);
+        var windowCode = File.ReadAllText(Path.Combine(root, "MainWindow.xaml.cs"));
+        True(windowCode.Contains("popup.IsOpen = true", StringComparison.Ordinal));
         return Task.CompletedTask;
     }
 

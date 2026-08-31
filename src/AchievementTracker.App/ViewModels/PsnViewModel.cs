@@ -135,9 +135,12 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
                 "Pinned" => item.IsPinned,
                 _ => true,
             };
-            return stateMatches && AchievementTextFilter.Matches(
+            // The tag filter ANDs with state and search; pinned rows get no
+            // exemption (owner decision, 31 August 2026).
+            return stateMatches && TagFilter.Matches(item) && AchievementTextFilter.Matches(
                 AchievementSearchText, item.DisplayNameText, item.DescriptionText);
         };
+        TagFilter.Changed += () => AchievementsView.Refresh();
         // Group rank leads so content groups order base-first with rows sorting
         // by the existing buckets INSIDE their group; on an ungrouped title every
         // rank is 0 and ordering is byte-identical to the pre-grouping list.
@@ -153,6 +156,10 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
             liveAch.LiveFilteringProperties.Add(nameof(AchievementItemViewModel.DescriptionText));
             // Unpinning under the Pinned filter removes the row live (0.49.22).
             liveAch.LiveFilteringProperties.Add(nameof(AchievementItemViewModel.IsPinned));
+            // Tagging under an active tag filter re-evaluates the row live
+            // (0.54.17, the IsPinned precedent).
+            foreach (var flagProperty in AchievementItemViewModel.FlagPropertyNames)
+                liveAch.LiveFilteringProperties.Add(flagProperty);
             liveAch.IsLiveFiltering = true;
         }
     }
@@ -161,6 +168,9 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
     public ObservableCollection<AchievementItemViewModel> Achievements { get; } = [];
     public ICollectionView GamesView { get; }
     public ICollectionView AchievementsView { get; }
+
+    /// <summary>This pane's tag filter (0.54.17); the popup binds to it.</summary>
+    public TagFilterViewModel TagFilter { get; } = new();
 
     [ObservableProperty]
     private bool isConfigured;
@@ -1414,6 +1424,9 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
 
     partial void OnSelectedGameChanged(PsnGameItemViewModel? value)
     {
+        // Back to All on every game switch (owner decision, 31 August 2026) —
+        // unlike the state radios, which persist while browsing.
+        TagFilter.Reset();
         AchievementSearchText = "";
         // Hours follow the selection immediately; the session line is nulled rather than
         // recomputed so the previous game's timer never flashes under the new name — the

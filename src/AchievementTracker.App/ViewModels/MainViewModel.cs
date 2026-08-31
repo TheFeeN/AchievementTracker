@@ -76,9 +76,12 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                 "Pinned" => item.IsPinned,
                 _ => true,
             };
-            return stateMatches && AchievementTextFilter.Matches(
+            // The tag filter ANDs with state and search; pinned rows get no
+            // exemption (owner decision, 31 August 2026).
+            return stateMatches && TagFilter.Matches(item) && AchievementTextFilter.Matches(
                 AchievementSearchText, item.DisplayNameText, item.DescriptionText);
         };
+        TagFilter.Changed += () => AchievementsView.Refresh();
         // Pinned first, then locked by closeness to unlocking, then untracked
         // locked, then unlocked (newest first). Live so pins/unlocks re-sort.
         // Group rank leads (see PsnViewModel): all-zero when flat, so ordering
@@ -95,6 +98,10 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             liveAch.LiveFilteringProperties.Add(nameof(AchievementItemViewModel.DescriptionText));
             // Unpinning under the Pinned filter removes the row live (0.49.22).
             liveAch.LiveFilteringProperties.Add(nameof(AchievementItemViewModel.IsPinned));
+            // Tagging under an active tag filter re-evaluates the row live
+            // (0.54.17, the IsPinned precedent).
+            foreach (var flagProperty in AchievementItemViewModel.FlagPropertyNames)
+                liveAch.LiveFilteringProperties.Add(flagProperty);
             liveAch.IsLiveFiltering = true;
         }
 
@@ -1477,9 +1484,13 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         _cache.SetPinned(_settings.SteamId64!, SelectedGame.AppId, item.ApiName, item.IsPinned);
     }
 
+    /// <summary>This pane's tag filter (0.54.17); the popup binds to it.</summary>
+    public TagFilterViewModel TagFilter { get; } = new();
+
     // The v12 flags (right-click menu, owner decision 1 Aug 2026): one command per
     // fixed flag because a MenuItem carries a single parameter, all routing by the
-    // row's StateKey exactly like TogglePin.
+    // row's StateKey exactly like TogglePin. The vocabulary grew to six on
+    // 31 August 2026 (tag-filter feature, same owner).
     [RelayCommand]
     private void FlagUnobtainable(AchievementItemViewModel? item) =>
         ToggleFlag(item, AchievementFlags.Unobtainable);
@@ -1491,6 +1502,18 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     [RelayCommand]
     private void FlagGlitched(AchievementItemViewModel? item) =>
         ToggleFlag(item, AchievementFlags.Glitched);
+
+    [RelayCommand]
+    private void FlagCampaign(AchievementItemViewModel? item) =>
+        ToggleFlag(item, AchievementFlags.Campaign);
+
+    [RelayCommand]
+    private void FlagMultiplayer(AchievementItemViewModel? item) =>
+        ToggleFlag(item, AchievementFlags.Multiplayer);
+
+    [RelayCommand]
+    private void FlagMissable(AchievementItemViewModel? item) =>
+        ToggleFlag(item, AchievementFlags.Missable);
 
     private void ToggleFlag(AchievementItemViewModel? item, string flag)
     {
@@ -3345,6 +3368,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     partial void OnSelectedGameChanged(GameItemViewModel? value)
     {
         AchievementSearchText = "";
+        // Back to All on every game switch (owner decision, 31 August 2026) —
+        // unlike the state radios, which persist while browsing.
+        TagFilter.Reset();
         // The hours line changes with the selection immediately; the session line is
         // nulled rather than recomputed so the previous game's timer can never flash
         // under the new name — the next 1 s tick restores it when this IS the tracked game.

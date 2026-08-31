@@ -660,6 +660,16 @@ public partial class MainWindow : Window
         if (dialog.ShowDialog() == true) _ = viewModel.Stats.RefreshAsync();
     }
 
+    /// <summary>The tag-filter button (0.54.17): each pane's button carries its own
+    /// Popup in Tag, so one handler serves all three platforms. The popup is an
+    /// overlay (StaysOpen=False) — opening it moves no layout, the owner's
+    /// constraint, and clicking outside closes it.</summary>
+    private void OnOpenTagFilter(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: System.Windows.Controls.Primitives.Popup popup })
+            popup.IsOpen = true;
+    }
+
     /// <summary>Now-playing toast click: restore from minimized, front and focus the
     /// window, select the platform's tab, and show its running game.</summary>
     private void OpenRunningGame(int platformTabIndex, System.Windows.Input.ICommand viewRunningGame)

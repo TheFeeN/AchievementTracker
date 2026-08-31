@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.54.16`, 28 August 2026.**
+**Latest build: `0.54.17`, 31 August 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -74,6 +74,16 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.54.17`) **Tag achievements by how they are earned, and filter by your tags**
+
+  Right-click an achievement to tag it: Campaign, Co-op, Multiplayer, Missable, Glitched or
+  Unobtainable. The first three tags are new; tagging itself has quietly been in the app
+  since `0.51.0`. New in this build is the Tags button under each
+  game's Refresh button: tick any mix of tags (or Untagged) to show only those achievements,
+  on top of whatever the Locked/Unlocked/Pinned filter and search are already doing. Tags are
+  your own notes, kept on your machine, and they stay on an achievement after you unlock it,
+  so you can still answer "was that one co-op?" for a friend later.
 
 - (`0.54.16`) **Steam works without public game details**
 

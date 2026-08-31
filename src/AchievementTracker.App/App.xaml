@@ -88,6 +88,108 @@
                 <Setter Property="VerticalAlignment" Value="Center" />
             </Style>
 
+            <!-- The 0.54.17 tag-filter chips (owner's mock pick, "Option D"):
+                 rounded toggles, muted at rest, accent when ticked. -->
+            <Style x:Key="TagChip" TargetType="ToggleButton">
+                <Setter Property="Foreground" Value="{StaticResource TextMuted}" />
+                <Setter Property="Cursor" Value="Hand" />
+                <Setter Property="Margin" Value="0,0,6,6" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ToggleButton">
+                            <Border x:Name="Chrome" Background="Transparent"
+                                    BorderBrush="{DynamicResource BorderMuted}" BorderThickness="1"
+                                    CornerRadius="11" Padding="9,3">
+                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                  TextBlock.FontSize="12" />
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Chrome" Property="Background"
+                                            Value="{DynamicResource BgItem}" />
+                                </Trigger>
+                                <Trigger Property="IsChecked" Value="True">
+                                    <Setter TargetName="Chrome" Property="BorderBrush" Value="{StaticResource Accent}" />
+                                    <Setter TargetName="Chrome" Property="Background" Value="#1FF28C28" />
+                                    <Setter Property="Foreground" Value="{StaticResource Accent}" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <!-- The exclusive All chip: lit while no tag chip is ticked, and
+                 ticking it clears the selection (owner decision). -->
+            <Style x:Key="TagChipAll" TargetType="Button">
+                <Setter Property="Foreground" Value="{StaticResource TextMuted}" />
+                <Setter Property="Cursor" Value="Hand" />
+                <Setter Property="Margin" Value="0,0,6,6" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Border x:Name="Chrome" Background="Transparent"
+                                    BorderBrush="{DynamicResource BorderMuted}" BorderThickness="1"
+                                    CornerRadius="11" Padding="9,3">
+                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                  TextBlock.FontSize="12" />
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Chrome" Property="Background"
+                                            Value="{DynamicResource BgItem}" />
+                                </Trigger>
+                                <DataTrigger Binding="{Binding IsAll}" Value="True">
+                                    <Setter TargetName="Chrome" Property="BorderBrush" Value="{StaticResource Accent}" />
+                                    <Setter TargetName="Chrome" Property="Background" Value="#1FF28C28" />
+                                    <Setter Property="Foreground" Value="{StaticResource Accent}" />
+                                </DataTrigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <!-- The tag-filter popup body, shared by all three platform panes.
+                 DataContext is the pane's TagFilterViewModel. Shadow underlay on a
+                 childless sibling per the 0.52.62 ClearType precedent. -->
+            <DataTemplate x:Key="TagFilterPopupTemplate">
+                <Grid Margin="0,4,10,10">
+                    <Border Background="{DynamicResource BgPanel}" BorderBrush="{DynamicResource BorderMuted}"
+                            BorderThickness="1" CornerRadius="8">
+                        <Border.Effect>
+                            <DropShadowEffect BlurRadius="10" ShadowDepth="2" Opacity="0.5" />
+                        </Border.Effect>
+                    </Border>
+                    <Border Background="{DynamicResource BgPanel}" BorderBrush="{DynamicResource BorderMuted}"
+                            BorderThickness="1" CornerRadius="8" Padding="10,10,4,8">
+                        <StackPanel MaxWidth="252">
+                            <Button Style="{StaticResource TagChipAll}" Content="All"
+                                    HorizontalAlignment="Left" Command="{Binding SelectAllCommand}"
+                                    ToolTip="Show every achievement (clears the ticked tags)"
+                                    AutomationProperties.Name="Tag filter: all" />
+                            <ItemsControl ItemsSource="{Binding Chips}">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <WrapPanel />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <ToggleButton Style="{StaticResource TagChip}" Content="{Binding Label}"
+                                                      IsChecked="{Binding IsSelected}"
+                                                      AutomationProperties.Name="{Binding Label}" />
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock Text="Ticked tags combine. Right-click an achievement to tag it."
+                                       Foreground="{StaticResource TextMuted}" FontSize="11"
+                                       TextWrapping="Wrap" Margin="1,4,6,0" />
+                        </StackPanel>
+                    </Border>
+                </Grid>
+            </DataTemplate>
+
             <!-- Themed scroll bars: thin, darker track, accent thumb. The implicit
                  style restyles every ScrollViewer in the app (lists, settings tabs). -->
             <Style x:Key="ScrollBarPageButton" TargetType="RepeatButton">
@@ -666,19 +768,34 @@
                     <!-- The v12 flags (owner decision 1 Aug 2026): right-click is the one
                          entry point, mirroring the group-header rename menu's
                          PlacementTarget.Tag command routing. -->
+                    <!-- Menu order is the owner's (31 August 2026): mode tags
+                         first, separator, then the maintenance pair. -->
                     <Border.ContextMenu>
                         <ContextMenu>
-                            <MenuItem Header="⛔ Unobtainable (servers down)"
-                                      IsChecked="{Binding PlacementTarget.DataContext.IsFlaggedUnobtainable, RelativeSource={RelativeSource AncestorType=ContextMenu}, Mode=OneWay}"
-                                      Command="{Binding PlacementTarget.Tag.FlagUnobtainableCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                            <MenuItem Header="📖 Campaign"
+                                      IsChecked="{Binding PlacementTarget.DataContext.IsFlaggedCampaign, RelativeSource={RelativeSource AncestorType=ContextMenu}, Mode=OneWay}"
+                                      Command="{Binding PlacementTarget.Tag.FlagCampaignCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
                                       CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
                             <MenuItem Header="🤝 Co-op / partner needed"
                                       IsChecked="{Binding PlacementTarget.DataContext.IsFlaggedCoop, RelativeSource={RelativeSource AncestorType=ContextMenu}, Mode=OneWay}"
                                       Command="{Binding PlacementTarget.Tag.FlagCoopCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
                                       CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                            <MenuItem Header="🌐 Multiplayer (other players needed)"
+                                      IsChecked="{Binding PlacementTarget.DataContext.IsFlaggedMultiplayer, RelativeSource={RelativeSource AncestorType=ContextMenu}, Mode=OneWay}"
+                                      Command="{Binding PlacementTarget.Tag.FlagMultiplayerCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                      CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                            <MenuItem Header="⏳ Missable"
+                                      IsChecked="{Binding PlacementTarget.DataContext.IsFlaggedMissable, RelativeSource={RelativeSource AncestorType=ContextMenu}, Mode=OneWay}"
+                                      Command="{Binding PlacementTarget.Tag.FlagMissableCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                      CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                            <Separator />
                             <MenuItem Header="⚠ Glitched"
                                       IsChecked="{Binding PlacementTarget.DataContext.IsFlaggedGlitched, RelativeSource={RelativeSource AncestorType=ContextMenu}, Mode=OneWay}"
                                       Command="{Binding PlacementTarget.Tag.FlagGlitchedCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                      CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                            <MenuItem Header="⛔ Unobtainable (servers down)"
+                                      IsChecked="{Binding PlacementTarget.DataContext.IsFlaggedUnobtainable, RelativeSource={RelativeSource AncestorType=ContextMenu}, Mode=OneWay}"
+                                      Command="{Binding PlacementTarget.Tag.FlagUnobtainableCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
                                       CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
                         </ContextMenu>
                     </Border.ContextMenu>
@@ -708,16 +825,26 @@
                                 <TextBlock Text="  ★ rare" Foreground="{StaticResource RareGold}"
                                            FontSize="11" VerticalAlignment="Center"
                                            Visibility="{Binding IsRare, Converter={StaticResource BoolToVis}}" />
-                                <!-- v12 flag badges: row display only (no filter, no sort). -->
-                                <TextBlock Text="  ⛔ unobtainable" Foreground="{StaticResource TextMuted}"
-                                           FontSize="11" VerticalAlignment="Center" ToolTip="Flagged: unobtainable (servers down)"
-                                           Visibility="{Binding IsFlaggedUnobtainable, Converter={StaticResource BoolToVis}}" />
+                                <!-- Flag badges (v12; the 0.54.17 tag filter reads
+                                     the same flags). Badge order mirrors the menu. -->
+                                <TextBlock Text="  📖 campaign" Foreground="{StaticResource TextMuted}"
+                                           FontSize="11" VerticalAlignment="Center" ToolTip="Tagged: campaign"
+                                           Visibility="{Binding IsFlaggedCampaign, Converter={StaticResource BoolToVis}}" />
                                 <TextBlock Text="  🤝 co-op" Foreground="{StaticResource TextMuted}"
-                                           FontSize="11" VerticalAlignment="Center" ToolTip="Flagged: co-op / partner needed"
+                                           FontSize="11" VerticalAlignment="Center" ToolTip="Tagged: co-op / partner needed"
                                            Visibility="{Binding IsFlaggedCoop, Converter={StaticResource BoolToVis}}" />
+                                <TextBlock Text="  🌐 multiplayer" Foreground="{StaticResource TextMuted}"
+                                           FontSize="11" VerticalAlignment="Center" ToolTip="Tagged: multiplayer (other players needed)"
+                                           Visibility="{Binding IsFlaggedMultiplayer, Converter={StaticResource BoolToVis}}" />
+                                <TextBlock Text="  ⏳ missable" Foreground="{StaticResource TextMuted}"
+                                           FontSize="11" VerticalAlignment="Center" ToolTip="Tagged: missable"
+                                           Visibility="{Binding IsFlaggedMissable, Converter={StaticResource BoolToVis}}" />
                                 <TextBlock Text="  ⚠ glitched" Foreground="{StaticResource TextMuted}"
-                                           FontSize="11" VerticalAlignment="Center" ToolTip="Flagged: glitched"
+                                           FontSize="11" VerticalAlignment="Center" ToolTip="Tagged: glitched"
                                            Visibility="{Binding IsFlaggedGlitched, Converter={StaticResource BoolToVis}}" />
+                                <TextBlock Text="  ⛔ unobtainable" Foreground="{StaticResource TextMuted}"
+                                           FontSize="11" VerticalAlignment="Center" ToolTip="Tagged: unobtainable (servers down)"
+                                           Visibility="{Binding IsFlaggedUnobtainable, Converter={StaticResource BoolToVis}}" />
                             </StackPanel>
                             <TextBlock Text="{Binding DescriptionText}" Foreground="{StaticResource TextMuted}"
                                        FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0" />

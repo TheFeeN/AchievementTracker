@@ -190,8 +190,9 @@ public partial class AchievementItemViewModel : ObservableObject
 
     public string PinText => IsPinned ? "📌 Unpin" : "📌 Pin";
 
-    // Owner-authored flags (the v12 pair, flags-only v1): row badges and the
-    // right-click menu checkmarks only — no filter, no sort effect, and the
+    // Owner-authored flags (the v12 pair; vocabulary reopened 31 August 2026):
+    // row badges, the right-click menu checkmarks, and since 0.54.17 the
+    // per-game tag filter reads them too — no sort effect, and the
     // effectively-complete courtesy lives on the game row, not here.
     [ObservableProperty]
     private bool isFlaggedUnobtainable;
@@ -202,12 +203,37 @@ public partial class AchievementItemViewModel : ObservableObject
     [ObservableProperty]
     private bool isFlaggedGlitched;
 
-    /// <summary>Stamps the three flag badges from a stored flag set at row build.</summary>
+    [ObservableProperty]
+    private bool isFlaggedCampaign;
+
+    [ObservableProperty]
+    private bool isFlaggedMultiplayer;
+
+    [ObservableProperty]
+    private bool isFlaggedMissable;
+
+    /// <summary>The flag property names each pane registers for live filtering,
+    /// so tagging a row under an active tag filter re-evaluates it in place.</summary>
+    public static readonly IReadOnlyList<string> FlagPropertyNames =
+    [
+        nameof(IsFlaggedUnobtainable), nameof(IsFlaggedCoop), nameof(IsFlaggedGlitched),
+        nameof(IsFlaggedCampaign), nameof(IsFlaggedMultiplayer), nameof(IsFlaggedMissable),
+    ];
+
+    /// <summary>True when the row carries no flag at all (the filter's Untagged chip).</summary>
+    public bool HasAnyFlag =>
+        IsFlaggedUnobtainable || IsFlaggedCoop || IsFlaggedGlitched ||
+        IsFlaggedCampaign || IsFlaggedMultiplayer || IsFlaggedMissable;
+
+    /// <summary>Stamps the flag badges from a stored flag set at row build.</summary>
     public void ApplyFlags(IReadOnlySet<string>? flags)
     {
         IsFlaggedUnobtainable = flags?.Contains(AchievementFlags.Unobtainable) == true;
         IsFlaggedCoop = flags?.Contains(AchievementFlags.Coop) == true;
         IsFlaggedGlitched = flags?.Contains(AchievementFlags.Glitched) == true;
+        IsFlaggedCampaign = flags?.Contains(AchievementFlags.Campaign) == true;
+        IsFlaggedMultiplayer = flags?.Contains(AchievementFlags.Multiplayer) == true;
+        IsFlaggedMissable = flags?.Contains(AchievementFlags.Missable) == true;
     }
 
     public bool HasFlag(string flag) => flag switch
@@ -215,6 +241,9 @@ public partial class AchievementItemViewModel : ObservableObject
         AchievementFlags.Unobtainable => IsFlaggedUnobtainable,
         AchievementFlags.Coop => IsFlaggedCoop,
         AchievementFlags.Glitched => IsFlaggedGlitched,
+        AchievementFlags.Campaign => IsFlaggedCampaign,
+        AchievementFlags.Multiplayer => IsFlaggedMultiplayer,
+        AchievementFlags.Missable => IsFlaggedMissable,
         _ => false,
     };
 
@@ -225,6 +254,9 @@ public partial class AchievementItemViewModel : ObservableObject
             case AchievementFlags.Unobtainable: IsFlaggedUnobtainable = value; break;
             case AchievementFlags.Coop: IsFlaggedCoop = value; break;
             case AchievementFlags.Glitched: IsFlaggedGlitched = value; break;
+            case AchievementFlags.Campaign: IsFlaggedCampaign = value; break;
+            case AchievementFlags.Multiplayer: IsFlaggedMultiplayer = value; break;
+            case AchievementFlags.Missable: IsFlaggedMissable = value; break;
         }
     }
 

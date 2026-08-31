@@ -278,13 +278,33 @@
                                 </Grid.RowDefinitions>
 
                                 <DockPanel Grid.Row="0" Margin="0,0,0,10">
-                                    <Button DockPanel.Dock="Right" Content="✕" Style="{StaticResource ActionButton}"
-                                            VerticalAlignment="Top" Margin="8,0,0,0"
-                                            Command="{Binding ClearSelectedGameCommand}"
-                                            AutomationProperties.Name="Deselect game"
-                                            ToolTip="Close this game's achievement list" />
-                                    <Button DockPanel.Dock="Right" Content="Refresh" Style="{StaticResource ActionButton}"
-                                            VerticalAlignment="Top" Command="{Binding RefreshGameCommand}" />
+                                    <!-- 0.54.17: Refresh/✕ move into a column so the tag-filter
+                                         button can sit beneath them in the header's dead space —
+                                         the header must not grow (owner constraint), so the
+                                         button stays small and the chips live in an overlay
+                                         Popup, never in the layout. -->
+                                    <StackPanel DockPanel.Dock="Right" VerticalAlignment="Top">
+                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                            <Button Content="Refresh" Style="{StaticResource ActionButton}"
+                                                    Command="{Binding RefreshGameCommand}" />
+                                            <Button Content="✕" Style="{StaticResource ActionButton}" Margin="8,0,0,0"
+                                                    Command="{Binding ClearSelectedGameCommand}"
+                                                    AutomationProperties.Name="Deselect game"
+                                                    ToolTip="Close this game's achievement list" />
+                                        </StackPanel>
+                                        <Popup x:Name="SteamTagPopup" Placement="Bottom" StaysOpen="False"
+                                               AllowsTransparency="True"
+                                               PlacementTarget="{Binding ElementName=SteamTagButton}">
+                                            <ContentControl Content="{Binding TagFilter}"
+                                                            ContentTemplate="{StaticResource TagFilterPopupTemplate}" />
+                                        </Popup>
+                                        <Button x:Name="SteamTagButton" HorizontalAlignment="Right" Margin="0,5,0,0"
+                                                Style="{StaticResource ActionButton}" Padding="8,1" FontSize="11"
+                                                Content="{Binding TagFilter.ButtonText}"
+                                                Tag="{x:Reference SteamTagPopup}" Click="OnOpenTagFilter"
+                                                AutomationProperties.Name="Tag filter"
+                                                ToolTip="Show only achievements with the tags you pick. Right-click any achievement to tag it" />
+                                    </StackPanel>
                                     <StackPanel DockPanel.Dock="Right" Margin="0,2,10,0" VerticalAlignment="Top">
                                         <TextBlock Text="{Binding SelectedGameHoursLine}" FontSize="13" TextAlignment="Right"
                                                    Foreground="{StaticResource TextPrimary}"
@@ -510,13 +530,29 @@
                                     </Grid.RowDefinitions>
 
                                     <DockPanel Grid.Row="0" Margin="0,0,0,10">
-                                        <Button DockPanel.Dock="Right" Content="✕" Style="{StaticResource ActionButton}"
-                                                VerticalAlignment="Top" Margin="8,0,0,0"
-                                                Command="{Binding ClearSelectedGameCommand}"
-                                                AutomationProperties.Name="Deselect game"
-                                                ToolTip="Close this game's achievement list" />
-                                        <Button DockPanel.Dock="Right" Content="Refresh" Style="{StaticResource ActionButton}"
-                                                VerticalAlignment="Top" Command="{Binding RefreshGameCommand}" />
+                                        <!-- 0.54.17: same tag-filter column as the Steam header. -->
+                                        <StackPanel DockPanel.Dock="Right" VerticalAlignment="Top">
+                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                                <Button Content="Refresh" Style="{StaticResource ActionButton}"
+                                                        Command="{Binding RefreshGameCommand}" />
+                                                <Button Content="✕" Style="{StaticResource ActionButton}" Margin="8,0,0,0"
+                                                        Command="{Binding ClearSelectedGameCommand}"
+                                                        AutomationProperties.Name="Deselect game"
+                                                        ToolTip="Close this game's achievement list" />
+                                            </StackPanel>
+                                            <Popup x:Name="XboxTagPopup" Placement="Bottom" StaysOpen="False"
+                                                   AllowsTransparency="True"
+                                                   PlacementTarget="{Binding ElementName=XboxTagButton}">
+                                                <ContentControl Content="{Binding TagFilter}"
+                                                                ContentTemplate="{StaticResource TagFilterPopupTemplate}" />
+                                            </Popup>
+                                            <Button x:Name="XboxTagButton" HorizontalAlignment="Right" Margin="0,5,0,0"
+                                                    Style="{StaticResource ActionButton}" Padding="8,1" FontSize="11"
+                                                    Content="{Binding TagFilter.ButtonText}"
+                                                    Tag="{x:Reference XboxTagPopup}" Click="OnOpenTagFilter"
+                                                    AutomationProperties.Name="Tag filter"
+                                                    ToolTip="Show only achievements with the tags you pick. Right-click any achievement to tag it" />
+                                        </StackPanel>
                                         <StackPanel DockPanel.Dock="Right" Margin="0,2,10,0" VerticalAlignment="Top">
                                             <TextBlock Text="{Binding SelectedGameHoursLine}" FontSize="13" TextAlignment="Right"
                                                        Foreground="{StaticResource TextPrimary}"
@@ -757,13 +793,29 @@
                                 </Grid.RowDefinitions>
 
                                 <DockPanel Grid.Row="0" Margin="0,0,0,10">
-                                    <Button DockPanel.Dock="Right" Content="✕" Style="{StaticResource ActionButton}"
-                                            VerticalAlignment="Top" Margin="8,0,0,0"
-                                            Command="{Binding ClearSelectedGameCommand}"
-                                            AutomationProperties.Name="Deselect game"
-                                            ToolTip="Close this game's trophy list" />
-                                    <Button DockPanel.Dock="Right" Content="Refresh" Style="{StaticResource ActionButton}"
-                                            VerticalAlignment="Top" Command="{Binding RefreshGameCommand}" />
+                                    <!-- 0.54.17: same tag-filter column as the Steam header. -->
+                                    <StackPanel DockPanel.Dock="Right" VerticalAlignment="Top">
+                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                            <Button Content="Refresh" Style="{StaticResource ActionButton}"
+                                                    Command="{Binding RefreshGameCommand}" />
+                                            <Button Content="✕" Style="{StaticResource ActionButton}" Margin="8,0,0,0"
+                                                    Command="{Binding ClearSelectedGameCommand}"
+                                                    AutomationProperties.Name="Deselect game"
+                                                    ToolTip="Close this game's trophy list" />
+                                        </StackPanel>
+                                        <Popup x:Name="PsnTagPopup" Placement="Bottom" StaysOpen="False"
+                                               AllowsTransparency="True"
+                                               PlacementTarget="{Binding ElementName=PsnTagButton}">
+                                            <ContentControl Content="{Binding TagFilter}"
+                                                            ContentTemplate="{StaticResource TagFilterPopupTemplate}" />
+                                        </Popup>
+                                        <Button x:Name="PsnTagButton" HorizontalAlignment="Right" Margin="0,5,0,0"
+                                                Style="{StaticResource ActionButton}" Padding="8,1" FontSize="11"
+                                                Content="{Binding TagFilter.ButtonText}"
+                                                Tag="{x:Reference PsnTagPopup}" Click="OnOpenTagFilter"
+                                                AutomationProperties.Name="Tag filter"
+                                                ToolTip="Show only trophies with the tags you pick. Right-click any trophy to tag it" />
+                                    </StackPanel>
                                     <StackPanel DockPanel.Dock="Right" Margin="0,2,10,0" VerticalAlignment="Top">
                                         <TextBlock Text="{Binding SelectedGameHoursLine}" FontSize="13" TextAlignment="Right"
                                                    Foreground="{StaticResource TextPrimary}"

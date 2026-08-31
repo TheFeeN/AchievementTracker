@@ -155,6 +155,19 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.54.17 — the tag rethink + per-game tag filter (owner design, 31 August 2026,
+        // settled by mock click-through: "Option D"). Also the discoverability ask — he
+        // had forgotten tagging existed, so the note names the right-click entry point.
+        new ReleaseNote(
+            "0.54.17",
+            new DateOnly(2026, 8, 31),
+            Features:
+            [
+                new NoteItem("Tag achievements by how they're earned: right-click one to mark it Campaign, Co-op, Multiplayer, Missable, Glitched or Unobtainable, then use the new Tags button under Refresh to show only the ones you picked. Tags are yours, per achievement, and stay after you unlock it.", InTesting: true),
+            ],
+            Fixes: [],
+            Improvements: []),
+
         // 0.54.16 — Steam local mode (owner request, 28 August 2026, from his friend's
         // Friends Only profile leaving the list empty). Marked unproven: nobody with a
         // non-public profile has run it yet.
