@@ -4,6 +4,7 @@
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:vm="clr-namespace:AchievementTracker.App.ViewModels"
+        xmlns:emoji="clr-namespace:Emoji.Wpf;assembly=Emoji.Wpf"
         mc:Ignorable="d"
         d:DataContext="{d:DesignInstance Type=vm:MainViewModel}"
         Title="Achievement Tracker" Icon="/Assets/app.ico" Height="800" Width="1260"
@@ -19,7 +20,7 @@
         <!-- Top bar -->
         <Border Grid.Row="0" Background="{DynamicResource BgPanel}" Padding="14,10">
             <DockPanel>
-                <TextBlock DockPanel.Dock="Left" x:Name="AppTitleText" Text="🏆 Achievement/Trophy Tracker"
+                <emoji:TextBlock DockPanel.Dock="Left" x:Name="AppTitleText" Text="🏆 Achievement/Trophy Tracker"
                            FontSize="16" FontWeight="Bold"
                            Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center" />
 
@@ -37,7 +38,7 @@
                          object, so WPF ignores a binding StringFormat there and shows the bare
                          value (owner-reported, 4 August 2026). TextBlock.Text is a string, so
                          the format applies. -->
-                    <TextBlock Text="{Binding StagedUpdateVersion, StringFormat='⬆ Update to {0}'}" />
+                    <emoji:TextBlock Text="{Binding StagedUpdateVersion, StringFormat='⬆ Update to {0}'}" />
                 </Button>
 
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
@@ -100,8 +101,11 @@
                              notifications remain in this top-centre area. -->
                         <!-- Always visible: the panel now holds the full unlock history,
                              not just this session's unlocks; the count shows unread. -->
-                        <Button Content="{Binding RecentUnlockButtonText}" Style="{StaticResource ActionButton}"
-                                Padding="10,2" Command="{Binding ToggleRecentUnlocksCommand}" />
+                        <Button Style="{StaticResource ActionButton}"
+                                Padding="10,2" Command="{Binding ToggleRecentUnlocksCommand}"
+                                AutomationProperties.Name="{Binding RecentUnlockButtonText}">
+                            <emoji:TextBlock Text="{Binding RecentUnlockButtonText}" />
+                        </Button>
                     </StackPanel>
 
                     <Button Command="{Binding ToggleRecentUnlocksCommand}" Padding="14,4"
@@ -300,10 +304,11 @@
                                         </Popup>
                                         <Button x:Name="SteamTagButton" HorizontalAlignment="Right" Margin="0,5,0,0"
                                                 Style="{StaticResource ActionButton}" Padding="8,1" FontSize="11"
-                                                Content="{Binding TagFilter.ButtonText}"
                                                 Tag="{x:Reference SteamTagPopup}" Click="OnOpenTagFilter"
                                                 AutomationProperties.Name="Tag filter"
-                                                ToolTip="Show only achievements with the tags you pick. Right-click any achievement to tag it" />
+                                                ToolTip="Show only achievements with the tags you pick. Right-click any achievement to tag it">
+                                            <emoji:TextBlock Text="{Binding TagFilter.ButtonText}" />
+                                        </Button>
                                     </StackPanel>
                                     <StackPanel DockPanel.Dock="Right" Margin="0,2,10,0" VerticalAlignment="Top">
                                         <TextBlock Text="{Binding SelectedGameHoursLine}" FontSize="13" TextAlignment="Right"
@@ -343,10 +348,13 @@
                                     <RadioButton Content="Unlocked" GroupName="Filter"
                                                  Style="{StaticResource FilterRadio}"
                                                  Command="{Binding SetFilterCommand}" CommandParameter="Unlocked" />
-                                    <RadioButton Content="📌 Pinned" GroupName="Filter"
+                                    <RadioButton GroupName="Filter"
                                                  Style="{StaticResource FilterRadio}"
                                                  Command="{Binding SetFilterCommand}" CommandParameter="Pinned"
-                                                 ToolTip="Only the achievements you've pinned" />
+                                                 AutomationProperties.Name="Pinned"
+                                                 ToolTip="Only the achievements you've pinned">
+                                        <emoji:TextBlock Text="📌 Pinned" />
+                                    </RadioButton>
                                 </StackPanel>
 
                                 <Grid Grid.Row="2" Margin="0,0,0,8">
@@ -427,8 +435,8 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="⚠" Foreground="#E8A33D" FontWeight="Bold"
-                                       Margin="0,0,8,0" VerticalAlignment="Center" />
+                            <emoji:TextBlock Grid.Column="0" Text="⚠" Foreground="#E8A33D" FontWeight="Bold"
+                                             Margin="0,0,8,0" VerticalAlignment="Center" />
                             <TextBlock Grid.Column="1" Text="{Binding ConnectionAlert}" Foreground="#E8A33D"
                                        FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" />
                             <Button Grid.Column="2" Content="Open Settings" Style="{StaticResource ActionButton}"
@@ -548,10 +556,11 @@
                                             </Popup>
                                             <Button x:Name="XboxTagButton" HorizontalAlignment="Right" Margin="0,5,0,0"
                                                     Style="{StaticResource ActionButton}" Padding="8,1" FontSize="11"
-                                                    Content="{Binding TagFilter.ButtonText}"
                                                     Tag="{x:Reference XboxTagPopup}" Click="OnOpenTagFilter"
                                                     AutomationProperties.Name="Tag filter"
-                                                    ToolTip="Show only achievements with the tags you pick. Right-click any achievement to tag it" />
+                                                    ToolTip="Show only achievements with the tags you pick. Right-click any achievement to tag it">
+                                                <emoji:TextBlock Text="{Binding TagFilter.ButtonText}" />
+                                            </Button>
                                         </StackPanel>
                                         <StackPanel DockPanel.Dock="Right" Margin="0,2,10,0" VerticalAlignment="Top">
                                             <TextBlock Text="{Binding SelectedGameHoursLine}" FontSize="13" TextAlignment="Right"
@@ -591,10 +600,13 @@
                                         <RadioButton Content="Unlocked" GroupName="XboxFilter"
                                                      Style="{StaticResource FilterRadio}"
                                                      Command="{Binding SetFilterCommand}" CommandParameter="Unlocked" />
-                                        <RadioButton Content="📌 Pinned" GroupName="XboxFilter"
+                                        <RadioButton GroupName="XboxFilter"
                                                      Style="{StaticResource FilterRadio}"
                                                      Command="{Binding SetFilterCommand}" CommandParameter="Pinned"
-                                                     ToolTip="Only the achievements you've pinned" />
+                                                     AutomationProperties.Name="Pinned"
+                                                     ToolTip="Only the achievements you've pinned">
+                                            <emoji:TextBlock Text="📌 Pinned" />
+                                        </RadioButton>
                                     </StackPanel>
 
                                     <Grid Grid.Row="2" Margin="0,0,0,8">
@@ -696,8 +708,8 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="⚠" Foreground="#E8A33D" FontWeight="Bold"
-                                       Margin="0,0,8,0" VerticalAlignment="Center" />
+                            <emoji:TextBlock Grid.Column="0" Text="⚠" Foreground="#E8A33D" FontWeight="Bold"
+                                             Margin="0,0,8,0" VerticalAlignment="Center" />
                             <TextBlock Grid.Column="1" Text="{Binding ConnectionAlert}" Foreground="#E8A33D"
                                        FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" />
                             <Button Grid.Column="2" Content="Open Settings" Style="{StaticResource ActionButton}"
@@ -811,10 +823,11 @@
                                         </Popup>
                                         <Button x:Name="PsnTagButton" HorizontalAlignment="Right" Margin="0,5,0,0"
                                                 Style="{StaticResource ActionButton}" Padding="8,1" FontSize="11"
-                                                Content="{Binding TagFilter.ButtonText}"
                                                 Tag="{x:Reference PsnTagPopup}" Click="OnOpenTagFilter"
                                                 AutomationProperties.Name="Tag filter"
-                                                ToolTip="Show only trophies with the tags you pick. Right-click any trophy to tag it" />
+                                                ToolTip="Show only trophies with the tags you pick. Right-click any trophy to tag it">
+                                            <emoji:TextBlock Text="{Binding TagFilter.ButtonText}" />
+                                        </Button>
                                     </StackPanel>
                                     <StackPanel DockPanel.Dock="Right" Margin="0,2,10,0" VerticalAlignment="Top">
                                         <TextBlock Text="{Binding SelectedGameHoursLine}" FontSize="13" TextAlignment="Right"
@@ -854,10 +867,13 @@
                                     <RadioButton Content="Earned" GroupName="PsnFilter"
                                                  Style="{StaticResource FilterRadio}"
                                                  Command="{Binding SetFilterCommand}" CommandParameter="Unlocked" />
-                                    <RadioButton Content="📌 Pinned" GroupName="PsnFilter"
+                                    <RadioButton GroupName="PsnFilter"
                                                  Style="{StaticResource FilterRadio}"
                                                  Command="{Binding SetFilterCommand}" CommandParameter="Pinned"
-                                                 ToolTip="Only the trophies you've pinned" />
+                                                 AutomationProperties.Name="Pinned"
+                                                 ToolTip="Only the trophies you've pinned">
+                                        <emoji:TextBlock Text="📌 Pinned" />
+                                    </RadioButton>
                                 </StackPanel>
 
                                 <Grid Grid.Row="2" Margin="0,0,0,8">
@@ -1106,10 +1122,10 @@
                                                            Foreground="{StaticResource TextMuted}"
                                                            TextTrimming="CharacterEllipsis" Margin="0,0,10,0"
                                                            VerticalAlignment="Center" />
-                                                <TextBlock Grid.Column="2" Text="{Binding Name}"
-                                                           Foreground="{StaticResource TextPrimary}"
-                                                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
-                                                           ToolTip="{Binding DetailText}" />
+                                                <emoji:TextBlock Grid.Column="2" Text="{Binding Name}"
+                                                                 Foreground="{StaticResource TextPrimary}"
+                                                                 TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                                                 ToolTip="{Binding DetailText}" />
                                                 <TextBlock Grid.Column="3" Text="{Binding DateText}"
                                                            Foreground="{StaticResource TextMuted}" Margin="12,0,0,0"
                                                            VerticalAlignment="Center" />
@@ -1302,10 +1318,10 @@
                                                            Foreground="{StaticResource TextMuted}"
                                                            TextTrimming="CharacterEllipsis" Margin="0,0,10,0"
                                                            VerticalAlignment="Center" />
-                                                <TextBlock Grid.Column="2" Text="{Binding Name}"
-                                                           Foreground="{StaticResource TextPrimary}"
-                                                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
-                                                           ToolTip="{Binding DetailText}" />
+                                                <emoji:TextBlock Grid.Column="2" Text="{Binding Name}"
+                                                                 Foreground="{StaticResource TextPrimary}"
+                                                                 TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                                                 ToolTip="{Binding DetailText}" />
                                                 <TextBlock Grid.Column="3" Text="{Binding TimeText}"
                                                            Foreground="{StaticResource TextMuted}" Margin="12,0,0,0"
                                                            VerticalAlignment="Center" />
@@ -1356,10 +1372,10 @@
                                                            Foreground="{StaticResource TextMuted}"
                                                            TextTrimming="CharacterEllipsis" Margin="0,0,10,0"
                                                            VerticalAlignment="Center" />
-                                                <TextBlock Grid.Column="2" Text="{Binding Name}"
-                                                           Foreground="{StaticResource TextPrimary}"
-                                                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
-                                                           ToolTip="{Binding DetailText}" />
+                                                <emoji:TextBlock Grid.Column="2" Text="{Binding Name}"
+                                                                 Foreground="{StaticResource TextPrimary}"
+                                                                 TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                                                 ToolTip="{Binding DetailText}" />
                                                 <TextBlock Grid.Column="3" Text="{Binding DateText}"
                                                            Foreground="{StaticResource TextMuted}" Margin="12,0,0,0"
                                                            VerticalAlignment="Center" />
@@ -1672,10 +1688,10 @@
                                                                        Foreground="{StaticResource TextMuted}"
                                                                        TextTrimming="CharacterEllipsis"
                                                                        Margin="0,0,10,0" VerticalAlignment="Center" />
-                                                            <TextBlock Grid.Column="2" Text="{Binding Name}"
-                                                                       Foreground="{StaticResource TextPrimary}"
-                                                                       TextTrimming="CharacterEllipsis"
-                                                                       VerticalAlignment="Center" />
+                                                            <emoji:TextBlock Grid.Column="2" Text="{Binding Name}"
+                                                                             Foreground="{StaticResource TextPrimary}"
+                                                                             TextTrimming="CharacterEllipsis"
+                                                                             VerticalAlignment="Center" />
                                                             <TextBlock Grid.Column="3" Text="{Binding DetailText}"
                                                                        Foreground="{StaticResource RareGold}"
                                                                        Margin="12,0,0,0" VerticalAlignment="Center" />

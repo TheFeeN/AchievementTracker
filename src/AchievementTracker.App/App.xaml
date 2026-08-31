@@ -757,7 +757,7 @@
                     <StackPanel Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center">
                         <TextBlock Text="{Binding Name}" Foreground="{StaticResource TextPrimary}"
                                    TextTrimming="CharacterEllipsis" />
-                        <TextBlock Text="{Binding AchievementText}" Foreground="{StaticResource TextMuted}"
+                        <emoji:TextBlock Text="{Binding AchievementText}" Foreground="{StaticResource TextMuted}"
                                    FontSize="11" />
                     </StackPanel>
                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
@@ -896,9 +896,12 @@
                                 <TextBlock Text="{Binding DisplayNameText}" FontWeight="SemiBold"
                                            Foreground="{StaticResource TextPrimary}"
                                            TextTrimming="CharacterEllipsis" />
-                                <TextBlock Text="  📌" FontSize="11" VerticalAlignment="Center" ToolTip="Pinned"
+                                <!-- Authored emoji render through Emoji.Wpf app-wide since
+                                     0.54.20 (the owner's wider sweep) — WPF's own text
+                                     stack draws them as monochrome outlines. -->
+                                <emoji:TextBlock Text="  📌" FontSize="11" VerticalAlignment="Center" ToolTip="Pinned"
                                            Visibility="{Binding IsPinned, Converter={StaticResource BoolToVis}}" />
-                                <TextBlock Text="  👁 hidden" Foreground="{StaticResource TextMuted}"
+                                <emoji:TextBlock Text="  👁 hidden" Foreground="{StaticResource TextMuted}"
                                            FontSize="11" VerticalAlignment="Center" ToolTip="Click to reveal"
                                            Visibility="{Binding IsMasked, Converter={StaticResource BoolToVis}}" />
                                 <TextBlock Text="  ★ rare" Foreground="{StaticResource RareGold}"
@@ -957,26 +960,26 @@
                             <TextBlock Text="{Binding GlobalPercentText}" HorizontalAlignment="Right"
                                        Style="{StaticResource CollapseWhenEmpty}"
                                        Foreground="{DynamicResource Accent}" FontSize="12" />
-                            <TextBlock Text="{Binding GamerscoreText}" HorizontalAlignment="Right"
-                                       Style="{StaticResource CollapseWhenEmpty}"
-                                       Foreground="{StaticResource RareGold}" FontSize="12" Margin="0,2,0,0" />
-                            <TextBlock Text="{Binding TrophyTierText}" HorizontalAlignment="Right"
-                                       Style="{StaticResource CollapseWhenEmpty}"
-                                       Foreground="{StaticResource RareGold}" FontSize="12" Margin="0,2,0,0" />
+                            <emoji:TextBlock Text="{Binding GamerscoreText}" HorizontalAlignment="Right"
+                                             Style="{StaticResource CollapseWhenEmpty}"
+                                             Foreground="{StaticResource RareGold}" FontSize="12" Margin="0,2,0,0" />
+                            <emoji:TextBlock Text="{Binding TrophyTierText}" HorizontalAlignment="Right"
+                                             Style="{StaticResource CollapseWhenEmpty}"
+                                             Foreground="{StaticResource RareGold}" FontSize="12" Margin="0,2,0,0" />
                             <!-- The guide link searches by real name, so it follows the name mask:
                                  hidden until reveal, or immediately visible with names shown. -->
                             <TextBlock HorizontalAlignment="Right" FontSize="12" Margin="0,2,0,0"
                                        Visibility="{Binding IsNameMasked, Converter={StaticResource InvBoolToVis}}">
                                 <Hyperlink Foreground="{DynamicResource Accent}"
                                            Command="{Binding DataContext.OpenGuideCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                           CommandParameter="{Binding}">🔍 Find guide</Hyperlink>
+                                           CommandParameter="{Binding}"><emoji:TextBlock Text="🔍 Find guide" /></Hyperlink>
                             </TextBlock>
                             <TextBlock HorizontalAlignment="Right" FontSize="12" Margin="0,2,0,0"
                                        Visibility="{Binding IsPinnable, Converter={StaticResource BoolToVis}}">
                                 <Hyperlink Foreground="{DynamicResource Accent}"
                                            Command="{Binding DataContext.TogglePinCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                            CommandParameter="{Binding}">
-                                    <TextBlock Text="{Binding PinText}" />
+                                    <emoji:TextBlock Text="{Binding PinText}" />
                                 </Hyperlink>
                             </TextBlock>
                             <TextBlock Text="{Binding UnlockText}" HorizontalAlignment="Right"

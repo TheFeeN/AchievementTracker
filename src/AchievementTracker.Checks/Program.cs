@@ -208,7 +208,7 @@ internal static partial class Program
             ("The tag filter unions ticked chips and honours All, Untagged and Reset", CheckTagFilterSemanticsAsync),
             ("The tag filter is wired into every pane, popup and badge", CheckTagFilterWiringAsync),
             ("Context menus carry the app theme, hover and checkmarks", CheckContextMenuThemeAsync),
-            ("Tag surfaces render colour emoji through Emoji.Wpf", CheckTagEmojiRenderingAsync),
+            ("Authored emoji render in colour through Emoji.Wpf", CheckTagEmojiRenderingAsync),
             ("Goal progress math refuses lower bounds and ends deadlines quietly", CheckGoalProgressMathAsync),
             ("Goals evaluate from the cache and stamp completion once", CheckGoalEvaluationAsync),
             ("The Stats goals section and dialog are wired", CheckGoalsWiringAsync),
@@ -15042,11 +15042,13 @@ internal static partial class Program
         return Task.CompletedTask;
     }
 
-    // Colour emoji on the tag surfaces (0.54.19, his pick from the spike):
-    // WPF's text stack draws emoji as monochrome outlines, so the menu header,
-    // the filter chips, and the six row badges render through Emoji.Wpf — one
-    // swap point in the menu template, one in the chip template, six badges.
-    // The licence entries must ship with the dependency.
+    // Colour emoji through Emoji.Wpf: WPF's text stack draws emoji as
+    // monochrome outlines. 0.54.19 swapped the tag surfaces (menu header
+    // template, chip template, six badges); 0.54.20 is the owner's wider sweep
+    // — every surface that shows AUTHORED emoji (📌 👁 🏆 🏷 ⚠ 📅 💎 🥇, the
+    // count lines, the unlock feeds, the toast) renders through the library.
+    // The per-file counts pin the sweep's extent; a new emoji surface must
+    // join them. The licence entries must ship with the dependency.
     private static Task CheckTagEmojiRenderingAsync()
     {
         var root = FindRepositoryRoot();
@@ -15054,14 +15056,28 @@ internal static partial class Program
             root, "src", "AchievementTracker.App", "AchievementTracker.App.csproj"));
         True(csproj.Contains("<PackageReference Include=\"Emoji.Wpf\"", StringComparison.Ordinal));
 
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "AchievementTracker.App", "App.xaml"));
-        True(xaml.Contains(
-            "xmlns:emoji=\"clr-namespace:Emoji.Wpf;assembly=Emoji.Wpf\"", StringComparison.Ordinal));
-        Equal(8, xaml.Split("<emoji:TextBlock").Length - 1);
+        var app = Path.Combine(root, "src", "AchievementTracker.App");
+        foreach (var (file, expected) in new[]
+                 {
+                     ("App.xaml", 15),
+                     ("MainWindow.xaml", 15),
+                     (Path.Combine("Views", "NotificationWindow.xaml"), 2),
+                     (Path.Combine("Views", "GoalWindow.xaml"), 1),
+                 })
+        {
+            var text = File.ReadAllText(Path.Combine(app, file));
+            True(text.Contains(
+                "xmlns:emoji=\"clr-namespace:Emoji.Wpf;assembly=Emoji.Wpf\"", StringComparison.Ordinal));
+            Equal(expected, text.Split("<emoji:TextBlock").Length - 1);
+        }
         // The menu template's swap point renders the header itself.
-        True(xaml.Contains(
+        True(File.ReadAllText(Path.Combine(app, "App.xaml")).Contains(
             "Text=\"{Binding Header, RelativeSource={RelativeSource TemplatedParent}}\"",
             StringComparison.Ordinal));
+        // The goal window's deadline text is set by name in code-behind; setting
+        // Button.Content again would silently undo the colour swap.
+        True(File.ReadAllText(Path.Combine(app, "Views", "GoalWindow.xaml.cs")).Contains(
+            "DeadlineButtonText.Text", StringComparison.Ordinal));
 
         var notices = File.ReadAllText(Path.Combine(root, "docs", "THIRD-PARTY-NOTICES.md"));
         True(notices.Contains("Emoji.Wpf", StringComparison.Ordinal));

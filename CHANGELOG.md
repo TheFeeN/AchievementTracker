@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.54.19`, 31 August 2026.**
+**Latest build: `0.54.20`, 31 August 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -74,6 +74,13 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.54.20`) **All of the app's emoji show in colour**
+
+  `0.54.19` brought colour emoji to the tag surfaces; this build extends it everywhere the
+  app uses its own emoji: the pin and hidden markers on achievement rows, the trophy count
+  and tier lines, the Tags and Unlocks buttons, connection warning banners, both unlock
+  lists, the goal deadline picker and toast headlines.
 
 - (`0.54.19`) **Tag icons show in colour**
 

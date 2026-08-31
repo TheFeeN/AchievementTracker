@@ -220,7 +220,9 @@ public partial class GoalWindow : Window
 
     private void UpdateDeadlineButton()
     {
-        DeadlineButton.Content = _deadline is { } deadline
+        // The button hosts a named Emoji.Wpf text (0.54.20) so 📅 draws in
+        // colour; setting Content directly would replace it with plain text.
+        DeadlineButtonText.Text = _deadline is { } deadline
             ? $"📅 {deadline.ToString("d MMM yyyy", CultureInfo.CurrentCulture)}"
             : "📅 No deadline";
         DeadlineClearButton.Visibility = _deadline is null

@@ -155,6 +155,19 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.54.20 — the wider sweep (his "yes do the wider sweep so all emojis
+        // are in colour"): every authored emoji surface renders through
+        // Emoji.Wpf, not just the tag surfaces.
+        new ReleaseNote(
+            "0.54.20",
+            new DateOnly(2026, 8, 31),
+            Features: [],
+            Fixes: [],
+            Improvements:
+            [
+                new NoteItem("All of the app's own emoji now show in colour: the pin and hidden markers, trophy counts and tiers, the Tags and Unlocks buttons, warning banners, the unlock lists, goal deadlines and toast headlines.", InTesting: true),
+            ]),
+
         // 0.54.19 — colour emoji on the tag surfaces via Emoji.Wpf (his pick from
         // the spike screenshot; WPF's own text stack draws emoji as outlines).
         new ReleaseNote(
