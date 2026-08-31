@@ -208,6 +208,7 @@ internal static partial class Program
             ("The tag filter unions ticked chips and honours All, Untagged and Reset", CheckTagFilterSemanticsAsync),
             ("The tag filter is wired into every pane, popup and badge", CheckTagFilterWiringAsync),
             ("Context menus carry the app theme, hover and checkmarks", CheckContextMenuThemeAsync),
+            ("Tag surfaces render colour emoji through Emoji.Wpf", CheckTagEmojiRenderingAsync),
             ("Goal progress math refuses lower bounds and ends deadlines quietly", CheckGoalProgressMathAsync),
             ("Goals evaluate from the cache and stamp completion once", CheckGoalEvaluationAsync),
             ("The Stats goals section and dialog are wired", CheckGoalsWiringAsync),
@@ -15038,6 +15039,34 @@ internal static partial class Program
             True(!text.Contains("<MenuItem.Items>", StringComparison.Ordinal));
             True(!text.Contains("</MenuItem>", StringComparison.Ordinal));
         }
+        return Task.CompletedTask;
+    }
+
+    // Colour emoji on the tag surfaces (0.54.19, his pick from the spike):
+    // WPF's text stack draws emoji as monochrome outlines, so the menu header,
+    // the filter chips, and the six row badges render through Emoji.Wpf — one
+    // swap point in the menu template, one in the chip template, six badges.
+    // The licence entries must ship with the dependency.
+    private static Task CheckTagEmojiRenderingAsync()
+    {
+        var root = FindRepositoryRoot();
+        var csproj = File.ReadAllText(Path.Combine(
+            root, "src", "AchievementTracker.App", "AchievementTracker.App.csproj"));
+        True(csproj.Contains("<PackageReference Include=\"Emoji.Wpf\"", StringComparison.Ordinal));
+
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "AchievementTracker.App", "App.xaml"));
+        True(xaml.Contains(
+            "xmlns:emoji=\"clr-namespace:Emoji.Wpf;assembly=Emoji.Wpf\"", StringComparison.Ordinal));
+        Equal(8, xaml.Split("<emoji:TextBlock").Length - 1);
+        // The menu template's swap point renders the header itself.
+        True(xaml.Contains(
+            "Text=\"{Binding Header, RelativeSource={RelativeSource TemplatedParent}}\"",
+            StringComparison.Ordinal));
+
+        var notices = File.ReadAllText(Path.Combine(root, "docs", "THIRD-PARTY-NOTICES.md"));
+        True(notices.Contains("Emoji.Wpf", StringComparison.Ordinal));
+        True(notices.Contains("WTFPL", StringComparison.Ordinal));
+        True(notices.Contains("Typography", StringComparison.Ordinal));
         return Task.CompletedTask;
     }
 

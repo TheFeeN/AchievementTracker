@@ -38,6 +38,25 @@ public domain and disclaim copyright: <https://www.sqlite.org/copyright.html>.
 No permission is required to use it, but the authors' generosity deserves the
 acknowledgement.
 
+### Emoji.Wpf 0.3.4
+Copyright (c) 2017-2021 Sam Hocevar.
+Licensed under the WTFPL, see *WTFPL text* below. Used to render colour emoji,
+which WPF's own text stack cannot do. The emoji artwork itself comes from the
+Segoe UI Emoji font installed with Windows and is not redistributed.
+<https://github.com/samhocevar/emoji.wpf>
+
+### Stfu 0.1.1
+Copyright (c) 2017-2021 Sam Hocevar.
+Licensed under the WTFPL, see *WTFPL text* below. A small utility library that
+ships with Emoji.Wpf.
+<https://github.com/samhocevar/stfu>
+
+### Typography (OpenFont and GlyphLayout)
+Copyright (c) the Typography project authors. Bundled inside the Emoji.Wpf
+package as its font-parsing engine. Portions licensed under the MIT Licence
+and portions under the Apache Licence 2.0, see both texts below.
+<https://github.com/LayoutFarm/Typography>
+
 ---
 
 ## Required at runtime, not bundled
@@ -88,10 +107,33 @@ not redistributed with this application.
 
 ---
 
+## WTFPL text
+
+Applies to Emoji.Wpf and Stfu.
+
+```
+            DO WHAT THE FUCK YOU WANT TO PUBLIC LICENSE
+                    Version 2, December 2004
+
+ Copyright (C) 2004 Sam Hocevar <sam@hocevar.net>
+
+ Everyone is permitted to copy and distribute verbatim or modified
+ copies of this license document, and changing it is allowed as long
+ as the name is changed.
+
+            DO WHAT THE FUCK YOU WANT TO PUBLIC LICENSE
+   TERMS AND CONDITIONS FOR COPYING, DISTRIBUTION AND MODIFICATION
+
+  0. You just DO WHAT THE FUCK YOU WANT TO.
+```
+
+---
+
 ## MIT Licence text
 
 Applies to CommunityToolkit.Mvvm, Microsoft.Data.Sqlite,
-System.Security.Cryptography.ProtectedData, and the .NET Runtime.
+System.Security.Cryptography.ProtectedData, the .NET Runtime, and portions of
+the Typography libraries.
 
 ```
 The MIT License (MIT)
@@ -123,7 +165,7 @@ SOFTWARE.
 
 ## Apache Licence 2.0 text
 
-Applies to SQLitePCLRaw.
+Applies to SQLitePCLRaw and portions of the Typography libraries.
 
 ```
                                  Apache License

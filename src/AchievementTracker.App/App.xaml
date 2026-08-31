@@ -1,7 +1,8 @@
 <Application x:Class="AchievementTracker.App.App"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:conv="clr-namespace:AchievementTracker.App">
+             xmlns:conv="clr-namespace:AchievementTracker.App"
+             xmlns:emoji="clr-namespace:Emoji.Wpf;assembly=Emoji.Wpf">
     <Application.Resources>
         <ResourceDictionary>
             <BooleanToVisibilityConverter x:Key="BoolToVis" />
@@ -189,9 +190,12 @@
                                     <TextBlock x:Name="CheckGlyph" Text="✓" Visibility="Hidden"
                                                Foreground="{StaticResource Accent}"
                                                VerticalAlignment="Center" />
-                                    <ContentPresenter Grid.Column="1" ContentSource="Header"
-                                                      RecognizesAccessKey="True"
-                                                      VerticalAlignment="Center" />
+                                    <!-- Emoji.Wpf renders the header so tag emoji draw in
+                                         colour (0.54.19) — string headers only, which is
+                                         all this app's flat menus ever carry. -->
+                                    <emoji:TextBlock Grid.Column="1"
+                                                     Text="{Binding Header, RelativeSource={RelativeSource TemplatedParent}}"
+                                                     VerticalAlignment="Center" />
                                 </Grid>
                             </Border>
                             <ControlTemplate.Triggers>
@@ -246,9 +250,14 @@
                                 </ItemsControl.ItemsPanel>
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <ToggleButton Style="{StaticResource TagChip}" Content="{Binding Label}"
+                                        <!-- Emoji.Wpf content so the chip emoji draw in
+                                             colour (0.54.19); Foreground inherits from
+                                             the chip style's checked trigger. -->
+                                        <ToggleButton Style="{StaticResource TagChip}"
                                                       IsChecked="{Binding IsSelected}"
-                                                      AutomationProperties.Name="{Binding Label}" />
+                                                      AutomationProperties.Name="{Binding Label}">
+                                            <emoji:TextBlock Text="{Binding Label}" FontSize="12" />
+                                        </ToggleButton>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
@@ -896,25 +905,26 @@
                                            FontSize="11" VerticalAlignment="Center"
                                            Visibility="{Binding IsRare, Converter={StaticResource BoolToVis}}" />
                                 <!-- Flag badges (v12; the 0.54.17 tag filter reads
-                                     the same flags). Badge order mirrors the menu. -->
-                                <TextBlock Text="  📖 campaign" Foreground="{StaticResource TextMuted}"
-                                           FontSize="11" VerticalAlignment="Center" ToolTip="Tagged: campaign"
-                                           Visibility="{Binding IsFlaggedCampaign, Converter={StaticResource BoolToVis}}" />
-                                <TextBlock Text="  🤝 co-op" Foreground="{StaticResource TextMuted}"
-                                           FontSize="11" VerticalAlignment="Center" ToolTip="Tagged: co-op / partner needed"
-                                           Visibility="{Binding IsFlaggedCoop, Converter={StaticResource BoolToVis}}" />
-                                <TextBlock Text="  🌐 multiplayer" Foreground="{StaticResource TextMuted}"
-                                           FontSize="11" VerticalAlignment="Center" ToolTip="Tagged: multiplayer (other players needed)"
-                                           Visibility="{Binding IsFlaggedMultiplayer, Converter={StaticResource BoolToVis}}" />
-                                <TextBlock Text="  ⏳ missable" Foreground="{StaticResource TextMuted}"
-                                           FontSize="11" VerticalAlignment="Center" ToolTip="Tagged: missable"
-                                           Visibility="{Binding IsFlaggedMissable, Converter={StaticResource BoolToVis}}" />
-                                <TextBlock Text="  ⚠ glitched" Foreground="{StaticResource TextMuted}"
-                                           FontSize="11" VerticalAlignment="Center" ToolTip="Tagged: glitched"
-                                           Visibility="{Binding IsFlaggedGlitched, Converter={StaticResource BoolToVis}}" />
-                                <TextBlock Text="  ⛔ unobtainable" Foreground="{StaticResource TextMuted}"
-                                           FontSize="11" VerticalAlignment="Center" ToolTip="Tagged: unobtainable (servers down)"
-                                           Visibility="{Binding IsFlaggedUnobtainable, Converter={StaticResource BoolToVis}}" />
+                                     the same flags). Badge order mirrors the menu.
+                                     Emoji.Wpf text so the emoji draw in colour (0.54.19). -->
+                                <emoji:TextBlock Text="  📖 campaign" Foreground="{StaticResource TextMuted}"
+                                                 FontSize="11" VerticalAlignment="Center" ToolTip="Tagged: campaign"
+                                                 Visibility="{Binding IsFlaggedCampaign, Converter={StaticResource BoolToVis}}" />
+                                <emoji:TextBlock Text="  🤝 co-op" Foreground="{StaticResource TextMuted}"
+                                                 FontSize="11" VerticalAlignment="Center" ToolTip="Tagged: co-op / partner needed"
+                                                 Visibility="{Binding IsFlaggedCoop, Converter={StaticResource BoolToVis}}" />
+                                <emoji:TextBlock Text="  🌐 multiplayer" Foreground="{StaticResource TextMuted}"
+                                                 FontSize="11" VerticalAlignment="Center" ToolTip="Tagged: multiplayer (other players needed)"
+                                                 Visibility="{Binding IsFlaggedMultiplayer, Converter={StaticResource BoolToVis}}" />
+                                <emoji:TextBlock Text="  ⏳ missable" Foreground="{StaticResource TextMuted}"
+                                                 FontSize="11" VerticalAlignment="Center" ToolTip="Tagged: missable"
+                                                 Visibility="{Binding IsFlaggedMissable, Converter={StaticResource BoolToVis}}" />
+                                <emoji:TextBlock Text="  ⚠ glitched" Foreground="{StaticResource TextMuted}"
+                                                 FontSize="11" VerticalAlignment="Center" ToolTip="Tagged: glitched"
+                                                 Visibility="{Binding IsFlaggedGlitched, Converter={StaticResource BoolToVis}}" />
+                                <emoji:TextBlock Text="  ⛔ unobtainable" Foreground="{StaticResource TextMuted}"
+                                                 FontSize="11" VerticalAlignment="Center" ToolTip="Tagged: unobtainable (servers down)"
+                                                 Visibility="{Binding IsFlaggedUnobtainable, Converter={StaticResource BoolToVis}}" />
                             </StackPanel>
                             <TextBlock Text="{Binding DescriptionText}" Foreground="{StaticResource TextMuted}"
                                        FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0" />

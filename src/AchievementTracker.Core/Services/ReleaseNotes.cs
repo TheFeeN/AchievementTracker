@@ -155,6 +155,18 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.54.19 — colour emoji on the tag surfaces via Emoji.Wpf (his pick from
+        // the spike screenshot; WPF's own text stack draws emoji as outlines).
+        new ReleaseNote(
+            "0.54.19",
+            new DateOnly(2026, 8, 31),
+            Features: [],
+            Fixes: [],
+            Improvements:
+            [
+                new NoteItem("The tag icons in the right-click menu, the Tags filter and the row badges now show as full-colour emoji instead of grey outlines.", InTesting: true),
+            ]),
+
         // 0.54.18 — the context menus had rendered in Windows' stock light chrome
         // since the v12 flags shipped; the tag feature put them on-screen and the
         // owner's screenshot called it out same-day.
