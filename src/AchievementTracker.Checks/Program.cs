@@ -207,6 +207,7 @@ internal static partial class Program
             ("The tag vocabulary is the six owner-approved tags", CheckTagVocabularyAsync),
             ("The tag filter unions ticked chips and honours All, Untagged and Reset", CheckTagFilterSemanticsAsync),
             ("The tag filter is wired into every pane, popup and badge", CheckTagFilterWiringAsync),
+            ("Context menus carry the app theme, hover and checkmarks", CheckContextMenuThemeAsync),
             ("Goal progress math refuses lower bounds and ends deadlines quietly", CheckGoalProgressMathAsync),
             ("Goals evaluate from the cache and stamp completion once", CheckGoalEvaluationAsync),
             ("The Stats goals section and dialog are wired", CheckGoalsWiringAsync),
@@ -15004,6 +15005,39 @@ internal static partial class Program
         Equal(3, window.Split("TagFilter.ButtonText").Length - 1);
         var windowCode = File.ReadAllText(Path.Combine(root, "MainWindow.xaml.cs"));
         True(windowCode.Contains("popup.IsOpen = true", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
+    // Context menus draw the app theme, not Windows' stock light chrome
+    // (0.54.18, owner screenshot the day the tag menu shipped). Implicit styles,
+    // so every menu — tags, group rename, recap card — is covered: the dark
+    // panel, the hover highlight, the accent checkmark, and the themed
+    // separator via the menu's own style key.
+    private static Task CheckContextMenuThemeAsync()
+    {
+        var xaml = File.ReadAllText(Path.Combine(
+            FindRepositoryRoot(), "src", "AchievementTracker.App", "App.xaml"));
+        True(xaml.Contains("<Style TargetType=\"ContextMenu\">", StringComparison.Ordinal));
+        True(xaml.Contains("<Style TargetType=\"MenuItem\">", StringComparison.Ordinal));
+        True(xaml.Contains(
+            "x:Key=\"{x:Static MenuItem.SeparatorStyleKey}\"", StringComparison.Ordinal));
+        // The item template must keep the hover highlight, the checked glyph in
+        // the accent, and the disabled mute.
+        var menuStyle = xaml.Substring(xaml.IndexOf("<Style TargetType=\"MenuItem\">", StringComparison.Ordinal));
+        menuStyle = menuStyle[..menuStyle.IndexOf("</Style>", StringComparison.Ordinal)];
+        True(menuStyle.Contains("IsHighlighted", StringComparison.Ordinal));
+        True(menuStyle.Contains("CheckGlyph", StringComparison.Ordinal));
+        True(menuStyle.Contains("{StaticResource Accent}", StringComparison.Ordinal));
+        True(menuStyle.Contains("IsEnabled", StringComparison.Ordinal));
+        // Flat menus are the template's contract: nothing in the app may nest a
+        // MenuItem inside another, because the template draws no submenu arrow.
+        foreach (var file in new[] { "App.xaml", "MainWindow.xaml" })
+        {
+            var text = File.ReadAllText(Path.Combine(
+                FindRepositoryRoot(), "src", "AchievementTracker.App", file));
+            True(!text.Contains("<MenuItem.Items>", StringComparison.Ordinal));
+            True(!text.Contains("</MenuItem>", StringComparison.Ordinal));
+        }
         return Task.CompletedTask;
     }
 

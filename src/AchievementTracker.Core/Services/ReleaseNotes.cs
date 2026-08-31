@@ -155,6 +155,19 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.54.18 — the context menus had rendered in Windows' stock light chrome
+        // since the v12 flags shipped; the tag feature put them on-screen and the
+        // owner's screenshot called it out same-day.
+        new ReleaseNote(
+            "0.54.18",
+            new DateOnly(2026, 8, 31),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("Right-click menus now match the app's dark theme instead of Windows' stock light look.", InTesting: true),
+            ],
+            Improvements: []),
+
         // 0.54.17 — the tag rethink + per-game tag filter (owner design, 31 August 2026,
         // settled by mock click-through: "Option D"). Also the discoverability ask — he
         // had forgotten tagging existed, so the note names the right-click entry point.

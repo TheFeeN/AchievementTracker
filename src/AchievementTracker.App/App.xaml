@@ -150,6 +150,76 @@
                 </Setter>
             </Style>
 
+            <!-- Context menus follow the app theme (0.54.18, owner report: the
+                 tag menu rendered in Windows' stock light chrome). Implicit, so
+                 all three menus — tags, group rename, recap card — pick it up.
+                 Flat menus only: no submenu arrow, icon column, or gesture text,
+                 which none of ours use. No DropShadowEffect here: a menu is all
+                 text, and an Effect would cost it ClearType (the 0.52.62 rule).
+                 The check column mirrors the stock glyph column so headers keep
+                 their indent; ✓ marks a checked tag in the accent. -->
+            <Style TargetType="ContextMenu">
+                <Setter Property="Background" Value="{DynamicResource BgPanel}" />
+                <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource BorderMuted}" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ContextMenu">
+                            <Border Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="1" CornerRadius="6" Padding="4">
+                                <ItemsPresenter />
+                            </Border>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <Style TargetType="MenuItem">
+                <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="MenuItem">
+                            <Border x:Name="Chrome" Background="Transparent" CornerRadius="4"
+                                    Padding="8,6,14,6">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="18" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="CheckGlyph" Text="✓" Visibility="Hidden"
+                                               Foreground="{StaticResource Accent}"
+                                               VerticalAlignment="Center" />
+                                    <ContentPresenter Grid.Column="1" ContentSource="Header"
+                                                      RecognizesAccessKey="True"
+                                                      VerticalAlignment="Center" />
+                                </Grid>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsChecked" Value="True">
+                                    <Setter TargetName="CheckGlyph" Property="Visibility" Value="Visible" />
+                                </Trigger>
+                                <Trigger Property="IsHighlighted" Value="True">
+                                    <Setter TargetName="Chrome" Property="Background"
+                                            Value="{DynamicResource BgItem}" />
+                                </Trigger>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter Property="Foreground" Value="{StaticResource TextMuted}" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <Style x:Key="{x:Static MenuItem.SeparatorStyleKey}" TargetType="Separator">
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Separator">
+                            <Border Height="1" Margin="8,4" Background="{DynamicResource BorderMuted}" />
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
             <!-- The tag-filter popup body, shared by all three platform panes.
                  DataContext is the pane's TagFilterViewModel. Shadow underlay on a
                  childless sibling per the 0.52.62 ClearType precedent. -->
