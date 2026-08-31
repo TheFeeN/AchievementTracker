@@ -788,6 +788,21 @@
                 </Style.Triggers>
             </Style>
 
+            <!-- The Emoji.Wpf twin (0.54.21): its TextBlock SHADOWS Text with
+                 its own property and leaves the base one forever "", so the
+                 style above collapses it unconditionally (proven by probe,
+                 31 August 2026 — the missing Gamerscore/tier lines). With
+                 TargetType emoji:TextBlock the trigger reads the shadowing
+                 property instead. Every emoji:TextBlock that hides-when-empty
+                 must use THIS style, never CollapseWhenEmpty. -->
+            <Style x:Key="CollapseWhenEmptyEmoji" TargetType="emoji:TextBlock">
+                <Style.Triggers>
+                    <Trigger Property="Text" Value="">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                    </Trigger>
+                </Style.Triggers>
+            </Style>
+
             <!-- Hunting-goal card (the v12 pair): platform logo, title, progress
                  bar + line, quiet status (soft deadlines), delete with confirm. -->
             <DataTemplate x:Key="GoalCardTemplate">
@@ -961,10 +976,10 @@
                                        Style="{StaticResource CollapseWhenEmpty}"
                                        Foreground="{DynamicResource Accent}" FontSize="12" />
                             <emoji:TextBlock Text="{Binding GamerscoreText}" HorizontalAlignment="Right"
-                                             Style="{StaticResource CollapseWhenEmpty}"
+                                             Style="{StaticResource CollapseWhenEmptyEmoji}"
                                              Foreground="{StaticResource RareGold}" FontSize="12" Margin="0,2,0,0" />
                             <emoji:TextBlock Text="{Binding TrophyTierText}" HorizontalAlignment="Right"
-                                             Style="{StaticResource CollapseWhenEmpty}"
+                                             Style="{StaticResource CollapseWhenEmptyEmoji}"
                                              Foreground="{StaticResource RareGold}" FontSize="12" Margin="0,2,0,0" />
                             <!-- The guide link searches by real name, so it follows the name mask:
                                  hidden until reveal, or immediately visible with names shown. -->

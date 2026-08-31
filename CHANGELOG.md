@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.54.20`, 31 August 2026.**
+**Latest build: `0.54.21`, 31 August 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -74,6 +74,14 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.54.21`) **The per-achievement Gamerscore and trophy tier lines are back**
+
+  `0.54.20` accidentally hid two lines on every achievement: the Gamerscore an Xbox
+  achievement is worth, and a PlayStation trophy's tier (bronze, silver, gold, platinum).
+  The colour-emoji control stores its text in its own property, so the rule that hides
+  those lines when they are empty always thought they were empty. The rule now reads the
+  right property.
 
 - (`0.54.20`) **All of the app's emoji show in colour**
 

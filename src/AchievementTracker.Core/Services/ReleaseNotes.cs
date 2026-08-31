@@ -155,6 +155,19 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.54.21 — the sweep's one casualty: the two row lines using the
+        // hide-when-empty style vanished, because Emoji.Wpf shadows Text and
+        // the style's trigger read the base property (probe-proven).
+        new ReleaseNote(
+            "0.54.21",
+            new DateOnly(2026, 8, 31),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("The Gamerscore and trophy tier lines on each achievement, hidden by mistake when the emoji went colourful, are back.", InTesting: true),
+            ],
+            Improvements: []),
+
         // 0.54.20 — the wider sweep (his "yes do the wider sweep so all emojis
         // are in colour"): every authored emoji surface renders through
         // Emoji.Wpf, not just the tag surfaces.

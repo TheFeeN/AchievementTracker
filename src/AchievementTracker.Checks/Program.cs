@@ -13025,7 +13025,13 @@ internal static partial class Program
         True(style >= 0);
         True(appXaml[style..].Contains(
             "<Setter Property=\"Visibility\" Value=\"Collapsed\" />", StringComparison.Ordinal));
-        Equal(3, appXaml.Split("Style=\"{StaticResource CollapseWhenEmpty}\"").Length - 1);
+        // Since 0.54.21 the three lines split across the TWO styles: the plain
+        // one (% of players) and the Emoji.Wpf twin (Gamerscore, trophy tier),
+        // whose trigger reads the emoji control's own shadowing Text property —
+        // this check counted three plain references while the two emoji lines
+        // were invisibly broken in 0.54.20, so the split is load-bearing.
+        Equal(1, appXaml.Split("Style=\"{StaticResource CollapseWhenEmpty}\"").Length - 1);
+        Equal(2, appXaml.Split("Style=\"{StaticResource CollapseWhenEmptyEmoji}\"").Length - 1);
         return Task.CompletedTask;
     }
 
@@ -15071,9 +15077,20 @@ internal static partial class Program
             Equal(expected, text.Split("<emoji:TextBlock").Length - 1);
         }
         // The menu template's swap point renders the header itself.
-        True(File.ReadAllText(Path.Combine(app, "App.xaml")).Contains(
+        var appXaml = File.ReadAllText(Path.Combine(app, "App.xaml"));
+        True(appXaml.Contains(
             "Text=\"{Binding Header, RelativeSource={RelativeSource TemplatedParent}}\"",
             StringComparison.Ordinal));
+        // Hide-when-empty on an emoji element must use the emoji twin style
+        // (0.54.21): Emoji.Wpf SHADOWS Text and leaves the base property "",
+        // so CollapseWhenEmpty's trigger collapses it unconditionally — the
+        // vanished Gamerscore/tier lines. One plain use (GlobalPercentText),
+        // two emoji uses, and the twin targets the emoji type.
+        True(appXaml.Contains(
+            "x:Key=\"CollapseWhenEmptyEmoji\" TargetType=\"emoji:TextBlock\"",
+            StringComparison.Ordinal));
+        Equal(1, appXaml.Split("{StaticResource CollapseWhenEmpty}").Length - 1);
+        Equal(2, appXaml.Split("{StaticResource CollapseWhenEmptyEmoji}").Length - 1);
         // The goal window's deadline text is set by name in code-behind; setting
         // Button.Content again would silently undo the colour swap.
         True(File.ReadAllText(Path.Combine(app, "Views", "GoalWindow.xaml.cs")).Contains(
