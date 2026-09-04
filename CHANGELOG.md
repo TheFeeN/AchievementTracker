@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.54.25`, 4 September 2026.**
+**Latest build: `0.54.26`, 4 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -23,6 +23,24 @@ Present in the latest build and confirmed working in real use, not just by the a
 checks. You should not need to treat these as unproven, although anything can still go
 wrong and reports are always welcome. These will be folded into the next milestone.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.54.25`) **The session browser is the Recap tab**
+
+  `0.54.24` fixed the Archive's layout, and next to it the old front of the tab, a strip of
+  three recent recaps with an Archive button, looked poor. The three-column view is now the
+  whole tab: your games down the left, newest first with a platform-and-when line under each
+  name, that game's sessions beside them under their dates, and the card on the right. The
+  strip, the Archive button and Back are gone. Opening the tab shows the newest session,
+  clicking a game shows its latest session, and a dot marks any game or session you have not
+  looked at yet. The platform filter, Copy and Export are unchanged.
+
+- (`0.54.24`) **The recap Archive keeps the card on screen**
+
+  Opening the Archive listed every game down the left with no limit on its height, and the
+  card sat underneath, so with more than a handful of games the card was pushed off the
+  bottom of the window. The Archive is now three columns: games, that game's sessions, and
+  the card beside them. Each list scrolls on its own and the card stays in view. Back, the
+  platform filter, Copy and Export are unchanged.
 
 - (`0.54.23`) **Unlocked achievements go back to the bottom of the All list**
 
@@ -126,23 +144,11 @@ Present in the latest build and working as far as automated checks can tell, but
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
 
-- (`0.54.25`) **The session browser is the Recap tab**
+- (`0.54.26`) **The Microsoft Store no longer shows up as a game you are playing**
 
-  `0.54.24` fixed the Archive's layout, and next to it the old front of the tab, a strip of
-  three recent recaps with an Archive button, looked poor. The three-column view is now the
-  whole tab: your games down the left, newest first with a platform-and-when line under each
-  name, that game's sessions beside them under their dates, and the card on the right. The
-  strip, the Archive button and Back are gone. Opening the tab shows the newest session,
-  clicking a game shows its latest session, and a dot marks any game or session you have not
-  looked at yet. The platform filter, Copy and Export are unchanged.
-
-- (`0.54.24`) **The recap Archive keeps the card on screen**
-
-  Opening the Archive listed every game down the left with no limit on its height, and the
-  card sat underneath, so with more than a handful of games the card was pushed off the
-  bottom of the window. The Archive is now three columns: games, that game's sessions, and
-  the card beside them. Each list scrolls on its own and the card stays in view. Back, the
-  platform filter, Copy and Export are unchanged.
+  Opening the Store on the console put "Now playing: Microsoft Store on Xbox Series X" in
+  the banner and started a session, like the Xbox app and the Insider Hub before it. It is
+  now treated as the app it is: no banner, no session, no session summary.
 
 - (`0.54.16`) **Steam works without public game details**
 

@@ -155,6 +155,18 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.54.26 — the Microsoft Store on the console (owner report, 4 September 2026:
+        // "Now playing: Microsoft Store on Xbox Series X"), the third companion title.
+        new ReleaseNote(
+            "0.54.26",
+            new DateOnly(2026, 9, 4),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("The Microsoft Store no longer shows up as a game you are playing on the console.", InTesting: true),
+            ],
+            Improvements: []),
+
         // 0.54.25 — the session browser IS the Recap tab (his words, on seeing 0.54.24:
         // "have the new design be the main recap page? as it looks a bit crap as the
         // old one now"; his pick from two mocks: "A. Three columns only").
@@ -165,7 +177,7 @@ public static class ReleaseNotes
             Fixes: [],
             Improvements:
             [
-                new NoteItem("The Recap tab is now the session browser itself: your games down the left, that game's sessions beside them, and the card on the right. The strip of recent recaps, the Archive button and Back are gone. Opening the tab shows the newest session, clicking a game shows its latest one, and a dot marks any game or session you have not looked at yet.", InTesting: true),
+                new NoteItem("The Recap tab is now the session browser itself: your games down the left, that game's sessions beside them, and the card on the right. The strip of recent recaps, the Archive button and Back are gone. Opening the tab shows the newest session, clicking a game shows its latest one, and a dot marks any game or session you have not looked at yet."),
             ]),
 
         // 0.54.24 — the recap archive rework (owner pick from three rendered mocks,
@@ -178,7 +190,7 @@ public static class ReleaseNotes
             Fixes: [],
             Improvements:
             [
-                new NoteItem("The recap Archive now lays out as three columns: games, that game's sessions, and the card beside them. Each list scrolls on its own, so the card stays on screen whatever the number of games.", InTesting: true),
+                new NoteItem("The recap Archive now lays out as three columns: games, that game's sessions, and the card beside them. Each list scrolls on its own, so the card stays on screen whatever the number of games."),
             ]),
 
         // 0.54.23 — his same-day correction: 0.54.22 mixed unlocks in with the

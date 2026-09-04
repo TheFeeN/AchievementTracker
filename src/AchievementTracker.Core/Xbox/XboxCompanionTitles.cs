@@ -9,7 +9,11 @@ namespace AchievementTracker.Core.Xbox;
 /// no session, no recap, no achievement polling. The account's online flag survives.
 /// The Xbox Insider Hub joined the list on 22 August 2026 (owner report: "just an app
 /// with no achievements or anything like that") after "Now playing: Xbox Insider Hub
-/// on Xbox Series X" appeared in the banner with a session behind it.
+/// on Xbox Series X" appeared in the banner with a session behind it. The Microsoft
+/// Store joined on 4 September 2026 ("Now playing: Microsoft Store on Xbox Series X",
+/// owner report: "another game that needs to be excluded as being tracked") — by NAME
+/// only: its title id was not in any presence line the diagnostics view held at the
+/// time, so add it to TitleIds when it is captured.
 /// </summary>
 /// <remarks>
 /// Filtering is by TITLE, deliberately not by device type: a cloud session played
@@ -30,7 +34,7 @@ public static class XboxCompanionTitles
     /// variants report their own ids). Exact, trimmed, case-insensitive match only —
     /// no real game carries these precise names.
     /// </summary>
-    public static readonly IReadOnlyCollection<string> Names = ["Xbox App", "Xbox Insider Hub"];
+    public static readonly IReadOnlyCollection<string> Names = ["Xbox App", "Xbox Insider Hub", "Microsoft Store"];
 
     public static bool Matches(string? titleId, string? name) =>
         (titleId is not null

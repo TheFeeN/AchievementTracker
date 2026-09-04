@@ -1692,6 +1692,10 @@ internal static partial class Program
         // 0.54.9 (owner report, 22 August 2026): the Xbox Insider Hub, id and name.
         True(XboxCompanionTitles.Matches("1941660886", null));
         True(XboxCompanionTitles.Matches("999999", "xbox insider hub"));
+        // 0.54.26 (owner report, 4 September 2026): the Microsoft Store, name only — its id
+        // was never captured, which is exactly what the name fallback exists for.
+        True(XboxCompanionTitles.Matches("999999", "Microsoft Store"));
+        True(XboxCompanionTitles.Matches("999999", " microsoft store "));
         True(!XboxCompanionTitles.Matches("999999", "Halo Infinite"));
         True(!XboxCompanionTitles.Matches(null, null));
         True(!XboxCompanionTitles.Matches("999999", "Xbox Apple")); // exact, not prefix
