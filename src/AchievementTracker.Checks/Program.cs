@@ -15019,8 +15019,9 @@ internal static partial class Program
 
     // "All" orders by players, not by progress (owner request, 4 September 2026):
     // progress-first belongs to "Locked (closest first)", and All only inherited it
-    // because the list had one fixed sort whatever the filter. Under All, pins lead
-    // and everything else, locked and unlocked alike, runs commonest first; every
+    // because the list had one fixed sort whatever the filter. Under All, pins lead,
+    // locked rows run commonest first, and unlocks sit at the bottom in the same
+    // order (0.54.23, his same-day correction: 0.54.22 had mixed them in); every
     // other mode keeps the long-standing buckets. The deferred swap's one refresh
     // re-runs the predicate too, so a mode switch needs no separate Refresh, and
     // all three panes wire the shared sorter the same way.
@@ -15038,13 +15039,14 @@ internal static partial class Program
             var trackedRare = Row("tracked-rare", 5, unlocked: false, progress: 40);
             var commonLocked = Row("common-locked", 40, unlocked: false);
             var unlockedMid = Row("unlocked-mid", 20, unlocked: true);
+            var unlockedCommon = Row("unlocked-common", 60, unlocked: true);
             var rarerLocked = Row("rarer-locked", 9, unlocked: false);
             var pinnedRarest = Row("pinned-rarest", 2, unlocked: false, pinned: true);
             var noFigure = Row("no-figure", null, unlocked: false);
 
             var mode = AchievementListSort.AllMode;
             var view = new ListCollectionView(new List<AchievementItemViewModel>
-                { noFigure, trackedRare, commonLocked, unlockedMid, rarerLocked, pinnedRarest })
+                { noFigure, unlockedCommon, trackedRare, commonLocked, unlockedMid, rarerLocked, pinnedRarest })
             {
                 Filter = o => mode switch
                 {
@@ -15055,10 +15057,10 @@ internal static partial class Program
             };
             string Names() => string.Join(",", view.Cast<AchievementItemViewModel>().Select(a => a.DisplayName));
 
-            // All: the pin, then commonest first with the unlock in its place by
-            // players, and the tracked row where its 5% puts it, not on top.
+            // All: the pin, then the locked rows commonest first with the tracked
+            // row where its 5% puts it, not on top, then the unlocks by players.
             AchievementListSort.Apply(view, mode);
-            Equal("pinned-rarest,common-locked,unlocked-mid,rarer-locked,tracked-rare,no-figure", Names());
+            Equal("pinned-rarest,common-locked,rarer-locked,tracked-rare,no-figure,unlocked-common,unlocked-mid", Names());
 
             // Locked keeps progress first (the bucket order), and Apply alone
             // re-ran the predicate: the unlocked row is gone without a Refresh.
@@ -15068,11 +15070,11 @@ internal static partial class Program
 
             mode = "Unlocked";
             AchievementListSort.Apply(view, mode);
-            Equal("unlocked-mid", Names());
+            Equal("unlocked-common,unlocked-mid", Names()); // newest unlock first, as ever
 
             mode = AchievementListSort.AllMode;
             AchievementListSort.Apply(view, mode);
-            Equal("pinned-rarest,common-locked,unlocked-mid,rarer-locked,tracked-rare,no-figure", Names());
+            Equal("pinned-rarest,common-locked,rarer-locked,tracked-rare,no-figure,unlocked-common,unlocked-mid", Names());
 
             // Pinning raises the All keys beside the bucket keys, so live sorting
             // under either ordering sees it.
@@ -15082,6 +15084,8 @@ internal static partial class Program
             True(raised.Contains(nameof(AchievementItemViewModel.AllSortBucket)));
             True(raised.Contains(nameof(AchievementItemViewModel.SortBucket)));
             Equal(0, trackedRare.AllSortBucket);
+            Equal(1, commonLocked.AllSortBucket);
+            Equal(2, unlockedMid.AllSortBucket);
             Equal(5d, trackedRare.AllSortRank);
             Equal(-1d, noFigure.AllSortRank);
         });

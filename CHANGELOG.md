@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.54.22`, 4 September 2026.**
+**Latest build: `0.54.23`, 4 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -74,6 +74,12 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.54.23`) **Unlocked achievements go back to the bottom of the All list**
+
+  `0.54.22` mixed unlocked achievements in with the locked ones by how many players
+  have them. All now lists pinned achievements first, then the locked ones from the
+  most common to the rarest, then the unlocked ones at the bottom in the same order.
 
 - (`0.54.22`) **The All filter lists achievements from the most common to the rarest**
 

@@ -155,6 +155,18 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.54.23 — his same-day correction: 0.54.22 mixed unlocks in with the
+        // locked rows; they belong at the bottom, both blocks by players.
+        new ReleaseNote(
+            "0.54.23",
+            new DateOnly(2026, 9, 4),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("Under the All filter, unlocked achievements sit at the bottom again, below the locked ones. Both run from the most common to the rarest, pinned ones first.", InTesting: true),
+            ],
+            Improvements: []),
+
         // 0.54.22 — one fixed sort whatever the filter meant "All" inherited the
         // progress-first buckets; the ordering now follows the mode.
         new ReleaseNote(

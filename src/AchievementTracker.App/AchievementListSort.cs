@@ -7,8 +7,9 @@ namespace AchievementTracker.App;
 /// <summary>
 /// Orders a platform's achievement list for the state filter it is showing (owner
 /// request, 4 September 2026). "All" is the plain read of a game: pinned rows on top,
-/// then every other row by how many players have it, commonest first, locked and
-/// unlocked alike. Every other filter keeps the ordering the list has always had —
+/// then the locked rows by how many players have them, commonest first, then the
+/// unlocks at the bottom in the same order. Every other filter keeps the ordering the
+/// list has always had —
 /// pinned, then locked rows by progress (closest to unlocking first), then untracked
 /// locked rows by rarity, then unlocks newest first — which is what "Locked (closest
 /// first)" promises and what "All" used to inherit by accident from the one fixed sort.

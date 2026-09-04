@@ -286,10 +286,10 @@ public partial class AchievementItemViewModel : ObservableObject
     };
 
     /// <summary>
-    /// "All" filter ordering group (owner request, 4 September 2026): pinned rows
-    /// first, then everything else together, locked and unlocked alike.
+    /// "All" filter ordering group (owner request, 4 September 2026, corrected the
+    /// same day): pinned rows first, then locked rows, then unlocks at the bottom.
     /// </summary>
-    public int AllSortBucket => IsPinned ? 0 : 1;
+    public int AllSortBucket => IsPinned ? 0 : !Unlocked ? 1 : 2;
 
     /// <summary>
     /// Descending rank under "All": the share of players who have the achievement,
