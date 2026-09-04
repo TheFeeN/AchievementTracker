@@ -6724,7 +6724,7 @@ internal static partial class Program
             "RecapPicker.View(stored).Select(Decorate)", historyAt, StringComparison.Ordinal);
         True(viewAt >= 0 && viewAt - historyAt < 2000);
         var loaderAt = mainVm.IndexOf(
-            "Stats.ArchiveLoader = () => [.. cache.LoadRecaps().Select(Decorate)];",
+            "Stats.SetArchive([.. stored.Select(Decorate)]);",
             historyAt, StringComparison.Ordinal);
         True(loaderAt >= 0 && loaderAt - historyAt < 2000);
         return Task.CompletedTask;
@@ -8601,7 +8601,7 @@ internal static partial class Program
             seen);
 
         var stats = new StatsViewModel();
-        stats.ArchiveLoader = () =>
+        (SessionCardData Card, bool Seen)[] entries =
         [
             // Idle Slayer: two sessions on the 12th, one on the 13th.
             Entry("Steam", "1353300", "Idle Slayer", t0, t0.AddHours(1), 2),
@@ -8610,8 +8610,14 @@ internal static partial class Program
             // Destiny: one session on its own day.
             Entry("Xbox", "t1", "Destiny", t0.AddDays(-1), t0.AddDays(-1).AddHours(2), 4, seen: true),
         ];
-        stats.OpenArchive();
-        True(stats.IsArchiveOpen);
+        stats.SetArchive(entries);
+
+        // Nothing shown yet (startup): the newest session is the card and its row is
+        // selected — still unseen, because nothing has been looked at.
+        var newest = stats.ArchiveDays[0].Sessions[0];
+        True(ReferenceEquals(stats.LastSessionCard, newest.Card));
+        True(newest.IsSelected);
+        True(newest.Unseen);
 
         // "All" is the default; games newest-first with the platform carried separately,
         // and the selected game wears its accent flag.
@@ -8656,8 +8662,33 @@ internal static partial class Program
         stats.SelectedArchivePlatform = "All";
         Equal(2, stats.ArchiveGames.Count);
 
-        stats.CloseArchive();
-        True(!stats.IsArchiveOpen);
+        // Game dots: Idle Slayer still has the never-opened 13th; Destiny is all seen.
+        True(stats.ArchiveGames[0].Unseen);
+        True(!stats.ArchiveGames[1].Unseen);
+
+        // Clicking a game shows its newest session, selected.
+        var destiny = stats.ArchiveGames[1];
+        True(stats.SelectArchiveGame(destiny));
+        True(ReferenceEquals(stats.SelectedArchiveGame, destiny));
+        var destinySession = stats.ArchiveDays[0].Sessions[0];
+        True(destinySession.IsSelected);
+        True(ReferenceEquals(stats.LastSessionCard, destinySession.Card));
+
+        // A refresh (a heal, a session finishing elsewhere) keeps the shown session by
+        // identity while swapping in the freshly built card object, and the lists follow.
+        stats.SetArchive([.. entries.Select(e => (e.Card with { }, e.Seen))]);
+        True(ReferenceEquals(stats.SelectedArchiveGame, stats.ArchiveGames[1]));
+        True(!ReferenceEquals(stats.LastSessionCard, destinySession.Card));
+        Equal(destinySession.Identity, RecapIdentity.For(stats.LastSessionCard!.Recap));
+        True(stats.ArchiveDays[0].Sessions[0].IsSelected);
+
+        // Clicking Idle Slayer shows its newest (the 13th) and marks it seen; the game
+        // keeps its dot for the 12th's 19:00 session until that one is opened too.
+        True(stats.SelectArchiveGame(stats.ArchiveGames[0]));
+        True(!stats.ArchiveDays[0].Sessions[0].Unseen);
+        True(stats.ArchiveGames[0].Unseen);
+        True(stats.SelectArchiveSession(stats.ArchiveDays[1].Sessions[1].Identity));
+        True(!stats.ArchiveGames[0].Unseen);
 
         // Wiring: the archive session click carries the 0.52.56 latest-wins contract —
         // a CHANGED card clears the shown bitmap and re-renders — pinned to the
@@ -8716,17 +8747,22 @@ internal static partial class Program
         var image = xaml.IndexOf("x:Name=\"RecapCardImage\"", cardColumn, StringComparison.Ordinal);
         True(image >= 0 && image - cardColumn < 2500);
 
-        // Strip mode keeps the 900-wide centred column; the archive stretches it.
-        var style = xaml.IndexOf("<Style TargetType=\"StackPanel\">", cardColumn, StringComparison.Ordinal);
-        True(style >= 0 && style < image);
-        var width = xaml.IndexOf("<Setter Property=\"Width\" Value=\"900\" />", style, StringComparison.Ordinal);
-        True(width >= 0 && width < image);
-        var trigger = xaml.IndexOf(
-            "<DataTrigger Binding=\"{Binding Stats.IsArchiveOpen}\" Value=\"True\">", style,
-            StringComparison.Ordinal);
-        True(trigger >= 0 && trigger < image);
-        var stretch = xaml.IndexOf("<Setter Property=\"Width\" Value=\"Auto\" />", trigger, StringComparison.Ordinal);
-        True(stretch >= 0 && stretch - trigger < 200);
+        // The browser is the whole tab (4 Sept 2026): no strip, no Archive button, no
+        // Back, and nothing left that toggles between two modes.
+        var recapTabEnd = xaml.IndexOf("</TabItem>", image, StringComparison.Ordinal);
+        True(recapTabEnd > image);
+        var recapTabXaml = xaml[recapTab..recapTabEnd];
+        True(!recapTabXaml.Contains("Stats.RecapHistory", StringComparison.Ordinal));
+        True(!recapTabXaml.Contains("RecapArchiveOpen_Click", StringComparison.Ordinal));
+        True(!recapTabXaml.Contains("RecapArchiveBack_Click", StringComparison.Ordinal));
+        True(!recapTabXaml.Contains("IsArchiveOpen", StringComparison.Ordinal));
+        // The game row carries the platform-and-when line and its own unseen dot.
+        True(recapTabXaml.Contains("Text=\"{Binding Subtitle}\"", StringComparison.Ordinal));
+        var gameRow = recapTabXaml.IndexOf("Click=\"RecapArchiveGame_Click\"", StringComparison.Ordinal);
+        True(gameRow >= 0);
+        var gameDot = recapTabXaml.IndexOf(
+            "{Binding Unseen, Converter={StaticResource BoolToVis}}", gameRow, StringComparison.Ordinal);
+        True(gameDot >= 0 && gameDot - gameRow < 900);
         return Task.CompletedTask;
     }
 

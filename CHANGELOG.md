@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.54.24`, 4 September 2026.**
+**Latest build: `0.54.25`, 4 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -125,6 +125,16 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.54.25`) **The session browser is the Recap tab**
+
+  `0.54.24` fixed the Archive's layout, and next to it the old front of the tab, a strip of
+  three recent recaps with an Archive button, looked poor. The three-column view is now the
+  whole tab: your games down the left, newest first with a platform-and-when line under each
+  name, that game's sessions beside them under their dates, and the card on the right. The
+  strip, the Archive button and Back are gone. Opening the tab shows the newest session,
+  clicking a game shows its latest session, and a dot marks any game or session you have not
+  looked at yet. The platform filter, Copy and Export are unchanged.
 
 - (`0.54.24`) **The recap Archive keeps the card on screen**
 

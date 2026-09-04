@@ -2394,10 +2394,10 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             // 0.52.12: the group chip is decoration too — a generic "Added after launch"
             // stored before the group's real name existed adopts the title's single
             // current batch name the same way.
-            // v16 (register item 22): storage now keeps EVERY session; the strip shows
-            // the picker VIEW — newest per game, retention-shaped — so the tab reads
-            // exactly as it did when retention pruned storage itself. The archive
-            // drill-down loads the FULL store on open, through the same decoration.
+            // v16 (register item 22): storage now keeps EVERY session; the recent set is
+            // the picker VIEW — newest per game, retention-shaped — which since the
+            // 4 September 2026 rework only arms the tab dot; the Recap tab itself lists
+            // the FULL store, refreshed here every time through the same decoration.
             (Core.Services.SessionCardData Card, bool Seen) Decorate(Core.Services.StoredRecap e) => (
                 BuildSessionCard(SessionRecapDecoration.WithCurrentGroupNames(
                     SessionRecapDecoration.WithCurrentName(
@@ -2405,10 +2405,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                     ResolveRecapBatchLabels(e.Recap.Platform, e.Recap.GameKey))),
                 e.Seen);
             var stored = cache.LoadRecaps();
-            Stats.HasArchive = stored.Count > 0;
-            Stats.ArchiveLoader = () => [.. cache.LoadRecaps().Select(Decorate)];
             Stats.SetRecapHistory(
                 [.. Core.Services.RecapPicker.View(stored).Select(Decorate)]);
+            Stats.SetArchive([.. stored.Select(Decorate)]);
         }
         catch (Exception ex)
         {

@@ -1405,14 +1405,13 @@
                                  Visibility="{Binding Stats.HasUnseenRecap, Converter={StaticResource BoolToVis}}" />
                     </StackPanel>
                 </TabItem.Header>
-                <!-- The tab is a two-row Grid rather than one scrolling column (owner
-                     rework, 4 September 2026: with 15+ games the archive's game list
-                     pushed the card off screen at the default window size). Row 0 is
-                     the strip row OR the archive header; row 1 is three columns, games
-                     and sessions each scrolling on their own and the card beside them,
-                     so the card is always in view. In strip mode the two list columns
-                     collapse to nothing and the card column keeps the 900-wide centred
-                     look it always had. -->
+                <!-- The session browser IS the tab (owner decision, 4 September 2026, on
+                     seeing the three-column archive: "have the new design be the main
+                     recap page? as it looks a bit crap as the old one now"). Row 0 is the
+                     platform filter; row 1 is three columns, games and sessions each
+                     scrolling on their own and the picked session's card beside them, so
+                     the card is always in view. The recent-recaps strip, the Archive
+                     button and Back are gone. -->
                 <Grid Margin="14">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
@@ -1454,92 +1453,19 @@
                         </Style>
                     </Grid.Resources>
 
-                    <!-- The kept recaps (owner request, 2 Aug 2026: "can we keep like 3 as
-                         a backup?"). ABOVE the card on the owner's ask — it reads as
-                         "which session am I looking at" before the card itself, and it
-                         costs the card nothing: the image below is a rendered bitmap
-                         scaled Uniform, not a live layout, so nothing inside it reflows.
-                         Hidden while only one card is kept. The Archive button (register
-                         item 22, placement chosen 14 Aug 2026) sits at the row's right
-                         and swaps this row for the archive header below. -->
-                    <DockPanel Grid.Row="0" Width="900" HorizontalAlignment="Center"
-                               Margin="0,0,0,10" LastChildFill="True"
-                               Visibility="{Binding Stats.IsArchiveOpen, Converter={StaticResource InvBoolToVis}}">
-                        <Button DockPanel.Dock="Right" Content="Archive" Padding="10,4"
-                                VerticalAlignment="Top"
-                                Style="{StaticResource ActionButton}"
-                                Click="RecapArchiveOpen_Click"
-                                ToolTip="Browse every stored session, day by day, per game"
-                                Visibility="{Binding Stats.HasArchive, Converter={StaticResource BoolToVis}}" />
-                        <ItemsControl ItemsSource="{Binding Stats.RecapHistory}"
-                                      Visibility="{Binding Stats.HasRecapHistory, Converter={StaticResource BoolToVis}}">
-                            <ItemsControl.ItemsPanel>
-                                <ItemsPanelTemplate>
-                                    <WrapPanel Orientation="Horizontal" />
-                                </ItemsPanelTemplate>
-                            </ItemsControl.ItemsPanel>
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Button Margin="0,0,8,0" Padding="10,4"
-                                            Tag="{Binding Identity}"
-                                            Click="RecapHistoryEntry_Click"
-                                            AutomationProperties.Name="{Binding Title}"
-                                            ToolTip="Show this session's card">
-                                        <Button.Style>
-                                            <!-- Only the BORDER changes for the selected entry:
-                                                 the ActionButton template already owns its
-                                                 chrome, and stock WPF selection chrome is
-                                                 unreadable on this palette (the L-04 lesson). -->
-                                            <Style TargetType="Button" BasedOn="{StaticResource ActionButton}">
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding IsSelected}" Value="True">
-                                                        <Setter Property="BorderBrush"
-                                                                Value="{DynamicResource Accent}" />
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </Button.Style>
-                                        <StackPanel Orientation="Horizontal">
-                                            <Ellipse Width="7" Height="7" Margin="0,0,7,0"
-                                                     VerticalAlignment="Center"
-                                                     Fill="{DynamicResource Accent}"
-                                                     ToolTip="You have not opened this recap yet"
-                                                     Visibility="{Binding Unseen, Converter={StaticResource BoolToVis}}" />
-                                            <StackPanel>
-                                                <TextBlock Text="{Binding Title}" FontSize="12"
-                                                           Foreground="{StaticResource TextPrimary}" />
-                                                <TextBlock Text="{Binding Subtitle}" FontSize="10"
-                                                           Foreground="{StaticResource TextMuted}" />
-                                            </StackPanel>
-                                        </StackPanel>
-                                    </Button>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </DockPanel>
-
-                    <!-- The archive header (register item 22; owner rework 14 Aug 2026):
-                         Back to the strip, and the platform filter, "All" default. The
-                         combo binds STRINGS, so the 0.52.76 raw-record combo face cannot
-                         recur. -->
-                    <DockPanel Grid.Row="0" LastChildFill="False" Margin="0,0,0,10"
-                               Visibility="{Binding Stats.IsArchiveOpen, Converter={StaticResource BoolToVis}}">
-                        <Button DockPanel.Dock="Left" Content="◀ Back" Padding="10,4"
-                                Style="{StaticResource ActionButton}"
-                                Click="RecapArchiveBack_Click"
-                                ToolTip="Back to the recent-recaps strip" />
-                        <ComboBox DockPanel.Dock="Left" MinWidth="130" Margin="12,0,0,0"
+                    <!-- Row 0: the platform filter, "All" default (14 Aug 2026). The combo
+                         binds STRINGS, so the 0.52.76 raw-record combo face cannot recur. -->
+                    <DockPanel Grid.Row="0" LastChildFill="False" Margin="0,0,0,10">
+                        <ComboBox DockPanel.Dock="Left" MinWidth="130"
                                   VerticalAlignment="Center"
                                   ItemsSource="{Binding Stats.ArchivePlatforms}"
                                   SelectedItem="{Binding Stats.SelectedArchivePlatform}"
                                   AutomationProperties.Name="Archive platform filter" />
                     </DockPanel>
 
-                    <!-- Row 1: games | sessions | card. The two list columns are Auto and
-                         hold collapsed content in strip mode, so they measure to nothing
-                         and the card column has the whole width. Rows are chrome-free
-                         text with an accent bar for selection (his pick from rendered
-                         mocks, 14 Aug 2026); the card area is shared with the strip, so
+                    <!-- Row 1: games | sessions | card. Rows are chrome-free text with an
+                         accent bar for selection (his pick from rendered mocks, 14 Aug
+                         2026); selecting a session routes through the same card area, so
                          Export/Copy always write what is on screen. -->
                     <Grid Grid.Row="1">
                         <Grid.ColumnDefinitions>
@@ -1549,8 +1475,7 @@
                         </Grid.ColumnDefinitions>
 
                         <Border Grid.Column="0" Width="210" Padding="0,0,10,0"
-                                BorderBrush="{DynamicResource BgPanel}" BorderThickness="0,0,1,0"
-                                Visibility="{Binding Stats.IsArchiveOpen, Converter={StaticResource BoolToVis}}">
+                                BorderBrush="{DynamicResource BgPanel}" BorderThickness="0,0,1,0">
                             <ScrollViewer VerticalScrollBarVisibility="Auto">
                                 <ItemsControl ItemsSource="{Binding Stats.ArchiveGames}">
                                     <ItemsControl.ItemTemplate>
@@ -1560,13 +1485,20 @@
                                                     Click="RecapArchiveGame_Click"
                                                     AutomationProperties.Name="{Binding Name}"
                                                     ToolTip="Show this game's sessions">
-                                                <StackPanel>
-                                                    <TextBlock Text="{Binding Name}" FontSize="12"
-                                                               TextTrimming="CharacterEllipsis"
-                                                               Foreground="{StaticResource TextPrimary}" />
-                                                    <TextBlock Text="{Binding Platform}" FontSize="10"
-                                                               Foreground="{StaticResource TextMuted}" />
-                                                </StackPanel>
+                                                <DockPanel LastChildFill="True">
+                                                    <Ellipse DockPanel.Dock="Left" Width="7" Height="7" Margin="0,0,7,0"
+                                                             VerticalAlignment="Center"
+                                                             Fill="{DynamicResource Accent}"
+                                                             ToolTip="A session of this game you have not opened yet"
+                                                             Visibility="{Binding Unseen, Converter={StaticResource BoolToVis}}" />
+                                                    <StackPanel>
+                                                        <TextBlock Text="{Binding Name}" FontSize="12"
+                                                                   TextTrimming="CharacterEllipsis"
+                                                                   Foreground="{StaticResource TextPrimary}" />
+                                                        <TextBlock Text="{Binding Subtitle}" FontSize="10"
+                                                                   Foreground="{StaticResource TextMuted}" />
+                                                    </StackPanel>
+                                                </DockPanel>
                                             </Button>
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
@@ -1575,8 +1507,7 @@
                         </Border>
 
                         <Border Grid.Column="1" Width="250" Margin="12,0,0,0" Padding="0,0,10,0"
-                                BorderBrush="{DynamicResource BgPanel}" BorderThickness="0,0,1,0"
-                                Visibility="{Binding Stats.IsArchiveOpen, Converter={StaticResource BoolToVis}}">
+                                BorderBrush="{DynamicResource BgPanel}" BorderThickness="0,0,1,0">
                             <ScrollViewer VerticalScrollBarVisibility="Auto">
                                 <ItemsControl ItemsSource="{Binding Stats.ArchiveDays}">
                                     <ItemsControl.ItemTemplate>
@@ -1615,24 +1546,10 @@
                             </ScrollViewer>
                         </Border>
 
-                        <!-- The card column. Strip mode keeps the 900-wide centred column
-                             the tab always had; archive mode lets it fill the space beside
-                             the lists, so the card scales to whatever width is left. -->
+                        <!-- The card column fills whatever width the lists leave, so the
+                             card scales to it (three columns, 4 Sept 2026). -->
                         <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto">
-                            <StackPanel>
-                                <StackPanel.Style>
-                                    <Style TargetType="StackPanel">
-                                        <Setter Property="Width" Value="900" />
-                                        <Setter Property="HorizontalAlignment" Value="Center" />
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding Stats.IsArchiveOpen}" Value="True">
-                                                <Setter Property="Width" Value="Auto" />
-                                                <Setter Property="HorizontalAlignment" Value="Stretch" />
-                                                <Setter Property="Margin" Value="12,0,0,0" />
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </StackPanel.Style>
+                            <StackPanel Margin="12,0,0,0">
 
                                 <!-- The card is shown INLINE (owner decision, 2 Aug 2026: "not be a
                                      popup seems as we now have it's own tab"). This is the rendered

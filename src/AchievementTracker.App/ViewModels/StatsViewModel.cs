@@ -69,9 +69,10 @@ public sealed partial class RecapHistoryItemViewModel : ObservableObject
 }
 
 /// <summary>
-/// One game in the recap archive's left pane (register item 22; owner rework 14 Aug 2026
-/// — his pick from rendered mocks: two-pane, games left, platform filter on top). Name
-/// and platform render as separate lines; IsSelected drives the accent bar.
+/// One game in the Recap tab's game list (register item 22; owner rework 14 Aug 2026 —
+/// his pick from rendered mocks: games left, platform filter on top; the whole tab since
+/// 4 Sept 2026). Name over a platform-and-when line; IsSelected drives the accent bar;
+/// Unseen the dot, on while any of the game's sessions has not been looked at.
 /// </summary>
 public sealed partial class RecapArchiveGameViewModel : ObservableObject
 {
@@ -89,8 +90,14 @@ public sealed partial class RecapArchiveGameViewModel : ObservableObject
     public string Platform { get; }
     public DateTimeOffset NewestEndedAt { get; }
 
+    public string Subtitle =>
+        $"{Platform} · {SessionRecapWhen.Describe(NewestEndedAt, DateTimeOffset.Now)}";
+
     [ObservableProperty]
     private bool isSelected;
+
+    [ObservableProperty]
+    private bool unseen;
 
     /// <summary>Whatever falls back to ToString (the 0.52.76 combo-face lesson) shows
     /// the name, never the record printout.</summary>
@@ -278,68 +285,30 @@ public sealed partial class StatsViewModel : ObservableObject
     }
 
     /// <summary>
-    /// The kept recaps, newest first (owner request, 2 August 2026). The strip along the top
-    /// of the Recap tab.
+    /// The recent set (owner request, 2 August 2026: "keep like 3 as a backup"): newest
+    /// session per game, retention-shaped. Since the 4 September 2026 rework it is no
+    /// longer drawn — the Recap tab lists every stored session itself — but it still
+    /// decides the TAB DOT: a dot for an ancient never-opened session would never go
+    /// out, so only the recent set can arm it.
     /// </summary>
     public ObservableCollection<RecapHistoryItemViewModel> RecapHistory { get; } = [];
 
-    /// <summary>The entry the tab is showing; its card is what Export and Copy write.</summary>
-    public RecapHistoryItemViewModel? SelectedRecap { get; private set; }
-
-    /// <summary>
-    /// Rebuilds the history strip, keeping the shown entry selected where it still exists.
-    /// </summary>
-    /// <remarks>
-    /// Selection is preserved by IDENTITY rather than by position, so a card arriving for a
-    /// different game — which re-orders the strip — cannot silently swap what the owner is
-    /// looking at, and Export cannot write a card he did not choose.
-    /// </remarks>
+    /// <summary>Rebuilds the recent set; the dot follows.</summary>
     public void SetRecapHistory(IReadOnlyList<(SessionCardData Card, bool Seen)> entries)
     {
         ArgumentNullException.ThrowIfNull(entries);
-        var previous = SelectedRecap?.Identity;
         RecapHistory.Clear();
         foreach (var (card, seen) in entries)
             RecapHistory.Add(new RecapHistoryItemViewModel(card, seen));
-
-        SelectedRecap =
-            RecapHistory.FirstOrDefault(e => string.Equals(e.Identity, previous, StringComparison.Ordinal))
-            ?? RecapHistory.FirstOrDefault();
-        foreach (var entry in RecapHistory)
-            entry.IsSelected = ReferenceEquals(entry, SelectedRecap);
-        if (SelectedRecap is { } shown) LastSessionCard = shown.Card;
         RefreshUnseenRecap();
     }
 
-    /// <summary>Shows a stored recap. Returns true when the shown card actually changed.</summary>
-    public bool SelectRecap(string identity)
-    {
-        var entry = RecapHistory.FirstOrDefault(
-            e => string.Equals(e.Identity, identity, StringComparison.Ordinal));
-        if (entry is null || ReferenceEquals(entry, SelectedRecap)) return false;
-        SelectedRecap = entry;
-        foreach (var other in RecapHistory)
-            other.IsSelected = ReferenceEquals(other, entry);
-        LastSessionCard = entry.Card;
-        MarkRecapSeen();
-        return true;
-    }
-
-    /// <summary>The tab dot is on while ANY kept card has not been looked at.</summary>
-    private void RefreshUnseenRecap()
-    {
-        HasUnseenRecap = RecapHistory.Any(e => e.Unseen);
-        // One entry needs no picker — the card below it IS that entry.
-        HasRecapHistory = RecapHistory.Count > 1;
-    }
-
-    /// <summary>Whether there is more than one kept card, so the picker is worth showing.</summary>
-    [ObservableProperty]
-    private bool hasRecapHistory;
+    /// <summary>The tab dot is on while ANY recent card has not been looked at.</summary>
+    private void RefreshUnseenRecap() => HasUnseenRecap = RecapHistory.Any(e => e.Unseen);
 
     /// <summary>
-    /// A recap card landed and the Stats tab has not been visited since (owner
-    /// request, 1 Aug 2026): drives the quiet accent dot on the Stats tab header
+    /// A recap card landed and the Recap tab has not been visited since (owner
+    /// request, 1 Aug 2026): drives the quiet accent dot on the tab header
     /// — the platform-tab dot pattern, deliberately NOT the presence brush
     /// (PlayingGreen is pinned to exactly six presence fills) and still no toast.
     /// </summary>
@@ -347,38 +316,61 @@ public sealed partial class StatsViewModel : ObservableObject
     private bool hasUnseenRecap;
 
     /// <summary>
-    /// The Recap tab was opened, or a different card selected: the SHOWN card is now seen.
+    /// The Recap tab was opened: the SHOWN card is now seen.
     /// </summary>
     /// <remarks>
-    /// Only the shown one, and this is the point of the feature. Clearing the whole dot on a
+    /// Only the shown one, and this is the point of the feature. Clearing every dot on a
     /// tab visit would mark cards seen that were never displayed — which is exactly the
     /// "I forgot to open it and lost it" case the history exists for.
     /// </remarks>
     public void MarkRecapSeen()
     {
-        if (SelectedRecap is { } shown && shown.Unseen)
-        {
-            shown.Unseen = false;
-            _cache?.MarkRecapSeen(shown.Identity);
-        }
-
+        if (LastSessionCard is { } shown) MarkSeen(RecapIdentity.For(shown.Recap));
         RefreshUnseenRecap();
     }
 
-    // ── The recap archive (register item 22; owner design 13 Aug 2026, placement
-    //    chosen 14 Aug: the Archive button by the strip). The tab's card area is
-    //    shared: selecting an archived session routes through LastSessionCard exactly
-    //    like a strip chip, so Export/Copy write what is on screen, always. ──
+    /// <summary>
+    /// One session becomes seen everywhere it is represented: the store, the recent set
+    /// (the tab dot), its row in the session list, the entries behind the lists (so a
+    /// rebuild keeps the state), and its game's own dot.
+    /// </summary>
+    private void MarkSeen(string identity)
+    {
+        var changed = false;
+        if (RecapHistory.FirstOrDefault(e =>
+                string.Equals(e.Identity, identity, StringComparison.Ordinal)) is { Unseen: true } recent)
+        {
+            recent.Unseen = false;
+            changed = true;
+        }
+        foreach (var day in ArchiveDays)
+            foreach (var session in day.Sessions)
+                if (session.Unseen && string.Equals(session.Identity, identity, StringComparison.Ordinal))
+                {
+                    session.Unseen = false;
+                    changed = true;
+                }
+        for (var i = 0; i < _archiveEntries.Count; i++)
+        {
+            var entry = _archiveEntries[i];
+            if (!entry.Seen && string.Equals(RecapIdentity.For(entry.Card.Recap), identity, StringComparison.Ordinal))
+            {
+                _archiveEntries[i] = (entry.Card, true);
+                changed = true;
+            }
+        }
+        if (changed) _cache?.MarkRecapSeen(identity);
+        RefreshGameDots();
+    }
 
-    /// <summary>Whether the archive drill-down has replaced the strip row.</summary>
-    [ObservableProperty]
-    private bool isArchiveOpen;
+    // ── The session browser (register item 22, owner design 13 Aug 2026; two panes from
+    //    14 Aug; three columns 4 Sept 2026, and the SAME DAY it became the whole Recap
+    //    tab — his words: "have the new design be the main recap page? as it looks a bit
+    //    crap as the old one now"). Games down the left, that game's sessions beside
+    //    them, the picked session's card on the right. Selecting a session routes
+    //    through LastSessionCard, so Export/Copy write what is on screen, always. ──
 
-    /// <summary>Whether any session is stored at all — gates the Archive button.</summary>
-    [ObservableProperty]
-    private bool hasArchive;
-
-    /// <summary>The platform filter over the game pane; "All" is the owner's chosen
+    /// <summary>The platform filter over the game list; "All" is the owner's chosen
     /// default (14 Aug 2026).</summary>
     public IReadOnlyList<string> ArchivePlatforms { get; } =
         ["All", "Steam", "Xbox", "PlayStation"];
@@ -386,7 +378,10 @@ public sealed partial class StatsViewModel : ObservableObject
     [ObservableProperty]
     private string selectedArchivePlatform = "All";
 
-    partial void OnSelectedArchivePlatformChanged(string value) => RebuildArchiveGames();
+    /// <summary>A filter change re-lists games; it never changes the card (nothing was
+    /// clicked), so it never marks anything seen either.</summary>
+    partial void OnSelectedArchivePlatformChanged(string value) =>
+        RebuildArchiveGames(SelectedArchiveGame?.GameId);
 
     public ObservableCollection<RecapArchiveGameViewModel> ArchiveGames { get; } = [];
 
@@ -395,32 +390,41 @@ public sealed partial class StatsViewModel : ObservableObject
 
     public ObservableCollection<RecapArchiveDayViewModel> ArchiveDays { get; } = [];
 
-    /// <summary>
-    /// Supplies EVERY stored session, decorated and card-built, newest first — set by
-    /// MainViewModel, which owns the cache and the decoration pipeline. Loaded fresh on
-    /// each open so the archive always reflects the latest store.
-    /// </summary>
-    internal Func<IReadOnlyList<(SessionCardData Card, bool Seen)>>? ArchiveLoader { get; set; }
-
     private List<(SessionCardData Card, bool Seen)> _archiveEntries = [];
 
-    public void OpenArchive()
+    private string? ShownIdentity => LastSessionCard is { } shown ? RecapIdentity.For(shown.Recap) : null;
+
+    /// <summary>
+    /// Replaces the lists with EVERY stored session, decorated and card-built, newest
+    /// first — MainViewModel calls this on every recap refresh (startup, each platform's
+    /// heal, each finished session), so the lists are live rather than loaded on demand.
+    /// </summary>
+    /// <remarks>
+    /// The shown card is re-resolved from the fresh entries by identity, which is the
+    /// 0.52.4/0.52.12 heal: a card rebuilt with the library's current name and art
+    /// replaces the stale object without changing which session is shown. A session that
+    /// has just finished IS the shown card (SetLastSession put it there), so it arrives
+    /// selected — the 4 September 2026 decision, replacing the strip's keep-what-was-selected
+    /// rule: on a page that lists every session, the new row lighting up at the top is
+    /// not a silent swap. Nothing shown yet (startup) selects the newest session.
+    /// </remarks>
+    public void SetArchive(IReadOnlyList<(SessionCardData Card, bool Seen)> entries)
     {
-        if (ArchiveLoader is not { } load) return;
-        _archiveEntries = [.. load().OrderByDescending(e => e.Card.Recap.EndedAt)];
-        SelectedArchivePlatform = "All";
-        RebuildArchiveGames();
-        IsArchiveOpen = true;
-        // Open on the game whose card is showing, where it exists; else the most recent.
-        var shownGame = SelectedRecap is { } shown ? RecapIdentity.GameOf(shown.Card.Recap) : null;
-        SelectedArchiveGame =
-            ArchiveGames.FirstOrDefault(g => string.Equals(g.GameId, shownGame, StringComparison.Ordinal))
-            ?? ArchiveGames.FirstOrDefault();
+        ArgumentNullException.ThrowIfNull(entries);
+        _archiveEntries = [.. entries.OrderByDescending(e => e.Card.Recap.EndedAt)];
+        var shownIdentity = ShownIdentity;
+        var shown = _archiveEntries.FirstOrDefault(e =>
+            shownIdentity is not null
+            && string.Equals(RecapIdentity.For(e.Card.Recap), shownIdentity, StringComparison.Ordinal));
+        if (shown.Card is null && shownIdentity is null) shown = _archiveEntries.FirstOrDefault();
+        if (shown.Card is not null) LastSessionCard = shown.Card;
+        // The lists follow the card: its game first, else whatever was chosen, else the newest.
+        RebuildArchiveGames(
+            shown.Card is { } card ? RecapIdentity.GameOf(card.Recap) : SelectedArchiveGame?.GameId);
     }
 
-    private void RebuildArchiveGames()
+    private void RebuildArchiveGames(string? preferredGameId)
     {
-        var previous = SelectedArchiveGame?.GameId;
         ArchiveGames.Clear();
         foreach (var game in _archiveEntries
             .Where(e => SelectedArchivePlatform == "All"
@@ -436,14 +440,22 @@ public sealed partial class StatsViewModel : ObservableObject
         {
             ArchiveGames.Add(game);
         }
+        RefreshGameDots();
 
-        // Keep the chosen game where the filter still shows it; else the newest.
         SelectedArchiveGame =
-            ArchiveGames.FirstOrDefault(g => string.Equals(g.GameId, previous, StringComparison.Ordinal))
+            ArchiveGames.FirstOrDefault(g => string.Equals(g.GameId, preferredGameId, StringComparison.Ordinal))
             ?? ArchiveGames.FirstOrDefault();
     }
 
-    public void CloseArchive() => IsArchiveOpen = false;
+    /// <summary>A game wears a dot while ANY of its sessions has not been looked at.</summary>
+    private void RefreshGameDots()
+    {
+        foreach (var game in ArchiveGames)
+        {
+            game.Unseen = _archiveEntries.Any(e => !e.Seen
+                && string.Equals(RecapIdentity.GameOf(e.Card.Recap), game.GameId, StringComparison.Ordinal));
+        }
+    }
 
     partial void OnSelectedArchiveGameChanged(RecapArchiveGameViewModel? value)
     {
@@ -456,6 +468,7 @@ public sealed partial class StatsViewModel : ObservableObject
     {
         ArchiveDays.Clear();
         if (SelectedArchiveGame is not { } game) return;
+        var shownIdentity = ShownIdentity;
         var sessions = _archiveEntries
             .Where(e => string.Equals(
                 RecapIdentity.GameOf(e.Card.Recap), game.GameId, StringComparison.Ordinal))
@@ -465,15 +478,32 @@ public sealed partial class StatsViewModel : ObservableObject
             ArchiveDays.Add(new RecapArchiveDayViewModel(
                 day.Key.ToString("ddd d MMM yyyy", System.Globalization.CultureInfo.CurrentCulture)
                     .ToUpperInvariant(),
-                [.. day.Select(e => new RecapArchiveSessionViewModel(e.Card, e.Seen))]));
+                [.. day.Select(e =>
+                    new RecapArchiveSessionViewModel(e.Card, e.Seen)
+                    {
+                        IsSelected = string.Equals(e.Card is { } c ? RecapIdentity.For(c.Recap) : null,
+                            shownIdentity, StringComparison.Ordinal),
+                    })]));
         }
     }
 
     /// <summary>
-    /// Shows an archived session's card. Returns true when the shown card actually
-    /// changed — the caller's cue to re-render, the 0.52.56 latest-wins contract.
-    /// Selecting also marks the session seen, in the store and on any strip chip
-    /// holding the same session, so the dots stay honest.
+    /// Clicking a game shows its newest session — on a page whose main content is the
+    /// card, a game list that changed nothing on the right would read as broken. Returns
+    /// true when the shown card changed (the caller's re-render cue).
+    /// </summary>
+    public bool SelectArchiveGame(RecapArchiveGameViewModel game)
+    {
+        ArgumentNullException.ThrowIfNull(game);
+        SelectedArchiveGame = game;
+        var newest = ArchiveDays.FirstOrDefault()?.Sessions.FirstOrDefault();
+        return newest is not null && SelectArchiveSession(newest.Identity);
+    }
+
+    /// <summary>
+    /// Shows a stored session's card. Returns true when the shown card actually changed —
+    /// the caller's cue to re-render, the 0.52.56 latest-wins contract. Selecting also
+    /// marks the session seen everywhere it is represented, so the dots stay honest.
     /// </summary>
     public bool SelectArchiveSession(string identity)
     {
@@ -484,30 +514,12 @@ public sealed partial class StatsViewModel : ObservableObject
         foreach (var day in ArchiveDays)
             foreach (var session in day.Sessions)
                 session.IsSelected = ReferenceEquals(session, target);
-        if (target.Unseen)
-        {
-            target.Unseen = false;
-            _cache?.MarkRecapSeen(identity);
-            if (RecapHistory.FirstOrDefault(e =>
-                    string.Equals(e.Identity, identity, StringComparison.Ordinal)) is { } chip)
-                chip.Unseen = false;
-            RefreshUnseenRecap();
-        }
+        MarkSeen(identity);
+        RefreshUnseenRecap();
 
-        var changed = LastSessionCard is not { } showing
-            || !string.Equals(RecapIdentity.For(showing.Recap), identity, StringComparison.Ordinal);
+        var changed = !string.Equals(ShownIdentity, identity, StringComparison.Ordinal);
         if (!changed) return false;
         LastSessionCard = target.Card;
-        // The strip highlight follows when this session is also a chip; otherwise the
-        // strip keeps its selection and the card simply shows the archived session.
-        if (RecapHistory.FirstOrDefault(e =>
-                string.Equals(e.Identity, identity, StringComparison.Ordinal)) is { } strip)
-        {
-            SelectedRecap = strip;
-            foreach (var entry in RecapHistory)
-                entry.IsSelected = ReferenceEquals(entry, strip);
-        }
-
         return true;
     }
 

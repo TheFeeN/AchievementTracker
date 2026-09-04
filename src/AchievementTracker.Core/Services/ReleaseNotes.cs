@@ -155,6 +155,19 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.54.25 — the session browser IS the Recap tab (his words, on seeing 0.54.24:
+        // "have the new design be the main recap page? as it looks a bit crap as the
+        // old one now"; his pick from two mocks: "A. Three columns only").
+        new ReleaseNote(
+            "0.54.25",
+            new DateOnly(2026, 9, 4),
+            Features: [],
+            Fixes: [],
+            Improvements:
+            [
+                new NoteItem("The Recap tab is now the session browser itself: your games down the left, that game's sessions beside them, and the card on the right. The strip of recent recaps, the Archive button and Back are gone. Opening the tab shows the newest session, clicking a game shows its latest one, and a dot marks any game or session you have not looked at yet.", InTesting: true),
+            ]),
+
         // 0.54.24 — the recap archive rework (owner pick from three rendered mocks,
         // 4 September 2026: "A. Three columns"). The game list had no height cap and
         // sat above the card, so 15+ games pushed the card off screen.

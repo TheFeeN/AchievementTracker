@@ -185,44 +185,21 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Picking one of the kept recaps (owner request, 2 August 2026). Selecting it also marks
-    /// it seen — it is on screen — and the tab dot clears once none are left unseen.
+    /// Picking a game in the Recap tab's game list (the 14 Aug 2026 rework; the whole tab
+    /// since 4 Sept 2026): its newest session's card shows, under the same latest-wins
+    /// render contract as picking a session — only a CHANGED card clears the shown bitmap.
     /// </summary>
-    private void RecapHistoryEntry_Click(object sender, RoutedEventArgs e)
+    private void RecapArchiveGame_Click(object sender, RoutedEventArgs e)
     {
         if (DataContext is not ViewModels.MainViewModel vm ||
-            sender is not FrameworkElement { Tag: string identity })
+            sender is not FrameworkElement { Tag: ViewModels.RecapArchiveGameViewModel game })
         {
             return;
         }
 
-        // The shown bitmap is cached against the card it was rendered from, so a different
-        // card must clear it or the tab would keep showing the previous one.
-        if (!vm.Stats.SelectRecap(identity)) return;
+        if (!vm.Stats.SelectArchiveGame(game)) return;
         _shownRecap = null;
         RefreshShownRecap();
-    }
-
-    /// <summary>Opens the recap archive (register item 22): the strip row swaps for the
-    /// game picker + day list; the card area below is untouched.</summary>
-    private void RecapArchiveOpen_Click(object sender, RoutedEventArgs e)
-    {
-        if (DataContext is ViewModels.MainViewModel vm) vm.Stats.OpenArchive();
-    }
-
-    private void RecapArchiveBack_Click(object sender, RoutedEventArgs e)
-    {
-        if (DataContext is ViewModels.MainViewModel vm) vm.Stats.CloseArchive();
-    }
-
-    /// <summary>Picking a game in the archive's left pane (the 14 Aug 2026 rework).</summary>
-    private void RecapArchiveGame_Click(object sender, RoutedEventArgs e)
-    {
-        if (DataContext is ViewModels.MainViewModel vm &&
-            sender is FrameworkElement { Tag: ViewModels.RecapArchiveGameViewModel game })
-        {
-            vm.Stats.SelectedArchiveGame = game;
-        }
     }
 
     /// <summary>
