@@ -155,6 +155,19 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.54.24 — the recap archive rework (owner pick from three rendered mocks,
+        // 4 September 2026: "A. Three columns"). The game list had no height cap and
+        // sat above the card, so 15+ games pushed the card off screen.
+        new ReleaseNote(
+            "0.54.24",
+            new DateOnly(2026, 9, 4),
+            Features: [],
+            Fixes: [],
+            Improvements:
+            [
+                new NoteItem("The recap Archive now lays out as three columns: games, that game's sessions, and the card beside them. Each list scrolls on its own, so the card stays on screen whatever the number of games.", InTesting: true),
+            ]),
+
         // 0.54.23 — his same-day correction: 0.54.22 mixed unlocks in with the
         // locked rows; they belong at the bottom, both blocks by players.
         new ReleaseNote(
@@ -163,7 +176,7 @@ public static class ReleaseNotes
             Features: [],
             Fixes:
             [
-                new NoteItem("Under the All filter, unlocked achievements sit at the bottom again, below the locked ones. Both run from the most common to the rarest, pinned ones first.", InTesting: true),
+                new NoteItem("Under the All filter, unlocked achievements sit at the bottom again, below the locked ones. Both run from the most common to the rarest, pinned ones first."),
             ],
             Improvements: []),
 
@@ -175,7 +188,7 @@ public static class ReleaseNotes
             Features: [],
             Fixes:
             [
-                new NoteItem("The All filter lists achievements from the most common to the rarest, pinned ones first. Progress-first ordering stays with Locked (closest first).", InTesting: true),
+                new NoteItem("The All filter lists achievements from the most common to the rarest, pinned ones first. Progress-first ordering stays with Locked (closest first)."),
             ],
             Improvements: []),
 
@@ -188,7 +201,7 @@ public static class ReleaseNotes
             Features: [],
             Fixes:
             [
-                new NoteItem("The Gamerscore and trophy tier lines on each achievement, hidden by mistake when the emoji went colourful, are back.", InTesting: true),
+                new NoteItem("The Gamerscore and trophy tier lines on each achievement, hidden by mistake when the emoji went colourful, are back."),
             ],
             Improvements: []),
 
@@ -202,7 +215,7 @@ public static class ReleaseNotes
             Fixes: [],
             Improvements:
             [
-                new NoteItem("All of the app's own emoji now show in colour: the pin and hidden markers, trophy counts and tiers, the Tags and Unlocks buttons, warning banners, the unlock lists, goal deadlines and toast headlines.", InTesting: true),
+                new NoteItem("All of the app's own emoji now show in colour: the pin and hidden markers, trophy counts and tiers, the Tags and Unlocks buttons, warning banners, the unlock lists, goal deadlines and toast headlines."),
             ]),
 
         // 0.54.19 — colour emoji on the tag surfaces via Emoji.Wpf (his pick from
@@ -214,7 +227,7 @@ public static class ReleaseNotes
             Fixes: [],
             Improvements:
             [
-                new NoteItem("The tag icons in the right-click menu, the Tags filter and the row badges now show as full-colour emoji instead of grey outlines.", InTesting: true),
+                new NoteItem("The tag icons in the right-click menu, the Tags filter and the row badges now show as full-colour emoji instead of grey outlines."),
             ]),
 
         // 0.54.18 — the context menus had rendered in Windows' stock light chrome
@@ -226,7 +239,7 @@ public static class ReleaseNotes
             Features: [],
             Fixes:
             [
-                new NoteItem("Right-click menus now match the app's dark theme instead of Windows' stock light look.", InTesting: true),
+                new NoteItem("Right-click menus now match the app's dark theme instead of Windows' stock light look."),
             ],
             Improvements: []),
 
@@ -238,7 +251,7 @@ public static class ReleaseNotes
             new DateOnly(2026, 8, 31),
             Features:
             [
-                new NoteItem("Tag achievements by how they're earned: right-click one to mark it Campaign, Co-op, Multiplayer, Missable, Glitched or Unobtainable, then use the new Tags button under Refresh to show only the ones you picked. Tags are yours, per achievement, and stay after you unlock it.", InTesting: true),
+                new NoteItem("Tag achievements by how they're earned: right-click one to mark it Campaign, Co-op, Multiplayer, Missable, Glitched or Unobtainable, then use the new Tags button under Refresh to show only the ones you picked. Tags are yours, per achievement, and stay after you unlock it."),
             ],
             Fixes: [],
             Improvements: []),

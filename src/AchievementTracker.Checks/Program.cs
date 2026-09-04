@@ -474,6 +474,7 @@ internal static partial class Program
             ("A v15 cache carries its recaps into v16's per-session archive", CheckV16MigrationAsync),
             ("A locally detected unlock's caveat survives a restart until Steam confirms", CheckProvisionalCaveatSurvivesRestartAsync),
             ("The recap archive is two-pane with a platform filter and shares the card area", CheckRecapArchiveViewAsync),
+            ("The recap archive scrolls its lists and keeps the card beside them", CheckRecapArchiveKeepsCardOnScreenAsync),
             ("An update announces only what changed since the version last run", CheckWhatsNewAsync),
             ("The what's-new dialog pools a range and carries unproven work forward", CheckWhatsNewMergeAsync),
             ("Settings, About re-opens the what's-new dialog on the range it showed", CheckWhatsNewReplayAsync),
@@ -8673,6 +8674,61 @@ internal static partial class Program
         var resetAt = mainWindow.IndexOf("_shownRecap = null;", selectAt, StringComparison.Ordinal);
         True(resetAt >= 0 && resetAt - selectAt < 200);
     });
+
+    // The archive's three-column layout (owner pick from rendered mocks, 4 September
+    // 2026: "A. Three columns"). Before it, the game list had no height cap and sat
+    // above the card in ONE scrolling column, so 15+ games pushed the card off screen
+    // at the default window size — his screenshot showed a Recap tab with no card on it.
+    // The contract: each list scrolls inside its own ScrollViewer; the card lives in
+    // the THIRD grid column, after both lists in document order, so it sits beside
+    // them rather than beneath; and the card column keeps its 900-wide centred strip
+    // look until the archive opens, when it stretches into whatever width is left.
+    //
+    // Deliberate breaks, one at a time: drop either list's ScrollViewer (the column
+    // grows without limit again); move the card back under the lists; lose the
+    // strip-mode 900 width or the archive-mode Auto width.
+    private static Task CheckRecapArchiveKeepsCardOnScreenAsync()
+    {
+        var xaml = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
+            "src", "AchievementTracker.App", "MainWindow.xaml"));
+        var recapTab = xaml.IndexOf("x:Name=\"RecapTab\"", StringComparison.Ordinal);
+        True(recapTab >= 0);
+
+        static bool ScrollsOnItsOwn(string text, int list)
+        {
+            var open = text.LastIndexOf("<ScrollViewer", list, StringComparison.Ordinal);
+            return open >= 0 && list - open < 200;
+        }
+
+        var games = xaml.IndexOf("ItemsSource=\"{Binding Stats.ArchiveGames}\"", recapTab,
+            StringComparison.Ordinal);
+        True(games >= 0);
+        True(ScrollsOnItsOwn(xaml, games));
+
+        var days = xaml.IndexOf("ItemsSource=\"{Binding Stats.ArchiveDays}\"", games,
+            StringComparison.Ordinal);
+        True(days >= 0);
+        True(ScrollsOnItsOwn(xaml, days));
+
+        // The card column opens AFTER both lists and holds the card image.
+        var cardColumn = xaml.IndexOf("<ScrollViewer Grid.Column=\"2\"", days, StringComparison.Ordinal);
+        True(cardColumn >= 0);
+        var image = xaml.IndexOf("x:Name=\"RecapCardImage\"", cardColumn, StringComparison.Ordinal);
+        True(image >= 0 && image - cardColumn < 2500);
+
+        // Strip mode keeps the 900-wide centred column; the archive stretches it.
+        var style = xaml.IndexOf("<Style TargetType=\"StackPanel\">", cardColumn, StringComparison.Ordinal);
+        True(style >= 0 && style < image);
+        var width = xaml.IndexOf("<Setter Property=\"Width\" Value=\"900\" />", style, StringComparison.Ordinal);
+        True(width >= 0 && width < image);
+        var trigger = xaml.IndexOf(
+            "<DataTrigger Binding=\"{Binding Stats.IsArchiveOpen}\" Value=\"True\">", style,
+            StringComparison.Ordinal);
+        True(trigger >= 0 && trigger < image);
+        var stretch = xaml.IndexOf("<Setter Property=\"Width\" Value=\"Auto\" />", trigger, StringComparison.Ordinal);
+        True(stretch >= 0 && stretch - trigger < 200);
+        return Task.CompletedTask;
+    }
 
     // The "what's new" dialog the owner asked for on 14 August 2026, for the builds he
     // shares with friends: a first launch on a new version says what changed since the

@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.54.23`, 4 September 2026.**
+**Latest build: `0.54.24`, 4 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -22,57 +22,6 @@ summary of the same information.
 Present in the latest build and confirmed working in real use, not just by the automated
 checks. You should not need to treat these as unproven, although anything can still go
 wrong and reports are always welcome. These will be folded into the next milestone.
-Newest first, with the build each one arrived in at the start of the line.
-
-- (`0.54.1`) **An About page in Settings**
-
-  Names the app and the build you are running, who made it, the licence, and a link to the
-  source. It also states plainly that the app was written with heavy use of AI coding
-  assistants, so you can weigh that before connecting an account.
-
-- (`0.53.10`) **Punctuation cleanup**
-
-  Em dashes removed from every message, label and tooltip in the app.
-
-- (`0.52.78`) **A new build tells you what changed since your last one**
-
-  When you update, a what's-new box lists what is new since the version you were running,
-  including anything from updates you skipped. A first install shows nothing, because
-  nothing is new to someone who has never run it before.
-
-- (`0.52.77`) **Browse every session you have ever recorded**
-
-  The Recap tab has an Archive: your games down one side, that game's sessions down the
-  other, with a filter for Steam, Xbox, PlayStation or all three. Clicking a session shows
-  its card exactly as the strip does, so Export and Copy still work the same way.
-
-- (`0.52.75`) **Every play session is kept, and a Steam unlock keeps its note across a restart**
-
-  Session history is no longer trimmed to the most recent few. Separately, an achievement
-  spotted on your own PC before Steam's servers catch up keeps its "syncing to Steam" note
-  if you close and reopen the app, and clears it once Steam agrees rather than on a guess.
-
-- (`0.52.74`) **The PlayStation status line stops repeating the game you already selected**
-
-  When the game you are playing is also the one you have selected, the status bar drops the
-  name and keeps the state, so the name is not on screen three times. Select something else
-  and the name comes back.
-
-- (`0.52.73`) **The Xbox status line stops repeating the game you already selected**
-
-  The same change for Xbox. A game whose name contains a colon also stops rendering two of
-  them.
-
-- (`0.52.71`) **Xbox settling stops as soon as the change is confirmed**
-
-  After you launch or quit a game, the app checked quickly for a fixed two minutes. It now
-  stops as soon as Xbox confirms the change, usually within one or two checks, and keeps
-  the two minute limit only as a backstop for when Xbox never catches up.
-
-## In testing
-
-Present in the latest build and working as far as automated checks can tell, but not yet
-verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
 
 - (`0.54.23`) **Unlocked achievements go back to the bottom of the All list**
@@ -125,6 +74,65 @@ Newest first, with the build each one arrived in at the start of the line.
   on top of whatever the Locked/Unlocked/Pinned filter and search are already doing. Tags are
   your own notes, kept on your machine, and they stay on an achievement after you unlock it,
   so you can still answer "was that one co-op?" for a friend later.
+
+- (`0.54.1`) **An About page in Settings**
+
+  Names the app and the build you are running, who made it, the licence, and a link to the
+  source. It also states plainly that the app was written with heavy use of AI coding
+  assistants, so you can weigh that before connecting an account.
+
+- (`0.53.10`) **Punctuation cleanup**
+
+  Em dashes removed from every message, label and tooltip in the app.
+
+- (`0.52.78`) **A new build tells you what changed since your last one**
+
+  When you update, a what's-new box lists what is new since the version you were running,
+  including anything from updates you skipped. A first install shows nothing, because
+  nothing is new to someone who has never run it before.
+
+- (`0.52.77`) **Browse every session you have ever recorded**
+
+  The Recap tab has an Archive: your games down one side, that game's sessions down the
+  other, with a filter for Steam, Xbox, PlayStation or all three. Clicking a session shows
+  its card exactly as the strip does, so Export and Copy still work the same way.
+
+- (`0.52.75`) **Every play session is kept, and a Steam unlock keeps its note across a restart**
+
+  Session history is no longer trimmed to the most recent few. Separately, an achievement
+  spotted on your own PC before Steam's servers catch up keeps its "syncing to Steam" note
+  if you close and reopen the app, and clears it once Steam agrees rather than on a guess.
+
+- (`0.52.74`) **The PlayStation status line stops repeating the game you already selected**
+
+  When the game you are playing is also the one you have selected, the status bar drops the
+  name and keeps the state, so the name is not on screen three times. Select something else
+  and the name comes back.
+
+- (`0.52.73`) **The Xbox status line stops repeating the game you already selected**
+
+  The same change for Xbox. A game whose name contains a colon also stops rendering two of
+  them.
+
+- (`0.52.71`) **Xbox settling stops as soon as the change is confirmed**
+
+  After you launch or quit a game, the app checked quickly for a fixed two minutes. It now
+  stops as soon as Xbox confirms the change, usually within one or two checks, and keeps
+  the two minute limit only as a backstop for when Xbox never catches up.
+
+## In testing
+
+Present in the latest build and working as far as automated checks can tell, but not yet
+verified in real use. Listed so you know they are there and can keep an eye on them.
+Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.54.24`) **The recap Archive keeps the card on screen**
+
+  Opening the Archive listed every game down the left with no limit on its height, and the
+  card sat underneath, so with more than a handful of games the card was pushed off the
+  bottom of the window. The Archive is now three columns: games, that game's sessions, and
+  the card beside them. Each list scrolls on its own and the card stays in view. Back, the
+  platform filter, Copy and Export are unchanged.
 
 - (`0.54.16`) **Steam works without public game details**
 
