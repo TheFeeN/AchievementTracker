@@ -285,6 +285,18 @@ public partial class AchievementItemViewModel : ObservableObject
         _ => UnlockTime?.ToUnixTimeSeconds() ?? 0,
     };
 
+    /// <summary>
+    /// "All" filter ordering group (owner request, 4 September 2026): pinned rows
+    /// first, then everything else together, locked and unlocked alike.
+    /// </summary>
+    public int AllSortBucket => IsPinned ? 0 : 1;
+
+    /// <summary>
+    /// Descending rank under "All": the share of players who have the achievement,
+    /// commonest first; a row with no figure sinks to the bottom of its group.
+    /// </summary>
+    public double AllSortRank => GlobalPercent ?? -1;
+
     /// <summary>Hidden, still locked, and not yet revealed by the user.</summary>
     public bool IsMasked => Hidden && !Unlocked && !IsRevealed;
 
@@ -418,6 +430,8 @@ public partial class AchievementItemViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(SortBucket));
         OnPropertyChanged(nameof(SortRank));
+        OnPropertyChanged(nameof(AllSortBucket));
+        OnPropertyChanged(nameof(AllSortRank));
     }
 
     partial void OnUnlockTimeChanged(DateTimeOffset? value) =>

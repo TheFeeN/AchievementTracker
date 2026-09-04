@@ -155,6 +155,18 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.54.22 — one fixed sort whatever the filter meant "All" inherited the
+        // progress-first buckets; the ordering now follows the mode.
+        new ReleaseNote(
+            "0.54.22",
+            new DateOnly(2026, 9, 4),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("The All filter lists achievements from the most common to the rarest, pinned ones first. Progress-first ordering stays with Locked (closest first).", InTesting: true),
+            ],
+            Improvements: []),
+
         // 0.54.21 — the sweep's one casualty: the two row lines using the
         // hide-when-empty style vanished, because Emoji.Wpf shadows Text and
         // the style's trigger read the base property (probe-proven).

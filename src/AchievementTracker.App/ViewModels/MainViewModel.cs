@@ -82,17 +82,13 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                 AchievementSearchText, item.DisplayNameText, item.DescriptionText);
         };
         TagFilter.Changed += () => AchievementsView.Refresh();
-        // Pinned first, then locked by closeness to unlocking, then untracked
-        // locked, then unlocked (newest first). Live so pins/unlocks re-sort.
-        // Group rank leads (see PsnViewModel): all-zero when flat, so ordering
-        // is unchanged for ungrouped titles.
-        AchievementsView.SortDescriptions.Add(new SortDescription(nameof(AchievementItemViewModel.ContentGroupRank), ListSortDirection.Ascending));
-        AchievementsView.SortDescriptions.Add(new SortDescription(nameof(AchievementItemViewModel.SortBucket), ListSortDirection.Ascending));
-        AchievementsView.SortDescriptions.Add(new SortDescription(nameof(AchievementItemViewModel.SortRank), ListSortDirection.Descending));
+        // The ordering follows the state filter (0.54.22; see AchievementListSort):
+        // "All" by players, every other mode by the buckets. Group rank leads either
+        // way (see PsnViewModel): all-zero when flat. Live so pins/unlocks re-sort.
+        AchievementListSort.Apply(AchievementsView, FilterMode);
         if (AchievementsView is ICollectionViewLiveShaping liveAch)
         {
-            liveAch.LiveSortingProperties.Add(nameof(AchievementItemViewModel.SortBucket));
-            liveAch.LiveSortingProperties.Add(nameof(AchievementItemViewModel.SortRank));
+            AchievementListSort.RegisterLiveSortingProperties(liveAch);
             liveAch.IsLiveSorting = true;
             liveAch.LiveFilteringProperties.Add(nameof(AchievementItemViewModel.DisplayNameText));
             liveAch.LiveFilteringProperties.Add(nameof(AchievementItemViewModel.DescriptionText));
@@ -3361,7 +3357,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         nameof(GameItemViewModel.HasNoAchievements),
         nameof(GameItemViewModel.LastPlayedUnix));
 
-    partial void OnFilterModeChanged(string value) => AchievementsView.Refresh();
+    // Re-sorts for the mode; the deferred swap ends in the one refresh that also
+    // re-runs the predicate (0.54.22, proven by the runner).
+    partial void OnFilterModeChanged(string value) => AchievementListSort.Apply(AchievementsView, value);
 
     partial void OnAchievementSearchTextChanged(string value) => AchievementsView.Refresh();
 

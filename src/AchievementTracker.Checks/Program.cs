@@ -5,6 +5,7 @@ using System.Net;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
+using System.Windows.Data;
 using AchievementTracker.App;
 using AchievementTracker.App.ViewModels;
 using AchievementTracker.Core.Models;
@@ -489,6 +490,7 @@ internal static partial class Program
             ("The local-mode library walk fills counts and leaves unknown rows honest", CheckSteamLocalModeSyncWalkAsync),
             ("A local-mode unlock is authoritative, with no provisional caveat", CheckSteamLocalModeWatcherAuthoritativeAsync),
             ("An unknown-state row reads ? / N and is never downgraded from known counts", CheckSteamLocalUnknownRowPresentationAsync),
+            ("The All filter orders by players and leaves progress-first to Locked", CheckAllFilterOrdersByPlayersAsync),
         };
 
         foreach (var check in checks)
@@ -13531,7 +13533,7 @@ internal static partial class Program
         True(psnVm.Contains("PsnTrophyGrouping.NeedsGroupFetch(", StringComparison.Ordinal));
         True(psnVm.Contains("PsnTrophyGrouping.NeedsGroupHeal(", StringComparison.Ordinal));
         True(psnVm.Contains(
-            "new SortDescription(nameof(AchievementItemViewModel.ContentGroupRank)",
+            "AchievementListSort.Apply(AchievementsView, FilterMode);",
             StringComparison.Ordinal));
         var rowVm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "AchievementItemViewModel.cs"));
         True(rowVm.Contains("ContentGroupName { get; init; }", StringComparison.Ordinal));
@@ -13592,7 +13594,7 @@ internal static partial class Program
         var xboxVm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "XboxViewModel.cs"));
         True(xboxVm.Contains("XboxLaunchBoundary.LaunchSet(", StringComparison.Ordinal));
         True(xboxVm.Contains(
-            "new SortDescription(nameof(AchievementItemViewModel.ContentGroupRank)",
+            "AchievementListSort.Apply(AchievementsView, FilterMode);",
             StringComparison.Ordinal));
         var mainXaml = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml"));
         // All three platform lists apply the shared style (PSN in Phase 1,
@@ -13675,7 +13677,7 @@ internal static partial class Program
         var mainVm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"));
         True(mainVm.Contains("GetSteamDefBatchIds(", StringComparison.Ordinal));
         True(mainVm.Contains(
-            "new SortDescription(nameof(AchievementItemViewModel.ContentGroupRank)",
+            "AchievementListSort.Apply(AchievementsView, FilterMode);",
             StringComparison.Ordinal));
         var xboxVm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "XboxViewModel.cs"));
         True(xboxVm.Contains("GetXboxDefBatchIds(", StringComparison.Ordinal));
@@ -15013,6 +15015,98 @@ internal static partial class Program
         var windowCode = File.ReadAllText(Path.Combine(root, "MainWindow.xaml.cs"));
         True(windowCode.Contains("popup.IsOpen = true", StringComparison.Ordinal));
         return Task.CompletedTask;
+    }
+
+    // "All" orders by players, not by progress (owner request, 4 September 2026):
+    // progress-first belongs to "Locked (closest first)", and All only inherited it
+    // because the list had one fixed sort whatever the filter. Under All, pins lead
+    // and everything else, locked and unlocked alike, runs commonest first; every
+    // other mode keeps the long-standing buckets. The deferred swap's one refresh
+    // re-runs the predicate too, so a mode switch needs no separate Refresh, and
+    // all three panes wire the shared sorter the same way.
+    private static async Task CheckAllFilterOrdersByPlayersAsync()
+    {
+        await RunOnStaAsync(() =>
+        {
+            AchievementItemViewModel Row(string name, double? percent, bool unlocked,
+                double? progress = null, bool pinned = false) =>
+                new(name, name, "", hidden: false, "", "", percent, unlocked,
+                    unlocked ? DateTimeOffset.UnixEpoch.AddDays(name.Length) : null,
+                    progress, progress is null ? null : (double?)100, gamerscore: null, isPinnable: true)
+                { IsPinned = pinned };
+
+            var trackedRare = Row("tracked-rare", 5, unlocked: false, progress: 40);
+            var commonLocked = Row("common-locked", 40, unlocked: false);
+            var unlockedMid = Row("unlocked-mid", 20, unlocked: true);
+            var rarerLocked = Row("rarer-locked", 9, unlocked: false);
+            var pinnedRarest = Row("pinned-rarest", 2, unlocked: false, pinned: true);
+            var noFigure = Row("no-figure", null, unlocked: false);
+
+            var mode = AchievementListSort.AllMode;
+            var view = new ListCollectionView(new List<AchievementItemViewModel>
+                { noFigure, trackedRare, commonLocked, unlockedMid, rarerLocked, pinnedRarest })
+            {
+                Filter = o => mode switch
+                {
+                    "Locked" => !((AchievementItemViewModel)o).Unlocked,
+                    "Unlocked" => ((AchievementItemViewModel)o).Unlocked,
+                    _ => true,
+                },
+            };
+            string Names() => string.Join(",", view.Cast<AchievementItemViewModel>().Select(a => a.DisplayName));
+
+            // All: the pin, then commonest first with the unlock in its place by
+            // players, and the tracked row where its 5% puts it, not on top.
+            AchievementListSort.Apply(view, mode);
+            Equal("pinned-rarest,common-locked,unlocked-mid,rarer-locked,tracked-rare,no-figure", Names());
+
+            // Locked keeps progress first (the bucket order), and Apply alone
+            // re-ran the predicate: the unlocked row is gone without a Refresh.
+            mode = "Locked";
+            AchievementListSort.Apply(view, mode);
+            Equal("pinned-rarest,tracked-rare,common-locked,rarer-locked,no-figure", Names());
+
+            mode = "Unlocked";
+            AchievementListSort.Apply(view, mode);
+            Equal("unlocked-mid", Names());
+
+            mode = AchievementListSort.AllMode;
+            AchievementListSort.Apply(view, mode);
+            Equal("pinned-rarest,common-locked,unlocked-mid,rarer-locked,tracked-rare,no-figure", Names());
+
+            // Pinning raises the All keys beside the bucket keys, so live sorting
+            // under either ordering sees it.
+            var raised = new List<string>();
+            trackedRare.PropertyChanged += (_, e) => raised.Add(e.PropertyName ?? "");
+            trackedRare.IsPinned = true;
+            True(raised.Contains(nameof(AchievementItemViewModel.AllSortBucket)));
+            True(raised.Contains(nameof(AchievementItemViewModel.SortBucket)));
+            Equal(0, trackedRare.AllSortBucket);
+            Equal(5d, trackedRare.AllSortRank);
+            Equal(-1d, noFigure.AllSortRank);
+        });
+
+        var root = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels");
+        foreach (var name in new[] { "MainViewModel.cs", "XboxViewModel.cs", "PsnViewModel.cs" })
+        {
+            var source = await File.ReadAllTextAsync(Path.Combine(root, name));
+            True(source.Contains("AchievementListSort.Apply(AchievementsView, FilterMode);", StringComparison.Ordinal));
+            True(source.Contains("AchievementListSort.RegisterLiveSortingProperties(liveAch);", StringComparison.Ordinal));
+            True(source.Contains(
+                "partial void OnFilterModeChanged(string value) => AchievementListSort.Apply(AchievementsView, value);",
+                StringComparison.Ordinal));
+            True(!source.Contains("AchievementsView.SortDescriptions.Add(", StringComparison.Ordinal));
+        }
+
+        // Group rank still leads under either ordering: the grouping checks used to
+        // read that off each view model, and it now lives in the one sorter.
+        var sorter = await File.ReadAllTextAsync(Path.Combine(
+            FindRepositoryRoot(), "src", "AchievementTracker.App", "AchievementListSort.cs"));
+        var groupRank = sorter.IndexOf(
+            "new SortDescription(nameof(AchievementItemViewModel.ContentGroupRank)", StringComparison.Ordinal);
+        True(groupRank >= 0);
+        True(groupRank < sorter.IndexOf("AllSortBucket", StringComparison.Ordinal));
+        True(groupRank < sorter.IndexOf("nameof(AchievementItemViewModel.SortBucket)", StringComparison.Ordinal));
     }
 
     // Context menus draw the app theme, not Windows' stock light chrome

@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.54.21`, 31 August 2026.**
+**Latest build: `0.54.22`, 4 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -74,6 +74,13 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.54.22`) **The All filter lists achievements from the most common to the rarest**
+
+  On a game with tracked achievements, the All filter put every achievement with
+  progress at the top of the list. That ordering belongs to "Locked (closest first)".
+  All now shows pinned achievements first and everything else, locked and unlocked
+  alike, in order of how many players have them, the most common first.
 
 - (`0.54.21`) **The per-achievement Gamerscore and trophy tier lines are back**
 
