@@ -184,39 +184,6 @@
                 </Setter>
             </Style>
 
-            <!-- Tooltips draw the app theme (0.54.29, owner screenshot 5 September 2026:
-                 the new Account completion hover was Windows' white box, and "any future
-                 tooltips or pop up or whatever default to the theme of the app"). Implicit,
-                 so every tooltip in every window inherits it, and DynamicResource throughout
-                 so the brightness rule can flip it with the rest of the palette. No
-                 DropShadowEffect (the 0.52.62 ClearType rule); long explanations wrap.
-                 A window that needs a wider wrap derives from this with BasedOn, never
-                 replaces it (Settings does). -->
-            <Style TargetType="ToolTip">
-                <Setter Property="Background" Value="{DynamicResource BgControl}" />
-                <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
-                <Setter Property="BorderBrush" Value="{DynamicResource BorderMuted}" />
-                <Setter Property="HasDropShadow" Value="False" />
-                <Setter Property="Template">
-                    <Setter.Value>
-                        <ControlTemplate TargetType="ToolTip">
-                            <Border Background="{TemplateBinding Background}"
-                                    BorderBrush="{TemplateBinding BorderBrush}"
-                                    BorderThickness="1" CornerRadius="6" Padding="10,7">
-                                <ContentPresenter />
-                            </Border>
-                        </ControlTemplate>
-                    </Setter.Value>
-                </Setter>
-                <Setter Property="ContentTemplate">
-                    <Setter.Value>
-                        <DataTemplate>
-                            <TextBlock Text="{Binding}" TextWrapping="Wrap" MaxWidth="420" />
-                        </DataTemplate>
-                    </Setter.Value>
-                </Setter>
-            </Style>
-
             <!-- Context menus follow the app theme (0.54.18, owner report: the
                  tag menu rendered in Windows' stock light chrome). Implicit, so
                  all three menus — tags, group rename, recap card — pick it up.

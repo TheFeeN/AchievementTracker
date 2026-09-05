@@ -15318,6 +15318,23 @@ internal static partial class Program
         True(!tipStyle.Contains("DropShadowEffect", StringComparison.Ordinal));
         True(tipStyle.Contains("TextWrapping=\"Wrap\"", StringComparison.Ordinal));
         True(!tipStyle.Contains("StaticResource", StringComparison.Ordinal));
+        // App.xaml must declare each implicit style ONCE. A second Style for the same
+        // TargetType is a duplicate dictionary key, and WPF throws at App.InitializeComponent,
+        // before any window exists: the 0.54.29 crash ("Item has already been added. Key:
+        // ToolTip"), which no check saw because none of them load App.xaml, and which the
+        // build cannot see because BAML compiles duplicate keys happily.
+        var appDoc = System.Xml.Linq.XDocument.Parse(appXaml);
+        System.Xml.Linq.XNamespace xamlNs = "http://schemas.microsoft.com/winfx/2006/xaml";
+        var implicitTargets = appDoc.Descendants()
+            .Where(e => e.Name.LocalName == "Style"
+                && e.Parent?.Name.LocalName == "ResourceDictionary"
+                && e.Attribute(xamlNs + "Key") is null
+                && e.Attribute("TargetType") is not null)
+            .Select(e => (string)e.Attribute("TargetType")!)
+            .ToList();
+        True(implicitTargets.Count > 0);
+        Equal(implicitTargets.Count, implicitTargets.Distinct(StringComparer.Ordinal).Count());
+        Equal(1, implicitTargets.Count(t => t == "ToolTip"));
 
         var settingsXaml = File.ReadAllText(Path.Combine(app, "Views", "SettingsPanel.xaml"));
         True(settingsXaml.Contains(
