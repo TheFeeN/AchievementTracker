@@ -2799,11 +2799,11 @@ internal static partial class Program
         // tab-header dots plus three presence-banner dots. The owner reported (19 July 2026)
         // that the tab dots did not match the banner dots, which had reused the reward green.
         var playingFills = mainWindow.Split(
-            @"Fill=""{StaticResource PlayingGreen}""", StringSplitOptions.None).Length - 1;
+            @"Fill=""{DynamicResource PlayingGreen}""", StringSplitOptions.None).Length - 1;
         Equal(6, playingFills);
         // No presence dot may fall back to the reward colour again.
         True(!mainWindow.Contains(
-            @"<Ellipse Width=""9"" Height=""9"" Fill=""{StaticResource UnlockGreen}""",
+            @"<Ellipse Width=""9"" Height=""9"" Fill=""{DynamicResource UnlockGreen}""",
             StringComparison.Ordinal));
 
         // One dot per platform, each bound to that platform's existing running-game state and

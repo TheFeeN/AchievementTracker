@@ -6,35 +6,35 @@
         WindowStartupLocation="CenterOwner" ResizeMode="NoResize" ShowInTaskbar="False"
         Background="{DynamicResource BgPanel}">
     <StackPanel Margin="18">
-        <TextBlock Text="What kind of goal?" Foreground="{StaticResource TextMuted}"
+        <TextBlock Text="What kind of goal?" Foreground="{DynamicResource TextMuted}"
                    FontSize="12" Margin="0,0,0,4" />
         <ComboBox x:Name="KindBox" AutomationProperties.Name="Goal kind"
                   SelectionChanged="OnChoiceChanged" />
 
-        <TextBlock x:Name="PlatformLabel" Text="Platform" Foreground="{StaticResource TextMuted}"
+        <TextBlock x:Name="PlatformLabel" Text="Platform" Foreground="{DynamicResource TextMuted}"
                    FontSize="12" Margin="0,12,0,4" />
         <ComboBox x:Name="PlatformBox" AutomationProperties.Name="Goal platform"
                   SelectionChanged="OnChoiceChanged" />
 
-        <TextBlock x:Name="GameLabel" Text="Game" Foreground="{StaticResource TextMuted}"
+        <TextBlock x:Name="GameLabel" Text="Game" Foreground="{DynamicResource TextMuted}"
                    FontSize="12" Margin="0,12,0,4" />
         <ComboBox x:Name="GameBox" DisplayMemberPath="Name" AutomationProperties.Name="Goal game"
                   SelectionChanged="OnChoiceChanged" />
 
-        <TextBlock x:Name="MetricLabel" Text="Target type" Foreground="{StaticResource TextMuted}"
+        <TextBlock x:Name="MetricLabel" Text="Target type" Foreground="{DynamicResource TextMuted}"
                    FontSize="12" Margin="0,12,0,4" />
         <ComboBox x:Name="MetricBox" DisplayMemberPath="Label" AutomationProperties.Name="Goal target type"
                   SelectionChanged="OnChoiceChanged" />
 
-        <TextBlock x:Name="TargetLabel" Text="Target value" Foreground="{StaticResource TextMuted}"
+        <TextBlock x:Name="TargetLabel" Text="Target value" Foreground="{DynamicResource TextMuted}"
                    FontSize="12" Margin="0,12,0,4" />
         <TextBox x:Name="TargetBox" Padding="6,4" FontSize="14"
-                 Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
-                 BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}"
+                 Background="{DynamicResource BgItem}" Foreground="{DynamicResource TextPrimary}"
+                 BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{DynamicResource TextPrimary}"
                  AutomationProperties.Name="Goal target value" TextChanged="OnTargetChanged" />
 
         <TextBlock Text="Deadline (optional: passing it only marks the goal ended, never a warning)"
-                   Foreground="{StaticResource TextMuted}" FontSize="12" Margin="0,12,0,4"
+                   Foreground="{DynamicResource TextMuted}" FontSize="12" Margin="0,12,0,4"
                    TextWrapping="Wrap" />
         <StackPanel Orientation="Horizontal">
             <Button x:Name="DeadlineButton"
@@ -78,17 +78,17 @@
                                     AutomationProperties.Name="Next month"
                                     Click="OnPickerNextMonth" />
                         </StackPanel>
-                        <TextBlock x:Name="PickerTitle" Foreground="{StaticResource TextPrimary}"
+                        <TextBlock x:Name="PickerTitle" Foreground="{DynamicResource TextPrimary}"
                                    FontWeight="SemiBold" VerticalAlignment="Center" />
                     </DockPanel>
                     <UniformGrid Columns="7">
-                        <TextBlock Text="Mo" Foreground="{StaticResource TextMuted}" FontSize="11" HorizontalAlignment="Center" />
-                        <TextBlock Text="Tu" Foreground="{StaticResource TextMuted}" FontSize="11" HorizontalAlignment="Center" />
-                        <TextBlock Text="We" Foreground="{StaticResource TextMuted}" FontSize="11" HorizontalAlignment="Center" />
-                        <TextBlock Text="Th" Foreground="{StaticResource TextMuted}" FontSize="11" HorizontalAlignment="Center" />
-                        <TextBlock Text="Fr" Foreground="{StaticResource TextMuted}" FontSize="11" HorizontalAlignment="Center" />
-                        <TextBlock Text="Sa" Foreground="{StaticResource TextMuted}" FontSize="11" HorizontalAlignment="Center" />
-                        <TextBlock Text="Su" Foreground="{StaticResource TextMuted}" FontSize="11" HorizontalAlignment="Center" />
+                        <TextBlock Text="Mo" Foreground="{DynamicResource TextMuted}" FontSize="11" HorizontalAlignment="Center" />
+                        <TextBlock Text="Tu" Foreground="{DynamicResource TextMuted}" FontSize="11" HorizontalAlignment="Center" />
+                        <TextBlock Text="We" Foreground="{DynamicResource TextMuted}" FontSize="11" HorizontalAlignment="Center" />
+                        <TextBlock Text="Th" Foreground="{DynamicResource TextMuted}" FontSize="11" HorizontalAlignment="Center" />
+                        <TextBlock Text="Fr" Foreground="{DynamicResource TextMuted}" FontSize="11" HorizontalAlignment="Center" />
+                        <TextBlock Text="Sa" Foreground="{DynamicResource TextMuted}" FontSize="11" HorizontalAlignment="Center" />
+                        <TextBlock Text="Su" Foreground="{DynamicResource TextMuted}" FontSize="11" HorizontalAlignment="Center" />
                     </UniformGrid>
                     <ItemsControl x:Name="PickerDays" Margin="0,4,0,0">
                         <ItemsControl.ItemsPanel>
@@ -107,7 +107,7 @@
                                                     BorderBrush="Transparent" BorderThickness="1.5">
                                                 <TextBlock x:Name="DayText" Text="{Binding Text}"
                                                            HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                           FontSize="12" Foreground="{StaticResource TextPrimary}" />
+                                                           FontSize="12" Foreground="{DynamicResource TextPrimary}" />
                                             </Border>
                                             <ControlTemplate.Triggers>
                                                 <Trigger Property="IsMouseOver" Value="True">
@@ -116,7 +116,7 @@
                                                 </Trigger>
                                                 <DataTrigger Binding="{Binding InMonth}" Value="False">
                                                     <Setter TargetName="DayText" Property="Foreground"
-                                                            Value="{StaticResource TextMuted}" />
+                                                            Value="{DynamicResource TextMuted}" />
                                                     <Setter TargetName="DayText" Property="Opacity" Value="0.55" />
                                                 </DataTrigger>
                                                 <DataTrigger Binding="{Binding IsSelected}" Value="True">
@@ -142,14 +142,14 @@
             </Grid>
         </Popup>
 
-        <TextBlock Text="Goal name" Foreground="{StaticResource TextMuted}"
+        <TextBlock Text="Goal name" Foreground="{DynamicResource TextMuted}"
                    FontSize="12" Margin="0,12,0,4" />
         <TextBox x:Name="TitleBox" Padding="6,4" FontSize="14"
-                 Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
-                 BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}"
+                 Background="{DynamicResource BgItem}" Foreground="{DynamicResource TextPrimary}"
+                 BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{DynamicResource TextPrimary}"
                  AutomationProperties.Name="Goal name" />
 
-        <TextBlock x:Name="HintText" Foreground="{StaticResource TextMuted}"
+        <TextBlock x:Name="HintText" Foreground="{DynamicResource TextMuted}"
                    TextWrapping="Wrap" Margin="0,10,0,0" Visibility="Collapsed" />
 
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">

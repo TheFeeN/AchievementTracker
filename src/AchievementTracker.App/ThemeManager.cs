@@ -110,7 +110,9 @@ public static class ThemeManager
             RareGold: light ? LightRareGold : DarkRareGold,
             PlayingGreen: light ? LightPlayingGreen : DarkPlayingGreen,
             WarningAmber: light ? LightWarningAmber : DarkWarningAmber,
-            TextError: light ? LightTextError : DarkTextError);
+            TextError: light ? LightTextError : DarkTextError,
+            AccentHover: Alpha(accent, HoverAlpha),
+            Scrim: Alpha(background, ScrimAlpha));
     }
 
     private static void Apply(ThemePalette palette)
@@ -136,6 +138,8 @@ public static class ThemeManager
         SetBrush("PlayingGreen", palette.PlayingGreen);
         SetBrush("WarningAmber", palette.WarningAmber);
         SetBrush("TextError", palette.TextError);
+        SetBrush("AccentHover", palette.AccentHover);
+        SetBrush("Scrim", palette.Scrim);
         NativeTitleBar.ApplyToOpenWindows();
     }
 
@@ -180,6 +184,16 @@ public static class ThemeManager
     /// loud for a list you scan.
     /// </summary>
     public const byte SelectionAlpha = 90;
+
+    /// <summary>The lighter accent tint behind a checked chip (0.54.31; was a literal #1FF28C28).</summary>
+    public const byte HoverAlpha = 31;
+
+    /// <summary>
+    /// The veil over an unconfigured platform's pane (0.54.31; was a literal #D0121214): the
+    /// window background at this alpha, so a light palette gets a light veil rather than a
+    /// dark slab.
+    /// </summary>
+    public const byte ScrimAlpha = 208;
 
     /// <summary>Swaps the app-wide Accent brush. Returns false for an unparseable colour.</summary>
     public static bool TryApplyAccent(string? hex)

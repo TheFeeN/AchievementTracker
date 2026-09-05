@@ -25,4 +25,6 @@ public sealed record ThemePalette(
     Color RareGold,
     Color PlayingGreen,
     Color WarningAmber,
-    Color TextError);
+    Color TextError,
+    Color AccentHover,
+    Color Scrim);

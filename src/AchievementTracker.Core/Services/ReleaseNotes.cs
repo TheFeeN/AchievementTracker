@@ -155,6 +155,18 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.54.31 — the sweep behind the brightness rule: every themed brush reference is
+        // live, so the Settings preview flips the text too, not only the panels.
+        new ReleaseNote(
+            "0.54.31",
+            new DateOnly(2026, 9, 5),
+            Features: [],
+            Fixes: [],
+            Improvements:
+            [
+                new NoteItem("Colour changes in Settings now preview in full as you pick them, text included, with no restart needed.", InTesting: true),
+            ]),
+
         // 0.54.30 — light mode by the brightness rule (owner decision, 5 September 2026:
         // "Brightness rule, do the dialogs first then light mode today"; his reason: anyone
         // wanting a light theme "would not be able to read any of the text").

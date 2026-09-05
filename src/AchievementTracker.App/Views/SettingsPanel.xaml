@@ -9,7 +9,7 @@
         <Style x:Key="HelpGlyph" TargetType="TextBlock">
             <Setter Property="Text" Value="?" />
             <Setter Property="FontWeight" Value="Bold" />
-            <Setter Property="Foreground" Value="{StaticResource TextMuted}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextMuted}" />
             <Setter Property="Margin" Value="7,0,0,0" />
             <Setter Property="VerticalAlignment" Value="Center" />
             <Setter Property="Cursor" Value="Help" />
@@ -38,9 +38,9 @@
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="20">
                         <TextBlock Text="Appearance" FontSize="18" FontWeight="Bold"
-                                   Foreground="{StaticResource TextPrimary}" Margin="0,0,0,16" />
+                                   Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,16" />
 
-                        <TextBlock Text="Accent colour" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,4" />
+                        <TextBlock Text="Accent colour" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,4" />
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,16">
                             <Button Tag="#F28C28" Background="#F28C28" Width="26" Height="26" Margin="0,0,6,0"
                                     BorderThickness="0" Cursor="Hand" ToolTip="Orange (default)"
@@ -63,12 +63,12 @@
                             <TextBox x:Name="AccentBox" Width="90" Padding="6,4" VerticalAlignment="Center"
                                      AutomationProperties.Name="Accent colour hex value"
                                      TextChanged="ThemeBox_TextChanged"
-                                     Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
-                                     BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}"
+                                     Background="{DynamicResource BgItem}" Foreground="{DynamicResource TextPrimary}"
+                                     BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{DynamicResource TextPrimary}"
                                      ToolTip="Any hex colour, e.g. #F28C28" />
                         </StackPanel>
 
-                        <TextBlock Text="Background colour" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,4" />
+                        <TextBlock Text="Background colour" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,4" />
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
                             <Button Tag="#121214" Background="#121214" Width="26" Height="26" Margin="0,0,6,0"
                                     BorderThickness="1" BorderBrush="{DynamicResource BorderMuted}" Cursor="Hand"
@@ -105,29 +105,29 @@
                             <TextBox x:Name="BackgroundBox" Width="90" Padding="6,4" VerticalAlignment="Center"
                                      AutomationProperties.Name="Background colour hex value"
                                      TextChanged="ThemeBox_TextChanged"
-                                     Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
-                                     BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}"
+                                     Background="{DynamicResource BgItem}" Foreground="{DynamicResource TextPrimary}"
+                                     BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{DynamicResource TextPrimary}"
                                      ToolTip="Any hex colour, e.g. #121214. A light one switches the text to dark." />
                         </StackPanel>
 
                         <TextBlock Text="Notifications" FontSize="18" FontWeight="Bold"
-                                   Foreground="{StaticResource TextPrimary}" Margin="0,12,0,16" />
+                                   Foreground="{DynamicResource TextPrimary}" Margin="0,12,0,16" />
 
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
-                            <TextBlock Text="Show the in-app unlock banner for" Foreground="{StaticResource TextPrimary}"
+                            <TextBlock Text="Show the in-app unlock banner for" Foreground="{DynamicResource TextPrimary}"
                                        VerticalAlignment="Center" />
                             <TextBox x:Name="BannerSecondsBox" Width="50" Padding="6,4" Margin="8,0"
                                      AutomationProperties.Name="Unlock banner duration in seconds"
-                                     Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
-                                     BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}" Text="10" />
-                            <TextBlock Text="seconds" Foreground="{StaticResource TextMuted}"
+                                     Background="{DynamicResource BgItem}" Foreground="{DynamicResource TextPrimary}"
+                                     BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{DynamicResource TextPrimary}" Text="10" />
+                            <TextBlock Text="seconds" Foreground="{DynamicResource TextMuted}"
                                        VerticalAlignment="Center" />
                             <TextBlock Style="{StaticResource HelpGlyph}"
                                        ToolTip="Between 3 and 60 seconds." />
                         </StackPanel>
 
                         <CheckBox x:Name="UnlockSoundBox" Margin="0,0,0,12"
-                                  Foreground="{StaticResource TextPrimary}"
+                                  Foreground="{DynamicResource TextPrimary}"
                                   AutomationProperties.Name="Play a sound on unlock">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="Play a sound on unlock" />
@@ -137,7 +137,7 @@
                         </CheckBox>
 
                         <CheckBox x:Name="RaiseOnUnlockBox" Margin="0,0,0,12"
-                                  Foreground="{StaticResource TextPrimary}"
+                                  Foreground="{DynamicResource TextPrimary}"
                                   AutomationProperties.Name="Bring the app forward on unlock">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="Bring the app forward on unlock" />
@@ -150,7 +150,7 @@
                              tab and its dot are the quiet route; this is for when the card
                              should come to you instead. -->
                         <CheckBox x:Name="RecapAutoOpenBox" Margin="0,0,0,12"
-                                  Foreground="{StaticResource TextPrimary}"
+                                  Foreground="{DynamicResource TextPrimary}"
                                   AutomationProperties.Name="Open the session recap automatically">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="Open the session recap automatically" />
@@ -165,7 +165,7 @@
                              arrive without ever being noticed. Only the session's FIRST card
                              announces itself. -->
                         <CheckBox x:Name="RecapToastBox" Margin="0,0,0,12"
-                                  Foreground="{StaticResource TextPrimary}"
+                                  Foreground="{DynamicResource TextPrimary}"
                                   AutomationProperties.Name="Show a popup when a session recap is ready">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="Show a popup when a session recap is ready" />
@@ -178,7 +178,7 @@
                              skipped entirely while the app is focused, so it cannot move the
                              view while he is using it. -->
                         <CheckBox x:Name="AutoOpenTrackedGameBox" Margin="0,0,0,12"
-                                  Foreground="{StaticResource TextPrimary}"
+                                  Foreground="{DynamicResource TextPrimary}"
                                   AutomationProperties.Name="Open the game I'm playing automatically">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="Open the game I'm playing automatically" />
@@ -188,7 +188,7 @@
                         </CheckBox>
 
                         <CheckBox x:Name="NowPlayingToastBox" Margin="0,0,0,12"
-                                  Foreground="{StaticResource TextPrimary}"
+                                  Foreground="{DynamicResource TextPrimary}"
                                   AutomationProperties.Name="Show a popup when a game starts">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="Show a popup when a game starts" />
@@ -198,7 +198,7 @@
                         </CheckBox>
 
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
-                            <TextBlock Text="Unlock popup position" Foreground="{StaticResource TextPrimary}" />
+                            <TextBlock Text="Unlock popup position" Foreground="{DynamicResource TextPrimary}" />
                             <TextBlock Style="{StaticResource HelpGlyph}"
                                        ToolTip="Popups appear at the chosen spot on whichever monitor the app window is on." />
                         </StackPanel>
@@ -238,10 +238,10 @@
                         </StackPanel>
 
                         <TextBlock Text="Interface" FontSize="18" FontWeight="Bold"
-                                   Foreground="{StaticResource TextPrimary}" Margin="0,12,0,16" />
+                                   Foreground="{DynamicResource TextPrimary}" Margin="0,12,0,16" />
 
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
-                            <TextBlock Text="UI scale" Foreground="{StaticResource TextPrimary}" />
+                            <TextBlock Text="UI scale" Foreground="{DynamicResource TextPrimary}" />
                             <TextBlock Style="{StaticResource HelpGlyph}"
                                        ToolTip="100% is the standard size; larger values enlarge text and controls. Applies when settings are saved." />
                         </StackPanel>
@@ -250,13 +250,13 @@
                                     AutomationProperties.Name="UI scale percentage"
                                     TickFrequency="5" IsSnapToTickEnabled="True" VerticalAlignment="Center" />
                             <TextBlock Text="{Binding ElementName=UiScaleSlider, Path=Value, StringFormat={}{0:0}%}"
-                                       Foreground="{StaticResource TextPrimary}" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextPrimary}" FontWeight="SemiBold"
                                        MinWidth="44" Margin="10,0,0,0" VerticalAlignment="Center" />
                         </StackPanel>
 
                         <StackPanel Orientation="Horizontal" Margin="0,12,0,12">
                             <TextBlock Text="Diagnostics &amp; bug reports" FontSize="18" FontWeight="Bold"
-                                       Foreground="{StaticResource TextPrimary}" />
+                                       Foreground="{DynamicResource TextPrimary}" />
                             <TextBlock Style="{StaticResource HelpGlyph}"
                                        ToolTip="Create a bounded report you can attach when something goes wrong: app/runtime versions, safe configuration and storage health, recent redacted errors with correlation references and source lines, and value-free response shapes. Credentials, account names/IDs, game or title values, raw service responses, and Windows user/machine identity are excluded; creating a report makes no network requests." />
                         </StackPanel>
@@ -275,7 +275,7 @@
 
                         <StackPanel Orientation="Horizontal" Margin="0,12,0,12">
                             <TextBlock Text="Data backup" FontSize="18" FontWeight="Bold"
-                                       Foreground="{StaticResource TextPrimary}" />
+                                       Foreground="{DynamicResource TextPrimary}" />
                             <TextBlock Style="{StaticResource HelpGlyph}"
                                        ToolTip="Backs up your settings and cached data (settings.json and cache.db with their .bak siblings, roughly 8–16 MB) into the folder below as a timestamped zip; the newest 5 are kept and older ones are pruned. Once a folder is chosen, a backup also runs automatically on the first launch of each week. A folder on a different drive gives the best protection." />
                         </StackPanel>
@@ -292,7 +292,7 @@
                             <TextBox x:Name="BackupFolderBox" MinWidth="120" IsReadOnly="True"
                                      AutomationProperties.Name="Backup folder"
                                      Padding="6,4" VerticalAlignment="Center"
-                                     Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
+                                     Background="{DynamicResource BgItem}" Foreground="{DynamicResource TextPrimary}"
                                      BorderBrush="{DynamicResource BorderMuted}"
                                      ToolTip="Where backup zips are written" />
                             <Button Grid.Column="1" Content="Choose folder…" Style="{StaticResource ActionButton}"
@@ -312,7 +312,7 @@
                              rather than a text box, matching the UI-scale precedent, and the
                              readout says "off" at 0 so the disabled state needs no tooltip. -->
                         <TextBlock Text="Resume an interrupted session for" Margin="0,14,0,4"
-                                   Foreground="{StaticResource TextPrimary}" />
+                                   Foreground="{DynamicResource TextPrimary}" />
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
                             <Slider x:Name="SessionResumeSlider" Width="220"
                                     Minimum="0" Maximum="10" TickFrequency="1"
@@ -321,7 +321,7 @@
                                     ValueChanged="SessionResumeSlider_ValueChanged" />
                             <TextBlock x:Name="SessionResumeText" Margin="12,0,0,0"
                                        VerticalAlignment="Center" FontWeight="SemiBold"
-                                       Foreground="{StaticResource TextPrimary}" />
+                                       Foreground="{DynamicResource TextPrimary}" />
                             <TextBlock Style="{StaticResource HelpGlyph}" VerticalAlignment="Center"
                                        ToolTip="If the app closes while a game is running, or the game closes and restarts, the session carries on instead of ending, so the time and achievements roll into one recap. Time spent with nothing running is not counted. Set to 0 to switch it off." />
                         </StackPanel>
@@ -330,7 +330,7 @@
                              Empty keeps the save dialog, which is the behaviour that
                              existed before this setting. -->
                         <TextBlock Text="Session recap screenshots" Margin="0,14,0,4"
-                                   Foreground="{StaticResource TextPrimary}" />
+                                   Foreground="{DynamicResource TextPrimary}" />
                         <Grid Margin="0,0,0,6">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
@@ -340,7 +340,7 @@
                             <TextBox x:Name="ScreenshotFolderBox" MinWidth="120" IsReadOnly="True"
                                      AutomationProperties.Name="Screenshot folder"
                                      Padding="6,4" VerticalAlignment="Center"
-                                     Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
+                                     Background="{DynamicResource BgItem}" Foreground="{DynamicResource TextPrimary}"
                                      BorderBrush="{DynamicResource BorderMuted}"
                                      ToolTip="Where exported recap cards are written" />
                             <Button Grid.Column="1" Content="Choose folder…" Style="{StaticResource ActionButton}"
@@ -353,7 +353,7 @@
                                     ToolTip="Go back to being asked where to save each card" />
                         </Grid>
 
-                        <TextBlock x:Name="LastBackupText" Foreground="{StaticResource TextMuted}"
+                        <TextBlock x:Name="LastBackupText" Foreground="{DynamicResource TextMuted}"
                                    TextWrapping="Wrap" Margin="0,0,0,3"
                                    ToolTip="The newest backup of either kind; the weekly automatic backup still runs on its own clock" />
                         <TextBlock x:Name="BackupStatusText" Foreground="{DynamicResource UnlockGreen}"
@@ -366,50 +366,50 @@
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="20">
                         <TextBlock Text="Connect your Steam account" FontSize="18" FontWeight="Bold"
-                                   Foreground="{StaticResource TextPrimary}" Margin="0,0,0,12" />
+                                   Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,12" />
 
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,16">
-                            <TextBlock Foreground="{StaticResource TextMuted}">
+                            <TextBlock Foreground="{DynamicResource TextMuted}">
                                 <Run Text="Get a free " />
                                 <Hyperlink NavigateUri="https://steamcommunity.com/dev/apikey"
-                                           RequestNavigate="Hyperlink_RequestNavigate" Foreground="{StaticResource Accent}">Steam Web API key</Hyperlink>
+                                           RequestNavigate="Hyperlink_RequestNavigate" Foreground="{DynamicResource Accent}">Steam Web API key</Hyperlink>
                                 <Run Text=" and make your " />
                                 <Hyperlink NavigateUri="https://steamcommunity.com/my/edit/settings"
-                                           RequestNavigate="Hyperlink_RequestNavigate" Foreground="{StaticResource Accent}">Game details privacy</Hyperlink>
+                                           RequestNavigate="Hyperlink_RequestNavigate" Foreground="{DynamicResource Accent}">Game details privacy</Hyperlink>
                                 <Run Text=" Public." />
                             </TextBlock>
                             <TextBlock Style="{StaticResource HelpGlyph}"
                                        ToolTip="Any domain name works for the key request, e.g. &quot;localhost&quot;. The &quot;Game details&quot; privacy setting must be Public or achievements are not readable. Paste both below; your key is stored encrypted on this PC (Windows DPAPI) and is only sent to Steam." />
                         </StackPanel>
 
-                        <TextBlock Text="Steam Web API key" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,4" />
+                        <TextBlock Text="Steam Web API key" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,4" />
                         <PasswordBox x:Name="ApiKeyBox" Padding="6,4" Background="{DynamicResource BgItem}"
                                      AutomationProperties.Name="Steam Web API key"
-                                     Foreground="{StaticResource TextPrimary}" BorderBrush="{DynamicResource BorderMuted}"
-                                     CaretBrush="{StaticResource TextPrimary}" Margin="0,0,0,12" />
+                                     Foreground="{DynamicResource TextPrimary}" BorderBrush="{DynamicResource BorderMuted}"
+                                     CaretBrush="{DynamicResource TextPrimary}" Margin="0,0,0,12" />
 
-                        <TextBlock Text="SteamID64 or profile URL" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,4" />
+                        <TextBlock Text="SteamID64 or profile URL" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,4" />
                         <TextBox x:Name="SteamIdBox" Padding="6,4" Background="{DynamicResource BgItem}"
                                  AutomationProperties.Name="SteamID64 or profile URL"
-                                 Foreground="{StaticResource TextPrimary}" BorderBrush="{DynamicResource BorderMuted}"
-                                 CaretBrush="{StaticResource TextPrimary}" Margin="0,0,0,12"
+                                 Foreground="{DynamicResource TextPrimary}" BorderBrush="{DynamicResource BorderMuted}"
+                                 CaretBrush="{DynamicResource TextPrimary}" Margin="0,0,0,12"
                                  ToolTip="e.g. https://steamcommunity.com/id/yourname or 7656119…" />
 
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
-                            <TextBlock Text="Check for new unlocks every" Foreground="{StaticResource TextPrimary}"
+                            <TextBlock Text="Check for new unlocks every" Foreground="{DynamicResource TextPrimary}"
                                        VerticalAlignment="Center" />
                             <TextBox x:Name="PollBox" Width="50" Padding="6,4" Margin="8,0"
                                      AutomationProperties.Name="Steam unlock check interval in seconds"
-                                     Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
-                                     BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}" Text="20" />
-                            <TextBlock Text="seconds while playing" Foreground="{StaticResource TextMuted}"
+                                     Background="{DynamicResource BgItem}" Foreground="{DynamicResource TextPrimary}"
+                                     BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{DynamicResource TextPrimary}" Text="20" />
+                            <TextBlock Text="seconds while playing" Foreground="{DynamicResource TextMuted}"
                                        VerticalAlignment="Center" />
                             <TextBlock Style="{StaticResource HelpGlyph}"
                                        ToolTip="Minimum 15 seconds." />
                         </StackPanel>
 
                         <CheckBox x:Name="SteamOnlyAchievementsBox" Margin="0,0,0,14"
-                                  Foreground="{StaticResource TextPrimary}"
+                                  Foreground="{DynamicResource TextPrimary}"
                                   AutomationProperties.Name="Only show games with achievements">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="Only show games with achievements" />
@@ -419,7 +419,7 @@
                         </CheckBox>
 
                         <CheckBox x:Name="SteamHideInactiveBox" Margin="0,0,0,14"
-                                  Foreground="{StaticResource TextPrimary}"
+                                  Foreground="{DynamicResource TextPrimary}"
                                   AutomationProperties.Name="Hide games no longer in your Steam library">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="Hide games no longer in your Steam library" />
@@ -429,7 +429,7 @@
                         </CheckBox>
 
                         <CheckBox x:Name="SteamShowHiddenNamesBox" Margin="0,0,0,14"
-                                  Foreground="{StaticResource TextPrimary}"
+                                  Foreground="{DynamicResource TextPrimary}"
                                   AutomationProperties.Name="Show hidden achievements' names">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="Show hidden achievements' names" />
@@ -439,7 +439,7 @@
                         </CheckBox>
 
                         <CheckBox x:Name="SteamLocalModeBox" Margin="0,0,0,14"
-                                  Foreground="{StaticResource TextPrimary}"
+                                  Foreground="{DynamicResource TextPrimary}"
                                   AutomationProperties.Name="My game details aren't public, use local Steam data">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="My game details aren't public — use local Steam data" />
@@ -452,16 +452,16 @@
                              the LAST item in the Steam tab. Insert any future Steam setting
                              ABOVE it, unless TheFeeN_ explicitly asks for something below it. -->
                         <Expander x:Name="SteamProblemSection" Margin="0,0,0,14" IsExpanded="False"
-                                  Foreground="{StaticResource TextPrimary}">
+                                  Foreground="{DynamicResource TextPrimary}">
                             <Expander.Header>
                                 <TextBlock x:Name="SteamProblemHeaderText"
                                            Text="Games with achievement check problems"
-                                           FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" />
+                                           FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}" />
                             </Expander.Header>
                             <StackPanel Margin="18,6,0,0">
-                            <TextBlock TextWrapping="Wrap" Foreground="{StaticResource TextMuted}" Margin="0,0,0,6"
+                            <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource TextMuted}" Margin="0,0,0,6"
                                        Text="Games Steam keeps returning errors for. Skipped games are left out of every automatic check; opening or refreshing the game still checks it live, and a successful check un-skips it automatically." />
-                            <TextBlock x:Name="SteamProblemEmptyText" Foreground="{StaticResource TextMuted}"
+                            <TextBlock x:Name="SteamProblemEmptyText" Foreground="{DynamicResource TextMuted}"
                                        Text="None: every checked game has synced." />
                             <ItemsControl x:Name="SteamProblemList">
                                 <ItemsControl.ItemTemplate>
@@ -473,9 +473,9 @@
                                                     Click="SteamProblemToggle_Click" />
                                             <TextBlock VerticalAlignment="Center" TextWrapping="Wrap">
                                                 <Run Text="{Binding Name, Mode=OneWay}" FontWeight="SemiBold"
-                                                     Foreground="{StaticResource TextPrimary}" />
+                                                     Foreground="{DynamicResource TextPrimary}" />
                                                 <Run Text="{Binding Detail, Mode=OneWay}"
-                                                     Foreground="{StaticResource TextMuted}" />
+                                                     Foreground="{DynamicResource TextMuted}" />
                                             </TextBlock>
                                         </DockPanel>
                                     </DataTemplate>
@@ -492,13 +492,13 @@
                     <StackPanel Margin="20">
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
                             <TextBlock Text="Xbox connection" FontSize="18" FontWeight="Bold"
-                                       Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center" />
-                            <TextBlock x:Name="XboxStatusText" Foreground="{StaticResource UnlockGreen}" FontSize="12"
+                                       Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center" />
+                            <TextBlock x:Name="XboxStatusText" Foreground="{DynamicResource UnlockGreen}" FontSize="12"
                                        VerticalAlignment="Center" Margin="10,2,0,0" />
                         </StackPanel>
 
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                            <TextBlock Foreground="{StaticResource TextMuted}">
+                            <TextBlock Foreground="{DynamicResource TextMuted}">
                                 <Run Text="Xbox data is provided by " />
                                 <Hyperlink NavigateUri="https://xbl.io" RequestNavigate="Hyperlink_RequestNavigate"
                                            Foreground="{DynamicResource Accent}">OpenXBL (xbl.io)</Hyperlink>
@@ -509,35 +509,35 @@
                         </StackPanel>
 
                         <StackPanel Orientation="Horizontal" Margin="0,6,0,4">
-                            <TextBlock Text="OpenXBL API key" Foreground="{StaticResource TextPrimary}" />
+                            <TextBlock Text="OpenXBL API key" Foreground="{DynamicResource TextPrimary}" />
                             <TextBlock Style="{StaticResource HelpGlyph}"
                                        ToolTip="Leave empty to disconnect Xbox." />
                         </StackPanel>
                         <PasswordBox x:Name="XboxKeyBox" Padding="6,4" Background="{DynamicResource BgItem}"
                                      AutomationProperties.Name="OpenXBL API key"
-                                     Foreground="{StaticResource TextPrimary}" BorderBrush="{DynamicResource BorderMuted}"
-                                     CaretBrush="{StaticResource TextPrimary}" Margin="0,0,0,4" />
+                                     Foreground="{DynamicResource TextPrimary}" BorderBrush="{DynamicResource BorderMuted}"
+                                     CaretBrush="{DynamicResource TextPrimary}" Margin="0,0,0,4" />
 
                         <!-- The key's real remaining hourly balance, from the header on
                              responses the app already makes (owner request, 25 July 2026). -->
-                        <TextBlock x:Name="XboxRateLimitText" Foreground="{StaticResource TextMuted}"
+                        <TextBlock x:Name="XboxRateLimitText" Foreground="{DynamicResource TextMuted}"
                                    FontSize="11" Margin="0,0,0,12" />
 
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
-                            <TextBlock Text="Check Xbox achievements every" Foreground="{StaticResource TextPrimary}"
+                            <TextBlock Text="Check Xbox achievements every" Foreground="{DynamicResource TextPrimary}"
                                        VerticalAlignment="Center" />
                             <TextBox x:Name="XboxPollBox" Width="50" Padding="6,4" Margin="8,0"
                                      AutomationProperties.Name="Xbox achievement check interval in seconds"
-                                     Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
-                                     BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}" Text="60" />
-                            <TextBlock Text="seconds while playing" Foreground="{StaticResource TextMuted}"
+                                     Background="{DynamicResource BgItem}" Foreground="{DynamicResource TextPrimary}"
+                                     BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{DynamicResource TextPrimary}" Text="60" />
+                            <TextBlock Text="seconds while playing" Foreground="{DynamicResource TextMuted}"
                                        VerticalAlignment="Center" />
                             <TextBlock Style="{StaticResource HelpGlyph}"
                                        ToolTip="Minimum 60 seconds: the OpenXBL free tier allows 150 requests per hour." />
                         </StackPanel>
 
                         <CheckBox x:Name="XboxAutoSyncPausedBox" Margin="0,0,0,14"
-                                  Foreground="{StaticResource TextPrimary}"
+                                  Foreground="{DynamicResource TextPrimary}"
                                   AutomationProperties.Name="Pause automatic Xbox syncing">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="Pause automatic Xbox syncing" />
@@ -547,7 +547,7 @@
                         </CheckBox>
 
                         <CheckBox x:Name="XboxOnlyAchievementsBox" Margin="0,0,0,14"
-                                  Foreground="{StaticResource TextPrimary}"
+                                  Foreground="{DynamicResource TextPrimary}"
                                   AutomationProperties.Name="Only show titles with achievements">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="Only show titles with achievements" />
@@ -557,7 +557,7 @@
                         </CheckBox>
 
                         <CheckBox x:Name="XboxHideInactiveBox" Margin="0,0,0,14"
-                                  Foreground="{StaticResource TextPrimary}"
+                                  Foreground="{DynamicResource TextPrimary}"
                                   AutomationProperties.Name="Hide titles no longer in your Xbox history">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="Hide titles no longer in your Xbox history" />
@@ -567,7 +567,7 @@
                         </CheckBox>
 
                         <CheckBox x:Name="XboxShowHiddenNamesBox" Margin="0,0,0,14"
-                                  Foreground="{StaticResource TextPrimary}"
+                                  Foreground="{DynamicResource TextPrimary}"
                                   AutomationProperties.Name="Show secret achievements' names">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="Show secret achievements' names" />
@@ -577,7 +577,7 @@
                         </CheckBox>
 
                         <CheckBox x:Name="XboxHidePlayStationBox" Margin="0,0,0,14"
-                                  Foreground="{StaticResource TextPrimary}"
+                                  Foreground="{DynamicResource TextPrimary}"
                                   AutomationProperties.Name="Hide PlayStation sessions">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="Hide PlayStation sessions" />
@@ -588,11 +588,11 @@
 
                         <StackPanel Orientation="Horizontal" Margin="0,10,0,4">
                             <TextBlock Text="Real-time unlocks (Xbox Live)" FontSize="14" FontWeight="SemiBold"
-                                       Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center" />
+                                       Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center" />
                             <TextBlock Style="{StaticResource HelpGlyph}"
                                        ToolTip="Optional: a direct Xbox Live sign-in lets the app receive achievement unlocks pushed by Xbox within seconds, on PC and console, instead of waiting for the next check. Sign-in happens on Microsoft's own device-code page. The app never sees your password and stores only a sign-in token, encrypted for this Windows account. The OpenXBL connection above stays the library source and fallback." />
                         </StackPanel>
-                        <TextBlock x:Name="XboxRtaStatusText" Foreground="{StaticResource TextMuted}"
+                        <TextBlock x:Name="XboxRtaStatusText" Foreground="{DynamicResource TextMuted}"
                                    FontSize="12" Margin="0,0,0,6" />
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
                             <Button x:Name="XboxRtaConnectButton" Content="Connect" Padding="14,4"
@@ -603,7 +603,7 @@
                                     AutomationProperties.Name="Disconnect Xbox Live real-time unlocks" />
                         </StackPanel>
                         <CheckBox x:Name="XboxRtaEnabledBox" Margin="0,0,0,14"
-                                  Foreground="{StaticResource TextPrimary}"
+                                  Foreground="{DynamicResource TextPrimary}"
                                   AutomationProperties.Name="Show unlocks in real time">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="Show unlocks in real time" />
@@ -620,13 +620,13 @@
                     <StackPanel Margin="20">
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
                             <TextBlock Text="PlayStation connection" FontSize="18" FontWeight="Bold"
-                                       Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center" />
-                            <TextBlock x:Name="PsnStatusText" Foreground="{StaticResource UnlockGreen}" FontSize="12"
+                                       Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center" />
+                            <TextBlock x:Name="PsnStatusText" Foreground="{DynamicResource UnlockGreen}" FontSize="12"
                                        VerticalAlignment="Center" Margin="10,2,0,0" />
                         </StackPanel>
 
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                            <TextBlock Foreground="{StaticResource TextMuted}">
+                            <TextBlock Foreground="{DynamicResource TextMuted}">
                                 <Run Text="Sign in at " />
                                 <Hyperlink NavigateUri="https://www.playstation.com" RequestNavigate="Hyperlink_RequestNavigate"
                                            Foreground="{DynamicResource Accent}">playstation.com</Hyperlink>
@@ -641,30 +641,30 @@
                         </StackPanel>
 
                         <StackPanel Orientation="Horizontal" Margin="0,6,0,4">
-                            <TextBlock Text="NPSSO token" Foreground="{StaticResource TextPrimary}" />
+                            <TextBlock Text="NPSSO token" Foreground="{DynamicResource TextPrimary}" />
                             <TextBlock Style="{StaticResource HelpGlyph}"
                                        ToolTip="Leave empty to disconnect PlayStation." />
                         </StackPanel>
                         <PasswordBox x:Name="PsnNpssoBox" Padding="6,4" Background="{DynamicResource BgItem}"
                                      AutomationProperties.Name="PlayStation NPSSO token"
-                                     Foreground="{StaticResource TextPrimary}" BorderBrush="{DynamicResource BorderMuted}"
-                                     CaretBrush="{StaticResource TextPrimary}" Margin="0,0,0,12" />
+                                     Foreground="{DynamicResource TextPrimary}" BorderBrush="{DynamicResource BorderMuted}"
+                                     CaretBrush="{DynamicResource TextPrimary}" Margin="0,0,0,12" />
 
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
-                            <TextBlock Text="Check for trophy activity every" Foreground="{StaticResource TextPrimary}"
+                            <TextBlock Text="Check for trophy activity every" Foreground="{DynamicResource TextPrimary}"
                                        VerticalAlignment="Center" />
                             <TextBox x:Name="PsnPollBox" Width="50" Padding="6,4" Margin="8,0"
                                      AutomationProperties.Name="Trophy activity check interval in seconds"
-                                     Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
-                                     BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}" Text="60" />
-                            <TextBlock Text="seconds" Foreground="{StaticResource TextMuted}"
+                                     Background="{DynamicResource BgItem}" Foreground="{DynamicResource TextPrimary}"
+                                     BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{DynamicResource TextPrimary}" Text="60" />
+                            <TextBlock Text="seconds" Foreground="{DynamicResource TextMuted}"
                                        VerticalAlignment="Center" />
                             <TextBlock Style="{StaticResource HelpGlyph}"
                                        ToolTip="Minimum 60 seconds: Sony rate-limits this API." />
                         </StackPanel>
 
                         <CheckBox x:Name="PsnAutoSyncPausedBox" Margin="0,0,0,14"
-                                  Foreground="{StaticResource TextPrimary}"
+                                  Foreground="{DynamicResource TextPrimary}"
                                   AutomationProperties.Name="Pause automatic PlayStation syncing">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="Pause automatic PlayStation syncing" />
@@ -674,7 +674,7 @@
                         </CheckBox>
 
                         <CheckBox x:Name="PsnOnlyTrophiesBox" Margin="0,0,0,14"
-                                  Foreground="{StaticResource TextPrimary}"
+                                  Foreground="{DynamicResource TextPrimary}"
                                   AutomationProperties.Name="Only show games with trophies">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="Only show games with trophies" />
@@ -684,7 +684,7 @@
                         </CheckBox>
 
                         <CheckBox x:Name="PsnHideInactiveBox" Margin="0,0,0,14"
-                                  Foreground="{StaticResource TextPrimary}"
+                                  Foreground="{DynamicResource TextPrimary}"
                                   AutomationProperties.Name="Hide games no longer in your trophy list">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="Hide games no longer in your trophy list" />
@@ -694,7 +694,7 @@
                         </CheckBox>
 
                         <CheckBox x:Name="PsnShowHiddenNamesBox" Margin="0,0,0,14"
-                                  Foreground="{StaticResource TextPrimary}"
+                                  Foreground="{DynamicResource TextPrimary}"
                                   AutomationProperties.Name="Show hidden trophies' names">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="Show hidden trophies' names" />
@@ -716,7 +716,7 @@
                     <StackPanel Margin="20">
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
                             <TextBlock Text="App health" FontSize="18" FontWeight="Bold"
-                                       Foreground="{StaticResource TextPrimary}" />
+                                       Foreground="{DynamicResource TextPrimary}" />
                             <TextBlock Style="{StaticResource HelpGlyph}"
                                        ToolTip="Everything on this page comes from the local cache, settings, and diagnostics. Opening it never contacts Steam, OpenXBL, Xbox Live, or PlayStation. Credentials show as present or absent only. The integrity check runs only when you press its button, because it briefly locks the local database." />
                         </StackPanel>
@@ -729,7 +729,7 @@
                                     Click="HealthIntegrityButton_Click"
                                     ToolTip="Runs SQLite's quick_check on the local cache (briefly locks it)" />
                         </StackPanel>
-                        <TextBlock x:Name="HealthIntegrityText" Foreground="{StaticResource TextMuted}"
+                        <TextBlock x:Name="HealthIntegrityText" Foreground="{DynamicResource TextMuted}"
                                    TextWrapping="Wrap" Margin="0,0,0,8" />
                         <ItemsControl x:Name="HealthList">
                             <ItemsControl.ItemTemplate>
@@ -740,10 +740,10 @@
                                             <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
                                         <TextBlock x:Name="HealthLabel" Text="{Binding Label}"
-                                                   Foreground="{StaticResource TextMuted}"
+                                                   Foreground="{DynamicResource TextMuted}"
                                                    VerticalAlignment="Top" />
                                         <TextBlock Grid.Column="1" Text="{Binding Value}"
-                                                   Foreground="{StaticResource TextPrimary}"
+                                                   Foreground="{DynamicResource TextPrimary}"
                                                    TextWrapping="Wrap" />
                                     </Grid>
                                     <DataTemplate.Triggers>
@@ -770,7 +770,7 @@
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="20">
                         <TextBlock Text="Achievement Tracker" FontSize="18" FontWeight="Bold"
-                                   Foreground="{StaticResource TextPrimary}" Margin="0,0,0,14" />
+                                   Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,14" />
 
                         <Grid Margin="0,0,0,16">
                             <Grid.ColumnDefinitions>
@@ -785,7 +785,7 @@
                             </Grid.RowDefinitions>
 
                             <TextBlock Grid.Row="0" Grid.Column="0" Text="Version"
-                                       Foreground="{StaticResource TextMuted}" Margin="0,0,0,6" />
+                                       Foreground="{DynamicResource TextMuted}" Margin="0,0,0,6" />
                             <!-- The button sits BESIDE the version it describes (placement 4 of
                                  three mocks, owner's pick, 23 August 2026): this row is where
                                  someone already looks when they are wondering what they are
@@ -796,7 +796,7 @@
                                 <TextBlock x:Name="AboutVersionText"
                                            AutomationProperties.Name="App version"
                                            VerticalAlignment="Center"
-                                           Foreground="{StaticResource TextPrimary}" />
+                                           Foreground="{DynamicResource TextPrimary}" />
                                 <Button x:Name="ShowWhatsNewButton" Content="What's new"
                                         Style="{StaticResource ActionButton}" Padding="10,3"
                                         Margin="12,0,0,0" FontSize="11.5"
@@ -805,23 +805,23 @@
                             </StackPanel>
 
                             <TextBlock Grid.Row="1" Grid.Column="0" Text="Created by"
-                                       Foreground="{StaticResource TextMuted}" Margin="0,0,0,6" />
+                                       Foreground="{DynamicResource TextMuted}" Margin="0,0,0,6" />
                             <TextBlock Grid.Row="1" Grid.Column="1" Text="TheFeeN_" FontWeight="Bold"
                                        Foreground="{DynamicResource Accent}" Margin="0,0,0,6" />
 
                             <TextBlock Grid.Row="2" Grid.Column="0" Text="Licence"
-                                       Foreground="{StaticResource TextMuted}" Margin="0,0,0,6" />
+                                       Foreground="{DynamicResource TextMuted}" Margin="0,0,0,6" />
                             <TextBlock Grid.Row="2" Grid.Column="1" Margin="0,0,0,6"
-                                       Foreground="{StaticResource TextPrimary}">
+                                       Foreground="{DynamicResource TextPrimary}">
                                 <Hyperlink NavigateUri="https://www.gnu.org/licenses/gpl-3.0.html"
                                            RequestNavigate="Hyperlink_RequestNavigate"
                                            Foreground="{DynamicResource Accent}">GNU General Public License v3.0</Hyperlink>
                             </TextBlock>
 
                             <TextBlock Grid.Row="3" Grid.Column="0" Text="Source code"
-                                       Foreground="{StaticResource TextMuted}" />
+                                       Foreground="{DynamicResource TextMuted}" />
                             <TextBlock Grid.Row="3" Grid.Column="1"
-                                       Foreground="{StaticResource TextPrimary}">
+                                       Foreground="{DynamicResource TextPrimary}">
                                 <Hyperlink NavigateUri="https://github.com/TheFeeN/AchievementTracker"
                                            RequestNavigate="Hyperlink_RequestNavigate"
                                            Foreground="{DynamicResource Accent}">github.com/TheFeeN/AchievementTracker</Hyperlink>
@@ -830,16 +830,16 @@
 
                         <Border Background="{DynamicResource BgItem}" BorderBrush="{DynamicResource BorderMuted}"
                                 BorderThickness="1" CornerRadius="4" Padding="12,10" Margin="0,0,0,14">
-                            <TextBlock Foreground="{StaticResource TextPrimary}" TextWrapping="Wrap"
+                            <TextBlock Foreground="{DynamicResource TextPrimary}" TextWrapping="Wrap"
                                        Text="This is free software and always will be. Nobody is authorised to sell it. If you paid anyone for this app, demand a refund." />
                         </Border>
 
                         <TextBlock Text="How this was built" FontWeight="Bold"
-                                   Foreground="{StaticResource TextPrimary}" Margin="0,0,0,4" />
-                        <TextBlock Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,14"
+                                   Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,4" />
+                        <TextBlock Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,14"
                                    Text="Written with heavy use of AI coding assistants, directed and reviewed by TheFeeN_. Every change was specified, tested and accepted by a person, but the code itself is largely AI written. The source is public so you can judge that for yourself." />
 
-                        <TextBlock Foreground="{StaticResource TextMuted}" TextWrapping="Wrap"
+                        <TextBlock Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap"
                                    Text="Not affiliated with, endorsed by, or approved by Valve, Microsoft, Sony, or OpenXBL. Steam, Xbox, and PlayStation are trademarks of their respective owners. Full third-party licences ship beside the app in THIRD-PARTY-NOTICES.md." />
                     </StackPanel>
                 </ScrollViewer>

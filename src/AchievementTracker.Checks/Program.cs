@@ -495,6 +495,7 @@ internal static partial class Program
             ("Account completion is its own column, to two decimals, with the hover on the bar alone", CheckAccountOverviewCompletionColumnAsync),
             ("Tooltips and dialogs draw the app theme, and no native message box remains", CheckThemedTooltipsAndDialogsAsync),
             ("A light background flips the whole palette by the brightness rule", CheckBrightnessRulePaletteAsync),
+            ("Every themed brush is a live reference, so a colour change previews in full", CheckThemedBrushesAreLiveAsync),
         };
 
         foreach (var check in checks)
@@ -14251,7 +14252,7 @@ internal static partial class Program
         // …whose disabled trigger keeps themed colours: muted text, no default chrome swap.
         True(style.Contains("<Trigger Property=\"IsEnabled\" Value=\"False\">", StringComparison.Ordinal));
         True(style.Contains(
-            "Property=\"Foreground\" Value=\"{StaticResource TextMuted}\"", StringComparison.Ordinal));
+            "Property=\"Foreground\" Value=\"{DynamicResource TextMuted}\"", StringComparison.Ordinal));
     }
 
     // Owner request (20 July 2026): the unlock toast follows the app's monitor and offers
@@ -15500,6 +15501,70 @@ internal static partial class Program
         return Task.CompletedTask;
     }
 
+    // The sweep behind the brightness rule (0.54.31). A StaticResource is resolved once,
+    // when the element loads; the theme is applied in App.OnStartup before any window, so a
+    // saved palette was always right after a restart, but the live preview in Settings
+    // reached only DynamicResource consumers and left the TEXT behind: pick the Light
+    // swatch and the panels went light while the words stayed light too. Every themed
+    // brush reference in the App XAML is Dynamic now (307 swept: TextPrimary 150, TextMuted
+    // 126, Accent 7, UnlockGreen 10, RareGold 7, PlayingGreen 6, BgDark 1), the checked-chip
+    // tint and the connect-overlay scrim derive from the palette, and this pins the total
+    // at zero so the next literal or Static use is caught.
+    //
+    // Deliberate breaks: one StaticResource back on any themed key; a literal tint or scrim
+    // back; AccentHover or Scrim missing from Derive/Apply.
+    private static Task CheckThemedBrushesAreLiveAsync()
+    {
+        var app = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var themedKeys = new[]
+        {
+            "BgDark", "BgPanel", "BgItem", "BgControl", "BorderMuted", "TextPrimary", "TextMuted",
+            "Accent", "AccentProgressNew", "AccentVivid", "AccentMuted", "AccentSelection",
+            "AccentHover", "Scrim", "UnlockGreen", "RareGold", "PlayingGreen", "WarningAmber", "TextError",
+        };
+        var dynamicUses = 0;
+        foreach (var file in Directory.EnumerateFiles(app, "*.xaml", SearchOption.AllDirectories))
+        {
+            var rel = Path.GetRelativePath(app, file);
+            if (rel.StartsWith("bin", StringComparison.OrdinalIgnoreCase)
+                || rel.StartsWith("obj", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            var xaml = File.ReadAllText(file);
+            foreach (var key in themedKeys)
+            {
+                Equal(0, xaml.Split("{StaticResource " + key + "}").Length - 1);
+                dynamicUses += xaml.Split("{DynamicResource " + key + "}").Length - 1;
+            }
+            // The literals the sweep retired must not return under any attribute.
+            True(!xaml.Contains("#1FF28C28", StringComparison.Ordinal) || rel == "App.xaml");
+            True(!xaml.Contains("Background=\"#D0121214\"", StringComparison.Ordinal));
+            True(!xaml.Contains("Background=\"#E0171A21\"", StringComparison.Ordinal));
+        }
+        True(dynamicUses >= 500);   // the sweep plus everything that was already live
+
+        var appXaml = File.ReadAllText(Path.Combine(app, "App.xaml"));
+        True(appXaml.Contains("x:Key=\"AccentHover\"", StringComparison.Ordinal));
+        True(appXaml.Contains("x:Key=\"Scrim\"", StringComparison.Ordinal));
+        Equal(2, appXaml.Split("{DynamicResource AccentHover}").Length - 1);
+        var mainXaml = File.ReadAllText(Path.Combine(app, "MainWindow.xaml"));
+        Equal(3, mainXaml.Split("{DynamicResource Scrim}").Length - 1);
+
+        var theme = File.ReadAllText(Path.Combine(app, "ThemeManager.cs"));
+        True(theme.Contains("AccentHover: Alpha(accent, HoverAlpha)", StringComparison.Ordinal));
+        True(theme.Contains("Scrim: Alpha(background, ScrimAlpha)", StringComparison.Ordinal));
+        True(theme.Contains("SetBrush(\"AccentHover\"", StringComparison.Ordinal));
+        True(theme.Contains("SetBrush(\"Scrim\"", StringComparison.Ordinal));
+        // The derived pair keeps the dark palette exactly as the literals painted it.
+        var dark = ThemeManager.Derive(
+            (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(ThemeManager.DefaultBackground),
+            (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(ThemeManager.DefaultAccent));
+        Equal("#1FF28C28", dark.AccentHover.ToString());
+        Equal("#D0121214", dark.Scrim.ToString());
+        return Task.CompletedTask;
+    }
+
     // Context menus draw the app theme, not Windows' stock light chrome
     // (0.54.18, owner screenshot the day the tag menu shipped). Implicit styles,
     // so every menu — tags, group rename, recap card — is covered: the dark
@@ -15519,7 +15584,7 @@ internal static partial class Program
         menuStyle = menuStyle[..menuStyle.IndexOf("</Style>", StringComparison.Ordinal)];
         True(menuStyle.Contains("IsHighlighted", StringComparison.Ordinal));
         True(menuStyle.Contains("CheckGlyph", StringComparison.Ordinal));
-        True(menuStyle.Contains("{StaticResource Accent}", StringComparison.Ordinal));
+        True(menuStyle.Contains("{DynamicResource Accent}", StringComparison.Ordinal));
         True(menuStyle.Contains("IsEnabled", StringComparison.Ordinal));
         // Flat menus are the template's contract: nothing in the app may nest a
         // MenuItem inside another, because the template draws no submenu arrow.

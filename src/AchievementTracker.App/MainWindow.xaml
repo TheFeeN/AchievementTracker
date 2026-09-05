@@ -22,7 +22,7 @@
             <DockPanel>
                 <emoji:TextBlock DockPanel.Dock="Left" x:Name="AppTitleText" Text="🏆 Achievement/Trophy Tracker"
                            FontSize="16" FontWeight="Bold"
-                           Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center" />
+                           Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center" />
 
                 <!-- DEBUG-ONLY update button (owner request, 4 August 2026). Nothing in a
                      Release build can ever set StagedUpdateVersion, so this collapses forever
@@ -48,7 +48,7 @@
                         <Image Source="/Assets/platform-steam.png" Width="16" Height="16"
                                VerticalAlignment="Center" ToolTip="Steam account"
                                RenderOptions.BitmapScalingMode="HighQuality" />
-                        <TextBlock Text="{Binding PersonaName}" Foreground="{StaticResource TextMuted}"
+                        <TextBlock Text="{Binding PersonaName}" Foreground="{DynamicResource TextMuted}"
                                    VerticalAlignment="Center" Margin="5,0,0,0" />
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0"
@@ -57,7 +57,7 @@
                         <Image Source="/Assets/platform-xbox.png" Width="16" Height="16"
                                VerticalAlignment="Center" ToolTip="Xbox account"
                                RenderOptions.BitmapScalingMode="HighQuality" />
-                        <TextBlock Text="{Binding Xbox.Gamertag}" Foreground="{StaticResource TextMuted}"
+                        <TextBlock Text="{Binding Xbox.Gamertag}" Foreground="{DynamicResource TextMuted}"
                                    VerticalAlignment="Center" Margin="5,0,0,0" />
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,14,0"
@@ -66,7 +66,7 @@
                         <Image Source="/Assets/platform-psn.png" Width="16" Height="16"
                                VerticalAlignment="Center" ToolTip="PlayStation account"
                                RenderOptions.BitmapScalingMode="HighQuality" />
-                        <TextBlock Text="{Binding Psn.OnlineId}" Foreground="{StaticResource TextMuted}"
+                        <TextBlock Text="{Binding Psn.OnlineId}" Foreground="{DynamicResource TextMuted}"
                                    VerticalAlignment="Center" Margin="5,0,0,0" />
                     </StackPanel>
                     <!-- Diagnostics access deliberately lives only in Settings > App Settings
@@ -138,7 +138,7 @@
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Text="Steam" FontSize="14" FontWeight="Bold" VerticalAlignment="Center" />
                         <Ellipse Width="8" Height="8" Margin="7,1,0,0" VerticalAlignment="Center"
-                                 Fill="{StaticResource PlayingGreen}"
+                                 Fill="{DynamicResource PlayingGreen}"
                                  ToolTip="{Binding CurrentlyPlayingText}"
                                  Visibility="{Binding IsGameRunning, Converter={StaticResource BoolToVis}}" />
                         <!-- Service-outage dot (FeatureRequests #3): amber matches the
@@ -171,7 +171,7 @@
                             CornerRadius="8" Margin="10,10,10,0" Padding="12,6"
                             Visibility="{Binding IsGameRunning, Converter={StaticResource BoolToVis}}">
                         <StackPanel Orientation="Horizontal">
-                            <Ellipse Width="9" Height="9" Fill="{StaticResource PlayingGreen}" Margin="0,1,8,0"
+                            <Ellipse Width="9" Height="9" Fill="{DynamicResource PlayingGreen}" Margin="0,1,8,0"
                                      VerticalAlignment="Center" />
                             <TextBlock Text="{Binding CurrentlyPlayingText}" Foreground="{DynamicResource Accent}"
                                        FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,10,0" />
@@ -225,18 +225,18 @@
                                         ToolTip="Refresh the Steam game library" />
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <CheckBox Content="Closest to 100%" IsChecked="{Binding SortByCompletion}"
-                                              Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center"
+                                              Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center"
                                               ToolTip="Sort games by how close they are to completion instead of recently played; completed games gather at the bottom" />
                                     <CheckBox Content="by %" Margin="10,0,0,0" IsChecked="{Binding CompletionSortByPercent}"
-                                              Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center"
+                                              Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center"
                                               Visibility="{Binding SortByCompletion, Converter={StaticResource BoolToVis}}"
                                               ToolTip="Rank by completion percentage instead of fewest achievements remaining" />
                                 </StackPanel>
                             </DockPanel>
                             <Grid Grid.Row="1" Margin="0,0,0,8">
                                 <TextBox Padding="6,4,24,4"
-                                         Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
-                                         BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}"
+                                         Background="{DynamicResource BgItem}" Foreground="{DynamicResource TextPrimary}"
+                                         BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{DynamicResource TextPrimary}"
                                          ToolTip="Type to filter your games"
                                          Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}">
                                     <TextBox.InputBindings>
@@ -269,7 +269,7 @@
                             CornerRadius="8" Padding="14">
                         <Grid>
                             <TextBlock Text="Select a game on the left to see its achievements."
-                                       Foreground="{StaticResource TextMuted}" FontSize="14"
+                                       Foreground="{DynamicResource TextMuted}" FontSize="14"
                                        HorizontalAlignment="Center" VerticalAlignment="Center"
                                        Visibility="{Binding SelectedGame, Converter={StaticResource NullToVis}}" />
 
@@ -312,19 +312,19 @@
                                     </StackPanel>
                                     <StackPanel DockPanel.Dock="Right" Margin="0,2,10,0" VerticalAlignment="Top">
                                         <TextBlock Text="{Binding SelectedGameHoursLine}" FontSize="13" TextAlignment="Right"
-                                                   Foreground="{StaticResource TextPrimary}"
+                                                   Foreground="{DynamicResource TextPrimary}"
                                                    ToolTip="Total play time as Steam reports it. The current session counts after the next sync"
                                                    Visibility="{Binding SelectedGameHoursLine, Converter={StaticResource NotNullToVis}}" />
                                         <TextBlock Text="{Binding SelectedGameSessionLine}" FontSize="12" Margin="0,2,0,0" TextAlignment="Right"
-                                                   Foreground="{StaticResource TextMuted}"
+                                                   Foreground="{DynamicResource TextMuted}"
                                                    ToolTip="Live play time this session, as tracked by the app"
                                                    Visibility="{Binding SelectedGameSessionLine, Converter={StaticResource NotNullToVis}}" />
                                     </StackPanel>
                                     <StackPanel>
                                         <TextBlock Text="{Binding SelectedGame.Name}" FontSize="20" FontWeight="Bold"
-                                                   Foreground="{StaticResource TextPrimary}" TextTrimming="CharacterEllipsis" />
+                                                   Foreground="{DynamicResource TextPrimary}" TextTrimming="CharacterEllipsis" />
                                         <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
-                                            <TextBlock Foreground="{StaticResource TextMuted}" VerticalAlignment="Center">
+                                            <TextBlock Foreground="{DynamicResource TextMuted}" VerticalAlignment="Center">
                                                 <Run Text="{Binding UnlockedCount, Mode=OneWay}" />
                                                 <Run Text="/" />
                                                 <Run Text="{Binding TotalCount, Mode=OneWay}" />
@@ -332,7 +332,7 @@
                                             </TextBlock>
                                             <ProgressBar Width="220" Height="8" Margin="12,0,0,0" VerticalAlignment="Center"
                                                          Minimum="0" Maximum="100" Value="{Binding CompletionPercent, Mode=OneWay}"
-                                                         Background="{DynamicResource BgItem}" Foreground="{StaticResource UnlockGreen}"
+                                                         Background="{DynamicResource BgItem}" Foreground="{DynamicResource UnlockGreen}"
                                                          BorderThickness="0" />
                                         </StackPanel>
                                     </StackPanel>
@@ -362,11 +362,11 @@
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Search achievements:" Foreground="{StaticResource TextMuted}"
+                                    <TextBlock Text="Search achievements:" Foreground="{DynamicResource TextMuted}"
                                                Margin="0,0,8,0" VerticalAlignment="Center" />
                                     <TextBox Grid.Column="1" Padding="6,4,24,4"
-                                             Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
-                                             BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}"
+                                             Background="{DynamicResource BgItem}" Foreground="{DynamicResource TextPrimary}"
+                                             BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{DynamicResource TextPrimary}"
                                              AutomationProperties.Name="Search Steam achievements"
                                              ToolTip="Filter this game's achievements by name or description"
                                              Text="{Binding AchievementSearchText, UpdateSourceTrigger=PropertyChanged}">
@@ -407,7 +407,7 @@
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Text="Xbox" FontSize="14" FontWeight="Bold" VerticalAlignment="Center" />
                         <Ellipse Width="8" Height="8" Margin="7,1,0,0" VerticalAlignment="Center"
-                                 Fill="{StaticResource PlayingGreen}"
+                                 Fill="{DynamicResource PlayingGreen}"
                                  ToolTip="{Binding Xbox.CurrentlyPlayingText}"
                                  Visibility="{Binding Xbox.IsGameRunning, Converter={StaticResource BoolToVis}}" />
                         <Ellipse Width="8" Height="8" Margin="7,1,0,0" VerticalAlignment="Center"
@@ -451,7 +451,7 @@
                             Margin="10,10,10,0" Padding="12,6"
                             Visibility="{Binding IsGameRunning, Converter={StaticResource BoolToVis}}">
                         <StackPanel Orientation="Horizontal">
-                            <Ellipse Width="9" Height="9" Fill="{StaticResource PlayingGreen}" Margin="0,1,8,0"
+                            <Ellipse Width="9" Height="9" Fill="{DynamicResource PlayingGreen}" Margin="0,1,8,0"
                                      VerticalAlignment="Center" />
                             <TextBlock Text="{Binding CurrentlyPlayingText}" Foreground="{DynamicResource Accent}"
                                        FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,10,0" />
@@ -481,18 +481,18 @@
                                             ToolTip="Refresh the Xbox title history" />
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                         <CheckBox Content="Closest to 100%" IsChecked="{Binding SortByCompletion}"
-                                                  Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center"
+                                                  Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center"
                                                   ToolTip="Sort titles by how close they are to completion instead of recently played; completed titles gather at the bottom" />
                                         <CheckBox Content="by %" Margin="10,0,0,0" IsChecked="{Binding CompletionSortByPercent}"
-                                                  Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center"
+                                                  Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center"
                                                   Visibility="{Binding SortByCompletion, Converter={StaticResource BoolToVis}}"
                                                   ToolTip="Rank by completion percentage instead of fewest achievements remaining" />
                                     </StackPanel>
                                 </DockPanel>
                                 <Grid Grid.Row="1" Margin="0,0,0,8">
                                     <TextBox Padding="6,4,24,4"
-                                             Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
-                                             BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}"
+                                             Background="{DynamicResource BgItem}" Foreground="{DynamicResource TextPrimary}"
+                                             BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{DynamicResource TextPrimary}"
                                              ToolTip="Type to filter your games"
                                              Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}">
                                         <TextBox.InputBindings>
@@ -525,7 +525,7 @@
                                 CornerRadius="8" Padding="14">
                             <Grid>
                                 <TextBlock Text="Select a game on the left to see its achievements."
-                                           Foreground="{StaticResource TextMuted}" FontSize="14"
+                                           Foreground="{DynamicResource TextMuted}" FontSize="14"
                                            HorizontalAlignment="Center" VerticalAlignment="Center"
                                            Visibility="{Binding SelectedGame, Converter={StaticResource NullToVis}}" />
 
@@ -564,19 +564,19 @@
                                         </StackPanel>
                                         <StackPanel DockPanel.Dock="Right" Margin="0,2,10,0" VerticalAlignment="Top">
                                             <TextBlock Text="{Binding SelectedGameHoursLine}" FontSize="13" TextAlignment="Right"
-                                                       Foreground="{StaticResource TextPrimary}"
+                                                       Foreground="{DynamicResource TextPrimary}"
                                                        ToolTip="Total play time as Xbox reports it. The current session counts after the next sync"
                                                        Visibility="{Binding SelectedGameHoursLine, Converter={StaticResource NotNullToVis}}" />
                                             <TextBlock Text="{Binding SelectedGameSessionLine}" FontSize="12" Margin="0,2,0,0" TextAlignment="Right"
-                                                       Foreground="{StaticResource TextMuted}"
+                                                       Foreground="{DynamicResource TextMuted}"
                                                        ToolTip="Live play time this session, as tracked by the app"
                                                        Visibility="{Binding SelectedGameSessionLine, Converter={StaticResource NotNullToVis}}" />
                                         </StackPanel>
                                         <StackPanel>
                                             <TextBlock Text="{Binding SelectedGame.Name}" FontSize="20" FontWeight="Bold"
-                                                       Foreground="{StaticResource TextPrimary}" TextTrimming="CharacterEllipsis" />
+                                                       Foreground="{DynamicResource TextPrimary}" TextTrimming="CharacterEllipsis" />
                                             <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
-                                                <TextBlock Foreground="{StaticResource TextMuted}" VerticalAlignment="Center">
+                                                <TextBlock Foreground="{DynamicResource TextMuted}" VerticalAlignment="Center">
                                                     <Run Text="{Binding UnlockedCount, Mode=OneWay}" />
                                                     <Run Text="/" />
                                                     <Run Text="{Binding TotalCount, Mode=OneWay}" />
@@ -584,7 +584,7 @@
                                                 </TextBlock>
                                                 <ProgressBar Width="220" Height="8" Margin="12,0,0,0" VerticalAlignment="Center"
                                                              Minimum="0" Maximum="100" Value="{Binding CompletionPercent, Mode=OneWay}"
-                                                             Background="{DynamicResource BgItem}" Foreground="{StaticResource UnlockGreen}"
+                                                             Background="{DynamicResource BgItem}" Foreground="{DynamicResource UnlockGreen}"
                                                              BorderThickness="0" />
                                             </StackPanel>
                                         </StackPanel>
@@ -614,11 +614,11 @@
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
-                                        <TextBlock Text="Search achievements:" Foreground="{StaticResource TextMuted}"
+                                        <TextBlock Text="Search achievements:" Foreground="{DynamicResource TextMuted}"
                                                    Margin="0,0,8,0" VerticalAlignment="Center" />
                                         <TextBox Grid.Column="1" Padding="6,4,24,4"
-                                                 Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
-                                                 BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}"
+                                                 Background="{DynamicResource BgItem}" Foreground="{DynamicResource TextPrimary}"
+                                                 BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{DynamicResource TextPrimary}"
                                                  AutomationProperties.Name="Search Xbox achievements"
                                                  ToolTip="Filter this game's achievements by name or description"
                                                  Text="{Binding AchievementSearchText, UpdateSourceTrigger=PropertyChanged}">
@@ -654,14 +654,14 @@
                     </Grid>
 
                     <!-- Xbox connect overlay -->
-                    <Border Grid.Row="0" Grid.RowSpan="3" Background="#D0121214"
+                    <Border Grid.Row="0" Grid.RowSpan="3" Background="{DynamicResource Scrim}"
                             Visibility="{Binding IsConfigured, Converter={StaticResource InvBoolToVis}}">
                         <Border Background="{DynamicResource BgPanel}" CornerRadius="10" Padding="30"
                                 HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="560">
                             <StackPanel>
                                 <TextBlock Text="Connect your Xbox account" FontSize="20" FontWeight="Bold"
-                                           Foreground="{StaticResource TextPrimary}" Margin="0,0,0,10" />
-                                <TextBlock Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,14"
+                                           Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,10" />
+                                <TextBlock Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,14"
                                            Text="Xbox data comes through OpenXBL (xbl.io), an independent third-party service. Create a free account there, sign in with your Xbox profile, generate an API key, and paste it into this app's Settings. One connection covers both console and PC play: achievements live on your Xbox account, not on a device." />
                                 <Button Content="Open Settings" Style="{StaticResource ActionButton}" FontSize="14"
                                         Padding="16,8" HorizontalAlignment="Left"
@@ -677,7 +677,7 @@
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Text="PlayStation" FontSize="14" FontWeight="Bold" VerticalAlignment="Center" />
                         <Ellipse Width="8" Height="8" Margin="7,1,0,0" VerticalAlignment="Center"
-                                 Fill="{StaticResource PlayingGreen}"
+                                 Fill="{DynamicResource PlayingGreen}"
                                  ToolTip="{Binding Psn.CurrentlyPlayingText}"
                                  Visibility="{Binding Psn.IsGameRunning, Converter={StaticResource BoolToVis}}" />
                         <Ellipse Width="8" Height="8" Margin="7,1,0,0" VerticalAlignment="Center"
@@ -724,7 +724,7 @@
                             CornerRadius="8" Margin="10,10,10,0" Padding="12,6"
                             Visibility="{Binding IsGameRunning, Converter={StaticResource BoolToVis}}">
                         <StackPanel Orientation="Horizontal">
-                            <Ellipse Width="9" Height="9" Fill="{StaticResource PlayingGreen}" Margin="0,1,8,0"
+                            <Ellipse Width="9" Height="9" Fill="{DynamicResource PlayingGreen}" Margin="0,1,8,0"
                                      VerticalAlignment="Center" />
                             <TextBlock Text="{Binding CurrentlyPlayingText}" Foreground="{DynamicResource Accent}"
                                        FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,10,0" />
@@ -748,18 +748,18 @@
                                         ToolTip="Refresh the PlayStation trophy title list" />
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <CheckBox Content="Closest to 100%" IsChecked="{Binding SortByCompletion}"
-                                              Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center"
+                                              Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center"
                                               ToolTip="Sort games by how close they are to completion instead of recently played; completed games gather at the bottom" />
                                     <CheckBox Content="by %" Margin="10,0,0,0" IsChecked="{Binding CompletionSortByPercent}"
-                                              Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center"
+                                              Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center"
                                               Visibility="{Binding SortByCompletion, Converter={StaticResource BoolToVis}}"
                                               ToolTip="Rank by completion percentage instead of fewest trophies remaining" />
                                 </StackPanel>
                             </DockPanel>
                             <Grid Grid.Row="1" Margin="0,0,0,8">
                                 <TextBox Padding="6,4,24,4"
-                                         Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
-                                         BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}"
+                                         Background="{DynamicResource BgItem}" Foreground="{DynamicResource TextPrimary}"
+                                         BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{DynamicResource TextPrimary}"
                                          ToolTip="Type to filter your games"
                                          Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}">
                                     <TextBox.InputBindings>
@@ -792,7 +792,7 @@
                             CornerRadius="8" Padding="14">
                         <Grid>
                             <TextBlock Text="Select a game on the left to see its trophies."
-                                       Foreground="{StaticResource TextMuted}" FontSize="14"
+                                       Foreground="{DynamicResource TextMuted}" FontSize="14"
                                        HorizontalAlignment="Center" VerticalAlignment="Center"
                                        Visibility="{Binding SelectedGame, Converter={StaticResource NullToVis}}" />
 
@@ -831,19 +831,19 @@
                                     </StackPanel>
                                     <StackPanel DockPanel.Dock="Right" Margin="0,2,10,0" VerticalAlignment="Top">
                                         <TextBlock Text="{Binding SelectedGameHoursLine}" FontSize="13" TextAlignment="Right"
-                                                   Foreground="{StaticResource TextPrimary}"
+                                                   Foreground="{DynamicResource TextPrimary}"
                                                    ToolTip="Total play time as PlayStation reports it. The current session counts after the next sync"
                                                    Visibility="{Binding SelectedGameHoursLine, Converter={StaticResource NotNullToVis}}" />
                                         <TextBlock Text="{Binding SelectedGameSessionLine}" FontSize="12" Margin="0,2,0,0" TextAlignment="Right"
-                                                   Foreground="{StaticResource TextMuted}"
+                                                   Foreground="{DynamicResource TextMuted}"
                                                    ToolTip="Live play time this session, as tracked by the app"
                                                    Visibility="{Binding SelectedGameSessionLine, Converter={StaticResource NotNullToVis}}" />
                                     </StackPanel>
                                     <StackPanel>
                                         <TextBlock Text="{Binding SelectedGame.Name}" FontSize="20" FontWeight="Bold"
-                                                   Foreground="{StaticResource TextPrimary}" TextTrimming="CharacterEllipsis" />
+                                                   Foreground="{DynamicResource TextPrimary}" TextTrimming="CharacterEllipsis" />
                                         <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
-                                            <TextBlock Foreground="{StaticResource TextMuted}" VerticalAlignment="Center">
+                                            <TextBlock Foreground="{DynamicResource TextMuted}" VerticalAlignment="Center">
                                                 <Run Text="{Binding UnlockedCount, Mode=OneWay}" />
                                                 <Run Text="/" />
                                                 <Run Text="{Binding TotalCount, Mode=OneWay}" />
@@ -851,7 +851,7 @@
                                             </TextBlock>
                                             <ProgressBar Width="220" Height="8" Margin="12,0,0,0" VerticalAlignment="Center"
                                                          Minimum="0" Maximum="100" Value="{Binding CompletionPercent, Mode=OneWay}"
-                                                         Background="{DynamicResource BgItem}" Foreground="{StaticResource UnlockGreen}"
+                                                         Background="{DynamicResource BgItem}" Foreground="{DynamicResource UnlockGreen}"
                                                          BorderThickness="0" />
                                         </StackPanel>
                                     </StackPanel>
@@ -881,11 +881,11 @@
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Search trophies:" Foreground="{StaticResource TextMuted}"
+                                    <TextBlock Text="Search trophies:" Foreground="{DynamicResource TextMuted}"
                                                Margin="0,0,8,0" VerticalAlignment="Center" />
                                     <TextBox Grid.Column="1" Padding="6,4,24,4"
-                                             Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
-                                             BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}"
+                                             Background="{DynamicResource BgItem}" Foreground="{DynamicResource TextPrimary}"
+                                             BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{DynamicResource TextPrimary}"
                                              AutomationProperties.Name="Search PlayStation trophies"
                                              ToolTip="Filter this game's trophies by name or description"
                                              Text="{Binding AchievementSearchText, UpdateSourceTrigger=PropertyChanged}">
@@ -920,14 +920,14 @@
                     </Border>
 
                     <!-- PlayStation connect overlay -->
-                    <Border Grid.RowSpan="3" Grid.ColumnSpan="2" Background="#D0121214"
+                    <Border Grid.RowSpan="3" Grid.ColumnSpan="2" Background="{DynamicResource Scrim}"
                             Visibility="{Binding IsConfigured, Converter={StaticResource InvBoolToVis}}">
                         <Border Background="{DynamicResource BgPanel}" CornerRadius="10" Padding="30"
                                 HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="560">
                             <StackPanel>
                                 <TextBlock Text="Connect your PlayStation account" FontSize="20" FontWeight="Bold"
-                                           Foreground="{StaticResource TextPrimary}" Margin="0,0,0,10" />
-                                <TextBlock Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,14"
+                                           Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,10" />
+                                <TextBlock Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,14"
                                            Text="PlayStation trophies come from Sony's mobile-app API using an NPSSO token: sign in at playstation.com in your browser, open ca.account.sony.com/api/v1/ssocookie, and paste the 64-character token into this app's Settings. One connection covers PS3, PS4, and PS5: trophies live on your PSN account. The token needs re-pasting roughly every two months." />
                                 <Button Content="Open Settings" Style="{StaticResource ActionButton}" FontSize="14"
                                         Padding="16,8" HorizontalAlignment="Left"
@@ -977,7 +977,7 @@
                         <!-- Scope filter: every block narrows to the selected platform. -->
                         <StackPanel Grid.Row="0" Grid.Column="1" Orientation="Horizontal"
                                     HorizontalAlignment="Right" Margin="0,0,0,8">
-                            <TextBlock Text="Show:" Foreground="{StaticResource TextMuted}"
+                            <TextBlock Text="Show:" Foreground="{DynamicResource TextMuted}"
                                        VerticalAlignment="Center" Margin="0,0,8,0" />
                             <ComboBox Width="150" ItemsSource="{Binding Stats.PlatformFilters}"
                                       AutomationProperties.Name="Show platform filter"
@@ -1000,12 +1000,12 @@
                                         <ColumnDefinition Width="Auto" SharedSizeGroup="AccountCompletion" />
                                         <ColumnDefinition Width="Auto" SharedSizeGroup="CompletedGames" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Platform" Foreground="{StaticResource TextMuted}" FontSize="11" />
-                                    <TextBlock Grid.Column="1" Text="Games" Foreground="{StaticResource TextMuted}" FontSize="11" />
-                                    <emoji:TextBlock Grid.Column="2" Text="🏆 unlocked" Foreground="{StaticResource TextMuted}" FontSize="11" />
-                                    <TextBlock Grid.Column="3" Text="Account completion" Foreground="{StaticResource TextMuted}"
+                                    <TextBlock Text="Platform" Foreground="{DynamicResource TextMuted}" FontSize="11" />
+                                    <TextBlock Grid.Column="1" Text="Games" Foreground="{DynamicResource TextMuted}" FontSize="11" />
+                                    <emoji:TextBlock Grid.Column="2" Text="🏆 unlocked" Foreground="{DynamicResource TextMuted}" FontSize="11" />
+                                    <TextBlock Grid.Column="3" Text="Account completion" Foreground="{DynamicResource TextMuted}"
                                                FontSize="11" Margin="12,0,0,0" />
-                                    <TextBlock Grid.Column="4" Text="Completed games" Foreground="{StaticResource TextMuted}"
+                                    <TextBlock Grid.Column="4" Text="Completed games" Foreground="{DynamicResource TextMuted}"
                                                FontSize="11" Margin="12,0,0,0" />
                                 </Grid>
                                 <ItemsControl ItemsSource="{Binding Stats.TotalRows}">
@@ -1022,7 +1022,7 @@
                                                 <TextBlock Text="{Binding Name}">
                                                     <TextBlock.Style>
                                                         <Style TargetType="TextBlock">
-                                                            <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+                                                            <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
                                                             <Style.Triggers>
                                                                 <DataTrigger Binding="{Binding IsOverall}" Value="True">
                                                                     <Setter Property="FontWeight" Value="Bold" />
@@ -1033,9 +1033,9 @@
                                                     </TextBlock.Style>
                                                 </TextBlock>
                                                 <TextBlock Grid.Column="1" Text="{Binding GamesText}"
-                                                           Foreground="{StaticResource TextPrimary}" />
+                                                           Foreground="{DynamicResource TextPrimary}" />
                                                 <TextBlock Grid.Column="2" Text="{Binding UnlockedText}"
-                                                           Foreground="{StaticResource TextPrimary}" />
+                                                           Foreground="{DynamicResource TextPrimary}" />
                                                 <!-- The hover belongs to the bar and the figure only (owner, 5 September 2026):
                                                      a reader hovering Games must not get a sentence about completion. -->
                                                 <StackPanel Grid.Column="3" Orientation="Horizontal" Margin="12,0,0,0"
@@ -1047,7 +1047,7 @@
                                                     <TextBlock Text="{Binding CompletionPercentText}" VerticalAlignment="Center">
                                                         <TextBlock.Style>
                                                             <Style TargetType="TextBlock">
-                                                                <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+                                                                <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
                                                                 <Style.Triggers>
                                                                     <DataTrigger Binding="{Binding IsOverall}" Value="True">
                                                                         <Setter Property="FontWeight" Value="Bold" />
@@ -1059,7 +1059,7 @@
                                                     </TextBlock>
                                                 </StackPanel>
                                                 <TextBlock Grid.Column="4" Text="{Binding CompletedText}"
-                                                           Foreground="{StaticResource UnlockGreen}"
+                                                           Foreground="{DynamicResource UnlockGreen}"
                                                            Margin="12,0,0,0" />
                                             </Grid>
                                         </DataTemplate>
@@ -1081,7 +1081,7 @@
                                                 <Image Source="{Binding LogoSource}" Width="16" Height="16"
                                                        VerticalAlignment="Center" Margin="0,0,8,0"
                                                        RenderOptions.BitmapScalingMode="HighQuality" />
-                                                <TextBlock Text="{Binding Text}" Foreground="{StaticResource TextPrimary}"
+                                                <TextBlock Text="{Binding Text}" Foreground="{DynamicResource TextPrimary}"
                                                            VerticalAlignment="Center" TextWrapping="Wrap" />
                                             </StackPanel>
                                         </DataTemplate>
@@ -1110,14 +1110,14 @@
                                                        Margin="0,0,8,0" VerticalAlignment="Center"
                                                        RenderOptions.BitmapScalingMode="HighQuality" />
                                                 <TextBlock Grid.Column="1" Text="{Binding GameName}"
-                                                           Foreground="{StaticResource TextMuted}"
+                                                           Foreground="{DynamicResource TextMuted}"
                                                            TextTrimming="CharacterEllipsis" Margin="0,0,10,0"
                                                            VerticalAlignment="Center" />
                                                 <TextBlock Grid.Column="2" Text="{Binding Name}"
-                                                           Foreground="{StaticResource TextPrimary}"
+                                                           Foreground="{DynamicResource TextPrimary}"
                                                            TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                                                 <TextBlock Grid.Column="3" Text="{Binding DetailText}"
-                                                           Foreground="{StaticResource RareGold}" Margin="12,0,0,0"
+                                                           Foreground="{DynamicResource RareGold}" Margin="12,0,0,0"
                                                            VerticalAlignment="Center" />
                                             </Grid>
                                         </DataTemplate>
@@ -1148,15 +1148,15 @@
                                                        Margin="0,0,8,0" VerticalAlignment="Center"
                                                        RenderOptions.BitmapScalingMode="HighQuality" />
                                                 <TextBlock Grid.Column="1" Text="{Binding GameName}"
-                                                           Foreground="{StaticResource TextMuted}"
+                                                           Foreground="{DynamicResource TextMuted}"
                                                            TextTrimming="CharacterEllipsis" Margin="0,0,10,0"
                                                            VerticalAlignment="Center" />
                                                 <emoji:TextBlock Grid.Column="2" Text="{Binding Name}"
-                                                                 Foreground="{StaticResource TextPrimary}"
+                                                                 Foreground="{DynamicResource TextPrimary}"
                                                                  TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                                                                  ToolTip="{Binding DetailText}" />
                                                 <TextBlock Grid.Column="3" Text="{Binding DateText}"
-                                                           Foreground="{StaticResource TextMuted}" Margin="12,0,0,0"
+                                                           Foreground="{DynamicResource TextMuted}" Margin="12,0,0,0"
                                                            VerticalAlignment="Center" />
                                             </Grid>
                                         </DataTemplate>
@@ -1182,11 +1182,11 @@
                                                FontSize="15" FontWeight="Bold" VerticalAlignment="Center" />
                                 </DockPanel>
                                 <TextBlock Text="No goals yet. Set one with New goal."
-                                           Foreground="{StaticResource TextMuted}" FontSize="12"
+                                           Foreground="{DynamicResource TextMuted}" FontSize="12"
                                            Visibility="{Binding Stats.HasGoals, Converter={StaticResource InvBoolToVis}}" />
                                 <ItemsControl ItemsSource="{Binding Stats.ActiveGoals}"
                                               ItemTemplate="{StaticResource GoalCardTemplate}" />
-                                <TextBlock Text="Completed" Foreground="{StaticResource TextMuted}"
+                                <TextBlock Text="Completed" Foreground="{DynamicResource TextMuted}"
                                            FontSize="12" FontWeight="SemiBold" Margin="0,10,0,2"
                                            Visibility="{Binding Stats.HasCompletedGoals, Converter={StaticResource BoolToVis}}" />
                                 <ItemsControl ItemsSource="{Binding Stats.CompletedGoals}"
@@ -1220,13 +1220,13 @@
                                             </Style>
                                         </StackPanel.Style>
                                         <Rectangle Width="9" Height="9" Fill="#66C0F4" RadiusX="2" RadiusY="2" />
-                                        <TextBlock Text="Steam" Foreground="{StaticResource TextMuted}" FontSize="10"
+                                        <TextBlock Text="Steam" Foreground="{DynamicResource TextMuted}" FontSize="10"
                                                    Margin="4,0,10,0" VerticalAlignment="Center" />
                                         <Rectangle Width="9" Height="9" Fill="#107C10" RadiusX="2" RadiusY="2" />
-                                        <TextBlock Text="Xbox" Foreground="{StaticResource TextMuted}" FontSize="10"
+                                        <TextBlock Text="Xbox" Foreground="{DynamicResource TextMuted}" FontSize="10"
                                                    Margin="4,0,10,0" VerticalAlignment="Center" />
                                         <Rectangle Width="9" Height="9" Fill="#0070D1" RadiusX="2" RadiusY="2" />
-                                        <TextBlock Text="PlayStation" Foreground="{StaticResource TextMuted}" FontSize="10"
+                                        <TextBlock Text="PlayStation" Foreground="{DynamicResource TextMuted}" FontSize="10"
                                                    Margin="4,0,0,0" VerticalAlignment="Center" />
                                     </StackPanel>
                                     <TextBlock Text="Unlocks per month" Foreground="{DynamicResource Accent}"
@@ -1242,7 +1242,7 @@
                                         <DataTemplate>
                                             <StackPanel Margin="4,0" Width="80" ToolTip="{Binding ToolTip}"
                                                         Background="Transparent">
-                                                <TextBlock Text="{Binding CountText}" Foreground="{StaticResource TextMuted}"
+                                                <TextBlock Text="{Binding CountText}" Foreground="{DynamicResource TextMuted}"
                                                            FontSize="10" HorizontalAlignment="Center" />
                                                 <Border Height="152">
                                                     <!-- Stacked: Steam at the bottom, Xbox, then PlayStation. -->
@@ -1253,7 +1253,7 @@
                                                         <Rectangle Height="{Binding SteamHeight}" Fill="#66C0F4" />
                                                     </StackPanel>
                                                 </Border>
-                                                <TextBlock Text="{Binding Label}" Foreground="{StaticResource TextMuted}"
+                                                <TextBlock Text="{Binding Label}" Foreground="{DynamicResource TextMuted}"
                                                            FontSize="10" HorizontalAlignment="Center" Margin="0,3,0,0" />
                                             </StackPanel>
                                         </DataTemplate>
@@ -1274,10 +1274,10 @@
                                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal"
                                                 VerticalAlignment="Center">
                                         <TextBlock Text="{Binding Stats.StreakText}"
-                                                   Foreground="{StaticResource TextMuted}" FontSize="11"
+                                                   Foreground="{DynamicResource TextMuted}" FontSize="11"
                                                    VerticalAlignment="Center" Margin="0,0,10,0" />
                                         <CheckBox Content="Streaks" IsChecked="{Binding Stats.ShowStreaks}"
-                                                  Foreground="{StaticResource TextMuted}"
+                                                  Foreground="{DynamicResource TextMuted}"
                                                   VerticalAlignment="Center"
                                                   AutomationProperties.Name="Show unlock streaks"
                                                   ToolTip="Show your current and longest daily unlock streaks (off by default)" />
@@ -1318,7 +1318,7 @@
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
                                 <TextBlock Text="{Binding Stats.SelectedDayTitle}"
-                                           Foreground="{StaticResource TextPrimary}"
+                                           Foreground="{DynamicResource TextPrimary}"
                                            FontWeight="SemiBold" Margin="0,10,0,4">
                                     <TextBlock.Style>
                                         <Style TargetType="TextBlock">
@@ -1344,15 +1344,15 @@
                                                        Margin="0,0,8,0" VerticalAlignment="Center"
                                                        RenderOptions.BitmapScalingMode="HighQuality" />
                                                 <TextBlock Grid.Column="1" Text="{Binding GameName}"
-                                                           Foreground="{StaticResource TextMuted}"
+                                                           Foreground="{DynamicResource TextMuted}"
                                                            TextTrimming="CharacterEllipsis" Margin="0,0,10,0"
                                                            VerticalAlignment="Center" />
                                                 <emoji:TextBlock Grid.Column="2" Text="{Binding Name}"
-                                                                 Foreground="{StaticResource TextPrimary}"
+                                                                 Foreground="{DynamicResource TextPrimary}"
                                                                  TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                                                                  ToolTip="{Binding DetailText}" />
                                                 <TextBlock Grid.Column="3" Text="{Binding TimeText}"
-                                                           Foreground="{StaticResource TextMuted}" Margin="12,0,0,0"
+                                                           Foreground="{DynamicResource TextMuted}" Margin="12,0,0,0"
                                                            VerticalAlignment="Center" />
                                             </Grid>
                                         </DataTemplate>
@@ -1398,15 +1398,15 @@
                                                        Margin="0,0,8,0" VerticalAlignment="Center"
                                                        RenderOptions.BitmapScalingMode="HighQuality" />
                                                 <TextBlock Grid.Column="1" Text="{Binding GameName}"
-                                                           Foreground="{StaticResource TextMuted}"
+                                                           Foreground="{DynamicResource TextMuted}"
                                                            TextTrimming="CharacterEllipsis" Margin="0,0,10,0"
                                                            VerticalAlignment="Center" />
                                                 <emoji:TextBlock Grid.Column="2" Text="{Binding Name}"
-                                                                 Foreground="{StaticResource TextPrimary}"
+                                                                 Foreground="{DynamicResource TextPrimary}"
                                                                  TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                                                                  ToolTip="{Binding DetailText}" />
                                                 <TextBlock Grid.Column="3" Text="{Binding DateText}"
-                                                           Foreground="{StaticResource TextMuted}" Margin="12,0,0,0"
+                                                           Foreground="{DynamicResource TextMuted}" Margin="12,0,0,0"
                                                            VerticalAlignment="Center" />
                                             </Grid>
                                         </DataTemplate>
@@ -1523,9 +1523,9 @@
                                                     <StackPanel>
                                                         <TextBlock Text="{Binding Name}" FontSize="12"
                                                                    TextTrimming="CharacterEllipsis"
-                                                                   Foreground="{StaticResource TextPrimary}" />
+                                                                   Foreground="{DynamicResource TextPrimary}" />
                                                         <TextBlock Text="{Binding Subtitle}" FontSize="10"
-                                                                   Foreground="{StaticResource TextMuted}" />
+                                                                   Foreground="{DynamicResource TextMuted}" />
                                                     </StackPanel>
                                                 </DockPanel>
                                             </Button>
@@ -1544,7 +1544,7 @@
                                             <StackPanel Margin="0,0,0,8">
                                                 <TextBlock Text="{Binding DateLabel}" FontSize="10"
                                                            FontWeight="SemiBold" Margin="8,0,0,3"
-                                                           Foreground="{StaticResource TextMuted}" />
+                                                           Foreground="{DynamicResource TextMuted}" />
                                                 <ItemsControl ItemsSource="{Binding Sessions}">
                                                     <ItemsControl.ItemTemplate>
                                                         <DataTemplate>
@@ -1560,9 +1560,9 @@
                                                                              ToolTip="You have not opened this recap yet"
                                                                              Visibility="{Binding Unseen, Converter={StaticResource BoolToVis}}" />
                                                                     <TextBlock Text="{Binding TimeLabel}" FontSize="12"
-                                                                               Foreground="{StaticResource TextPrimary}" />
+                                                                               Foreground="{DynamicResource TextPrimary}" />
                                                                     <TextBlock Text="{Binding Summary}" FontSize="12" Margin="10,0,0,0"
-                                                                               Foreground="{StaticResource TextMuted}" />
+                                                                               Foreground="{DynamicResource TextMuted}" />
                                                                 </StackPanel>
                                                             </Button>
                                                         </DataTemplate>
@@ -1599,7 +1599,7 @@
 
                                 <DockPanel x:Name="RecapActions" Margin="0,12,0,0" LastChildFill="False">
                                     <TextBlock x:Name="RecapSizeNote" DockPanel.Dock="Left"
-                                               Foreground="{StaticResource TextMuted}" FontSize="12"
+                                               Foreground="{DynamicResource TextMuted}" FontSize="12"
                                                VerticalAlignment="Center" />
                                     <Button DockPanel.Dock="Right" Content="Export PNG"
                                             x:Name="ExportLastSessionButton"
@@ -1612,13 +1612,13 @@
                                             Click="CopyRecapCard_Click"
                                             ToolTip="Copy the card to the clipboard, ready to paste into a chat or a post" />
                                     <TextBlock x:Name="RecapStatusText" DockPanel.Dock="Right"
-                                               Foreground="{StaticResource UnlockGreen}" FontSize="12"
+                                               Foreground="{DynamicResource UnlockGreen}" FontSize="12"
                                                Margin="12,0,12,0" TextTrimming="CharacterEllipsis"
                                                VerticalAlignment="Center" />
                                 </DockPanel>
 
                                 <!-- Shown only when there is no card yet, so the tab never looks broken. -->
-                                <TextBlock x:Name="RecapEmptyText" Foreground="{StaticResource TextMuted}"
+                                <TextBlock x:Name="RecapEmptyText" Foreground="{DynamicResource TextMuted}"
                                            Margin="4,10,0,0" TextWrapping="Wrap"
                                            Text="No session recorded yet. Play a game with the app running, then close the game. A recap appears here." />
                             </StackPanel>
@@ -1675,18 +1675,18 @@
                                                                    Margin="0,0,8,0" VerticalAlignment="Center"
                                                                    RenderOptions.BitmapScalingMode="HighQuality" />
                                                             <TextBlock Grid.Column="1" Text="{Binding GameName}"
-                                                                       Foreground="{StaticResource TextMuted}"
+                                                                       Foreground="{DynamicResource TextMuted}"
                                                                        TextTrimming="CharacterEllipsis"
                                                                        Margin="0,0,10,0" VerticalAlignment="Center" />
                                                             <emoji:TextBlock Grid.Column="2" Text="{Binding Name}"
-                                                                             Foreground="{StaticResource TextPrimary}"
+                                                                             Foreground="{DynamicResource TextPrimary}"
                                                                              TextTrimming="CharacterEllipsis"
                                                                              VerticalAlignment="Center" />
                                                             <TextBlock Grid.Column="3" Text="{Binding DetailText}"
-                                                                       Foreground="{StaticResource RareGold}"
+                                                                       Foreground="{DynamicResource RareGold}"
                                                                        Margin="12,0,0,0" VerticalAlignment="Center" />
                                                             <TextBlock Grid.Column="4" Text="{Binding TimeText}"
-                                                                       Foreground="{StaticResource TextMuted}"
+                                                                       Foreground="{DynamicResource TextMuted}"
                                                                        Margin="12,0,2,0" VerticalAlignment="Center" />
                                                         </Grid>
                                                     </DataTemplate>
@@ -1719,35 +1719,35 @@
                         <Image Source="/Assets/platform-steam.png" Width="12" Height="12"
                                VerticalAlignment="Center"
                                RenderOptions.BitmapScalingMode="HighQuality" />
-                        <TextBlock Text="{Binding SteamRefreshText}" Foreground="{StaticResource TextMuted}"
+                        <TextBlock Text="{Binding SteamRefreshText}" Foreground="{DynamicResource TextMuted}"
                                    FontSize="11" VerticalAlignment="Center" Margin="4,0,0,0"
                                    AutomationProperties.Name="Steam last checked" />
                     </StackPanel>
-                    <TextBlock Text="  ·  " Foreground="{StaticResource TextMuted}" FontSize="11"
+                    <TextBlock Text="  ·  " Foreground="{DynamicResource TextMuted}" FontSize="11"
                                VerticalAlignment="Center" />
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center"
                                 ToolTip="{Binding Xbox.LastRefreshToolTip}">
                         <Image Source="/Assets/platform-xbox.png" Width="12" Height="12"
                                VerticalAlignment="Center"
                                RenderOptions.BitmapScalingMode="HighQuality" />
-                        <TextBlock Text="{Binding Xbox.LastRefreshText}" Foreground="{StaticResource TextMuted}"
+                        <TextBlock Text="{Binding Xbox.LastRefreshText}" Foreground="{DynamicResource TextMuted}"
                                    FontSize="11" VerticalAlignment="Center" Margin="4,0,0,0"
                                    AutomationProperties.Name="Xbox last checked" />
                     </StackPanel>
-                    <TextBlock Text="  ·  " Foreground="{StaticResource TextMuted}" FontSize="11"
+                    <TextBlock Text="  ·  " Foreground="{DynamicResource TextMuted}" FontSize="11"
                                VerticalAlignment="Center" />
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center"
                                 ToolTip="{Binding Psn.LastRefreshToolTip}">
                         <Image Source="/Assets/platform-psn.png" Width="12" Height="12"
                                VerticalAlignment="Center"
                                RenderOptions.BitmapScalingMode="HighQuality" />
-                        <TextBlock Text="{Binding Psn.LastRefreshText}" Foreground="{StaticResource TextMuted}"
+                        <TextBlock Text="{Binding Psn.LastRefreshText}" Foreground="{DynamicResource TextMuted}"
                                    FontSize="11" VerticalAlignment="Center" Margin="4,0,0,0"
                                    AutomationProperties.Name="PlayStation last checked" />
                     </StackPanel>
                 </StackPanel>
                 <TextBlock DockPanel.Dock="Right" Text="Xbox auto-sync paused" Margin="12,0,14,0"
-                           Foreground="{StaticResource RareGold}" FontWeight="SemiBold" FontSize="12">
+                           Foreground="{DynamicResource RareGold}" FontWeight="SemiBold" FontSize="12">
                     <TextBlock.Style>
                         <Style TargetType="TextBlock">
                             <Setter Property="Visibility" Value="Collapsed" />
@@ -1764,7 +1764,7 @@
                     </TextBlock.Style>
                 </TextBlock>
                 <TextBlock DockPanel.Dock="Right" Text="PlayStation auto-sync paused" Margin="12,0,14,0"
-                           Foreground="{StaticResource RareGold}" FontWeight="SemiBold" FontSize="12">
+                           Foreground="{DynamicResource RareGold}" FontWeight="SemiBold" FontSize="12">
                     <TextBlock.Style>
                         <Style TargetType="TextBlock">
                             <Setter Property="Visibility" Value="Collapsed" />
@@ -1836,7 +1836,7 @@
                 </Grid>
                 <Grid>
                     <TextBlock x:Name="SteamStatusBarText" Text="{Binding StatusMessage}"
-                               Foreground="{StaticResource TextMuted}"
+                               Foreground="{DynamicResource TextMuted}"
                                AutomationProperties.Name="Steam status"
                                AutomationProperties.LiveSetting="Polite"
                                TextTrimming="CharacterEllipsis" VerticalAlignment="Center">
@@ -1852,7 +1852,7 @@
                         </TextBlock.Style>
                     </TextBlock>
                     <TextBlock x:Name="XboxStatusBarText" Text="{Binding Xbox.StatusMessage}"
-                               Foreground="{StaticResource TextMuted}"
+                               Foreground="{DynamicResource TextMuted}"
                                AutomationProperties.Name="Xbox status"
                                AutomationProperties.LiveSetting="Polite"
                                TextTrimming="CharacterEllipsis" VerticalAlignment="Center">
@@ -1868,7 +1868,7 @@
                         </TextBlock.Style>
                     </TextBlock>
                     <TextBlock x:Name="PsnStatusBarText" Text="{Binding Psn.StatusMessage}"
-                               Foreground="{StaticResource TextMuted}"
+                               Foreground="{DynamicResource TextMuted}"
                                AutomationProperties.Name="PlayStation status"
                                AutomationProperties.LiveSetting="Polite"
                                TextTrimming="CharacterEllipsis" VerticalAlignment="Center">
@@ -1888,14 +1888,14 @@
         </Border>
 
         <!-- First-run overlay (Steam) -->
-        <Border Grid.Row="0" Grid.RowSpan="3" Background="#E0171A21"
+        <Border Grid.Row="0" Grid.RowSpan="3" Background="{DynamicResource Scrim}"
                 Visibility="{Binding IsConfigured, Converter={StaticResource InvBoolToVis}}">
             <Border Background="{DynamicResource BgPanel}" CornerRadius="10" Padding="30"
                     HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="520">
                 <StackPanel>
                     <TextBlock Text="Connect your Steam account" FontSize="20" FontWeight="Bold"
-                               Foreground="{StaticResource TextPrimary}" Margin="0,0,0,10" />
-                    <TextBlock Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,16"
+                               Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,10" />
+                    <TextBlock Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,16"
                                Text="You'll need a free Steam Web API key and your profile URL or SteamID. The Settings window walks you through both. It takes about two minutes. Xbox can be connected there too." />
                     <Button Content="Open Settings" Style="{StaticResource ActionButton}" FontSize="14"
                             Padding="16,8" HorizontalAlignment="Left"
@@ -1943,10 +1943,10 @@
                     Padding="22,18">
                 <DockPanel>
                     <TextBlock DockPanel.Dock="Top" Text="What's new" FontSize="15" FontWeight="Bold"
-                               Foreground="{StaticResource TextPrimary}" />
+                               Foreground="{DynamicResource TextPrimary}" />
                     <TextBlock DockPanel.Dock="Top" Text="{Binding WhatsNewLede}" FontSize="12"
                                TextWrapping="Wrap" Margin="0,3,0,14"
-                               Foreground="{StaticResource TextMuted}" />
+                               Foreground="{DynamicResource TextMuted}" />
                     <!-- The route back, stated permanently rather than only in the notes of
                          the build that added it (owner request, 23 August 2026). A note line
                          scrolls out of the range it belongs to; this does not, so someone who
@@ -1958,7 +1958,7 @@
                                 IsDefault="True" IsCancel="True" Click="WhatsNewDismiss_Click" />
                         <TextBlock Text="You can read this list again any time from Settings, About, using the What's new button there."
                                    TextWrapping="Wrap" VerticalAlignment="Center" FontSize="11.5"
-                                   Margin="0,0,12,0" Foreground="{StaticResource TextMuted}" />
+                                   Margin="0,0,12,0" Foreground="{DynamicResource TextMuted}" />
                     </DockPanel>
                     <!-- Pooled, not one block per release (owner decision, 23 August 2026):
                          "those build numbers are in the changelog.md already... anyone using it
@@ -1989,7 +1989,7 @@
                                                        Foreground="{DynamicResource Accent}" />
                                             <TextBlock Grid.Column="1" Text="{Binding Text}" TextWrapping="Wrap"
                                                        FontSize="12.5" LineHeight="18"
-                                                       Foreground="{StaticResource TextPrimary}" />
+                                                       Foreground="{DynamicResource TextPrimary}" />
                                         </Grid>
                                         <Grid Margin="24,2,0,3"
                                               Visibility="{Binding InTesting, Converter={StaticResource BoolToVis}}">
@@ -1998,10 +1998,10 @@
                                                 <ColumnDefinition Width="*" />
                                             </Grid.ColumnDefinitions>
                                             <TextBlock Text="&#8211;" FontSize="11.5" LineHeight="16"
-                                                       Foreground="{StaticResource TextMuted}" />
+                                                       Foreground="{DynamicResource TextMuted}" />
                                             <TextBlock Grid.Column="1" Text="Needs further testing"
                                                        TextWrapping="Wrap" FontSize="11.5" LineHeight="16"
-                                                       Foreground="{StaticResource TextMuted}" />
+                                                       Foreground="{DynamicResource TextMuted}" />
                                         </Grid>
                                     </StackPanel>
                                 </DataTemplate>
@@ -2016,10 +2016,10 @@
                                             <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
                                         <TextBlock Text="&#8226;" FontSize="12" LineHeight="17"
-                                                   Foreground="{StaticResource TextMuted}" />
+                                                   Foreground="{DynamicResource TextMuted}" />
                                         <TextBlock Grid.Column="1" Text="{Binding Text}" TextWrapping="Wrap"
                                                    FontSize="12" LineHeight="17"
-                                                   Foreground="{StaticResource TextMuted}" />
+                                                   Foreground="{DynamicResource TextMuted}" />
                                     </Grid>
                                 </DataTemplate>
                             </StackPanel.Resources>
@@ -2041,7 +2041,7 @@
                                  covers the same ground ("sped up syncing", "optimised
                                  performance") without claiming a feature or a fix. -->
                             <TextBlock Text="Minor improvements" FontSize="12" FontWeight="Bold" Margin="0,0,0,6"
-                                       Foreground="{StaticResource TextMuted}"
+                                       Foreground="{DynamicResource TextMuted}"
                                        Visibility="{Binding HasWhatsNewImprovements, Converter={StaticResource BoolToVis}}" />
                             <ItemsControl ItemsSource="{Binding WhatsNewImprovements}" Margin="0,0,0,8"
                                           ItemTemplate="{StaticResource WhatsNewItem}" />
@@ -2061,7 +2061,7 @@
                                          so the qualifier bought nothing. -->
                                     <TextBlock Text="Still in testing" FontSize="12"
                                                FontWeight="Bold" Margin="0,0,0,5" TextWrapping="Wrap"
-                                               Foreground="{StaticResource TextPrimary}" />
+                                               Foreground="{DynamicResource TextPrimary}" />
                                     <!-- ABOVE the list, in the accent, at body size. It sat below
                                          ten items in muted 11.5px, which is the least-read spot on
                                          the card; his words were "can we make this text more
@@ -2080,7 +2080,7 @@
                                  say never opens the dialog at all. Better than a dead button. -->
                             <TextBlock Text="Nothing new to show for the build you are running."
                                        FontSize="12.5" TextWrapping="Wrap"
-                                       Foreground="{StaticResource TextMuted}"
+                                       Foreground="{DynamicResource TextMuted}"
                                        Visibility="{Binding IsWhatsNewEmpty, Converter={StaticResource BoolToVis}}" />
                         </StackPanel>
                     </ScrollViewer>
@@ -2100,9 +2100,9 @@
                 <StackPanel>
                     <TextBlock x:Name="ConfirmTitle" Text="Achievement Tracker"
                                FontSize="15" FontWeight="Bold" Margin="0,0,0,10"
-                               Foreground="{StaticResource TextPrimary}" />
+                               Foreground="{DynamicResource TextPrimary}" />
                     <TextBlock x:Name="ConfirmMessage" TextWrapping="Wrap" LineHeight="19"
-                               Foreground="{StaticResource TextPrimary}" />
+                               Foreground="{DynamicResource TextPrimary}" />
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,18,0,0">
                         <Button x:Name="ConfirmCancelButton" Content="Cancel"
                                 Style="{StaticResource ActionButton}" MinWidth="90"

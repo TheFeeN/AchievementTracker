@@ -52,6 +52,11 @@
                  colour above; the literals here are the dark palette's defaults. -->
             <SolidColorBrush x:Key="WarningAmber" Color="#E8A33D" />
             <SolidColorBrush x:Key="TextError" Color="#FF8A8A" />
+            <!-- 0.54.31: the hover tint (a checked filter chip, the All chip) and the scrim
+                 that veils an unconfigured platform were literal orange and literal dark grey.
+                 Derived now, so a light palette gets a tint of ITS accent and a light veil. -->
+            <SolidColorBrush x:Key="AccentHover" Color="#1FF28C28" />
+            <SolidColorBrush x:Key="Scrim" Color="#D0121214" />
 
             <!-- The style owns its template because WPF's default one paints disabled buttons
                  near-white — on the dark theme that read as the Settings button "going white"
@@ -60,7 +65,7 @@
             <Style x:Key="ActionButton" TargetType="Button">
                 <Setter Property="Padding" Value="12,5" />
                 <Setter Property="Background" Value="{DynamicResource BgControl}" />
-                <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+                <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
                 <Setter Property="BorderBrush" Value="{DynamicResource BorderMuted}" />
                 <Setter Property="Cursor" Value="Hand" />
                 <Setter Property="Template">
@@ -80,7 +85,7 @@
                                     <Setter TargetName="Chrome" Property="Opacity" Value="0.75" />
                                 </Trigger>
                                 <Trigger Property="IsEnabled" Value="False">
-                                    <Setter Property="Foreground" Value="{StaticResource TextMuted}" />
+                                    <Setter Property="Foreground" Value="{DynamicResource TextMuted}" />
                                     <Setter TargetName="Chrome" Property="Opacity" Value="0.6" />
                                 </Trigger>
                             </ControlTemplate.Triggers>
@@ -90,7 +95,7 @@
             </Style>
 
             <Style x:Key="FilterRadio" TargetType="RadioButton">
-                <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+                <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
                 <Setter Property="Margin" Value="0,0,14,0" />
                 <Setter Property="VerticalAlignment" Value="Center" />
             </Style>
@@ -98,7 +103,7 @@
             <!-- The 0.54.17 tag-filter chips (owner's mock pick, "Option D"):
                  rounded toggles, muted at rest, accent when ticked. -->
             <Style x:Key="TagChip" TargetType="ToggleButton">
-                <Setter Property="Foreground" Value="{StaticResource TextMuted}" />
+                <Setter Property="Foreground" Value="{DynamicResource TextMuted}" />
                 <Setter Property="Cursor" Value="Hand" />
                 <Setter Property="Margin" Value="0,0,6,6" />
                 <Setter Property="Template">
@@ -116,9 +121,9 @@
                                             Value="{DynamicResource BgItem}" />
                                 </Trigger>
                                 <Trigger Property="IsChecked" Value="True">
-                                    <Setter TargetName="Chrome" Property="BorderBrush" Value="{StaticResource Accent}" />
-                                    <Setter TargetName="Chrome" Property="Background" Value="#1FF28C28" />
-                                    <Setter Property="Foreground" Value="{StaticResource Accent}" />
+                                    <Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource Accent}" />
+                                    <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource AccentHover}" />
+                                    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
@@ -129,7 +134,7 @@
             <!-- The exclusive All chip: lit while no tag chip is ticked, and
                  ticking it clears the selection (owner decision). -->
             <Style x:Key="TagChipAll" TargetType="Button">
-                <Setter Property="Foreground" Value="{StaticResource TextMuted}" />
+                <Setter Property="Foreground" Value="{DynamicResource TextMuted}" />
                 <Setter Property="Cursor" Value="Hand" />
                 <Setter Property="Margin" Value="0,0,6,6" />
                 <Setter Property="Template">
@@ -147,9 +152,9 @@
                                             Value="{DynamicResource BgItem}" />
                                 </Trigger>
                                 <DataTrigger Binding="{Binding IsAll}" Value="True">
-                                    <Setter TargetName="Chrome" Property="BorderBrush" Value="{StaticResource Accent}" />
-                                    <Setter TargetName="Chrome" Property="Background" Value="#1FF28C28" />
-                                    <Setter Property="Foreground" Value="{StaticResource Accent}" />
+                                    <Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource Accent}" />
+                                    <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource AccentHover}" />
+                                    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
                                 </DataTrigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
@@ -200,7 +205,7 @@
                  their indent; ✓ marks a checked tag in the accent. -->
             <Style TargetType="ContextMenu">
                 <Setter Property="Background" Value="{DynamicResource BgPanel}" />
-                <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+                <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
                 <Setter Property="BorderBrush" Value="{DynamicResource BorderMuted}" />
                 <Setter Property="Template">
                     <Setter.Value>
@@ -215,7 +220,7 @@
                 </Setter>
             </Style>
             <Style TargetType="MenuItem">
-                <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+                <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="MenuItem">
@@ -227,7 +232,7 @@
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
                                     <TextBlock x:Name="CheckGlyph" Text="✓" Visibility="Hidden"
-                                               Foreground="{StaticResource Accent}"
+                                               Foreground="{DynamicResource Accent}"
                                                VerticalAlignment="Center" />
                                     <!-- Emoji.Wpf renders the header so tag emoji draw in
                                          colour (0.54.19) — string headers only, which is
@@ -246,7 +251,7 @@
                                             Value="{DynamicResource BgItem}" />
                                 </Trigger>
                                 <Trigger Property="IsEnabled" Value="False">
-                                    <Setter Property="Foreground" Value="{StaticResource TextMuted}" />
+                                    <Setter Property="Foreground" Value="{DynamicResource TextMuted}" />
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
@@ -301,7 +306,7 @@
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
                             <TextBlock Text="Ticked tags combine. Right-click an achievement to tag it."
-                                       Foreground="{StaticResource TextMuted}" FontSize="11"
+                                       Foreground="{DynamicResource TextMuted}" FontSize="11"
                                        TextWrapping="Wrap" Margin="1,4,6,0" />
                         </StackPanel>
                     </Border>
@@ -402,7 +407,7 @@
                  toggle button and dropdown popup are retemplated against the app
                  palette. Implicit, so every dropdown in the app matches the theme. -->
             <Style TargetType="ComboBoxItem">
-                <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+                <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
                 <Setter Property="Padding" Value="8,4" />
                 <Setter Property="Template">
                     <Setter.Value>
@@ -426,7 +431,7 @@
             </Style>
 
             <Style TargetType="ComboBox">
-                <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+                <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="ComboBox">
@@ -442,7 +447,7 @@
                                                     BorderThickness="1" CornerRadius="3">
                                                 <Path HorizontalAlignment="Right" VerticalAlignment="Center"
                                                       Margin="0,0,9,0" Data="M 0 0 L 4 4 L 8 0 Z"
-                                                      Fill="{StaticResource TextMuted}" />
+                                                      Fill="{DynamicResource TextMuted}" />
                                             </Border>
                                             <ControlTemplate.Triggers>
                                                 <Trigger Property="IsMouseOver" Value="True">
@@ -482,7 +487,7 @@
             </Style>
 
             <Style TargetType="TabItem">
-                <Setter Property="Foreground" Value="{StaticResource TextMuted}" />
+                <Setter Property="Foreground" Value="{DynamicResource TextMuted}" />
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="TabItem">
@@ -502,7 +507,7 @@
                                         <Condition Property="IsMouseOver" Value="True" />
                                         <Condition Property="IsSelected" Value="False" />
                                     </MultiTrigger.Conditions>
-                                    <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+                                    <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
                                 </MultiTrigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
@@ -579,7 +584,7 @@
                 <Setter Property="Margin" Value="0,0,6,0" />
                 <Setter Property="Padding" Value="4,2" />
                 <Setter Property="Cursor" Value="Hand" />
-                <Setter Property="Foreground" Value="{StaticResource TextMuted}" />
+                <Setter Property="Foreground" Value="{DynamicResource TextMuted}" />
                 <Setter Property="AutomationProperties.Name" Value="Clear search" />
                 <Setter Property="ToolTip" Value="Clear search (Esc)" />
                 <Setter Property="Template">
@@ -595,7 +600,7 @@
                 </Setter>
                 <Style.Triggers>
                     <Trigger Property="IsMouseOver" Value="True">
-                        <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+                        <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
                     </Trigger>
                 </Style.Triggers>
             </Style>
@@ -644,15 +649,15 @@
                                                     <Border Background="Transparent" Padding="2,8,2,4">
                                                         <StackPanel Orientation="Horizontal">
                                                             <TextBlock x:Name="Glyph" Text="▾" FontSize="12" Margin="0,0,6,0"
-                                                                       Foreground="{StaticResource TextMuted}" VerticalAlignment="Center" />
+                                                                       Foreground="{DynamicResource TextMuted}" VerticalAlignment="Center" />
                                                             <TextBlock FontSize="13" FontWeight="SemiBold"
-                                                                       Foreground="{StaticResource TextPrimary}"
+                                                                       Foreground="{DynamicResource TextPrimary}"
                                                                        VerticalAlignment="Center" Text="{Binding Name, Mode=OneWay}" />
                                                             <!-- Owner request (31 July 2026): per-group completion counts.
                                                                  Computed by the pane VM over the FULL row set (never the
                                                                  filtered view); the version binding forces reconversion
                                                                  when unlock state changes. -->
-                                                            <TextBlock FontSize="12" Foreground="{StaticResource TextMuted}"
+                                                            <TextBlock FontSize="12" Foreground="{DynamicResource TextMuted}"
                                                                        Margin="6,0,0,0" VerticalAlignment="Center">
                                                                 <TextBlock.Text>
                                                                     <MultiBinding Converter="{StaticResource GroupSummaryText}" Mode="OneWay">
@@ -794,20 +799,20 @@
                                               Width="32" Height="32" Stretch="UniformToFill" />
                     </Border>
                     <StackPanel Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center">
-                        <TextBlock Text="{Binding Name}" Foreground="{StaticResource TextPrimary}"
+                        <TextBlock Text="{Binding Name}" Foreground="{DynamicResource TextPrimary}"
                                    TextTrimming="CharacterEllipsis" />
-                        <emoji:TextBlock Text="{Binding AchievementText}" Foreground="{StaticResource TextMuted}"
+                        <emoji:TextBlock Text="{Binding AchievementText}" Foreground="{DynamicResource TextMuted}"
                                    FontSize="11" />
                     </StackPanel>
                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                         <Border Background="{DynamicResource Accent}" CornerRadius="8" Padding="7,2"
                                 Margin="6,0,2,0"
                                 Visibility="{Binding HasUnreadUnlocks, Converter={StaticResource BoolToVis}}">
-                            <TextBlock Text="{Binding UnreadUnlockText}" Foreground="{StaticResource BgDark}"
+                            <TextBlock Text="{Binding UnreadUnlockText}" Foreground="{DynamicResource BgDark}"
                                        FontSize="11" FontWeight="Bold" />
                         </Border>
                         <TextBlock Text="✔" FontWeight="Bold" FontSize="14"
-                                   Foreground="{StaticResource UnlockGreen}" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource UnlockGreen}" VerticalAlignment="Center"
                                    Margin="6,0,2,0" ToolTip="100% completed!"
                                    Visibility="{Binding IsCompleted, Converter={StaticResource BoolToVis}}" />
                     </StackPanel>
@@ -856,7 +861,7 @@
                            VerticalAlignment="Center" Margin="0,0,10,0"
                            RenderOptions.BitmapScalingMode="HighQuality" />
                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                        <TextBlock Text="{Binding Title}" Foreground="{StaticResource TextPrimary}"
+                        <TextBlock Text="{Binding Title}" Foreground="{DynamicResource TextPrimary}"
                                    FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                         <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
                             <ProgressBar Width="220" Height="6" Minimum="0" Maximum="100"
@@ -865,7 +870,7 @@
                                          Foreground="{DynamicResource Accent}" BorderThickness="0"
                                          VerticalAlignment="Center" />
                             <TextBlock Text="{Binding ProgressLine}" FontSize="11"
-                                       Foreground="{StaticResource TextMuted}" Margin="8,0,0,0"
+                                       Foreground="{DynamicResource TextMuted}" Margin="8,0,0,0"
                                        VerticalAlignment="Center" />
                         </StackPanel>
                     </StackPanel>
@@ -874,10 +879,10 @@
                                Visibility="{Binding HasStatus, Converter={StaticResource BoolToVis}}">
                         <TextBlock.Style>
                             <Style TargetType="TextBlock">
-                                <Setter Property="Foreground" Value="{StaticResource TextMuted}" />
+                                <Setter Property="Foreground" Value="{DynamicResource TextMuted}" />
                                 <Style.Triggers>
                                     <DataTrigger Binding="{Binding IsComplete}" Value="True">
-                                        <Setter Property="Foreground" Value="{StaticResource UnlockGreen}" />
+                                        <Setter Property="Foreground" Value="{DynamicResource UnlockGreen}" />
                                     </DataTrigger>
                                 </Style.Triggers>
                             </Style>
@@ -948,42 +953,42 @@
                         <StackPanel Grid.Column="1" Margin="10,0,10,0" VerticalAlignment="Center">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="{Binding DisplayNameText}" FontWeight="SemiBold"
-                                           Foreground="{StaticResource TextPrimary}"
+                                           Foreground="{DynamicResource TextPrimary}"
                                            TextTrimming="CharacterEllipsis" />
                                 <!-- Authored emoji render through Emoji.Wpf app-wide since
                                      0.54.20 (the owner's wider sweep) — WPF's own text
                                      stack draws them as monochrome outlines. -->
                                 <emoji:TextBlock Text="  📌" FontSize="11" VerticalAlignment="Center" ToolTip="Pinned"
                                            Visibility="{Binding IsPinned, Converter={StaticResource BoolToVis}}" />
-                                <emoji:TextBlock Text="  👁 hidden" Foreground="{StaticResource TextMuted}"
+                                <emoji:TextBlock Text="  👁 hidden" Foreground="{DynamicResource TextMuted}"
                                            FontSize="11" VerticalAlignment="Center" ToolTip="Click to reveal"
                                            Visibility="{Binding IsMasked, Converter={StaticResource BoolToVis}}" />
-                                <TextBlock Text="  ★ rare" Foreground="{StaticResource RareGold}"
+                                <TextBlock Text="  ★ rare" Foreground="{DynamicResource RareGold}"
                                            FontSize="11" VerticalAlignment="Center"
                                            Visibility="{Binding IsRare, Converter={StaticResource BoolToVis}}" />
                                 <!-- Flag badges (v12; the 0.54.17 tag filter reads
                                      the same flags). Badge order mirrors the menu.
                                      Emoji.Wpf text so the emoji draw in colour (0.54.19). -->
-                                <emoji:TextBlock Text="  📖 campaign" Foreground="{StaticResource TextMuted}"
+                                <emoji:TextBlock Text="  📖 campaign" Foreground="{DynamicResource TextMuted}"
                                                  FontSize="11" VerticalAlignment="Center" ToolTip="Tagged: campaign"
                                                  Visibility="{Binding IsFlaggedCampaign, Converter={StaticResource BoolToVis}}" />
-                                <emoji:TextBlock Text="  🤝 co-op" Foreground="{StaticResource TextMuted}"
+                                <emoji:TextBlock Text="  🤝 co-op" Foreground="{DynamicResource TextMuted}"
                                                  FontSize="11" VerticalAlignment="Center" ToolTip="Tagged: co-op / partner needed"
                                                  Visibility="{Binding IsFlaggedCoop, Converter={StaticResource BoolToVis}}" />
-                                <emoji:TextBlock Text="  🌐 multiplayer" Foreground="{StaticResource TextMuted}"
+                                <emoji:TextBlock Text="  🌐 multiplayer" Foreground="{DynamicResource TextMuted}"
                                                  FontSize="11" VerticalAlignment="Center" ToolTip="Tagged: multiplayer (other players needed)"
                                                  Visibility="{Binding IsFlaggedMultiplayer, Converter={StaticResource BoolToVis}}" />
-                                <emoji:TextBlock Text="  ⏳ missable" Foreground="{StaticResource TextMuted}"
+                                <emoji:TextBlock Text="  ⏳ missable" Foreground="{DynamicResource TextMuted}"
                                                  FontSize="11" VerticalAlignment="Center" ToolTip="Tagged: missable"
                                                  Visibility="{Binding IsFlaggedMissable, Converter={StaticResource BoolToVis}}" />
-                                <emoji:TextBlock Text="  ⚠ glitched" Foreground="{StaticResource TextMuted}"
+                                <emoji:TextBlock Text="  ⚠ glitched" Foreground="{DynamicResource TextMuted}"
                                                  FontSize="11" VerticalAlignment="Center" ToolTip="Tagged: glitched"
                                                  Visibility="{Binding IsFlaggedGlitched, Converter={StaticResource BoolToVis}}" />
-                                <emoji:TextBlock Text="  ⛔ unobtainable" Foreground="{StaticResource TextMuted}"
+                                <emoji:TextBlock Text="  ⛔ unobtainable" Foreground="{DynamicResource TextMuted}"
                                                  FontSize="11" VerticalAlignment="Center" ToolTip="Tagged: unobtainable (servers down)"
                                                  Visibility="{Binding IsFlaggedUnobtainable, Converter={StaticResource BoolToVis}}" />
                             </StackPanel>
-                            <TextBlock Text="{Binding DescriptionText}" Foreground="{StaticResource TextMuted}"
+                            <TextBlock Text="{Binding DescriptionText}" Foreground="{DynamicResource TextMuted}"
                                        FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0" />
                             <StackPanel Orientation="Horizontal" Margin="0,5,0,0"
                                         Visibility="{Binding HasProgress, Converter={StaticResource BoolToVis}}">
@@ -1006,7 +1011,7 @@
                                                  BorderThickness="0" />
                                 </Grid>
                                 <TextBlock Text="{Binding ProgressText}" FontSize="11"
-                                           Foreground="{StaticResource TextMuted}" Margin="7,0,0,0"
+                                           Foreground="{DynamicResource TextMuted}" Margin="7,0,0,0"
                                            VerticalAlignment="Center" />
                             </StackPanel>
                         </StackPanel>
@@ -1016,10 +1021,10 @@
                                        Foreground="{DynamicResource Accent}" FontSize="12" />
                             <emoji:TextBlock Text="{Binding GamerscoreText}" HorizontalAlignment="Right"
                                              Style="{StaticResource CollapseWhenEmptyEmoji}"
-                                             Foreground="{StaticResource RareGold}" FontSize="12" Margin="0,2,0,0" />
+                                             Foreground="{DynamicResource RareGold}" FontSize="12" Margin="0,2,0,0" />
                             <emoji:TextBlock Text="{Binding TrophyTierText}" HorizontalAlignment="Right"
                                              Style="{StaticResource CollapseWhenEmptyEmoji}"
-                                             Foreground="{StaticResource RareGold}" FontSize="12" Margin="0,2,0,0" />
+                                             Foreground="{DynamicResource RareGold}" FontSize="12" Margin="0,2,0,0" />
                             <!-- The guide link searches by real name, so it follows the name mask:
                                  hidden until reveal, or immediately visible with names shown. -->
                             <TextBlock HorizontalAlignment="Right" FontSize="12" Margin="0,2,0,0"
@@ -1040,10 +1045,10 @@
                                        FontSize="12" Margin="0,2,0,0">
                                 <TextBlock.Style>
                                     <Style TargetType="TextBlock">
-                                        <Setter Property="Foreground" Value="{StaticResource TextMuted}" />
+                                        <Setter Property="Foreground" Value="{DynamicResource TextMuted}" />
                                         <Style.Triggers>
                                             <DataTrigger Binding="{Binding Unlocked}" Value="True">
-                                                <Setter Property="Foreground" Value="{StaticResource UnlockGreen}" />
+                                                <Setter Property="Foreground" Value="{DynamicResource UnlockGreen}" />
                                             </DataTrigger>
                                         </Style.Triggers>
                                     </Style>
