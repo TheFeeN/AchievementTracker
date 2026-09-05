@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.54.33`, 5 September 2026.**
+**Latest build: `0.54.34`, 5 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -149,6 +149,14 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.54.34`) **Session summary cards follow the theme**
+
+  Every colour on the card already came from the theme, so a light background gave a light
+  card, except the darkened panel behind the artwork, which stayed black. It now goes white
+  on a light theme and black on a dark one. A card already on the Recap tab also redraws in
+  the new colours as soon as you close Settings after changing a colour, instead of waiting
+  for a Sync or a restart.
 
 - (`0.54.33`) **Session summaries refresh after a Sync**
 

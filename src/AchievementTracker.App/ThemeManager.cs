@@ -112,8 +112,16 @@ public static class ThemeManager
             WarningAmber: light ? LightWarningAmber : DarkWarningAmber,
             TextError: light ? LightTextError : DarkTextError,
             AccentHover: Alpha(accent, HoverAlpha),
-            Scrim: Alpha(background, ScrimAlpha));
+            Scrim: Alpha(background, ScrimAlpha),
+            CardArtVeil: Alpha(light ? Colors.White : Colors.Black, CardArtVeilAlpha));
     }
+
+    /// <summary>
+    /// The palette as currently applied. For callers that need to know whether a change
+    /// happened rather than what it is: the recap card is a bitmap painted under the palette
+    /// of the moment, so it must be re-drawn by hand when the saved colours change (0.54.34).
+    /// </summary>
+    public static ThemePalette Current => Derive(_background, _accent);
 
     private static void Apply(ThemePalette palette)
     {
@@ -140,6 +148,7 @@ public static class ThemeManager
         SetBrush("TextError", palette.TextError);
         SetBrush("AccentHover", palette.AccentHover);
         SetBrush("Scrim", palette.Scrim);
+        SetBrush("CardArtVeil", palette.CardArtVeil);
         NativeTitleBar.ApplyToOpenWindows();
     }
 
@@ -194,6 +203,14 @@ public static class ThemeManager
     /// dark slab.
     /// </summary>
     public const byte ScrimAlpha = 208;
+
+    /// <summary>
+    /// The veil over the recap card's blurred art backdrop (0.54.34; was a literal #A6000000
+    /// on the template). Black on a dark palette exactly as before, white on a light one, so
+    /// the art panel is the card's own shade rather than a dark strip on a light card (owner
+    /// decision, 5 September 2026: a dark background gives a dark card, a light one a light card).
+    /// </summary>
+    public const byte CardArtVeilAlpha = 166;
 
     /// <summary>Swaps the app-wide Accent brush. Returns false for an unparseable colour.</summary>
     public static bool TryApplyAccent(string? hex)

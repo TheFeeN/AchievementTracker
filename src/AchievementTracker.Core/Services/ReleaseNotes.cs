@@ -155,6 +155,18 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.54.34 — the recap card follows the palette (owner decision, 5 September 2026: a dark
+        // background gives a dark card, a light one a light card), and redraws after a colour change.
+        new ReleaseNote(
+            "0.54.34",
+            new DateOnly(2026, 9, 5),
+            Features: [],
+            Fixes: [],
+            Improvements:
+            [
+                new NoteItem("Session summary cards now follow your theme: a light background gives a light card and a dark background a dark one, artwork panel included. A card already on the Recap tab redraws in the new colours when you close Settings after changing a colour.", InTesting: true),
+            ]),
+
         // 0.54.33 — the recap heal after every library sync (User Request 5 of 23 August
         // 2026; his shape on 5 September: "automatic after each sync").
         new ReleaseNote(

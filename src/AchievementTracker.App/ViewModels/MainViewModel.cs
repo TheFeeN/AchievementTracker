@@ -852,7 +852,13 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             healthReport: BuildHealthReport,
             cacheIntegrityCheck: () => _cache?.RunIntegrityCheck() ?? "no cache open",
             showWhatsNew: ShowWhatsNewAgain);
+        var paletteBefore = ThemeManager.Current;
         var saved = await host(panel);
+        // 0.54.34: the recap card is a bitmap painted under the palette of the moment, so a
+        // saved colour change left it in the old colours until a Sync or a restart. The drawer
+        // reverts any unsaved preview before it reports back, so a palette that differs here IS
+        // a saved change, from either save button; the rebuild reads the local store only.
+        if (ThemeManager.Current != paletteBefore) RefreshRecapHistory();
         if (!saved && !panel.HasSaved) return;
 
         await ReloadAfterSettingsChangeAsync();

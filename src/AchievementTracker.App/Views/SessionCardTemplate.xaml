@@ -34,7 +34,9 @@
                     <BlurEffect Radius="55" KernelType="Gaussian" />
                 </Rectangle.Effect>
             </Rectangle>
-            <Rectangle x:Name="ArtVeil" Fill="#A6000000" />
+            <!-- The veil follows the palette (0.54.34): black on a dark card as it always was,
+                 white on a light one, so the art panel reads as part of the card either way. -->
+            <Rectangle x:Name="ArtVeil" Fill="{DynamicResource CardArtVeil}" />
 
             <!-- The art itself: NEVER cropped. Upscaling is CAPPED rather than forbidden
                  (see SessionCardTemplate.MaxArtUpscale) — console box art is small enough

@@ -27,4 +27,5 @@ public sealed record ThemePalette(
     Color WarningAmber,
     Color TextError,
     Color AccentHover,
-    Color Scrim);
+    Color Scrim,
+    Color CardArtVeil);

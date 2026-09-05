@@ -498,6 +498,7 @@ internal static partial class Program
             ("Every themed brush is a live reference, so a colour change previews in full", CheckThemedBrushesAreLiveAsync),
             ("A first-ever Xbox title gets its artwork from the store catalogue, once, and the card heals", CheckXboxTitleArtAtDiscoveryAsync),
             ("A library sync heals the recap cards, on every platform, without a restart", CheckLibrarySyncHealsRecapsAsync),
+            ("The recap card follows the palette, light or dark, and redraws after a colour change", CheckRecapCardFollowsPaletteAsync),
         };
 
         foreach (var check in checks)
@@ -15523,6 +15524,7 @@ internal static partial class Program
             "BgDark", "BgPanel", "BgItem", "BgControl", "BorderMuted", "TextPrimary", "TextMuted",
             "Accent", "AccentProgressNew", "AccentVivid", "AccentMuted", "AccentSelection",
             "AccentHover", "Scrim", "UnlockGreen", "RareGold", "PlayingGreen", "WarningAmber", "TextError",
+            "CardArtVeil",
         };
         var dynamicUses = 0;
         foreach (var file in Directory.EnumerateFiles(app, "*.xaml", SearchOption.AllDirectories))
@@ -15564,6 +15566,62 @@ internal static partial class Program
             (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(ThemeManager.DefaultAccent));
         Equal("#1FF28C28", dark.AccentHover.ToString());
         Equal("#D0121214", dark.Scrim.ToString());
+        return Task.CompletedTask;
+    }
+
+    // The recap card follows the palette (owner decision, 5 September 2026: "if the user has
+    // a dark background, then it will be dark. If it is a light background then it will be
+    // light"). Every brush on the template was already a live theme reference and the
+    // renderer's backdrop reads BgDark, so a light palette gave a light card; two gaps
+    // remained. The veil that darkens the blurred art behind the box art was a literal
+    // #A6000000, a black strip on a light card, and is now a palette brush: black on dark,
+    // white on light, the same alpha. And the card on the Recap tab is a BITMAP painted under
+    // the palette of the moment, so a saved colour change left it in the old colours until a
+    // Sync or a restart; OpenSettings now compares the palette before and after the drawer and
+    // rebuilds the cards when it differs (the drawer reverts an unsaved preview before it
+    // reports back, so a difference IS a saved change, from either save button).
+    //
+    // Deliberate breaks: the literal veil back; a StaticResource or hex literal on the
+    // template; the veil missing from Derive, Apply or App.xaml; the compare or the rebuild
+    // dropped from OpenSettings, or the capture moved after the await.
+    private static Task CheckRecapCardFollowsPaletteAsync()
+    {
+        static System.Windows.Media.Color Hex(string s) =>
+            (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(s);
+
+        var dark = ThemeManager.Derive(Hex(ThemeManager.DefaultBackground), Hex(ThemeManager.DefaultAccent));
+        var light = ThemeManager.Derive(Hex("#F3F3F5"), Hex(ThemeManager.DefaultAccent));
+        Equal("#A6000000", dark.CardArtVeil.ToString());
+        Equal("#A6FFFFFF", light.CardArtVeil.ToString());
+        Equal(dark.CardArtVeil.A, light.CardArtVeil.A);
+        // A record, so "did the palette change" is one comparison for the view model.
+        True(dark != light);
+        Equal(dark, ThemeManager.Derive(Hex(ThemeManager.DefaultBackground), Hex(ThemeManager.DefaultAccent)));
+
+        var app = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var template = File.ReadAllText(Path.Combine(app, "Views", "SessionCardTemplate.xaml"));
+        True(template.Contains("<Rectangle x:Name=\"ArtVeil\" Fill=\"{DynamicResource CardArtVeil}\" />", StringComparison.Ordinal));
+        True(!template.Contains("#A6000000", StringComparison.Ordinal));
+        // Nothing on the card is a fixed colour: no hex literal, no once-resolved reference.
+        True(!template.Contains("=\"#", StringComparison.Ordinal));
+        True(!template.Contains("{StaticResource ", StringComparison.Ordinal));
+        var renderer = File.ReadAllText(Path.Combine(app, "SessionCardRenderer.cs"));
+        True(renderer.Contains("TryFindResource(\"BgDark\")", StringComparison.Ordinal));
+
+        var appXaml = File.ReadAllText(Path.Combine(app, "App.xaml"));
+        True(appXaml.Contains("<SolidColorBrush x:Key=\"CardArtVeil\" Color=\"#A6000000\" />", StringComparison.Ordinal));
+        var theme = File.ReadAllText(Path.Combine(app, "ThemeManager.cs"));
+        True(theme.Contains("CardArtVeil: Alpha(light ? Colors.White : Colors.Black, CardArtVeilAlpha)", StringComparison.Ordinal));
+        True(theme.Contains("SetBrush(\"CardArtVeil\", palette.CardArtVeil);", StringComparison.Ordinal));
+
+        var mainVm = File.ReadAllText(Path.Combine(app, "ViewModels", "MainViewModel.cs"));
+        var open = mainVm.IndexOf("private async Task OpenSettings()", StringComparison.Ordinal);
+        True(open >= 0);
+        var capture = mainVm.IndexOf("var paletteBefore = ThemeManager.Current;", open, StringComparison.Ordinal);
+        var awaited = mainVm.IndexOf("var saved = await host(panel);", open, StringComparison.Ordinal);
+        var rebuild = mainVm.IndexOf("if (ThemeManager.Current != paletteBefore) RefreshRecapHistory();", open, StringComparison.Ordinal);
+        var bail = mainVm.IndexOf("if (!saved && !panel.HasSaved) return;", open, StringComparison.Ordinal);
+        True(capture > open && awaited > capture && rebuild > awaited && bail > rebuild);
         return Task.CompletedTask;
     }
 

@@ -57,6 +57,7 @@
                  Derived now, so a light palette gets a tint of ITS accent and a light veil. -->
             <SolidColorBrush x:Key="AccentHover" Color="#1FF28C28" />
             <SolidColorBrush x:Key="Scrim" Color="#D0121214" />
+            <SolidColorBrush x:Key="CardArtVeil" Color="#A6000000" />
 
             <!-- The style owns its template because WPF's default one paints disabled buttons
                  near-white — on the dark theme that read as the Settings button "going white"
