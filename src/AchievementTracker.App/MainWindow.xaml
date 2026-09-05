@@ -984,23 +984,28 @@
                                       SelectedItem="{Binding Stats.SelectedPlatformFilter}" />
                         </StackPanel>
 
-                        <!-- Totals & completion -->
+                        <!-- Account overview (0.54.28): the totals table, with account completion as its
+                             own bar-and-figure column. The two Auto columns share their widths between the
+                             header grid and every row grid through the scope on this panel. -->
                         <Border Grid.Row="1" Grid.Column="0" Background="{DynamicResource BgPanel}"
                                 CornerRadius="8" Padding="14" Margin="0,0,8,8">
-                            <StackPanel>
-                                <TextBlock Text="Totals &amp; completion" Foreground="{DynamicResource Accent}"
+                            <StackPanel Grid.IsSharedSizeScope="True">
+                                <TextBlock Text="Account overview" Foreground="{DynamicResource Accent}"
                                            FontSize="15" FontWeight="Bold" Margin="0,0,0,8" />
                                 <Grid>
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="110" />
-                                        <ColumnDefinition Width="70" />
+                                        <ColumnDefinition Width="90" />
+                                        <ColumnDefinition Width="56" />
                                         <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="70" />
+                                        <ColumnDefinition Width="Auto" SharedSizeGroup="AccountCompletion" />
+                                        <ColumnDefinition Width="Auto" SharedSizeGroup="CompletedGames" />
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="Platform" Foreground="{StaticResource TextMuted}" FontSize="11" />
                                     <TextBlock Grid.Column="1" Text="Games" Foreground="{StaticResource TextMuted}" FontSize="11" />
-                                    <TextBlock Grid.Column="2" Text="Unlocked" Foreground="{StaticResource TextMuted}" FontSize="11" />
-                                    <TextBlock Grid.Column="3" Text="100%'d" Foreground="{StaticResource TextMuted}"
+                                    <emoji:TextBlock Grid.Column="2" Text="🏆 unlocked" Foreground="{StaticResource TextMuted}" FontSize="11" />
+                                    <TextBlock Grid.Column="3" Text="Account completion" Foreground="{StaticResource TextMuted}"
+                                               FontSize="11" Margin="12,0,0,0" />
+                                    <TextBlock Grid.Column="4" Text="Completed games" Foreground="{StaticResource TextMuted}"
                                                FontSize="11" Margin="12,0,0,0" />
                                 </Grid>
                                 <ItemsControl ItemsSource="{Binding Stats.TotalRows}">
@@ -1008,14 +1013,16 @@
                                         <DataTemplate>
                                             <Grid Margin="0,5,0,0">
                                                 <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="110" />
-                                                    <ColumnDefinition Width="70" />
+                                                    <ColumnDefinition Width="90" />
+                                                    <ColumnDefinition Width="56" />
                                                     <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="70" />
+                                                    <ColumnDefinition Width="Auto" SharedSizeGroup="AccountCompletion" />
+                                                    <ColumnDefinition Width="Auto" SharedSizeGroup="CompletedGames" />
                                                 </Grid.ColumnDefinitions>
-                                                <TextBlock Text="{Binding Name}" Foreground="{StaticResource TextPrimary}">
+                                                <TextBlock Text="{Binding Name}">
                                                     <TextBlock.Style>
                                                         <Style TargetType="TextBlock">
+                                                            <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
                                                             <Style.Triggers>
                                                                 <DataTrigger Binding="{Binding IsOverall}" Value="True">
                                                                     <Setter Property="FontWeight" Value="Bold" />
@@ -1027,9 +1034,31 @@
                                                 </TextBlock>
                                                 <TextBlock Grid.Column="1" Text="{Binding GamesText}"
                                                            Foreground="{StaticResource TextPrimary}" />
-                                                <TextBlock Grid.Column="2" Text="{Binding CompletionText}"
+                                                <TextBlock Grid.Column="2" Text="{Binding UnlockedText}"
                                                            Foreground="{StaticResource TextPrimary}" />
-                                                <TextBlock Grid.Column="3" Text="{Binding CompletedText}"
+                                                <!-- The hover belongs to the bar and the figure only (owner, 5 September 2026):
+                                                     a reader hovering Games must not get a sentence about completion. -->
+                                                <StackPanel Grid.Column="3" Orientation="Horizontal" Margin="12,0,0,0"
+                                                            ToolTip="{Binding CompletionToolTip}">
+                                                    <ProgressBar Width="80" Height="6" Margin="0,0,8,0" VerticalAlignment="Center"
+                                                                 Minimum="0" Maximum="100" Value="{Binding CompletionPercent, Mode=OneWay}"
+                                                                 Background="{DynamicResource BgControl}" Foreground="{DynamicResource Accent}"
+                                                                 BorderThickness="0" />
+                                                    <TextBlock Text="{Binding CompletionPercentText}" VerticalAlignment="Center">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock">
+                                                                <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsOverall}" Value="True">
+                                                                        <Setter Property="FontWeight" Value="Bold" />
+                                                                        <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
+                                                </StackPanel>
+                                                <TextBlock Grid.Column="4" Text="{Binding CompletedText}"
                                                            Foreground="{StaticResource UnlockGreen}"
                                                            Margin="12,0,0,0" />
                                             </Grid>

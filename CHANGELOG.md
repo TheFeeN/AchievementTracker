@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.54.27`, 5 September 2026.**
+**Latest build: `0.54.28`, 5 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -149,6 +149,13 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.54.28`) **Account completion has its own column on the Stats tab**
+
+  The totals table is now called Account overview. The percentage that sat in brackets
+  after your unlocked counts is its own Account completion column, a bar and the figure to
+  two decimals, and hovering the bar tells you how many more unlocks reach the next whole
+  percent. The unlocked header is now a trophy, and 100%'d is now Completed games.
 
 - (`0.54.16`) **Steam works without public game details**
 

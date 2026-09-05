@@ -492,6 +492,7 @@ internal static partial class Program
             ("A local-mode unlock is authoritative, with no provisional caveat", CheckSteamLocalModeWatcherAuthoritativeAsync),
             ("An unknown-state row reads ? / N and is never downgraded from known counts", CheckSteamLocalUnknownRowPresentationAsync),
             ("The All filter orders by players and leaves progress-first to Locked", CheckAllFilterOrdersByPlayersAsync),
+            ("Account completion is its own column, to two decimals, with the hover on the bar alone", CheckAccountOverviewCompletionColumnAsync),
         };
 
         foreach (var check in checks)
@@ -15209,6 +15210,86 @@ internal static partial class Program
         True(groupRank < sorter.IndexOf("nameof(AchievementItemViewModel.SortBucket)", StringComparison.Ordinal));
     }
 
+    // Account completion as its own column (owner request, 31 August 2026; designed on
+    // 5 September from five rounds of mocks against PSNProfiles and TrueAchievements).
+    // The percentage that sat in brackets after the unlocked counts is a bar and a figure
+    // to two decimals under "Account completion"; the panel is "Account overview", the
+    // unlocked header is the trophy emoji, and "100%'d" became "Completed games". The
+    // hover, TrueAchievements' "44 more achievements required to reach 41%", sits on the
+    // bar and the figure ONLY: a reader hovering Games "may get confused".
+    //
+    // Deliberate breaks: put the percentage back in the brackets; drop the tooltip or
+    // move it onto the row; revert a header; round the next-percent maths the wrong way.
+    private static Task CheckAccountOverviewCompletionColumnAsync()
+    {
+        var xaml = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
+            "src", "AchievementTracker.App", "MainWindow.xaml"));
+        True(!xaml.Contains("Totals &amp; completion", StringComparison.Ordinal));
+        var panel = xaml.IndexOf("Text=\"Account overview\"", StringComparison.Ordinal);
+        True(panel >= 0);
+        var panelEnd = xaml.IndexOf("</ItemsControl>", panel, StringComparison.Ordinal);
+        True(panelEnd > panel);
+        var table = xaml[panel..panelEnd];
+        True(table.Contains("<emoji:TextBlock Grid.Column=\"2\" Text=\"🏆 unlocked\"", StringComparison.Ordinal));
+        True(table.Contains("Text=\"Account completion\"", StringComparison.Ordinal));
+        True(table.Contains("Text=\"Completed games\"", StringComparison.Ordinal));
+        True(!table.Contains("100%'d", StringComparison.Ordinal));
+        True(table.Contains("Text=\"{Binding UnlockedText}\"", StringComparison.Ordinal));
+        // The header and row grids share the two Auto column widths through one scope,
+        // declared on the panel's StackPanel just above the title.
+        var scope = xaml.LastIndexOf("Grid.IsSharedSizeScope=\"True\"", panel, StringComparison.Ordinal);
+        True(scope >= 0 && panel - scope < 200);
+        Equal(2, table.Split("SharedSizeGroup=\"AccountCompletion\"").Length - 1);
+        Equal(2, table.Split("SharedSizeGroup=\"CompletedGames\"").Length - 1);
+        // One hover, on the StackPanel that holds the bar and the figure, never the row.
+        Equal(1, table.Split("ToolTip=\"{Binding CompletionToolTip}\"").Length - 1);
+        var hover = table.IndexOf("ToolTip=\"{Binding CompletionToolTip}\"", StringComparison.Ordinal);
+        var cell = table.LastIndexOf("<StackPanel Grid.Column=\"3\"", hover, StringComparison.Ordinal);
+        True(cell >= 0 && hover - cell < 200);
+        var cellEnd = table.IndexOf("</StackPanel>", hover, StringComparison.Ordinal);
+        var bar = table.IndexOf("Value=\"{Binding CompletionPercent, Mode=OneWay}\"", hover, StringComparison.Ordinal);
+        var figure = table.IndexOf("Text=\"{Binding CompletionPercentText}\"", hover, StringComparison.Ordinal);
+        True(bar > hover && bar < cellEnd);
+        True(figure > hover && figure < cellEnd);
+        True(!table.Contains("<Grid Margin=\"0,5,0,0\" ToolTip", StringComparison.Ordinal));
+
+        // The maths behind the figure and the hover, with the owner's own Xbox numbers
+        // (13,763 of 41,951 on 31 August 2026). Invariant culture so the literals below
+        // are the test, not the machine's separators.
+        var culture = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+        try
+        {
+            Equal("13,763 / 41,951", StatsOverview.UnlockedText(13_763, 41_951));
+            Equal("-", StatsOverview.UnlockedText(0, 0));
+            Equal("32.81%", StatsOverview.CompletionPercentText(13_763, 41_951));
+            Equal("", StatsOverview.CompletionPercentText(5, 0));
+            Equal(100.0, StatsOverview.CompletionPercent(7, 7));
+            Equal(0.0, StatsOverview.CompletionPercent(0, 0));
+            Equal(81, StatsOverview.UnlocksToNextWholePercent(13_763, 41_951));
+            Equal(24, StatsOverview.UnlocksToNextWholePercent(1_204, 3_318));
+            Equal(252, StatsOverview.UnlocksToNextWholePercent(17_837, 51_681));
+            Equal(1, StatsOverview.UnlocksToNextWholePercent(33, 100));   // exactly 33% asks for 34%
+            Equal(1, StatsOverview.UnlocksToNextWholePercent(0, 100));
+            Equal(0, StatsOverview.UnlocksToNextWholePercent(100, 100));
+            Equal(0, StatsOverview.UnlocksToNextWholePercent(0, 0));
+            Equal("32.81% of your Xbox achievements are unlocked. 81 more reach 33%.",
+                StatsOverview.CompletionToolTip(13_763, 41_951, "Xbox", "achievements"));
+            Equal("33.00% of your PlayStation trophies are unlocked. 1 more reaches 34%.",
+                StatsOverview.CompletionToolTip(33, 100, "PlayStation", "trophies"));
+            Equal("34.51% of your achievements and trophies are unlocked. 252 more reach 35%.",
+                StatsOverview.CompletionToolTip(17_837, 51_681, "", "achievements and trophies"));
+            Equal("100.00% of your Steam achievements are unlocked.",
+                StatsOverview.CompletionToolTip(7, 7, "Steam", "achievements"));
+            True(StatsOverview.CompletionToolTip(0, 0, "Xbox", "achievements") is null);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = culture;
+        }
+        return Task.CompletedTask;
+    }
+
     // Context menus draw the app theme, not Windows' stock light chrome
     // (0.54.18, owner screenshot the day the tag menu shipped). Implicit styles,
     // so every menu — tags, group rename, recap card — is covered: the dark
@@ -15260,7 +15341,7 @@ internal static partial class Program
         foreach (var (file, expected) in new[]
                  {
                      ("App.xaml", 15),
-                     ("MainWindow.xaml", 15),
+                     ("MainWindow.xaml", 16),
                      (Path.Combine("Views", "NotificationWindow.xaml"), 2),
                      (Path.Combine("Views", "GoalWindow.xaml"), 1),
                  })

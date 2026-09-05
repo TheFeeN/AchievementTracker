@@ -8,10 +8,21 @@ using CommunityToolkit.Mvvm.Input;
 namespace AchievementTracker.App.ViewModels;
 
 /// <summary>One row of the Stats tab totals table (a platform, or the Overall sum).</summary>
+/// <remarks>
+/// 0.54.28 (owner request of 31 August 2026, designed from five rounds of mocks on
+/// 5 September): the percentage that used to sit in brackets after the unlocked counts is
+/// its own Account completion column, a bar plus the figure to two decimals, and the hover
+/// text belongs to that cell alone. <see cref="CompletionToolTip"/> is null when a
+/// platform's totals are unknown, which leaves the cell without a hover rather than
+/// explaining a blank.
+/// </remarks>
 public sealed record StatsRowViewModel(
     string Name,
     string GamesText,
-    string CompletionText,
+    string UnlockedText,
+    double CompletionPercent,
+    string CompletionPercentText,
+    string? CompletionToolTip,
     string CompletedText,
     bool IsOverall);
 
@@ -603,6 +614,26 @@ public sealed partial class StatsViewModel : ObservableObject
     /// </summary>
     public Task? ReconfigureRefresh { get; private set; }
 
+    /// <summary>
+    /// One totals row. The hover names the platform and its word (achievements, or trophies
+    /// on PlayStation); the Overall row names no platform and both words.
+    /// </summary>
+    private static StatsRowViewModel TotalsRow(
+        string name, int games, int unlocked, int total, int completed, bool isOverall)
+    {
+        var noun = isOverall ? "achievements and trophies"
+            : name == "PlayStation" ? "trophies" : "achievements";
+        return new StatsRowViewModel(
+            name,
+            games.ToString("N0"),
+            StatsOverview.UnlockedText(unlocked, total),
+            StatsOverview.CompletionPercent(unlocked, total),
+            StatsOverview.CompletionPercentText(unlocked, total),
+            StatsOverview.CompletionToolTip(unlocked, total, isOverall ? "" : name, noun),
+            completed.ToString("N0"),
+            isOverall);
+    }
+
     public async Task RefreshAsync()
     {
         if (_cache is null || _loading) return;
@@ -654,21 +685,15 @@ public sealed partial class StatsViewModel : ObservableObject
                 overallUnlocked += row.Unlocked;
                 overallTotal += row.Total;
                 overallCompleted += row.Completed100;
-                TotalRows.Add(new StatsRowViewModel(
-                    row.Platform,
-                    row.GamesWithAchievements.ToString("N0"),
-                    StatsOverview.CompletionText(row.Unlocked, row.Total),
-                    row.Completed100.ToString("N0"),
-                    IsOverall: false));
+                TotalRows.Add(TotalsRow(
+                    row.Platform, row.GamesWithAchievements, row.Unlocked, row.Total,
+                    row.Completed100, isOverall: false));
             }
             if (all)
             {
-                TotalRows.Add(new StatsRowViewModel(
-                    "Overall",
-                    overallGames.ToString("N0"),
-                    StatsOverview.CompletionText(overallUnlocked, overallTotal),
-                    overallCompleted.ToString("N0"),
-                    IsOverall: true));
+                TotalRows.Add(TotalsRow(
+                    "Overall", overallGames, overallUnlocked, overallTotal, overallCompleted,
+                    isOverall: true));
             }
 
             RarestUnlocks.Clear();

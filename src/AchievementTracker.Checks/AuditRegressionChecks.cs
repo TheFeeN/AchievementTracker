@@ -8144,8 +8144,12 @@ internal static partial class Program
     // completion-text rules.
     private static async Task CheckStatsOverviewAsync()
     {
-        Equal("2 / 3 (66.7%)", StatsOverview.CompletionText(2, 3));
-        Equal("-", StatsOverview.CompletionText(0, 0));
+        // 0.54.28 split the old "2 / 3 (66.7%)" string: the counts stand alone and the
+        // percentage has its own column, to two decimals.
+        Equal("2 / 3", StatsOverview.UnlockedText(2, 3));
+        Equal("66.67%", StatsOverview.CompletionPercentText(2, 3));
+        Equal("-", StatsOverview.UnlockedText(0, 0));
+        Equal("", StatsOverview.CompletionPercentText(0, 0));
 
         // Gap-filling: a continuous run ending at "now", zero-counted where silent,
         // with the per-platform split preserved for the stacked bars.

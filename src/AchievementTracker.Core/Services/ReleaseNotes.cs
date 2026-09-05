@@ -155,6 +155,20 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.54.28 — account completion as its own column (owner request, 31 August 2026,
+        // designed 5 September from five rounds of mocks against PSNProfiles and
+        // TrueAchievements: "Account overview", the trophy header, a bar with the figure to
+        // two decimals, the hover on the bar alone, "Completed games").
+        new ReleaseNote(
+            "0.54.28",
+            new DateOnly(2026, 9, 5),
+            Features: [],
+            Fixes: [],
+            Improvements:
+            [
+                new NoteItem("The Stats tab's totals table is now Account overview, and your account completion has its own column: a bar and the percentage to two decimals beside your unlocked counts. Hover the bar to see how many more unlocks reach the next whole percent. The 100%'d column is now called Completed games.", InTesting: true),
+            ]),
+
         // 0.54.26 — the Microsoft Store on the console (owner report, 4 September 2026:
         // "Now playing: Microsoft Store on Xbox Series X"), the third companion title.
         new ReleaseNote(

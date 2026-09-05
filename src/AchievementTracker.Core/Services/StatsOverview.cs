@@ -53,10 +53,66 @@ public static class StatsOverview
     /// </summary>
     public const int RarestPerPlatform = 3;
 
-    public static string CompletionText(int unlocked, int total) =>
+    /// <summary>
+    /// The unlocked-over-total counts for a totals row. Until 0.54.28 this string also
+    /// carried the percentage in brackets; the owner's request of 31 August 2026 promoted
+    /// that figure to its own Account completion column, so the counts stand alone here.
+    /// </summary>
+    public static string UnlockedText(int unlocked, int total) =>
         total > 0
-            ? string.Create(CultureInfo.CurrentCulture, $"{unlocked:N0} / {total:N0} ({100.0 * unlocked / total:0.#}%)")
+            ? string.Create(CultureInfo.CurrentCulture, $"{unlocked:N0} / {total:N0}")
             : "-";
+
+    /// <summary>Account completion as a 0-100 figure for the bar; 0 when nothing is known.</summary>
+    public static double CompletionPercent(int unlocked, int total) =>
+        total > 0 ? Math.Clamp(100.0 * unlocked / total, 0, 100) : 0;
+
+    /// <summary>
+    /// Account completion to two decimals, the precision PSNProfiles shows (owner pick,
+    /// 5 September 2026: "Two, like PSNProfiles"); empty when nothing is known, so the
+    /// column stays blank rather than claiming 0%.
+    /// </summary>
+    public static string CompletionPercentText(int unlocked, int total) =>
+        total > 0
+            ? string.Create(CultureInfo.CurrentCulture, $"{CompletionPercent(unlocked, total):0.00}%")
+            : "";
+
+    /// <summary>The whole percent the next unlocks reach: 34 for anything from 33.00% to 33.99%.</summary>
+    public static int NextWholePercent(int unlocked, int total) =>
+        total <= 0 ? 0 : (int)(100L * unlocked / total) + 1;
+
+    /// <summary>
+    /// How many more unlocks lift the account to the next whole percent, the figure
+    /// TrueAchievements puts in its hover ("44 more achievements required to reach 41%").
+    /// Integer arithmetic throughout, so an account sitting exactly on a whole percent is
+    /// told about the NEXT one rather than zero. Zero only when nothing is known or
+    /// everything is already unlocked.
+    /// </summary>
+    public static int UnlocksToNextWholePercent(int unlocked, int total)
+    {
+        if (total <= 0 || unlocked >= total) return 0;
+        var target = NextWholePercent(unlocked, total);
+        var needed = (int)((target * (long)total + 99) / 100) - unlocked;
+        return Math.Max(needed, 1);
+    }
+
+    /// <summary>
+    /// The hover on a totals row's Account completion cell, and on that cell alone (owner,
+    /// 5 September 2026: someone hovering Games and getting this "may get confused"). Null
+    /// when nothing is known. <paramref name="platform"/> is empty for the Overall row, whose
+    /// <paramref name="noun"/> is then "achievements and trophies".
+    /// </summary>
+    public static string? CompletionToolTip(int unlocked, int total, string platform, string noun)
+    {
+        if (total <= 0) return null;
+        var subject = platform.Length > 0 ? $"{platform} {noun}" : noun;
+        var sentence = $"{CompletionPercentText(unlocked, total)} of your {subject} are unlocked.";
+        var more = UnlocksToNextWholePercent(unlocked, total);
+        if (more == 0) return sentence;
+        var verb = more == 1 ? "reaches" : "reach";
+        return string.Create(CultureInfo.CurrentCulture,
+            $"{sentence} {more:N0} more {verb} {NextWholePercent(unlocked, total)}%.");
+    }
 
     /// <summary>
     /// Fills the gaps SQL grouping cannot: a continuous run of the last
