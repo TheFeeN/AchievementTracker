@@ -155,6 +155,19 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.54.29 — tooltips and dialogs draw the theme (owner, 5 September 2026, on seeing
+        // the new completion hover as Windows' white box: "any future tooltips or pop up or
+        // whatever default to the theme of the app"). The native message boxes go too.
+        new ReleaseNote(
+            "0.54.29",
+            new DateOnly(2026, 9, 5),
+            Features: [],
+            Fixes: [],
+            Improvements:
+            [
+                new NoteItem("Tooltips and the app's own messages now match the theme instead of Windows' white tooltip and grey dialog, and a message that needs an answer says what its buttons do, such as Restore or Delete, rather than Yes and No.", InTesting: true),
+            ]),
+
         // 0.54.28 — account completion as its own column (owner request, 31 August 2026,
         // designed 5 September from five rounds of mocks against PSNProfiles and
         // TrueAchievements: "Account overview", the trophy header, a bar with the figure to

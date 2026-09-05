@@ -55,6 +55,22 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
     /// </summary>
     private readonly Action? _showWhatsNew;
 
+    /// <summary>
+    /// The host's themed dialog (0.54.29). MainWindow sets it when it hosts the drawer; null
+    /// in the checks and anywhere the panel has no window, where a question answers "no"
+    /// and a notice is simply not shown, rather than either throwing or falling back to the
+    /// grey native box this replaced.
+    /// </summary>
+    internal Func<AppDialog, Task<bool>>? DialogPresenter { get; set; }
+
+    private Task<bool> AskAsync(AppDialog dialog) =>
+        DialogPresenter is { } present ? present(dialog) : Task.FromResult(false);
+
+    private Task NoticeAsync(string title, string message) =>
+        DialogPresenter is { } present
+            ? present(new AppDialog(title, message, "OK", CancelText: null))
+            : Task.CompletedTask;
+
     public SettingsPanel(
         AppSettings settings,
         Func<IReadOnlyList<SteamUnresolvedGame>>? listUnresolvedSteamGames = null,
@@ -285,7 +301,7 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
 
     [SuppressMessage("Design", "CA1031", Justification =
         "This user-facing support boundary must correlate and explain any local report failure.")]
-    private void CreateBugReportButton_Click(object sender, RoutedEventArgs e)
+    private async void CreateBugReportButton_Click(object sender, RoutedEventArgs e)
     {
         CreateBugReportButton.IsEnabled = false;
         try
@@ -302,8 +318,8 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
                 : "Fault code: none. No error was recorded, so describe what you saw.";
             BugReportStatusText.Text = $"Created {fileName}. {faultLine}";
 
-            var open = MessageBox.Show(
-                Window.GetWindow(this),
+            var open = await AskAsync(new AppDialog(
+                "Achievement Tracker - bug report ready",
                 $"Bug report created: {fileName}\n\n" +
                 $"{faultLine}\n" +
                 $"Install code: {result.InstallationId}\n" +
@@ -323,10 +339,8 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
                 "Search the issues for your fault code first: the same problem produces the " +
                 "same code for everyone, so it may already be reported.\n\n" +
                 "Open the diagnostics folder now?",
-                "Achievement Tracker - bug report ready",
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Information);
-            if (open == MessageBoxResult.Yes) TryOpenDiagnosticsFolder();
+                "Open folder", "Not now"));
+            if (open) TryOpenDiagnosticsFolder();
         }
         catch (Exception ex)
         {
@@ -336,13 +350,10 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
                 System.Windows.Media.Color.FromRgb(0xFF, 0x8A, 0x8A));
             BugReportStatusText.Text =
                 $"The bug report could not be created (reference {correlationId}).";
-            MessageBox.Show(
-                Window.GetWindow(this),
-                "The bug report could not be created. " +
-                $"Diagnostic reference: {correlationId}",
+            await NoticeAsync(
                 "Achievement Tracker",
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning);
+                "The bug report could not be created. " +
+                $"Diagnostic reference: {correlationId}");
         }
         finally
         {
@@ -457,7 +468,7 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
     /// </summary>
     [SuppressMessage("Design", "CA1031", Justification =
         "The restore staging is a fail-soft owner action; any failure is shown in the status line.")]
-    private void RestoreBackupButton_Click(object sender, RoutedEventArgs e)
+    private async void RestoreBackupButton_Click(object sender, RoutedEventArgs e)
     {
         var dialog = new Microsoft.Win32.OpenFileDialog
         {
@@ -468,8 +479,8 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
         if (folder.Length > 0 && Directory.Exists(folder)) dialog.InitialDirectory = folder;
         if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;
 
-        var confirm = MessageBox.Show(
-            Window.GetWindow(this),
+        var confirm = await AskAsync(new AppDialog(
+            "Achievement Tracker - restore backup",
             $"Restore {Path.GetFileName(dialog.FileName)}?\n\n" +
             "Settings and cached data restore together, replacing the current files " +
             "(the replaced files are kept as *.pre-restore copies). The app will close " +
@@ -477,10 +488,8 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
             "If Bitdefender's ransomware auto-restore is enabled on this machine, " +
             "temporarily disable it before reopening the app: it can silently " +
             "resurrect the replaced files mid-restore.",
-            "Achievement Tracker - restore backup",
-            MessageBoxButton.YesNo,
-            MessageBoxImage.Warning);
-        if (confirm != MessageBoxResult.Yes) return;
+            "Restore"));
+        if (!confirm) return;
 
         try
         {
@@ -510,13 +519,11 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
         {
             var correlationId = DiagnosticLog.Current.WriteException(
                 "Application", "Settings.OpenDiagnostics", ex);
-            MessageBox.Show(
-                Window.GetWindow(this),
-                "The diagnostics folder could not be opened. " +
-                $"Diagnostic reference: {correlationId}",
+            // Nothing waits on the answer: the failure is logged, the notice is just shown.
+            _ = NoticeAsync(
                 "Achievement Tracker",
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning);
+                "The diagnostics folder could not be opened. " +
+                $"Diagnostic reference: {correlationId}");
         }
     }
 

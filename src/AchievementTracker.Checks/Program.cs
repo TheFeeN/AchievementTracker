@@ -493,6 +493,7 @@ internal static partial class Program
             ("An unknown-state row reads ? / N and is never downgraded from known counts", CheckSteamLocalUnknownRowPresentationAsync),
             ("The All filter orders by players and leaves progress-first to Locked", CheckAllFilterOrdersByPlayersAsync),
             ("Account completion is its own column, to two decimals, with the hover on the bar alone", CheckAccountOverviewCompletionColumnAsync),
+            ("Tooltips and dialogs draw the app theme, and no native message box remains", CheckThemedTooltipsAndDialogsAsync),
         };
 
         foreach (var check in checks)
@@ -15286,6 +15287,82 @@ internal static partial class Program
         finally
         {
             CultureInfo.CurrentCulture = culture;
+        }
+        return Task.CompletedTask;
+    }
+
+    // Tooltips and the app's own dialogs draw the theme (0.54.29; owner screenshot
+    // 5 September 2026 of the new completion hover as Windows' white box, and his
+    // "any future tooltips or pop up or whatever default to the theme of the app").
+    // One implicit ToolTip style in App.xaml, DynamicResource throughout so the
+    // brightness rule can flip it; Settings DERIVES from it (BasedOn) rather than
+    // shadowing it with a plain style of its own. Every notice and confirm goes
+    // through MainWindow's overlay, as a one-button notice or with buttons that say
+    // what they do, and the only native calls left are the fatal-crash handler
+    // (the window may already be gone) and the view model's no-host fallback.
+    //
+    // Deliberate breaks: a plain ToolTip style back in Settings; a StaticResource
+    // text brush in the tooltip; a new native dialog in any App source file; the
+    // startup notices no longer awaited in turn; Esc reaching the drawer first.
+    private static Task CheckThemedTooltipsAndDialogsAsync()
+    {
+        var app = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var appXaml = File.ReadAllText(Path.Combine(app, "App.xaml"));
+        var tip = appXaml.IndexOf("<Style TargetType=\"ToolTip\">", StringComparison.Ordinal);
+        True(tip >= 0);
+        var tipStyle = appXaml[tip..appXaml.IndexOf("</Style>", tip, StringComparison.Ordinal)];
+        True(tipStyle.Contains("{DynamicResource BgControl}", StringComparison.Ordinal));
+        True(tipStyle.Contains("{DynamicResource TextPrimary}", StringComparison.Ordinal));
+        True(tipStyle.Contains("{DynamicResource BorderMuted}", StringComparison.Ordinal));
+        True(tipStyle.Contains("Property=\"HasDropShadow\" Value=\"False\"", StringComparison.Ordinal));
+        True(!tipStyle.Contains("DropShadowEffect", StringComparison.Ordinal));
+        True(tipStyle.Contains("TextWrapping=\"Wrap\"", StringComparison.Ordinal));
+        True(!tipStyle.Contains("StaticResource", StringComparison.Ordinal));
+
+        var settingsXaml = File.ReadAllText(Path.Combine(app, "Views", "SettingsPanel.xaml"));
+        True(settingsXaml.Contains(
+            "<Style TargetType=\"ToolTip\" BasedOn=\"{StaticResource {x:Type ToolTip}}\">",
+            StringComparison.Ordinal));
+        True(!settingsXaml.Contains("<Style TargetType=\"ToolTip\">", StringComparison.Ordinal));
+
+        // The overlay is the one dialog: a notice hides Cancel, a confirm names its buttons,
+        // the three startup notices are awaited in turn, Settings gets the presenter when
+        // the drawer opens, and Esc answers the dialog before it can reach the drawer.
+        var window = File.ReadAllText(Path.Combine(app, "MainWindow.xaml.cs"));
+        True(window.Contains("internal Task<bool> ShowDialogAsync(AppDialog dialog)", StringComparison.Ordinal));
+        True(window.Contains("internal Task ShowNoticeAsync(string title, string message)", StringComparison.Ordinal));
+        True(window.Contains("dialog.CancelText is null ? Visibility.Collapsed : Visibility.Visible", StringComparison.Ordinal));
+        Equal(3, window.Split("await ShowNoticeAsync(").Length - 1);
+        True(window.Contains("DeleteConfirmer = title => ShowDialogAsync(", StringComparison.Ordinal));
+        True(window.Contains("panel.DialogPresenter = ShowDialogAsync;", StringComparison.Ordinal));
+        True(window.Contains("SetBackgroundBlocked(_settingsPanel is not null);", StringComparison.Ordinal));
+        var esc = window.IndexOf("if (e.Key == Key.Escape)", StringComparison.Ordinal);
+        True(esc >= 0);
+        var dialogFirst = window.IndexOf("if (_confirmResult is not null)", esc, StringComparison.Ordinal);
+        var drawerNext = window.IndexOf("if (_settingsPanel is { } open)", esc, StringComparison.Ordinal);
+        True(dialogFirst > esc && drawerNext > dialogFirst);
+        var windowXaml = File.ReadAllText(Path.Combine(app, "MainWindow.xaml"));
+        True(windowXaml.Contains(
+            "x:Name=\"ConfirmOverlay\" Grid.Row=\"0\" Grid.RowSpan=\"3\" Panel.ZIndex=\"40\"",
+            StringComparison.Ordinal));
+
+        var settings = File.ReadAllText(Path.Combine(app, "Views", "SettingsPanel.xaml.cs"));
+        True(settings.Contains("internal Func<AppDialog, Task<bool>>? DialogPresenter", StringComparison.Ordinal));
+        True(settings.Contains("\"Restore\"));", StringComparison.Ordinal));
+        True(settings.Contains("\"Open folder\", \"Not now\"));", StringComparison.Ordinal));
+
+        // No native dialog outside the two deliberate exceptions, in any App source file.
+        var allowed = new[] { "App.xaml.cs", Path.Combine("ViewModels", "MainViewModel.cs") };
+        foreach (var file in Directory.EnumerateFiles(app, "*.cs", SearchOption.AllDirectories))
+        {
+            var rel = Path.GetRelativePath(app, file);
+            if (rel.StartsWith("bin", StringComparison.OrdinalIgnoreCase)
+                || rel.StartsWith("obj", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            var calls = File.ReadAllText(file).Split("MessageBox.Show(").Length - 1;
+            Equal(allowed.Contains(rel) ? 1 : 0, calls);
         }
         return Task.CompletedTask;
     }

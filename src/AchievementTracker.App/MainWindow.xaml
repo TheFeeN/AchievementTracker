@@ -2088,7 +2088,10 @@
             </Border>
         </Grid>
 
-        <Grid x:Name="ConfirmOverlay" Grid.Row="0" Grid.RowSpan="3" Visibility="Collapsed">
+        <!-- The one dialog (0.54.29): every notice and confirm the app raises comes through
+             here, above the drawer and the what's-new dialog, so a question asked FROM
+             Settings (restore a backup) draws over it with working buttons. -->
+        <Grid x:Name="ConfirmOverlay" Grid.Row="0" Grid.RowSpan="3" Panel.ZIndex="40" Visibility="Collapsed">
             <Border Background="#A0000000" />
             <Border MaxWidth="520" VerticalAlignment="Center" HorizontalAlignment="Center"
                     Background="{DynamicResource BgPanel}" CornerRadius="8"

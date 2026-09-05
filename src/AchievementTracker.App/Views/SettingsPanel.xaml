@@ -16,17 +16,11 @@
             <Setter Property="ToolTipService.InitialShowDelay" Value="200" />
             <Setter Property="ToolTipService.ShowDuration" Value="120000" />
         </Style>
-        <!-- Explanations can be long: wrap every tooltip in this window at a
-             readable width instead of one enormous line. -->
-        <Style TargetType="ToolTip">
+        <!-- Explanations can be long: this window's tooltips may run a little wider than
+             the app-wide wrap. Derived from the themed app style (0.54.29) with BasedOn,
+             never a replacement for it, or the theme would stop at this window's edge. -->
+        <Style TargetType="ToolTip" BasedOn="{StaticResource {x:Type ToolTip}}">
             <Setter Property="MaxWidth" Value="440" />
-            <Setter Property="ContentTemplate">
-                <Setter.Value>
-                    <DataTemplate>
-                        <TextBlock Text="{Binding}" TextWrapping="Wrap" MaxWidth="420" />
-                    </DataTemplate>
-                </Setter.Value>
-            </Setter>
         </Style>
     </UserControl.Resources>
     <!-- No LayoutTransform here: the UI scale is applied by whichever host shows

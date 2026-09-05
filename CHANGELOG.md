@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.54.28`, 5 September 2026.**
+**Latest build: `0.54.29`, 5 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -149,6 +149,13 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.54.29`) **Tooltips and message boxes match the theme**
+
+  Tooltips were Windows' white box and the app's own messages were the grey system
+  dialog. Both now draw in the app's colours, and a message that needs an answer says
+  what its buttons do, such as Restore or Delete, instead of Yes and No. Only the crash
+  report dialog stays native, because the window may already be gone when it appears.
 
 - (`0.54.28`) **Account completion has its own column on the Stats tab**
 

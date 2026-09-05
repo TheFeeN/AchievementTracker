@@ -77,6 +77,7 @@ public partial class MainWindow : Window
         _settingsResult = new TaskCompletionSource<bool>(
             TaskCreationOptions.RunContinuationsAsynchronously);
         panel.CloseRequested += CloseSettingsDrawer;
+        panel.DialogPresenter = ShowDialogAsync;   // themed questions and notices (0.54.29)
         SettingsDrawerHost.Content = panel;
         SetBackgroundBlocked(true);
         SettingsOverlay.Visibility = Visibility.Visible;
@@ -121,34 +122,53 @@ public partial class MainWindow : Window
     private TaskCompletionSource<bool>? _confirmResult;
 
     /// <summary>
-    /// A themed in-window confirm, replacing a native MessageBox (owner request, 4 August
-    /// 2026). Built on the settings-drawer pattern so it inherits the same scrim, the same
-    /// focus blocking, and the same task-returning contract.
+    /// The themed in-window dialog (owner request, 4 August 2026, for the update confirm;
+    /// every other notice and confirm migrated to it in 0.54.29 on his "any future tooltips
+    /// or pop up or whatever default to the theme of the app"). Built on the settings-drawer
+    /// pattern so it inherits the same scrim, the same focus blocking, and the same
+    /// task-returning contract. True means the OK button; a one-button notice always
+    /// resolves true.
     /// </summary>
     /// <remarks>
-    /// Written to be REUSED. The app still calls native <c>MessageBox</c> in a dozen places —
-    /// backup restore, delete goal, settings recovered, PNG save failures — and every one of
-    /// them is grey against a dark app. This is what they should migrate to; the update
-    /// confirm is simply the first caller.
+    /// The overlay sits at ZIndex 40, above the drawer, because Settings raises questions of
+    /// its own (restore a backup, open the diagnostics folder). Closing it re-blocks the
+    /// background whenever the drawer is still up, since the drawer's own block was undone
+    /// by the shared helper.
     /// </remarks>
-    internal Task<bool> ShowConfirmAsync(string message)
+    internal Task<bool> ShowDialogAsync(AppDialog dialog)
     {
+        ArgumentNullException.ThrowIfNull(dialog);
         if (_confirmResult is not null) return _confirmResult.Task; // already asking
         _confirmResult = new TaskCompletionSource<bool>(
             TaskCreationOptions.RunContinuationsAsynchronously);
-        ConfirmMessage.Text = message;
+        ConfirmTitle.Text = dialog.Title;
+        ConfirmMessage.Text = dialog.Message;
+        ConfirmOkButton.Content = dialog.OkText;
+        ConfirmCancelButton.Content = dialog.CancelText ?? "Cancel";
+        ConfirmCancelButton.Visibility =
+            dialog.CancelText is null ? Visibility.Collapsed : Visibility.Visible;
         SetBackgroundBlocked(true);
         ConfirmOverlay.Visibility = Visibility.Visible;
-        ConfirmCancelButton.Focus();   // the safe option is the one that has focus
+        // The safe option is the one that has focus: Cancel when there is one, else OK.
+        if (dialog.CancelText is null) ConfirmOkButton.Focus();
+        else ConfirmCancelButton.Focus();
         return _confirmResult.Task;
     }
+
+    /// <summary>The update confirm, the dialog's first caller; the view model's presenter seam.</summary>
+    internal Task<bool> ShowConfirmAsync(string message) =>
+        ShowDialogAsync(new AppDialog("Achievement Tracker", message, "Update and restart"));
+
+    /// <summary>A one-button notice: something the user must see, nothing to decide.</summary>
+    internal Task ShowNoticeAsync(string title, string message) =>
+        ShowDialogAsync(new AppDialog(title, message, "OK", CancelText: null));
 
     private void CloseConfirm(bool answer)
     {
         if (_confirmResult is not { } result) return;
         _confirmResult = null;
         ConfirmOverlay.Visibility = Visibility.Collapsed;
-        SetBackgroundBlocked(false);
+        SetBackgroundBlocked(_settingsPanel is not null);   // the drawer keeps its block
         result.TrySetResult(answer);
     }
 
@@ -394,8 +414,8 @@ public partial class MainWindow : Window
     private void ReportCardFailure(string operation, Exception ex)
     {
         DiagnosticLog.Current.WriteException("Application", operation, ex, severity: "Warning");
-        MessageBox.Show(this, $"The PNG could not be saved: {ex.Message}",
-            "Achievement Tracker", MessageBoxButton.OK, MessageBoxImage.Warning);
+        // Nothing waits on the answer: the failure is logged, the notice is just shown.
+        _ = ShowNoticeAsync("Achievement Tracker", $"The PNG could not be saved: {ex.Message}");
     }
 
     /// <summary>
@@ -483,10 +503,21 @@ public partial class MainWindow : Window
         viewModel.UpdateConfirmPresenter = ShowConfirmAsync;
         PreviewKeyDown += (_, e) =>
         {
-            if (e.Key == Key.Escape && _settingsPanel is { } open)
+            if (e.Key == Key.Escape)
             {
-                open.RequestCancel();
-                e.Handled = true;
+                // A dialog answers first (0.54.29): the restore confirm is raised FROM the
+                // drawer, and Esc there must cancel the question, not close Settings under it.
+                if (_confirmResult is not null)
+                {
+                    CloseConfirm(false);
+                    e.Handled = true;
+                    return;
+                }
+                if (_settingsPanel is { } open)
+                {
+                    open.RequestCancel();
+                    e.Handled = true;
+                }
             }
         };
 
@@ -562,10 +593,8 @@ public partial class MainWindow : Window
 
         // Hunting goals (the v12 pair): deleting a goal is irreversible, so the
         // view model's confirm seam gets a real dialog here.
-        viewModel.Stats.DeleteConfirmer = title => MessageBox.Show(
-            this, $"Delete the goal \"{title}\"?",
-            "Achievement Tracker - delete goal",
-            MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
+        viewModel.Stats.DeleteConfirmer = title => ShowDialogAsync(new AppDialog(
+            "Achievement Tracker - delete goal", $"Delete the goal \"{title}\"?", "Delete"));
 
         // The Stats tab recomputes its cache-only aggregates each time it is
         // selected. SelectionChanged bubbles from child selectors (lists, combos),
@@ -606,14 +635,11 @@ public partial class MainWindow : Window
             // Rare but must be unmissable: without it, a recovered/reset settings
             // file just looks like every platform silently disconnected (M-04).
             if (viewModel.SettingsLoadWarning is { } warning)
-                MessageBox.Show(this, warning, "Achievement Tracker - settings recovered",
-                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                await ShowNoticeAsync("Achievement Tracker - settings recovered", warning);
             if (viewModel.CacheLoadWarning is { } cacheWarning)
-                MessageBox.Show(this, cacheWarning, "Achievement Tracker - cache recovered",
-                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                await ShowNoticeAsync("Achievement Tracker - cache recovered", cacheWarning);
             if (App.RestoreNotice is { } restoreNotice)
-                MessageBox.Show(this, restoreNotice, "Achievement Tracker - backup restore",
-                    MessageBoxButton.OK, MessageBoxImage.Information);
+                await ShowNoticeAsync("Achievement Tracker - backup restore", restoreNotice);
             // LAST, deliberately: the three notices above are about something having gone
             // wrong and must not be buried behind a welcome window. A fresh install raises
             // none of them, so in the case this exists for it is still the first thing seen.

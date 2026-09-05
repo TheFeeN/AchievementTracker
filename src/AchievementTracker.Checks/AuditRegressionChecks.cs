@@ -2229,7 +2229,10 @@ internal static partial class Program
 
         // The glyph style exists, tooltips wrap, and the glyphs are used throughout.
         True(xaml.Contains("x:Key=\"HelpGlyph\"", StringComparison.Ordinal));
-        True(xaml.Contains("<Style TargetType=\"ToolTip\">", StringComparison.Ordinal));
+        // Since 0.54.29 the wrap derives from the app-wide themed tooltip style.
+        True(xaml.Contains(
+            "<Style TargetType=\"ToolTip\" BasedOn=\"{StaticResource {x:Type ToolTip}}\">",
+            StringComparison.Ordinal));
         var glyphUses = xaml.Split("Style=\"{StaticResource HelpGlyph}\"").Length - 1;
         True(glyphUses >= 18);
 

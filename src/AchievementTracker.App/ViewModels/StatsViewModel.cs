@@ -245,8 +245,11 @@ public sealed partial class StatsViewModel : ObservableObject
     [ObservableProperty]
     private bool hasCompletedGoals;
 
-    /// <summary>Confirms a goal delete; MainWindow wires a MessageBox, checks leave it null.</summary>
-    public Func<string, bool>? DeleteConfirmer { get; set; }
+    /// <summary>
+    /// Confirms a goal delete; MainWindow wires the themed dialog (0.54.29, "Delete" rather
+    /// than Yes), checks leave it null. Async because the overlay answers on a click.
+    /// </summary>
+    public Func<string, Task<bool>>? DeleteConfirmer { get; set; }
 
     /// <summary>The settings/cache pair the goal dialog needs; null until configured.</summary>
     public (AppSettings Settings, CacheDb Cache)? GoalDialogContext =>
@@ -256,7 +259,7 @@ public sealed partial class StatsViewModel : ObservableObject
     private async Task DeleteGoalAsync(GoalCardViewModel? card)
     {
         if (card is null || _cache is null) return;
-        if (DeleteConfirmer is { } confirm && !confirm(card.Title)) return;
+        if (DeleteConfirmer is { } confirm && !await confirm(card.Title)) return;
         var cache = _cache;
         await Task.Run(() => cache.DeleteGoal(card.GoalId));
         await RefreshAsync();
