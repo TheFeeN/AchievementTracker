@@ -494,6 +494,7 @@ internal static partial class Program
             ("The All filter orders by players and leaves progress-first to Locked", CheckAllFilterOrdersByPlayersAsync),
             ("Account completion is its own column, to two decimals, with the hover on the bar alone", CheckAccountOverviewCompletionColumnAsync),
             ("Tooltips and dialogs draw the app theme, and no native message box remains", CheckThemedTooltipsAndDialogsAsync),
+            ("A light background flips the whole palette by the brightness rule", CheckBrightnessRulePaletteAsync),
         };
 
         foreach (var check in checks)
@@ -15381,6 +15382,121 @@ internal static partial class Program
             var calls = File.ReadAllText(file).Split("MessageBox.Show(").Length - 1;
             Equal(allowed.Contains(rel) ? 1 : 0, calls);
         }
+        return Task.CompletedTask;
+    }
+
+    // The brightness rule (0.54.30, owner decision 5 September 2026 over a separate
+    // light/dark switch): one background colour decides the whole palette. Dark base:
+    // surfaces lighten, light text, the app exactly as it always was. Light base:
+    // surfaces DARKEN, text goes dark, the accent deepens until it reads against the
+    // panel, and the status colours (unlock green, rare gold, playing dot, warning
+    // amber, error red) take their deepened twins. The gate accepts white now and
+    // refuses the mid-grey band instead. The sites that used to hard-code a colour
+    // bind the derived brush, so a light palette reaches them on a restart.
+    //
+    // Deliberate breaks: lighten on a light base; leave the text light; skip the accent
+    // deepening; put a literal amber or error red back; drop the Light swatch.
+    private static Task CheckBrightnessRulePaletteAsync()
+    {
+        static System.Windows.Media.Color Hex(string s) =>
+            (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(s);
+
+        True(!ThemeManager.IsLight(Hex("#121214")));
+        True(!ThemeManager.IsLight(Hex("#000000")));
+        True(ThemeManager.IsLight(Hex("#F3F3F5")));
+        True(ThemeManager.IsLight(Hex("#FFFFFF")));
+
+        // The dark default derives to exactly the palette App.xaml declares.
+        var dark = ThemeManager.Derive(Hex(ThemeManager.DefaultBackground), Hex(ThemeManager.DefaultAccent));
+        True(!dark.IsLight);
+        Equal(Hex("#1B1B1D"), dark.BgPanel);
+        Equal(Hex("#252527"), dark.BgItem);
+        Equal(Hex("#303032"), dark.BgControl);
+        Equal(Hex("#424244"), dark.BorderMuted);
+        Equal(Hex("#E9F0F4"), dark.TextPrimary);
+        Equal(Hex("#8F98A0"), dark.TextMuted);
+        Equal(Hex("#F28C28"), dark.Accent);
+        Equal(Hex("#FFD26E"), dark.AccentProgressNew);
+        Equal(Hex("#A4D007"), dark.UnlockGreen);
+        Equal(Hex("#FFD700"), dark.RareGold);
+        Equal(Hex("#3FB950"), dark.PlayingGreen);
+        Equal(Hex("#E8A33D"), dark.WarningAmber);
+        Equal(Hex("#FF8A8A"), dark.TextError);
+
+        // The Light preset darkens into its tiers and flips the text and status colours.
+        var light = ThemeManager.Derive(Hex("#F3F3F5"), Hex(ThemeManager.DefaultAccent));
+        True(light.IsLight);
+        Equal(Hex("#EAEAEC"), light.BgPanel);
+        Equal(Hex("#E0E0E2"), light.BgItem);
+        Equal(Hex("#D5D5D7"), light.BgControl);
+        Equal(Hex("#C3C3C5"), light.BorderMuted);
+        Equal(Hex("#14171A"), light.TextPrimary);
+        Equal(Hex("#5C6670"), light.TextMuted);
+        Equal(Hex("#5F8A00"), light.UnlockGreen);
+        Equal(Hex("#9A7B00"), light.RareGold);
+        Equal(Hex("#1F8A3B"), light.PlayingGreen);
+        Equal(Hex("#9A5B00"), light.WarningAmber);
+        Equal(Hex("#B3261E"), light.TextError);
+        // The accent is deepened, and only as far as it needs to be read against the panel.
+        True(ThemeContrast.RelativeLuminance(light.Accent)
+            < ThemeContrast.RelativeLuminance(Hex(ThemeManager.DefaultAccent)));
+        True(ThemeContrast.ContrastRatio(light.Accent, light.BgPanel) >= ThemeContrast.AccentMinimum);
+        // A dark base leaves the accent exactly as chosen.
+        Equal(Hex(ThemeManager.DefaultAccent), ThemeManager.AccentFor(Hex(ThemeManager.DefaultAccent), dark.BgPanel, light: false));
+        var steamBlue = ThemeManager.Derive(Hex("#F3F3F5"), Hex("#66C0F4"));
+        True(ThemeContrast.ContrastRatio(steamBlue.Accent, steamBlue.BgPanel) >= ThemeContrast.AccentMinimum);
+        // Body text reads on every tier of both palettes; white derives without clamping surprises.
+        foreach (var palette in new[] { dark, light, ThemeManager.Derive(Hex("#FFFFFF"), Hex(ThemeManager.DefaultAccent)) })
+        {
+            foreach (var surface in new[] { palette.BgDark, palette.BgPanel, palette.BgItem, palette.BgControl })
+                True(ThemeContrast.ContrastRatio(palette.TextPrimary, surface) >= ThemeContrast.BodyTextMinimum);
+        }
+
+        // The gate follows the same rule.
+        True(ThemeContrast.Validate("#F3F3F5", ThemeManager.DefaultAccent) is null);
+        True(ThemeContrast.Validate("#F3F3F5", "#66C0F4") is null);
+        True(ThemeContrast.Validate("#FFFFFF", ThemeManager.DefaultAccent) is null);
+        True(ThemeContrast.Validate(ThemeManager.DefaultBackground, ThemeManager.DefaultAccent) is null);
+        True(ThemeContrast.Validate("#7A7A7A", ThemeManager.DefaultAccent) is { } mid
+            && mid.Contains(":1", StringComparison.Ordinal));
+
+        // Both entry points apply the WHOLE derived palette, so their order cannot matter.
+        var root = FindRepositoryRoot();
+        var app = Path.Combine(root, "src", "AchievementTracker.App");
+        var theme = File.ReadAllText(Path.Combine(app, "ThemeManager.cs"));
+        Equal(2, theme.Split("Apply(Derive(").Length - 1);
+        True(theme.Contains("SetBrush(\"TextPrimary\"", StringComparison.Ordinal));
+        True(theme.Contains("SetBrush(\"WarningAmber\"", StringComparison.Ordinal));
+
+        // The sites that used to hard-code a colour bind the derived brush instead.
+        var appXaml = File.ReadAllText(Path.Combine(app, "App.xaml"));
+        True(appXaml.Contains("x:Key=\"WarningAmber\"", StringComparison.Ordinal));
+        True(appXaml.Contains("x:Key=\"TextError\"", StringComparison.Ordinal));
+        var mainXaml = File.ReadAllText(Path.Combine(app, "MainWindow.xaml"));
+        True(!mainXaml.Contains("#E8A33D", StringComparison.Ordinal));
+        Equal(7, mainXaml.Split("{DynamicResource WarningAmber}").Length - 1);
+        var toastXaml = File.ReadAllText(Path.Combine(app, "Views", "NotificationWindow.xaml"));
+        True(!toastXaml.Contains("#FFD700", StringComparison.Ordinal));
+        True(!toastXaml.Contains("#8F98A0", StringComparison.Ordinal));
+        True(!toastXaml.Contains("Foreground=\"White\"", StringComparison.Ordinal));
+        True(File.ReadAllText(Path.Combine(app, "Views", "NotificationWindow.xaml.cs"))
+            .Contains("FindResource(\"RareGold\")", StringComparison.Ordinal));
+        foreach (var (file, expected) in new[]
+                 {
+                     (Path.Combine("Views", "SettingsPanel.xaml.cs"), 3),
+                     (Path.Combine("Views", "XboxLiveConnectWindow.xaml.cs"), 2),
+                 })
+        {
+            var code = File.ReadAllText(Path.Combine(app, file));
+            True(!code.Contains("0xFF, 0x8A, 0x8A", StringComparison.Ordinal));
+            Equal(expected, code.Split("FindResource(\"TextError\")").Length - 1);
+        }
+
+        // Settings offers the preset and no longer tells anyone to stay dark.
+        var settingsXaml = File.ReadAllText(Path.Combine(app, "Views", "SettingsPanel.xaml"));
+        True(settingsXaml.Contains("Tag=\"#F3F3F5\"", StringComparison.Ordinal));
+        True(settingsXaml.Contains("AutomationProperties.Name=\"Background colour Light\"", StringComparison.Ordinal));
+        True(!settingsXaml.Contains("Any dark hex colour", StringComparison.Ordinal));
         return Task.CompletedTask;
     }
 

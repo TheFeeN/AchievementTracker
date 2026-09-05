@@ -346,8 +346,7 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
         {
             var correlationId = DiagnosticLog.Current.WriteException(
                 "Application", "Settings.CreateBugReport", ex);
-            BugReportStatusText.Foreground = new System.Windows.Media.SolidColorBrush(
-                System.Windows.Media.Color.FromRgb(0xFF, 0x8A, 0x8A));
+            BugReportStatusText.Foreground = (System.Windows.Media.Brush)FindResource("TextError");
             BugReportStatusText.Text =
                 $"The bug report could not be created (reference {correlationId}).";
             await NoticeAsync(
@@ -530,8 +529,7 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
     private void SaveOnlyButton_Click(object sender, RoutedEventArgs e)
     {
         ErrorText.Text = "";
-        ErrorText.Foreground = new System.Windows.Media.SolidColorBrush(
-            System.Windows.Media.Color.FromRgb(0xFF, 0x8A, 0x8A));
+        ErrorText.Foreground = (System.Windows.Media.Brush)FindResource("TextError");
         var apiKey = ApiKeyBox.Password.Trim();
         var idInput = SteamIdBox.Text.Trim();
         if (!ValidateLocalFields(apiKey, idInput)) return;
@@ -605,8 +603,7 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
     private async void SaveButton_Click(object sender, RoutedEventArgs e)
     {
         ErrorText.Text = "";
-        ErrorText.Foreground = new System.Windows.Media.SolidColorBrush(
-            System.Windows.Media.Color.FromRgb(0xFF, 0x8A, 0x8A));
+        ErrorText.Foreground = (System.Windows.Media.Brush)FindResource("TextError");
         var apiKey = ApiKeyBox.Password.Trim();
         var idInput = SteamIdBox.Text.Trim();
 

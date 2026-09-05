@@ -155,6 +155,19 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.54.30 — light mode by the brightness rule (owner decision, 5 September 2026:
+        // "Brightness rule, do the dialogs first then light mode today"; his reason: anyone
+        // wanting a light theme "would not be able to read any of the text").
+        new ReleaseNote(
+            "0.54.30",
+            new DateOnly(2026, 9, 5),
+            Features:
+            [
+                new NoteItem("Light backgrounds now work. Pick any background colour in Settings, and a light one switches the text, the accent and the status colours to readable dark versions on its own. A Light swatch is there to try it.", InTesting: true),
+            ],
+            Fixes: [],
+            Improvements: []),
+
         // 0.54.29 — tooltips and dialogs draw the theme (owner, 5 September 2026, on seeing
         // the new completion hover as Windows' white box: "any future tooltips or pop up or
         // whatever default to the theme of the app"). The native message boxes go too.

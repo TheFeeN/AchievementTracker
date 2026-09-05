@@ -90,17 +90,24 @@
                                     ToolTip="Steam navy (original)"
                                     AutomationProperties.Name="Background colour Steam navy (original)"
                                     Click="BackgroundSwatch_Click" />
-                            <Button Tag="#14181A" Background="#14181A" Width="26" Height="26" Margin="0,0,10,0"
+                            <Button Tag="#14181A" Background="#14181A" Width="26" Height="26" Margin="0,0,6,0"
                                     BorderThickness="1" BorderBrush="{DynamicResource BorderMuted}" Cursor="Hand"
                                     ToolTip="Dark slate"
                                     AutomationProperties.Name="Background colour Dark slate"
+                                    Click="BackgroundSwatch_Click" />
+                            <!-- The light preset (0.54.30): the same brightness rule that derives every dark
+                                 palette darkens this one into panels and flips the text to dark. -->
+                            <Button Tag="#F3F3F5" Background="#F3F3F5" Width="26" Height="26" Margin="0,0,10,0"
+                                    BorderThickness="1" BorderBrush="{DynamicResource BorderMuted}" Cursor="Hand"
+                                    ToolTip="Light"
+                                    AutomationProperties.Name="Background colour Light"
                                     Click="BackgroundSwatch_Click" />
                             <TextBox x:Name="BackgroundBox" Width="90" Padding="6,4" VerticalAlignment="Center"
                                      AutomationProperties.Name="Background colour hex value"
                                      TextChanged="ThemeBox_TextChanged"
                                      Background="{DynamicResource BgItem}" Foreground="{StaticResource TextPrimary}"
                                      BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{StaticResource TextPrimary}"
-                                     ToolTip="Any dark hex colour, e.g. #121214" />
+                                     ToolTip="Any hex colour, e.g. #121214. A light one switches the text to dark." />
                         </StackPanel>
 
                         <TextBlock Text="Notifications" FontSize="18" FontWeight="Bold"

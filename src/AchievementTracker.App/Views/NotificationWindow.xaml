@@ -22,14 +22,14 @@
             <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
                 <!-- Header and description carry authored emoji (🏆 💎 🥇), so they
                      render through Emoji.Wpf (0.54.20). -->
-                <emoji:TextBlock x:Name="HeaderText" Text="ACHIEVEMENT UNLOCKED" Foreground="#FFD700"
+                <emoji:TextBlock x:Name="HeaderText" Text="ACHIEVEMENT UNLOCKED" Foreground="{DynamicResource RareGold}"
                                  FontWeight="Bold" FontSize="11" />
-                <TextBlock x:Name="NameText" Foreground="White" FontSize="15" FontWeight="SemiBold"
+                <TextBlock x:Name="NameText" Foreground="{DynamicResource TextPrimary}" FontSize="15" FontWeight="SemiBold"
                            TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
-                <emoji:TextBlock x:Name="DescText" Foreground="#8F98A0" FontSize="11"
+                <emoji:TextBlock x:Name="DescText" Foreground="{DynamicResource TextMuted}" FontSize="11"
                                  TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
                 <TextBlock x:Name="SyncText" Text="detected locally, syncing to Steam…"
-                           Foreground="#8F98A0" FontSize="10" FontStyle="Italic"
+                           Foreground="{DynamicResource TextMuted}" FontSize="10" FontStyle="Italic"
                            Margin="0,2,0,0" Visibility="Collapsed" />
             </StackPanel>
         </Grid>

@@ -9,13 +9,135 @@ public static class ThemeManager
     public const string DefaultAccent = "#F28C28";
     public const string DefaultBackground = "#121214";
 
-    // The lightening steps the background palette derives from its base colour.
-    // ThemeContrast validates text readability against the same derivation, so the
-    // two must never drift apart.
+    // The shade steps the background palette derives from its base colour: ADDED on a dark
+    // base, SUBTRACTED on a light one (the brightness rule, 0.54.30). ThemeContrast validates
+    // text readability against the same derivation, so the two must never drift apart.
     public const byte PanelLighten = 9;
     public const byte ItemLighten = 19;
     public const byte ControlLighten = 30;
     public const byte BorderLighten = 48;
+
+    /// <summary>
+    /// THE BRIGHTNESS RULE (owner decision, 5 September 2026: "Brightness rule", over a separate
+    /// light/dark switch). One background colour decides everything: below this relative
+    /// luminance it is a dark palette (surfaces lighten step by step, light text, exactly the
+    /// app as it always was); above it, a light palette (surfaces DARKEN step by step, text
+    /// goes dark, and the accent and status colours deepen so they still read on a pale
+    /// surface). The band around the threshold where neither text colour reaches 4.5:1 is
+    /// what <see cref="ThemeContrast"/> refuses. His words on why: "if anyone else was to use
+    /// this and wants to use it in 'light' mode, then they would not be able to read any of
+    /// the text."
+    /// </summary>
+    public const double LightThreshold = 0.18;
+
+    // The two text pairs. The dark pair is the app's original palette (App.xaml's literals);
+    // the light pair was chosen from the owner-approved mock of 5 September 2026.
+    public static readonly Color DarkTextPrimary = Color.FromRgb(0xE9, 0xF0, 0xF4);
+    public static readonly Color DarkTextMuted = Color.FromRgb(0x8F, 0x98, 0xA0);
+    public static readonly Color LightTextPrimary = Color.FromRgb(0x14, 0x17, 0x1A);
+    public static readonly Color LightTextMuted = Color.FromRgb(0x5C, 0x66, 0x70);
+
+    // Status colours that would wash out on a light surface, each with its deepened twin.
+    public static readonly Color DarkUnlockGreen = Color.FromRgb(0xA4, 0xD0, 0x07);
+    public static readonly Color LightUnlockGreen = Color.FromRgb(0x5F, 0x8A, 0x00);
+    public static readonly Color DarkRareGold = Color.FromRgb(0xFF, 0xD7, 0x00);
+    public static readonly Color LightRareGold = Color.FromRgb(0x9A, 0x7B, 0x00);
+    public static readonly Color DarkPlayingGreen = Color.FromRgb(0x3F, 0xB9, 0x50);
+    public static readonly Color LightPlayingGreen = Color.FromRgb(0x1F, 0x8A, 0x3B);
+    public static readonly Color DarkWarningAmber = Color.FromRgb(0xE8, 0xA3, 0x3D);
+    public static readonly Color LightWarningAmber = Color.FromRgb(0x9A, 0x5B, 0x00);
+    public static readonly Color DarkTextError = Color.FromRgb(0xFF, 0x8A, 0x8A);
+    public static readonly Color LightTextError = Color.FromRgb(0xB3, 0x26, 0x1E);
+
+    /// <summary>
+    /// On a light palette the accent is deepened in these steps until it clears
+    /// <see cref="ThemeContrast.AccentMinimum"/> against the panel shade (his pick, 5 September
+    /// 2026: "Deepen it"), so a bright accent chosen on the dark palette stays readable as
+    /// link text on the light one. Untouched on a dark palette.
+    /// </summary>
+    public const byte AccentDeepenStep = 16;
+    public const int AccentDeepenMaxSteps = 12;
+
+    private static Color _background = Color.FromRgb(0x12, 0x12, 0x14);
+    private static Color _accent = Color.FromRgb(0xF2, 0x8C, 0x28);
+
+    public static bool IsLight(Color background) =>
+        ThemeContrast.RelativeLuminance(background) > LightThreshold;
+
+    /// <summary>Lighten on a dark palette, darken on a light one: the one shade operation.</summary>
+    public static Color Shade(Color c, byte amount, bool light) =>
+        light ? Darken(c, amount) : Lighten(c, amount);
+
+    /// <summary>The accent as the palette will actually paint it (see <see cref="AccentDeepenStep"/>).</summary>
+    public static Color AccentFor(Color accent, Color panel, bool light)
+    {
+        if (!light) return accent;
+        var deepened = accent;
+        for (var step = 0; step < AccentDeepenMaxSteps
+             && ThemeContrast.ContrastRatio(deepened, panel) < ThemeContrast.AccentMinimum; step++)
+        {
+            deepened = Darken(deepened, AccentDeepenStep);
+        }
+        return deepened;
+    }
+
+    /// <summary>
+    /// Every brush the theme paints, derived from one background and one accent by the
+    /// brightness rule. Pure, so the checks can pin the whole palette without a WPF
+    /// Application; <see cref="TryApplyBackground"/> and <see cref="TryApplyAccent"/> both
+    /// apply the result of this.
+    /// </summary>
+    public static ThemePalette Derive(Color background, Color chosenAccent)
+    {
+        var light = IsLight(background);
+        var panel = Shade(background, PanelLighten, light);
+        var accent = AccentFor(chosenAccent, panel, light);
+        return new ThemePalette(
+            light,
+            BgDark: background,
+            BgPanel: panel,
+            BgItem: Shade(background, ItemLighten, light),
+            BgControl: Shade(background, ControlLighten, light),
+            BorderMuted: Shade(background, BorderLighten, light),
+            TextPrimary: light ? LightTextPrimary : DarkTextPrimary,
+            TextMuted: light ? LightTextMuted : DarkTextMuted,
+            Accent: accent,
+            AccentProgressNew: Lighten(accent, NewProgressLighten),
+            AccentVivid: Saturate(accent, VividSaturation, -VividDarken),
+            AccentMuted: Saturate(accent, MutedSaturation, MutedLighten),
+            AccentSelection: Alpha(accent, SelectionAlpha),
+            UnlockGreen: light ? LightUnlockGreen : DarkUnlockGreen,
+            RareGold: light ? LightRareGold : DarkRareGold,
+            PlayingGreen: light ? LightPlayingGreen : DarkPlayingGreen,
+            WarningAmber: light ? LightWarningAmber : DarkWarningAmber,
+            TextError: light ? LightTextError : DarkTextError);
+    }
+
+    private static void Apply(ThemePalette palette)
+    {
+        SetBrush("BgDark", palette.BgDark);
+        SetBrush("BgPanel", palette.BgPanel);
+        SetBrush("BgItem", palette.BgItem);
+        SetBrush("BgControl", palette.BgControl);
+        SetBrush("BorderMuted", palette.BorderMuted);
+        SetBrush("TextPrimary", palette.TextPrimary);
+        SetBrush("TextMuted", palette.TextMuted);
+        SetBrush("Accent", palette.Accent);
+        SetBrush("AccentProgressNew", palette.AccentProgressNew);
+        SetBrush("AccentVivid", palette.AccentVivid);
+        SetBrush("AccentMuted", palette.AccentMuted);
+        // The selected game row's fill (owner request, 15 August 2026: the selection was
+        // Windows' blue and should be the app's accent). Derived, not a fixed alpha on the
+        // element: putting Opacity on the row Border would fade its TEXT too, and a custom
+        // accent must carry through here exactly as it does everywhere else.
+        SetBrush("AccentSelection", palette.AccentSelection);
+        SetBrush("UnlockGreen", palette.UnlockGreen);
+        SetBrush("RareGold", palette.RareGold);
+        SetBrush("PlayingGreen", palette.PlayingGreen);
+        SetBrush("WarningAmber", palette.WarningAmber);
+        SetBrush("TextError", palette.TextError);
+        NativeTitleBar.ApplyToOpenWindows();
+    }
 
     /// <summary>Swaps the app-wide UiScaleTransform; 100 = standard size.</summary>
     public static void ApplyUiScale(int percent)
@@ -64,17 +186,8 @@ public static class ThemeManager
     {
         try
         {
-            var accent = ParseColor(hex, DefaultAccent);
-            SetBrush("Accent", accent);
-            SetBrush("AccentProgressNew", Lighten(accent, NewProgressLighten));
-            SetBrush("AccentVivid", Saturate(accent, VividSaturation, -VividDarken));
-            SetBrush("AccentMuted", Saturate(accent, MutedSaturation, MutedLighten));
-            // The selected game row's fill (owner request, 15 August 2026: the selection was
-            // Windows' blue and should be the app's accent). Derived, not a fixed alpha on the
-            // element: putting Opacity on the row Border would fade its TEXT too, and a custom
-            // accent must carry through here exactly as it does everywhere else.
-            SetBrush("AccentSelection", Alpha(accent, SelectionAlpha));
-            NativeTitleBar.ApplyToOpenWindows();
+            _accent = ParseColor(hex, DefaultAccent);
+            Apply(Derive(_background, _accent));
             return true;
         }
         catch (Exception)
@@ -84,21 +197,18 @@ public static class ThemeManager
     }
 
     /// <summary>
-    /// Swaps the app-wide background palette. The given colour becomes the
-    /// window background; panel, item, control, and border shades are derived
-    /// by progressively lightening it, so any dark base colour works.
+    /// Swaps the app-wide palette from a background colour. The colour becomes the window
+    /// background; every other brush follows by the brightness rule (<see cref="Derive"/>),
+    /// so ANY base colour works: a dark one lightens into panels and light text, a light
+    /// one darkens into panels and dark text. Both entry points apply the whole palette, so
+    /// their order no longer matters.
     /// </summary>
     public static bool TryApplyBackground(string? hex)
     {
         try
         {
-            var baseColor = ParseColor(hex, DefaultBackground);
-            SetBrush("BgDark", baseColor);
-            SetBrush("BgPanel", Lighten(baseColor, PanelLighten));
-            SetBrush("BgItem", Lighten(baseColor, ItemLighten));
-            SetBrush("BgControl", Lighten(baseColor, ControlLighten));
-            SetBrush("BorderMuted", Lighten(baseColor, BorderLighten));
-            NativeTitleBar.ApplyToOpenWindows();
+            _background = ParseColor(hex, DefaultBackground);
+            Apply(Derive(_background, _accent));
             return true;
         }
         catch (Exception)
@@ -143,6 +253,11 @@ public static class ThemeManager
         (byte)Math.Min(255, c.R + amount),
         (byte)Math.Min(255, c.G + amount),
         (byte)Math.Min(255, c.B + amount));
+
+    public static Color Darken(Color c, byte amount) => Color.FromRgb(
+        (byte)Math.Max(0, c.R - amount),
+        (byte)Math.Max(0, c.G - amount),
+        (byte)Math.Max(0, c.B - amount));
 
     /// <summary>
     /// The same colour at a fixed alpha. Used for the selected row's fill, where the

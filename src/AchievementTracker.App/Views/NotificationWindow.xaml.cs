@@ -133,8 +133,7 @@ public partial class NotificationWindow : Window
             // Milestone celebration: the header line carries the milestone and the border
             // goes gold. Deliberately nothing else — the owner chose styling-only.
             HeaderText.Text = celebration;
-            ToastBorder.BorderBrush = new System.Windows.Media.SolidColorBrush(
-                System.Windows.Media.Color.FromRgb(0xFF, 0xD7, 0x00));
+            ToastBorder.BorderBrush = (System.Windows.Media.Brush)FindResource("RareGold");
             ToastBorder.BorderThickness = new Thickness(2);
         }
         IconImage.Url = unlock.Def.IconUrl;

@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.54.29`, 5 September 2026.**
+**Latest build: `0.54.30`, 5 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -149,6 +149,15 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.54.30`) **Light backgrounds work**
+
+  Settings only ever accepted a dark background, because the text was fixed near-white.
+  Any colour works now: a dark one shades into panels and light text as before, and a
+  light one shades the other way and switches the text, the accent and the status colours
+  to darker versions that stay readable. A Light swatch sits beside the dark ones. Colours
+  in the middle, where neither text colour reads, are still refused with the measured
+  contrast. Until the next build, a colour change shows fully after a restart.
 
 - (`0.54.29`) **Tooltips and message boxes match the theme**
 

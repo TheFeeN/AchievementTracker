@@ -46,6 +46,12 @@
                  separate from UnlockGreen: that is a reward colour for completed/unlocked, this
                  is a presence/online one. -->
             <SolidColorBrush x:Key="PlayingGreen" Color="#3FB950" />
+            <!-- 0.54.30, the brightness rule: the warning amber and the error red used to be
+                 hard-coded at every site (#E8A33D across MainWindow, #FF8A8A in code-behind).
+                 Brushes now, so ThemeManager can deepen them on a light background like every
+                 colour above; the literals here are the dark palette's defaults. -->
+            <SolidColorBrush x:Key="WarningAmber" Color="#E8A33D" />
+            <SolidColorBrush x:Key="TextError" Color="#FF8A8A" />
 
             <!-- The style owns its template because WPF's default one paints disabled buttons
                  near-white — on the dark theme that read as the Settings button "going white"

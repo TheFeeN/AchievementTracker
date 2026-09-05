@@ -146,7 +146,7 @@
                              still works. Visible from any tab. Same pattern on all three
                              platform headers. -->
                         <Ellipse Width="8" Height="8" Margin="7,1,0,0" VerticalAlignment="Center"
-                                 Fill="#E8A33D"
+                                 Fill="{DynamicResource WarningAmber}"
                                  ToolTip="{Binding SteamServiceOutageText}"
                                  Visibility="{Binding SteamHasServiceOutage, Converter={StaticResource BoolToVis}}" />
                     </StackPanel>
@@ -411,7 +411,7 @@
                                  ToolTip="{Binding Xbox.CurrentlyPlayingText}"
                                  Visibility="{Binding Xbox.IsGameRunning, Converter={StaticResource BoolToVis}}" />
                         <Ellipse Width="8" Height="8" Margin="7,1,0,0" VerticalAlignment="Center"
-                                 Fill="#E8A33D"
+                                 Fill="{DynamicResource WarningAmber}"
                                  ToolTip="{Binding Xbox.ServiceOutageText}"
                                  Visibility="{Binding Xbox.HasServiceOutage, Converter={StaticResource BoolToVis}}" />
                     </StackPanel>
@@ -435,9 +435,9 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <emoji:TextBlock Grid.Column="0" Text="⚠" Foreground="#E8A33D" FontWeight="Bold"
+                            <emoji:TextBlock Grid.Column="0" Text="⚠" Foreground="{DynamicResource WarningAmber}" FontWeight="Bold"
                                              Margin="0,0,8,0" VerticalAlignment="Center" />
-                            <TextBlock Grid.Column="1" Text="{Binding ConnectionAlert}" Foreground="#E8A33D"
+                            <TextBlock Grid.Column="1" Text="{Binding ConnectionAlert}" Foreground="{DynamicResource WarningAmber}"
                                        FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" />
                             <Button Grid.Column="2" Content="Open Settings" Style="{StaticResource ActionButton}"
                                     Margin="12,0,0,0" VerticalAlignment="Center"
@@ -681,7 +681,7 @@
                                  ToolTip="{Binding Psn.CurrentlyPlayingText}"
                                  Visibility="{Binding Psn.IsGameRunning, Converter={StaticResource BoolToVis}}" />
                         <Ellipse Width="8" Height="8" Margin="7,1,0,0" VerticalAlignment="Center"
-                                 Fill="#E8A33D"
+                                 Fill="{DynamicResource WarningAmber}"
                                  ToolTip="{Binding Psn.ServiceOutageText}"
                                  Visibility="{Binding Psn.HasServiceOutage, Converter={StaticResource BoolToVis}}" />
                     </StackPanel>
@@ -708,9 +708,9 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <emoji:TextBlock Grid.Column="0" Text="⚠" Foreground="#E8A33D" FontWeight="Bold"
+                            <emoji:TextBlock Grid.Column="0" Text="⚠" Foreground="{DynamicResource WarningAmber}" FontWeight="Bold"
                                              Margin="0,0,8,0" VerticalAlignment="Center" />
-                            <TextBlock Grid.Column="1" Text="{Binding ConnectionAlert}" Foreground="#E8A33D"
+                            <TextBlock Grid.Column="1" Text="{Binding ConnectionAlert}" Foreground="{DynamicResource WarningAmber}"
                                        FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" />
                             <Button Grid.Column="2" Content="Open Settings" Style="{StaticResource ActionButton}"
                                     Margin="12,0,0,0" VerticalAlignment="Center"

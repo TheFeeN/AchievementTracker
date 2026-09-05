@@ -1199,7 +1199,7 @@ internal static partial class Program
             .Select(button => (Click: (string)button.Attribute("Click")!,
                 Hex: (string)button.Attribute("Tag")!))
             .ToList();
-        Equal(11, swatches.Count);
+        Equal(12, swatches.Count); // 0.54.30 added the Light background preset
         foreach (var (click, hex) in swatches)
         {
             var problem = click == "Swatch_Click"
@@ -1209,10 +1209,13 @@ internal static partial class Program
         }
 
         // Unreadable pairings are rejected with the measured explanation; unparseable
-        // values return the parse message so the Save paths have one gate.
-        True(ThemeContrast.Validate("#FFFFFF", ThemeManager.DefaultAccent) is { } lightBackground
-            && lightBackground.Contains(":1", StringComparison.Ordinal)
-            && lightBackground.Contains("darker", StringComparison.Ordinal));
+        // values return the parse message so the Save paths have one gate. Since 0.54.30 a
+        // WHITE background is readable (the brightness rule flips the text); what the gate
+        // refuses is the mid-grey band where neither text colour reaches 4.5:1.
+        True(ThemeContrast.Validate("#FFFFFF", ThemeManager.DefaultAccent) is null);
+        True(ThemeContrast.Validate("#7A7A7A", ThemeManager.DefaultAccent) is { } midGrey
+            && midGrey.Contains(":1", StringComparison.Ordinal)
+            && midGrey.Contains("darker", StringComparison.Ordinal));
         True(ThemeContrast.Validate(ThemeManager.DefaultBackground, "#101010") is { } darkAccent
             && darkAccent.Contains("accent", StringComparison.OrdinalIgnoreCase)
             && darkAccent.Contains(":1", StringComparison.Ordinal));

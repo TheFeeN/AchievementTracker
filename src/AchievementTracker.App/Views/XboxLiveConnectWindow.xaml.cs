@@ -68,13 +68,13 @@ public partial class XboxLiveConnectWindow : Window
         }
         catch (XboxLiveAuthException ex)
         {
-            StatusText.Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xFF, 0x8A, 0x8A));
+            StatusText.Foreground = (System.Windows.Media.Brush)FindResource("TextError");
             StatusText.Text = ex.Message;
         }
         catch (Exception ex)
         {
             DiagnosticLog.Current.WriteException("Xbox", "Rta.Connect", ex);
-            StatusText.Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xFF, 0x8A, 0x8A));
+            StatusText.Foreground = (System.Windows.Media.Brush)FindResource("TextError");
             StatusText.Text = "The sign-in failed unexpectedly. Close this window and try again.";
         }
     }
