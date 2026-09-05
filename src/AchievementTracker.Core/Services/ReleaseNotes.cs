@@ -155,6 +155,18 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.54.35 — the primary among several active Xbox titles (owner-reported 5 September 2026:
+        // a closed title re-listed by presence stole the banner and split his session).
+        new ReleaseNote(
+            "0.54.35",
+            new DateOnly(2026, 9, 5),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("When Xbox presence lists two games at once, the app now follows the game you started most recently, once it has seen it on two checks in a row, instead of whichever the service lists first. A game that flickers back into the list for a single check no longer takes over the banner or splits your session.", InTesting: true),
+            ],
+            Improvements: []),
+
         // 0.54.34 — the recap card follows the palette (owner decision, 5 September 2026: a dark
         // background gives a dark card, a light one a light card), and redraws after a colour change.
         new ReleaseNote(
@@ -187,7 +199,7 @@ public static class ReleaseNotes
             Features: [],
             Fixes:
             [
-                new NoteItem("An Xbox game you play for the first time now gets its artwork straight away, from the store catalogue, instead of waiting for the next Sync. Its session summary picks the picture up as soon as it arrives. Games already in your list with no artwork are filled in once, in the background, after your next Sync.", InTesting: true),
+                new NoteItem("An Xbox game you play for the first time now gets its artwork straight away, from the store catalogue, instead of waiting for the next Sync. Its session summary picks the picture up as soon as it arrives. Games already in your list with no artwork are filled in once, in the background, after your next Sync."),
             ],
             Improvements: []),
 

@@ -111,7 +111,13 @@ public sealed record XboxPresenceCadence(TimeSpan Interval, XboxPresenceCadenceR
         new(TimeSpan.Zero, XboxPresenceCadenceReason.Unknown);
 }
 
-public sealed record XboxActiveTitle(string TitleId, string? Name, string? DeviceType);
+/// <param name="Held">
+/// True when the watcher is re-attaching a title whose disappearance is not yet confirmed
+/// (0.54.5's hold), rather than reporting a fresh sighting. Retention, not evidence: the
+/// primary-title rule (<see cref="XboxPrimaryTitle"/>) must not count a held record as another
+/// consecutive read, or a one-read flap would confirm itself through its own hold (0.54.35).
+/// </param>
+public sealed record XboxActiveTitle(string TitleId, string? Name, string? DeviceType, bool Held = false);
 
 public sealed record XboxPresence(bool Online, IReadOnlyList<XboxActiveTitle> ActiveTitles)
 {

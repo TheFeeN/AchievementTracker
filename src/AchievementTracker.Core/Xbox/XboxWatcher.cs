@@ -193,7 +193,9 @@ public sealed class XboxWatcher : IAsyncDisposable
             {
                 continue;
             }
-            (held ??= []).Add(last);
+            // Marked Held so the primary-title rule downstream treats it as retention, not as
+            // another sighting (0.54.35); the record is otherwise exactly what the service sent.
+            (held ??= []).Add(last with { Held = true });
         }
         return held is null ? read : read with { ActiveTitles = [.. read.ActiveTitles, .. held] };
     }

@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.54.34`, 5 September 2026.**
+**Latest build: `0.54.35`, 5 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -23,6 +23,15 @@ Present in the latest build and confirmed working in real use, not just by the a
 checks. You should not need to treat these as unproven, although anything can still go
 wrong and reports are always welcome. These will be folded into the next milestone.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.54.32`) **Xbox artwork arrives at first play**
+
+  A game you had never played before joined your Xbox list from its first achievement
+  check, with no picture, and stayed that way until the next Sync: neither presence nor the
+  achievement data carries the artwork. The app now asks the store catalogue for it the
+  moment the game appears, one small request per new game, and the session summary picks
+  the picture up as soon as it lands. Games already in your list with no artwork are filled
+  in once, quietly, after your next Sync. Nothing changes for games that already have one.
 
 - (`0.54.26`) **The Microsoft Store no longer shows up as a game you are playing**
 
@@ -150,6 +159,16 @@ Present in the latest build and working as far as automated checks can tell, but
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
 
+- (`0.54.35`) **Two games listed at once: the app follows the one you started last**
+
+  Xbox presence can list two games as active at the same time, and it can bring back a game
+  you closed a while ago for a single check. The app used to treat whichever the service
+  listed first as the game you were playing, which is usually the older one, so the banner
+  jumped to the wrong game and your session was cut in two. It now follows the game you
+  started most recently, once it has seen it on two checks in a row. A game that flickers
+  back for one check changes nothing. If you genuinely launch a second game beside a running
+  one, the app switches to it about a minute later at the normal cadence.
+
 - (`0.54.34`) **Session summary cards follow the theme**
 
   Every colour on the card already came from the theme, so a light background gave a light
@@ -165,15 +184,6 @@ Newest first, with the build each one arrived in at the start of the line.
   stale until you restarted. They now rebuild after every library Sync as well, on Steam,
   Xbox and PlayStation, manual or at startup. Presence and achievement checks are untouched,
   and the rebuild itself makes no request.
-
-- (`0.54.32`) **Xbox artwork arrives at first play**
-
-  A game you had never played before joined your Xbox list from its first achievement
-  check, with no picture, and stayed that way until the next Sync: neither presence nor the
-  achievement data carries the artwork. The app now asks the store catalogue for it the
-  moment the game appears, one small request per new game, and the session summary picks
-  the picture up as soon as it lands. Games already in your list with no artwork are filled
-  in once, quietly, after your next Sync. Nothing changes for games that already have one.
 
 - (`0.54.31`) **Colour changes preview in full**
 

@@ -499,6 +499,7 @@ internal static partial class Program
             ("A first-ever Xbox title gets its artwork from the store catalogue, once, and the card heals", CheckXboxTitleArtAtDiscoveryAsync),
             ("A library sync heals the recap cards, on every platform, without a restart", CheckLibrarySyncHealsRecapsAsync),
             ("The recap card follows the palette, light or dark, and redraws after a colour change", CheckRecapCardFollowsPaletteAsync),
+            ("Among several active Xbox titles the newest confirmed arrival is primary, and a one-read flap never flips it", CheckXboxPrimaryTitleRuleAsync),
         };
 
         foreach (var check in checks)
@@ -15623,6 +15624,108 @@ internal static partial class Program
         var bail = mainVm.IndexOf("if (!saved && !panel.HasSaved) return;", open, StringComparison.Ordinal);
         True(capture > open && awaited > capture && rebuild > awaited && bail > rebuild);
         return Task.CompletedTask;
+    }
+
+    // The primary among several active Xbox titles (0.54.35; owner-reported 5 September 2026,
+    // playing Warhammer 40,000: Space Marine 2 on PC). His PC presence kept listing Microsoft
+    // Mahjong — closed half an hour earlier, "100% not open in the background" — as Active
+    // beside the game he was playing, and re-listed it for a single read after it had dropped.
+    // The primary was presence.ActiveTitles[0], the service lists the older title first, so
+    // the banner flipped to Mahjong each time and the session recorder, which ends a session
+    // the moment a different game is reported, cut his Warhammer session in two and created a
+    // Mahjong session nobody played. The rule now: the newest CONFIRMED arrival (reported on
+    // two consecutive reads) is primary; the current primary stays eligible while listed; a
+    // sole active title is primary at once; service order breaks ties; a HELD record (the
+    // watcher re-attaching an unconfirmed disappearance) is retention, not a sighting.
+    //
+    // Deliberate breaks: ActiveTitles[0] back in the view model; Held not set by the hold, or
+    // counted as a read by the selector; the confirm count dropped to 1; the current primary
+    // not kept eligible; Reset missing from the reconfigure clear.
+    private static async Task CheckXboxPrimaryTitleRuleAsync()
+    {
+        static XboxActiveTitle T(string id, string name, bool held = false) =>
+            new(id, name, "WindowsOneCore", held);
+        static XboxPresence P(params XboxActiveTitle[] titles) => new(true, titles);
+        var m = T("1653696130", "Microsoft Mahjong");
+        var w = T("1855024215", "Warhammer 40,000: Space Marine 2");
+        var mHeld = T("1653696130", "Microsoft Mahjong", held: true);
+
+        // The selector alone, driven by the sequence in his diagnostics log.
+        var rule = new XboxPrimaryTitle();
+        Equal("1653696130", rule.Observe([m])!.TitleId);              // 19:35 Mahjong alone
+        Equal("1653696130", rule.Observe([m, w])!.TitleId);           // 19:53 both listed, Warhammer new
+        Equal(1, rule.Deferred.Count);
+        Equal("1855024215", rule.Deferred[0]);
+        Equal("1855024215", rule.Observe([m, w])!.TitleId);           // second read confirms Warhammer
+        Equal(0, rule.Deferred.Count);
+        Equal("1855024215", rule.Observe([w, mHeld])!.TitleId);       // 19:55 Mahjong absent, held
+        Equal("1855024215", rule.Observe([w])!.TitleId);              // quit confirmed
+        Equal("1855024215", rule.Observe([m, w])!.TitleId);           // 19:56 the flap: listed first, one read
+        Equal("1653696130", rule.Deferred.Single());
+        Equal("1855024215", rule.Observe([w, mHeld])!.TitleId);       // its hold is not a second sighting
+        Equal(1, rule.Deferred.Count);
+        Equal("1855024215", rule.Observe([w])!.TitleId);
+        True(rule.Observe([]) is null);
+        True(rule.PrimaryId is null);
+
+        // A GENUINE relaunch beside a running game takes over one read later.
+        var relaunch = new XboxPrimaryTitle();
+        Equal("1855024215", relaunch.Observe([w])!.TitleId);
+        Equal("1855024215", relaunch.Observe([m, w])!.TitleId);
+        Equal("1653696130", relaunch.Observe([m, w])!.TitleId);
+        // The primary leaving hands over to the other title at once.
+        Equal("1855024215", relaunch.Observe([w])!.TitleId);
+
+        // A first read that already lists several titles keeps the service order (the old rule).
+        var cold = new XboxPrimaryTitle();
+        Equal("1653696130", cold.Observe([m, w])!.TitleId);
+        Equal(0, cold.Deferred.Count);
+        // A held record on a first read can never be primary beside a fresh sighting.
+        var coldHeld = new XboxPrimaryTitle();
+        Equal("1855024215", coldHeld.Observe([mHeld, w])!.TitleId);
+        // Reset forgets the arrivals: the next read is a first read again.
+        relaunch.Reset();
+        True(relaunch.PrimaryId is null);
+        Equal("1653696130", relaunch.Observe([m, w])!.TitleId);
+        Equal(2, XboxPrimaryTitle.ConfirmReads);
+
+        // The view model follows the rule: banner and session recorder both.
+        var observed = new List<string>();
+        await using (var xbox = new XboxViewModel { NowPlayingToastPresenter = static (_, _, _, _) => { } })
+        {
+            xbox.ActiveGameObserved = (key, _) => observed.Add(key ?? "-");
+            xbox.OnPresenceChanged(P(m));
+            True(xbox.CurrentlyPlayingText.Contains("Mahjong", StringComparison.Ordinal));
+            xbox.OnPresenceChanged(P(m, w));
+            True(xbox.CurrentlyPlayingText.Contains("Mahjong", StringComparison.Ordinal));
+            xbox.OnPresenceChanged(P(m, w));
+            True(xbox.CurrentlyPlayingText.Contains("Warhammer", StringComparison.Ordinal));
+            var switched = observed.Count;
+            xbox.OnPresenceChanged(P(w, mHeld));
+            xbox.OnPresenceChanged(P(w));
+            xbox.OnPresenceChanged(P(m, w));      // the flap
+            True(xbox.CurrentlyPlayingText.Contains("Warhammer", StringComparison.Ordinal));
+            xbox.OnPresenceChanged(P(w, mHeld));
+            xbox.OnPresenceChanged(P(w));
+            True(xbox.CurrentlyPlayingText.Contains("Warhammer", StringComparison.Ordinal));
+            // From the switch on, the recorder only ever heard Warhammer: no split, no Mahjong session.
+            True(observed.Skip(switched - 1).All(key => key == "1855024215"));
+            Equal("1653696130", observed[0]);
+            // The status line and count still describe every listed title.
+            xbox.OnPresenceChanged(P(m, w));
+            True(xbox.StatusMessage.Contains("Warhammer", StringComparison.Ordinal));
+        }
+
+        // Wiring pins.
+        var root = FindRepositoryRoot();
+        var vm = File.ReadAllText(Path.Combine(root, "src", "AchievementTracker.App", "ViewModels", "XboxViewModel.cs"));
+        True(vm.Contains("var chosen = _primary.Observe(presence.ActiveTitles);", StringComparison.Ordinal));
+        True(!vm.Contains("presence.ActiveTitles[0]", StringComparison.Ordinal));
+        True(vm.Contains("_primary.Reset();", StringComparison.Ordinal));
+        var watcher = File.ReadAllText(Path.Combine(root, "src", "AchievementTracker.Core", "Xbox", "XboxWatcher.cs"));
+        True(watcher.Contains("(held ??= []).Add(last with { Held = true });", StringComparison.Ordinal));
+        var models = File.ReadAllText(Path.Combine(root, "src", "AchievementTracker.Core", "Xbox", "XboxModels.cs"));
+        True(models.Contains("string? DeviceType, bool Held = false);", StringComparison.Ordinal));
     }
 
     // Xbox artwork at discovery (0.54.32; owner direction 5 September 2026: box art "without

@@ -43,6 +43,10 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
     private string? _activeTitleDeviceType;
     private int _activeTitleCount = 1;
     private readonly HashSet<string> _activeTitleIds = new(StringComparer.OrdinalIgnoreCase);
+    // Which of several simultaneously active titles is THE game (0.54.35): the newest confirmed
+    // arrival, never simply the first the service lists. See XboxPrimaryTitle for the rule and
+    // the owner's Warhammer/Mahjong evening that produced it.
+    private readonly XboxPrimaryTitle _primary = new();
     // Name per active title exactly as presence last described it (0.54.7). Presence is the
     // ONLY name source for a title the synced title history has not listed yet — the
     // achievement snapshot that follows seconds later carries no name at all — so it is kept
@@ -1576,10 +1580,28 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         RememberPresenceNames(presence);
         DiscoverUnlistedTitles(presence);
         AdvanceActiveTitleActivity(presence);
-        if (presence.ActiveTitles.Count > 0)
+        // 0.54.35: among several active titles the primary is the newest CONFIRMED arrival, not
+        // the first the service lists (XboxPrimaryTitle). Observed before the branch so an empty
+        // read clears the selector too. Both notes below are for the log alone: a deferral is the
+        // rule holding a newcomer back for one read, a change is the rule choosing between two.
+        var previousPrimary = _activeTitleId;
+        var chosen = _primary.Observe(presence.ActiveTitles);
+        if (_primary.Deferred.Count > 0)
         {
-            var primary = presence.ActiveTitles[0];
+            DiagnosticLog.Current.WriteNote("Xbox", "Presence.Primary",
+                $"{string.Join(", ", _primary.Deferred)}: listed beside {chosen?.TitleId}; not primary "
+                + $"until reported on {XboxPrimaryTitle.ConfirmReads} consecutive reads");
+        }
+        if (chosen is not null)
+        {
+            var primary = chosen;
             var titleId = primary.TitleId;
+            if (presence.ActiveTitles.Count > 1 && previousPrimary is not null
+                && !titleId.Equals(previousPrimary, StringComparison.OrdinalIgnoreCase))
+            {
+                DiagnosticLog.Current.WriteNote("Xbox", "Presence.Primary",
+                    $"{titleId} is now primary over {previousPrimary}: the newest confirmed arrival while both are listed");
+            }
             _activeTitleId = titleId;
             _activeTitleDeviceType = primary.DeviceType;
             _activeTitleCount = presence.ActiveTitles.Count;
@@ -2002,6 +2024,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         _activeTitleDeviceType = null;
         _activeTitleCount = 1;
         _activeTitleIds.Clear();
+        _primary.Reset();
         _presenceNames.Clear();
         _libraryKeyForPresence.Clear();
         _presenceDevices.Clear();
