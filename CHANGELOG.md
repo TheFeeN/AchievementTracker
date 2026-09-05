@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.54.32`, 5 September 2026.**
+**Latest build: `0.54.33`, 5 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -149,6 +149,14 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.54.33`) **Session summaries refresh after a Sync**
+
+  The cards on the Recap tab are rebuilt from your library rows at startup and when a
+  session ends, and nothing else. A card that was waiting for play time or artwork stayed
+  stale until you restarted. They now rebuild after every library Sync as well, on Steam,
+  Xbox and PlayStation, manual or at startup. Presence and achievement checks are untouched,
+  and the rebuild itself makes no request.
 
 - (`0.54.32`) **Xbox artwork arrives at first play**
 

@@ -555,6 +555,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
             // title (or whose earnedTrophies node failed to parse) lowered the persisted account
             // totals that the watcher had just published correctly (verify-psn finding 3).
             PublishAccountTrophyTotals();
+            LibrarySynced?.Invoke();   // the recap cards re-render from these rows (0.54.33)
             await RefreshAccountSummaryAsync(operation.Token);
             if (!operation.IsCurrent) return;
             MarkAccountRefreshed();
@@ -1070,6 +1071,14 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
 
     /// <summary>MainViewModel's session-recorder hook (0.50.8): (gameKey, name), nulls when idle.</summary>
     internal Action<string?, string?>? ActiveGameObserved { get; set; }
+
+    /// <summary>
+    /// A library sync just replaced the trophy rows, play times included (0.54.33, User
+    /// Request 5). Raised at the end of every successful <see cref="LoadLibraryAsync"/>: the
+    /// startup sync and the Sync button, never the presence or activity polls. MainViewModel
+    /// heals the recap cards on it; the heal makes no request.
+    /// </summary>
+    internal Action? LibrarySynced { get; set; }
 
     /// <summary>
     /// MainViewModel's re-key hook (0.54.8): (fromKey, toKey, name). Raised BEFORE the

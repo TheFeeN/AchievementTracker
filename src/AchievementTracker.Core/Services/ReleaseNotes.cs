@@ -155,6 +155,18 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.54.33 — the recap heal after every library sync (User Request 5 of 23 August
+        // 2026; his shape on 5 September: "automatic after each sync").
+        new ReleaseNote(
+            "0.54.33",
+            new DateOnly(2026, 9, 5),
+            Features: [],
+            Fixes: [],
+            Improvements:
+            [
+                new NoteItem("Session summaries refresh themselves after a library Sync on any platform, so a card that was waiting for play time or artwork no longer needs a restart.", InTesting: true),
+            ]),
+
         // 0.54.32 — Xbox artwork at discovery (owner direction, 5 September 2026: box art
         // "without doing a full account sync"; probes found OpenXBL's marketplace/title lookup).
         new ReleaseNote(

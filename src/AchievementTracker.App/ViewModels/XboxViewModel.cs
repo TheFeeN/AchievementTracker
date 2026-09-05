@@ -1026,6 +1026,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
             if (!operation.IsCurrent) return;
             ReplaceGames(_cache.GetXboxGames(accountId));
             _ = BackfillMissingArtAsync();   // once per install, after the rows exist (0.54.32)
+            LibrarySynced?.Invoke();         // the recap cards re-render from these rows (0.54.33)
             await RefreshAccountSummaryAsync(operation.Token);
             if (!operation.IsCurrent) return;
             MarkAccountRefreshed();
@@ -1765,6 +1766,16 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
     /// the recap cards on it, so a first-ever title's card stops waiting for the next Sync.
     /// </summary>
     internal Action<string>? LibraryArtArrived { get; set; }
+
+    /// <summary>
+    /// A library sync just replaced the rows, play times included (0.54.33, User Request 5:
+    /// the recap heal "without restarting the app"). Raised at the end of every successful
+    /// <see cref="LoadLibraryAsync"/>: the startup sync and the Sync button. Never from
+    /// presence, real-time pushes or the achievement polls, which are not library syncs, so
+    /// the call budgets and the polling cadence are untouched. MainViewModel heals the recap
+    /// cards on it; the heal itself makes no request.
+    /// </summary>
+    internal Action? LibrarySynced { get; set; }
 
     /// <summary>Spacing between the one-off backfill's catalogue calls.</summary>
     internal static readonly TimeSpan ArtBackfillSpacing = TimeSpan.FromSeconds(3);

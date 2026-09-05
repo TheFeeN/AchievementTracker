@@ -155,6 +155,12 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         // 0.54.32: a row that just gained its catalogue artwork re-renders every card built
         // from it, so a first-ever title's recap shows its box art without a Sync or restart.
         Xbox.LibraryArtArrived = _ => RefreshRecapHistory();
+        // 0.54.33 (User Request 5, his shape: automatic after each sync): a library sync on
+        // either polled platform re-renders the recap cards from the fresh rows, so a card that
+        // waited for play time or artwork stops needing a restart. Steam's sync heals in place
+        // inside LoadLibraryAsync. Presence, pushes and achievement polls never trigger this.
+        Xbox.LibrarySynced = RefreshRecapHistory;
+        Psn.LibrarySynced = RefreshRecapHistory;
         // 0.54.8: a PlayStation session that started under the presence id (no trophy row
         // yet) is re-identified, not ended, when its NPWR row appears.
         Psn.ActiveGameRekeyed = (from, to, name) => RekeySession("PlayStation", from, to, name);
@@ -979,6 +985,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             // The watcher may have announced the running game before the library
             // finished loading; recompute so the banner shows the real name.
             OnRunningGameChanged(_runningAppId);
+            // 0.54.33 (User Request 5): the rows just changed, so every card built from them is
+            // stale by definition; heal now rather than at the next restart. Local only.
+            RefreshRecapHistory();
             if (result.IsLive) StartLibrarySync();
         }
         catch (OperationCanceledException) when (operation.Token.IsCancellationRequested)

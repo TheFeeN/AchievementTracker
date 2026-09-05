@@ -497,6 +497,7 @@ internal static partial class Program
             ("A light background flips the whole palette by the brightness rule", CheckBrightnessRulePaletteAsync),
             ("Every themed brush is a live reference, so a colour change previews in full", CheckThemedBrushesAreLiveAsync),
             ("A first-ever Xbox title gets its artwork from the store catalogue, once, and the card heals", CheckXboxTitleArtAtDiscoveryAsync),
+            ("A library sync heals the recap cards, on every platform, without a restart", CheckLibrarySyncHealsRecapsAsync),
         };
 
         foreach (var check in checks)
@@ -15720,6 +15721,79 @@ internal static partial class Program
         var main = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
             "src", "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
         True(main.Contains("Xbox.LibraryArtArrived = _ => RefreshRecapHistory();", StringComparison.Ordinal));
+    });
+
+    // User Request 5 (23 August 2026; shape chosen 5 September: "automatic after each sync"):
+    // the recap heal used to run at startup and when a session ended, and it fetches nothing,
+    // so a card that needed play time or artwork waited for a restart. Every successful
+    // library sync now raises the heal: Xbox and PlayStation through LibrarySynced (the
+    // startup sync and the Sync button), Steam in place. Presence, real-time pushes and the
+    // achievement polls are not library syncs and must not raise it, so the budgets stand.
+    //
+    // Deliberate breaks: drop the Xbox invoke; move it before the rows are replaced; unwire
+    // a platform in MainViewModel; raise it from the presence path.
+    private static Task CheckLibrarySyncHealsRecapsAsync() => RunOnDispatcherAsync(async () =>
+    {
+        await WithCacheAsync(async cache =>
+        {
+            const string xuid = "446655";
+            var handler = new PathRoutedJsonHandler(path =>
+                path.Contains("titleHistory", StringComparison.OrdinalIgnoreCase)
+                    ? """{"content":{"titles":[{"titleId":"t1","name":"Synced Game","type":"Game","displayImage":"https://store-images.s-microsoft.com/image/apps.t1","achievement":{"currentAchievements":1,"totalAchievements":3,"currentGamerscore":10,"totalGamerscore":60}}]},"code":200}"""
+                    : path.Contains("/x360/", StringComparison.OrdinalIgnoreCase) ? """{"content":{"achievements":[]},"code":200}"""
+                    : path.Contains("achievements", StringComparison.OrdinalIgnoreCase) ? """{"content":{"achievements":[]},"code":200}"""
+                    : """{"content":{},"code":200}""");
+            var settings = new AppSettings { XboxXuid = xuid, XboxAutoSyncPaused = true, XboxArtBackfillCompletedAt = DateTimeOffset.UnixEpoch };
+            SettingsStore.SetXboxApiKey(settings, "key");
+            var synced = 0;
+            var rowsWhenSynced = -1;
+            await using var xbox = new XboxViewModel
+            {
+                ClientFactory = _ => new OpenXblClient(new HttpClient(handler), "key",
+                    new XboxRequestScheduler(burstCapacity: 1000, requestsPerHour: 1_000_000)),
+                NowPlayingToastPresenter = static (_, _, _, _) => { },
+            };
+            await xbox.InitializeAsync(settings, cache);   // paused: cached rows only, no sync
+            xbox.LibrarySynced = () => { synced++; rowsWhenSynced = xbox.Games.Count; };
+            Equal(0, synced);
+            // Presence is not a library sync.
+            xbox.OnPresenceChanged(new XboxPresence(true, [new XboxActiveTitle("t1", "Synced Game", "PC")]));
+            Equal(0, synced);
+            // The Sync button is: the hook fires once, after the fresh rows are in place.
+            await xbox.RefreshLibraryCommand.ExecuteAsync(null);
+            Equal(1, synced);
+            Equal(1, rowsWhenSynced);
+            Equal("Synced Game", xbox.Games.Single().Name);
+            await xbox.RefreshLibraryCommand.ExecuteAsync(null);
+            Equal(2, synced);
+        });
+
+        // PlayStation raises the same hook from the same place in its sync; Steam heals in
+        // place; MainViewModel wires both polled platforms to the heal.
+        var app = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels");
+        var xboxCode = File.ReadAllText(Path.Combine(app, "XboxViewModel.cs"));
+        var xboxSync = xboxCode.IndexOf("private async Task LoadLibraryAsync()", StringComparison.Ordinal);
+        var xboxRows = xboxCode.IndexOf("ReplaceGames(_cache.GetXboxGames(accountId));", xboxSync + 1, StringComparison.Ordinal);
+        xboxRows = xboxCode.IndexOf("ReplaceGames(_cache.GetXboxGames(accountId));", xboxRows + 1, StringComparison.Ordinal); // the post-sync one
+        var xboxHook = xboxCode.IndexOf("LibrarySynced?.Invoke();", xboxSync, StringComparison.Ordinal);
+        True(xboxRows > xboxSync && xboxHook > xboxRows && xboxHook - xboxRows < 300);
+        Equal(1, xboxCode.Split("LibrarySynced?.Invoke();").Length - 1);
+
+        var psnCode = File.ReadAllText(Path.Combine(app, "PsnViewModel.cs"));
+        var psnSync = psnCode.IndexOf("private async Task LoadLibraryAsync()", StringComparison.Ordinal);
+        var psnRows = psnCode.IndexOf("ReplaceGames(_cache.GetPsnGames(accountId));", psnSync + 1, StringComparison.Ordinal);
+        psnRows = psnCode.IndexOf("ReplaceGames(_cache.GetPsnGames(accountId));", psnRows + 1, StringComparison.Ordinal);
+        var psnHook = psnCode.IndexOf("LibrarySynced?.Invoke();", psnSync, StringComparison.Ordinal);
+        True(psnRows > psnSync && psnHook > psnRows && psnHook - psnRows < 900);   // a five-line comment sits between
+        Equal(1, psnCode.Split("LibrarySynced?.Invoke();").Length - 1);
+
+        var main = File.ReadAllText(Path.Combine(app, "MainViewModel.cs"));
+        True(main.Contains("Xbox.LibrarySynced = RefreshRecapHistory;", StringComparison.Ordinal));
+        True(main.Contains("Psn.LibrarySynced = RefreshRecapHistory;", StringComparison.Ordinal));
+        var steamSync = main.IndexOf("private async Task LoadLibraryAsync()", StringComparison.Ordinal);
+        var steamRunning = main.IndexOf("OnRunningGameChanged(_runningAppId);", steamSync, StringComparison.Ordinal);
+        var steamHeal = main.IndexOf("RefreshRecapHistory();", steamRunning, StringComparison.Ordinal);
+        True(steamRunning > steamSync && steamHeal > steamRunning && steamHeal - steamRunning < 400);
     });
 
     // Context menus draw the app theme, not Windows' stock light chrome
