@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.54.35`, 5 September 2026.**
+**Latest build: `0.54.36`, 5 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -158,6 +158,16 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.54.36`) **Two games listed at once: the app asks which one you are playing**
+
+  `0.54.35` picks the game you started last when Xbox lists two at once, but presence alone
+  cannot tell a game that is genuinely open from one the service keeps listing after you
+  closed it. So when two games are both confirmed active, the app now asks: a popup with the
+  two names, and an "Also listed as active" line under the Now playing banner with an "I'm
+  playing this one" button. Your answer holds while both stay listed and clears on its own
+  when either one goes. The popup follows the Now playing popup setting and asks once per
+  overlap; a game that flickers in for a single check asks nothing.
 
 - (`0.54.35`) **Two games listed at once: the app follows the one you started last**
 

@@ -450,13 +450,25 @@
                     <Border Grid.Row="1" Background="{DynamicResource BgPanel}" CornerRadius="8"
                             Margin="10,10,10,0" Padding="12,6"
                             Visibility="{Binding IsGameRunning, Converter={StaticResource BoolToVis}}">
-                        <StackPanel Orientation="Horizontal">
-                            <Ellipse Width="9" Height="9" Fill="{DynamicResource PlayingGreen}" Margin="0,1,8,0"
-                                     VerticalAlignment="Center" />
-                            <TextBlock Text="{Binding CurrentlyPlayingText}" Foreground="{DynamicResource Accent}"
-                                       FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,10,0" />
-                            <Button Content="View" Style="{StaticResource ActionButton}" Padding="10,2"
-                                    Command="{Binding ViewRunningGameCommand}" />
+                        <StackPanel>
+                            <StackPanel Orientation="Horizontal">
+                                <Ellipse Width="9" Height="9" Fill="{DynamicResource PlayingGreen}" Margin="0,1,8,0"
+                                         VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding CurrentlyPlayingText}" Foreground="{DynamicResource Accent}"
+                                           FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,10,0" />
+                                <Button Content="View" Style="{StaticResource ActionButton}" Padding="10,2"
+                                        Command="{Binding ViewRunningGameCommand}" />
+                            </StackPanel>
+                            <!-- 0.54.36: two Xbox titles are both confirmed active and the rule picked one.
+                                 The other is named here with the owner's way to overrule it; the line goes
+                                 the moment the overlap ends. The toast asks the same question once. -->
+                            <StackPanel Orientation="Horizontal" Margin="17,4,0,0"
+                                        Visibility="{Binding HasAlsoActive, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="{Binding AlsoActiveText}" Foreground="{DynamicResource TextMuted}"
+                                           VerticalAlignment="Center" Margin="0,0,10,0" />
+                                <Button Content="I'm playing this one" Style="{StaticResource ActionButton}" Padding="10,2"
+                                        Command="{Binding ChooseRunningGameCommand}" CommandParameter="{Binding AlsoActiveTitleId}" />
+                            </StackPanel>
                         </StackPanel>
                     </Border>
 

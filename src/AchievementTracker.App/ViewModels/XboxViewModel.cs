@@ -1584,6 +1584,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         // the first the service lists (XboxPrimaryTitle). Observed before the branch so an empty
         // read clears the selector too. Both notes below are for the log alone: a deferral is the
         // rule holding a newcomer back for one read, a change is the rule choosing between two.
+        _lastPresence = presence;
         var previousPrimary = _activeTitleId;
         var chosen = _primary.Observe(presence.ActiveTitles);
         if (_primary.Deferred.Count > 0)
@@ -1592,6 +1593,16 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
                 $"{string.Join(", ", _primary.Deferred)}: listed beside {chosen?.TitleId}; not primary "
                 + $"until reported on {XboxPrimaryTitle.ConfirmReads} consecutive reads");
         }
+        ApplyPrimary(presence, chosen, previousPrimary);
+    }
+
+    /// <summary>
+    /// Everything downstream of the primary decision — banner, status line, toast gate, the
+    /// "also listed as active" line and the session report — split out so the owner's pick
+    /// (0.54.36) can re-run it against the last report without counting another read.
+    /// </summary>
+    private void ApplyPrimary(XboxPresence presence, XboxActiveTitle? chosen, string? previousPrimary)
+    {
         if (chosen is not null)
         {
             var primary = chosen;
@@ -1600,7 +1611,9 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
                 && !titleId.Equals(previousPrimary, StringComparison.OrdinalIgnoreCase))
             {
                 DiagnosticLog.Current.WriteNote("Xbox", "Presence.Primary",
-                    $"{titleId} is now primary over {previousPrimary}: the newest confirmed arrival while both are listed");
+                    _primary.PinnedId is { } pinned && pinned.Equals(titleId, StringComparison.OrdinalIgnoreCase)
+                        ? $"{titleId} is now primary over {previousPrimary}: your choice, pinned while both are listed"
+                        : $"{titleId} is now primary over {previousPrimary}: the newest confirmed arrival while both are listed");
             }
             _activeTitleId = titleId;
             _activeTitleDeviceType = primary.DeviceType;
@@ -1677,6 +1690,8 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
             if (XboxPollStatus.IsTrackingLine(StatusMessage)) StatusMessage = NeutralStatusLine();
         }
 
+        UpdateAlsoActive();
+
         // Re-key BEFORE reporting, so the report below already carries the library id and the
         // recorder never sees two keys for one game (the 0.54.8 ordering, on the Xbox side).
         ReconcileUnmatchedSession();
@@ -1690,6 +1705,84 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
 
     /// <summary>MainViewModel's session-recorder hook (0.50.8): (gameKey, name), nulls when idle.</summary>
     internal Action<string?, string?>? ActiveGameObserved { get; set; }
+
+    /// <summary>The last presence report, so the owner's pick can re-run the primary decision against it.</summary>
+    private XboxPresence? _lastPresence;
+
+    /// <summary>The overlap the question toast was last shown for ("idA|idB", ordered): one overlap asks once.</summary>
+    private string? _chooserOfferedFor;
+
+    /// <summary>Test seam: the "which game are you playing?" toast (0.54.36) — the current primary,
+    /// the other confirmed title, the primary's icon, and the choice callback (a title id).</summary>
+    internal Action<XboxGameChoice, XboxGameChoice, string?, Action<string>> WhichGameToastPresenter { get; set; }
+        = Views.NotificationWindow.ShowWhichGame;
+
+    /// <summary>
+    /// The banner's second line (0.54.36): the other confirmed active title, with the button that
+    /// makes it the primary. Empty whenever there is nothing to choose between.
+    /// </summary>
+    [ObservableProperty]
+    private bool hasAlsoActive;
+
+    [ObservableProperty]
+    private string alsoActiveText = "";
+
+    [ObservableProperty]
+    private string? alsoActiveTitleId;
+
+    /// <summary>
+    /// The owner's answer to "which game are you playing?" (0.54.36), from the toast or the banner
+    /// line: pins the title as primary while both stay listed and re-runs everything downstream —
+    /// banner, status line, session report — against the last presence report. Ignored once the
+    /// overlap it would answer is over.
+    /// </summary>
+    [RelayCommand]
+    private void ChooseRunningGame(string? titleId)
+    {
+        if (titleId is null || _lastPresence is not { } presence) return;
+        var previousPrimary = _activeTitleId;
+        var chosen = _primary.Pin(titleId);
+        if (chosen is null) return;
+        ApplyPrimary(presence, chosen, previousPrimary);
+    }
+
+    /// <summary>
+    /// Keeps the "also listed as active" line in step with the selector and asks the question
+    /// toast ONCE per overlap: on the first report where a second title is confirmed beside the
+    /// primary — never on a one-read flap (an unconfirmed title is not an alternative) and never
+    /// for a held record. The owner's pick swaps the two sides of the same overlap, so it does
+    /// not ask again.
+    /// </summary>
+    private void UpdateAlsoActive()
+    {
+        var other = _primary.Alternatives.FirstOrDefault();
+        if (other is null || _activeTitleId is not { } primaryId || _activeTitleName is not { } primaryName)
+        {
+            HasAlsoActive = false;
+            AlsoActiveText = "";
+            AlsoActiveTitleId = null;
+            _chooserOfferedFor = null;
+            return;
+        }
+        var otherName = !string.IsNullOrWhiteSpace(other.Name) ? other.Name
+            : Games.FirstOrDefault(g => g.TitleId.Equals(other.TitleId, StringComparison.OrdinalIgnoreCase))?.Name
+                ?? $"Title {other.TitleId}";
+        AlsoActiveTitleId = other.TitleId;
+        AlsoActiveText = $"Also listed as active: {otherName}";
+        HasAlsoActive = true;
+
+        var key = string.CompareOrdinal(primaryId, other.TitleId) < 0
+            ? $"{primaryId}|{other.TitleId}"
+            : $"{other.TitleId}|{primaryId}";
+        if (string.Equals(key, _chooserOfferedFor, StringComparison.Ordinal)) return;
+        _chooserOfferedFor = key;
+        DiagnosticLog.Current.WriteNote("Xbox", "Presence.Primary",
+            $"{primaryId} and {other.TitleId} are both confirmed active; asking which one is being played");
+        var iconUrl = Games.FirstOrDefault(g => g.TitleId.Equals(primaryId, StringComparison.OrdinalIgnoreCase))?.IconUrl;
+        WhichGameToastPresenter(
+            new XboxGameChoice(primaryId, primaryName), new XboxGameChoice(other.TitleId, otherName),
+            iconUrl, ChooseRunningGame);
+    }
 
     /// <summary>
     /// MainViewModel's hook (0.54.12): (fromKey, toKey, name). A session that opened under a
@@ -2025,6 +2118,11 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         _activeTitleCount = 1;
         _activeTitleIds.Clear();
         _primary.Reset();
+        _lastPresence = null;
+        _chooserOfferedFor = null;
+        HasAlsoActive = false;
+        AlsoActiveText = "";
+        AlsoActiveTitleId = null;
         _presenceNames.Clear();
         _libraryKeyForPresence.Clear();
         _presenceDevices.Clear();

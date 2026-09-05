@@ -7,6 +7,7 @@ using System.Windows.Threading;
 using AchievementTracker.Core.Models;
 using AchievementTracker.Core.Services;
 using AchievementTracker.Core.Storage;
+using AchievementTracker.Core.Xbox;
 
 namespace AchievementTracker.App.Views;
 
@@ -24,6 +25,12 @@ public partial class NotificationWindow : Window
 
     private readonly string _toastPosition;
     private readonly Action? _openGame;
+
+    /// <summary>The "which game" toast is taller than the others: two full-width buttons under the header.</summary>
+    private const double ChoiceToastHeight = 134;
+    private readonly Action<string>? _choose;
+    private readonly string? _choiceFirstId;
+    private readonly string? _choiceSecondId;
 
     /// <summary>Applied from saved settings through the notification-preferences seam.</summary>
     public static void SetPosition(string? position) =>
@@ -84,6 +91,21 @@ public partial class NotificationWindow : Window
     {
         new NotificationWindow(gameName, detailText, iconUrl, _position, openRecap,
             header: "SESSION ENDED", headerBrushKey: "TextMuted").Show();
+    }
+
+    /// <summary>
+    /// "Which game are you playing?" (0.54.36, the owner's design): two Xbox titles are both
+    /// confirmed active and the primary rule had to pick one. The two buttons carry the names; a
+    /// click pins that title as the primary while the overlap lasts and closes the toast, a click
+    /// anywhere else just dismisses. Gated by the now-playing toggle like its sibling, because it
+    /// IS a now-playing question; the banner line in the Xbox tab carries the same choice after
+    /// this has auto-hidden, so nothing is lost when it goes unanswered.
+    /// </summary>
+    public static void ShowWhichGame(XboxGameChoice current, XboxGameChoice other, string? iconUrl,
+        Action<string> choose)
+    {
+        if (!_nowPlayingEnabled) return;
+        new NotificationWindow(current, other, iconUrl, _position, choose).Show();
     }
 
     public static void ShowUnlock(UnlockedAchievement unlock, bool provisional = false,
@@ -175,6 +197,43 @@ public partial class NotificationWindow : Window
             gameName, detailText));
 
         WireToastLifetime();
+    }
+
+    private NotificationWindow(XboxGameChoice current, XboxGameChoice other, string? iconUrl,
+        string position, Action<string> choose)
+    {
+        InitializeComponent();
+        _toastPosition = position;
+        _choose = choose;
+        _choiceFirstId = current.TitleId;
+        _choiceSecondId = other.TitleId;
+
+        Height = ChoiceToastHeight;
+        HeaderText.Text = "WHICH GAME ARE YOU PLAYING?";
+        // A question, not presence and not a reward: the neutral accent, like the content-batch toast.
+        HeaderText.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, "Accent");
+        NameText.Visibility = Visibility.Collapsed;
+        DescText.Text = "Xbox lists both as active";
+        ChoiceFirst.Content = current.Name;
+        ChoiceSecond.Content = other.Name;
+        ChoicePanel.Visibility = Visibility.Visible;
+        IconImage.Url = iconUrl ?? "";
+        ToastBorder.ToolTip = "Click a game to switch to it, or click here to dismiss";
+
+        AutomationProperties.SetName(this, ComposeAnnouncement(
+            "Which game are you playing?", $"{current.Name} or {other.Name}", ""));
+
+        WireToastLifetime();
+    }
+
+    private void ChoiceFirst_Click(object sender, RoutedEventArgs e) => Choose(_choiceFirstId);
+
+    private void ChoiceSecond_Click(object sender, RoutedEventArgs e) => Choose(_choiceSecondId);
+
+    private void Choose(string? titleId)
+    {
+        if (titleId is not null) _choose?.Invoke(titleId);
+        Close();
     }
 
     private void WireToastLifetime()

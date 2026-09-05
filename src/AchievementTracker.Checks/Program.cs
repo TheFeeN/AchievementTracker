@@ -500,6 +500,7 @@ internal static partial class Program
             ("A library sync heals the recap cards, on every platform, without a restart", CheckLibrarySyncHealsRecapsAsync),
             ("The recap card follows the palette, light or dark, and redraws after a colour change", CheckRecapCardFollowsPaletteAsync),
             ("Among several active Xbox titles the newest confirmed arrival is primary, and a one-read flap never flips it", CheckXboxPrimaryTitleRuleAsync),
+            ("A second confirmed Xbox title offers the choice once, and the owner's pick pins the primary while both are listed", CheckXboxWhichGameChoiceAsync),
         };
 
         foreach (var check in checks)
@@ -15691,7 +15692,11 @@ internal static partial class Program
 
         // The view model follows the rule: banner and session recorder both.
         var observed = new List<string>();
-        await using (var xbox = new XboxViewModel { NowPlayingToastPresenter = static (_, _, _, _) => { } })
+        await using (var xbox = new XboxViewModel
+        {
+            NowPlayingToastPresenter = static (_, _, _, _) => { },
+            WhichGameToastPresenter = static (_, _, _, _) => { },   // 0.54.36: the overlap below would ask
+        })
         {
             xbox.ActiveGameObserved = (key, _) => observed.Add(key ?? "-");
             xbox.OnPresenceChanged(P(m));
@@ -15726,6 +15731,160 @@ internal static partial class Program
         True(watcher.Contains("(held ??= []).Add(last with { Held = true });", StringComparison.Ordinal));
         var models = File.ReadAllText(Path.Combine(root, "src", "AchievementTracker.Core", "Xbox", "XboxModels.cs"));
         True(models.Contains("string? DeviceType, bool Held = false);", StringComparison.Ordinal));
+    }
+
+    // "Which game are you playing?" (0.54.36; the owner's design of 5 September 2026 for the
+    // one case presence cannot settle — a stale title the service keeps listing versus two
+    // games genuinely open). Whenever two titles are BOTH confirmed active the selector exposes
+    // the non-primary one as an alternative; the view model shows it under the banner with a
+    // switch button and asks ONCE per overlap through the question toast. His pick PINS the
+    // primary while both stay listed and releases on its own when either leaves. A one-read
+    // flap is never an alternative (unconfirmed), nor is a held record (the service just said
+    // it left), so the flap that started all this asks nothing.
+    //
+    // Deliberate breaks: alternatives including unconfirmed or held titles; the pin surviving
+    // the overlap; a pin for an unlisted title; the toast asked on every read of the same
+    // overlap, or again after the pick; the banner line or its command missing from the XAML.
+    private static async Task CheckXboxWhichGameChoiceAsync()
+    {
+        static XboxActiveTitle T(string id, string name, bool held = false) =>
+            new(id, name, "WindowsOneCore", held);
+        static XboxPresence P(params XboxActiveTitle[] titles) => new(true, titles);
+        var m = T("1653696130", "Microsoft Mahjong");
+        var w = T("1855024215", "Warhammer 40,000: Space Marine 2");
+        var mHeld = T("1653696130", "Microsoft Mahjong", held: true);
+
+        // The selector: alternatives only when BOTH are confirmed; never a held record or a flap.
+        var rule = new XboxPrimaryTitle();
+        rule.Observe([m]);
+        Equal(0, rule.Alternatives.Count);
+        rule.Observe([m, w]);
+        Equal(0, rule.Alternatives.Count);                                  // Warhammer unconfirmed
+        Equal("1855024215", rule.Observe([m, w])!.TitleId);
+        Equal("1653696130", rule.Alternatives.Single().TitleId);            // both confirmed: a question
+        rule.Observe([w, mHeld]);
+        Equal(0, rule.Alternatives.Count);                                  // held: the service said it left
+        rule.Observe([w]);
+        Equal(0, rule.Alternatives.Count);
+        rule.Observe([m, w]);
+        Equal(0, rule.Alternatives.Count);                                  // the flap: one read
+
+        // The flap persisting a second read is, by the rule, a relaunch: Mahjong takes over and
+        // Warhammer becomes the alternative — the exact case presence cannot settle and the
+        // question exists for. His pick overrules it, holds whatever the service order, and
+        // releases when the other side leaves.
+        Equal("1653696130", rule.Observe([m, w])!.TitleId);
+        Equal("1855024215", rule.Alternatives.Single().TitleId);
+        Equal("1855024215", rule.Pin("1855024215")!.TitleId);
+        Equal("1855024215", rule.PinnedId);
+        Equal("1653696130", rule.Alternatives.Single().TitleId);            // the sides swap
+        Equal("1855024215", rule.Observe([m, w])!.TitleId);                // the rule alone would say Mahjong
+        Equal("1855024215", rule.Observe([w, m])!.TitleId);
+        Equal("1855024215", rule.Observe([w])!.TitleId);                   // the other side left: sole, released
+        True(rule.PinnedId is null);
+        Equal("1855024215", rule.Observe([w, m])!.TitleId);                // back for one read: deferred
+        True(rule.Pin("999999") is null);                                  // not listed: nothing to answer
+        True(rule.PinnedId is null);
+        Equal("1653696130", rule.Observe([w, m])!.TitleId);                // confirmed and newer again
+        Equal("1855024215", rule.Alternatives.Single().TitleId);
+        Equal("1653696130", rule.Pin("1653696130")!.TitleId);              // pinning the current primary holds it too
+        Equal("1653696130", rule.PinnedId);
+        Equal("1653696130", rule.Observe([m, w])!.TitleId);
+        Equal("1855024215", rule.Observe([w])!.TitleId);                   // the PINNED title left: released
+        True(rule.PinnedId is null);
+        True(rule.Pin("1855024215") is null);                              // a sole title has nothing to answer
+
+        // The pinned title leaving while two OTHERS remain (three listed at once) releases the pin
+        // too, and the rule resumes: the confirmed survivor is primary, the newcomer is deferred.
+        var x = T("111111111", "A third game");
+        rule.Observe([w, m]);
+        Equal("1653696130", rule.Observe([w, m])!.TitleId);
+        Equal("1855024215", rule.Pin("1855024215")!.TitleId);
+        Equal("1653696130", rule.Observe([m, x])!.TitleId);
+        True(rule.PinnedId is null);
+        Equal("111111111", rule.Deferred.Single());
+        Equal(0, rule.Alternatives.Count);
+
+        rule.Reset();
+        True(rule.PinnedId is null);
+        Equal(0, rule.Alternatives.Count);
+
+        // The view model: the banner line and ONE toast per overlap, nothing on the flap.
+        var toasts = new List<(string Primary, string Other)>();
+        var observed = new List<string>();
+        await using (var xbox = new XboxViewModel { NowPlayingToastPresenter = static (_, _, _, _) => { } })
+        {
+            xbox.WhichGameToastPresenter = (primary, other, _, _) => toasts.Add((primary.Name, other.Name));
+            xbox.ActiveGameObserved = (key, _) => observed.Add(key ?? "-");
+            xbox.OnPresenceChanged(P(m));
+            xbox.OnPresenceChanged(P(m, w));
+            True(!xbox.HasAlsoActive);
+            Equal(0, toasts.Count);
+            xbox.OnPresenceChanged(P(m, w));
+            True(xbox.HasAlsoActive);
+            Equal("Also listed as active: Microsoft Mahjong", xbox.AlsoActiveText);
+            Equal("1653696130", xbox.AlsoActiveTitleId);
+            Equal(1, toasts.Count);
+            Equal(("Warhammer 40,000: Space Marine 2", "Microsoft Mahjong"), toasts[0]);
+            xbox.OnPresenceChanged(P(m, w));
+            Equal(1, toasts.Count);                                        // the same overlap asks once
+            xbox.OnPresenceChanged(P(w, mHeld));
+            True(!xbox.HasAlsoActive);
+            Equal("", xbox.AlsoActiveText);
+            True(xbox.AlsoActiveTitleId is null);
+            xbox.OnPresenceChanged(P(w));
+            xbox.OnPresenceChanged(P(m, w));                               // the flap
+            True(!xbox.HasAlsoActive);
+            Equal(1, toasts.Count);
+        }
+
+        // The pick, through the banner line's command: banner and recorder follow it and it holds.
+        toasts.Clear();
+        observed.Clear();
+        await using (var xbox = new XboxViewModel { NowPlayingToastPresenter = static (_, _, _, _) => { } })
+        {
+            xbox.WhichGameToastPresenter = (primary, other, _, _) => toasts.Add((primary.Name, other.Name));
+            xbox.ActiveGameObserved = (key, _) => observed.Add(key ?? "-");
+            xbox.OnPresenceChanged(P(w));
+            xbox.OnPresenceChanged(P(m, w));
+            xbox.OnPresenceChanged(P(m, w));                               // a genuine relaunch: Mahjong takes over
+            True(xbox.CurrentlyPlayingText.Contains("Mahjong", StringComparison.Ordinal));
+            Equal("1855024215", xbox.AlsoActiveTitleId);
+            Equal(1, toasts.Count);
+            Equal(("Microsoft Mahjong", "Warhammer 40,000: Space Marine 2"), toasts[0]);
+            xbox.ChooseRunningGameCommand.Execute("1855024215");
+            True(xbox.CurrentlyPlayingText.Contains("Warhammer", StringComparison.Ordinal));
+            Equal("1855024215", observed[^1]);
+            Equal("1653696130", xbox.AlsoActiveTitleId);                  // the line now offers the way back
+            Equal(1, toasts.Count);                                        // the same overlap: no second question
+            xbox.OnPresenceChanged(P(m, w));
+            True(xbox.CurrentlyPlayingText.Contains("Warhammer", StringComparison.Ordinal));
+            Equal("1855024215", observed[^1]);
+            xbox.OnPresenceChanged(P(w));
+            True(!xbox.HasAlsoActive);
+            xbox.ChooseRunningGameCommand.Execute("1653696130");           // the overlap is over: ignored
+            True(xbox.CurrentlyPlayingText.Contains("Warhammer", StringComparison.Ordinal));
+            Equal("1855024215", observed[^1]);
+        }
+
+        // Wiring pins.
+        var app = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var mainXaml = File.ReadAllText(Path.Combine(app, "MainWindow.xaml"));
+        True(mainXaml.Contains("Visibility=\"{Binding HasAlsoActive, Converter={StaticResource BoolToVis}}\"", StringComparison.Ordinal));
+        True(mainXaml.Contains("Text=\"{Binding AlsoActiveText}\"", StringComparison.Ordinal));
+        True(mainXaml.Contains("Content=\"I'm playing this one\"", StringComparison.Ordinal));
+        True(mainXaml.Contains("Command=\"{Binding ChooseRunningGameCommand}\" CommandParameter=\"{Binding AlsoActiveTitleId}\"", StringComparison.Ordinal));
+        var toastXaml = File.ReadAllText(Path.Combine(app, "Views", "NotificationWindow.xaml"));
+        True(toastXaml.Contains("x:Name=\"ChoicePanel\" Visibility=\"Collapsed\"", StringComparison.Ordinal));
+        True(toastXaml.Contains("x:Name=\"ChoiceFirst\"", StringComparison.Ordinal));
+        True(toastXaml.Contains("x:Name=\"ChoiceSecond\"", StringComparison.Ordinal));
+        var toastCode = File.ReadAllText(Path.Combine(app, "Views", "NotificationWindow.xaml.cs"));
+        True(toastCode.Contains("public static void ShowWhichGame(XboxGameChoice current, XboxGameChoice other, string? iconUrl,", StringComparison.Ordinal));
+        Equal(2, toastCode.Split("if (!_nowPlayingEnabled) return;").Length - 1);   // both now-playing toasts gate on the one setting
+        var vm = File.ReadAllText(Path.Combine(app, "ViewModels", "XboxViewModel.cs"));
+        True(vm.Contains("= Views.NotificationWindow.ShowWhichGame;", StringComparison.Ordinal));
+        True(vm.Contains("private void ChooseRunningGame(string? titleId)", StringComparison.Ordinal));
+        True(vm.Contains("UpdateAlsoActive();", StringComparison.Ordinal));
     }
 
     // Xbox artwork at discovery (0.54.32; owner direction 5 September 2026: box art "without

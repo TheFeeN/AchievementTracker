@@ -155,6 +155,18 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.54.36 — "which game are you playing?" (the owner's design, 5 September 2026: a popup to
+        // settle the one case presence cannot — two titles both confirmed active at once).
+        new ReleaseNote(
+            "0.54.36",
+            new DateOnly(2026, 9, 5),
+            Features:
+            [
+                new NoteItem("When Xbox lists two games as active at the same time, the app now asks which one you are playing: a popup with both names, and an \"Also listed as active\" line under the Now playing banner with a button to switch. Your answer holds while both stay listed and clears on its own when either one goes.", InTesting: true),
+            ],
+            Fixes: [],
+            Improvements: []),
+
         // 0.54.35 — the primary among several active Xbox titles (owner-reported 5 September 2026:
         // a closed title re-listed by presence stole the banner and split his session).
         new ReleaseNote(

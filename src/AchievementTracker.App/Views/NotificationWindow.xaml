@@ -31,6 +31,17 @@
                 <TextBlock x:Name="SyncText" Text="detected locally, syncing to Steam…"
                            Foreground="{DynamicResource TextMuted}" FontSize="10" FontStyle="Italic"
                            Margin="0,2,0,0" Visibility="Collapsed" />
+                <!-- 0.54.36: "which game are you playing?" — two Xbox titles confirmed active at
+                     once and the rule had to pick one. Hidden on every other toast; the
+                     code-behind fills the two names and the window grows to fit. -->
+                <StackPanel x:Name="ChoicePanel" Visibility="Collapsed" Margin="0,6,0,0">
+                    <Button x:Name="ChoiceFirst" Style="{DynamicResource ActionButton}" Padding="8,3"
+                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                            Click="ChoiceFirst_Click" />
+                    <Button x:Name="ChoiceSecond" Style="{DynamicResource ActionButton}" Padding="8,3" Margin="0,4,0,0"
+                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                            Click="ChoiceSecond_Click" />
+                </StackPanel>
             </StackPanel>
         </Grid>
     </Border>
