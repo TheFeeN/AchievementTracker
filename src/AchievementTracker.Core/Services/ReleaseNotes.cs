@@ -163,7 +163,7 @@ public static class ReleaseNotes
             Features: [],
             Fixes:
             [
-                new NoteItem("The Microsoft Store no longer shows up as a game you are playing on the console.", InTesting: true),
+                new NoteItem("The Microsoft Store no longer shows up as a game you are playing on the console."),
             ],
             Improvements: []),
 
