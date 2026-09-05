@@ -1025,6 +1025,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
             await FetchPlaytimesAsync(accountId, live, operation.Token);
             if (!operation.IsCurrent) return;
             ReplaceGames(_cache.GetXboxGames(accountId));
+            _ = BackfillMissingArtAsync();   // once per install, after the rows exist (0.54.32)
             await RefreshAccountSummaryAsync(operation.Token);
             if (!operation.IsCurrent) return;
             MarkAccountRefreshed();
@@ -1760,6 +1761,18 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
     internal Action<string>? LibraryRowDiscovered { get; set; }
 
     /// <summary>
+    /// A row just gained its artwork from the store catalogue (0.54.32). MainViewModel heals
+    /// the recap cards on it, so a first-ever title's card stops waiting for the next Sync.
+    /// </summary>
+    internal Action<string>? LibraryArtArrived { get; set; }
+
+    /// <summary>Spacing between the one-off backfill's catalogue calls.</summary>
+    internal static readonly TimeSpan ArtBackfillSpacing = TimeSpan.FromSeconds(3);
+
+    /// <summary>Test seam for the backfill's spacing; production is <see cref="Task.Delay(TimeSpan, CancellationToken)"/>.</summary>
+    internal Func<TimeSpan, CancellationToken, Task> ArtBackfillDelay { get; set; } = Task.Delay;
+
+    /// <summary>
     /// MainViewModel's recorder-suspension hook (`U-TIMERRUNSON`, owner decision
     /// 9 Aug 2026): raised when this platform KNOWS its tracking stopped — a reconfigure
     /// tear-down (which is how the auto-sync pause arrives) or a terminal auth failure —
@@ -1893,7 +1906,82 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
             + $"{game.AchUnlocked}/{game.AchTotal}, {game.ScoreEarned} of {game.ScoreTotal} G; "
             + "not yet in the synced title history");
         LibraryRowDiscovered?.Invoke(titleId);
+        // The row has no image (presence carries none, the snapshot carries none): one
+        // catalogue call fills it now instead of at the next Sync (0.54.32).
+        _ = FetchArtAsync(row, "Library.Art");
         return row;
+    }
+
+    /// <summary>
+    /// One catalogue call for an artless row (0.54.32, owner direction 5 September 2026: box
+    /// art "without doing a full account sync"). Only an EMPTY icon is ever filled — the
+    /// title-history walk's own image keeps precedence at the next Sync — and a row the
+    /// catalogue cannot name stays artless, logged, never retried by this path. Fail-soft:
+    /// nothing here may cost the list its row or the session its card.
+    /// </summary>
+    [SuppressMessage("Design", "CA1031", Justification =
+        "Artwork is decoration: any failure is logged and the row simply keeps no image.")]
+    private async Task FetchArtAsync(XboxGameItemViewModel row, string operation)
+    {
+        if (_client is not { } client || _cache is null || _settings.XboxXuid is not { } xuid) return;
+        if (!string.IsNullOrEmpty(row.IconUrl)) return;
+        try
+        {
+            var url = await client.GetTitleArtAsync(row.TitleId);
+            if (url is null)
+            {
+                DiagnosticLog.Current.WriteNote("Xbox", operation,
+                    $"{row.TitleId} ({row.Name}): the store catalogue has no artwork for it");
+                return;
+            }
+            var cache = _cache;
+            var filled = await Task.Run(() => cache.FillXboxIconUrl(xuid, row.TitleId, url));
+            if (filled && string.IsNullOrEmpty(row.IconUrl))
+            {
+                row.IconUrl = url;
+                LibraryArtArrived?.Invoke(row.TitleId);
+            }
+            DiagnosticLog.Current.WriteNote("Xbox", operation,
+                $"{row.TitleId} ({row.Name}): artwork from the store catalogue"
+                + (filled ? "" : " (the row already had an image)"));
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLog.Current.WriteException("Xbox", operation, ex, severity: "Info");
+        }
+    }
+
+    /// <summary>
+    /// The one-off backfill (owner decision 5 September 2026: "backfill the 38"): after a
+    /// library sync, every row still without an image asks the catalogue once, spaced by
+    /// <see cref="ArtBackfillSpacing"/> through the shared scheduler, and the pass is
+    /// recorded in settings so it never repeats. Rows the catalogue cannot name stay artless
+    /// until a Sync brings an image. Fire-and-forget from the sync path; fail-soft.
+    /// </summary>
+    [SuppressMessage("Design", "CA1031", Justification =
+        "A backfill is decoration: any failure is logged and the pass simply ends.")]
+    private async Task BackfillMissingArtAsync()
+    {
+        if (_settings.XboxArtBackfillCompletedAt is not null || _client is null || _cache is null) return;
+        try
+        {
+            var artless = Games.Where(g => string.IsNullOrEmpty(g.IconUrl)).ToList();
+            DiagnosticLog.Current.WriteNote("Xbox", "Library.ArtBackfill",
+                $"{artless.Count} row(s) without artwork; asking the store catalogue once each");
+            foreach (var row in artless)
+            {
+                await FetchArtAsync(row, "Library.ArtBackfill");
+                await ArtBackfillDelay(ArtBackfillSpacing, CancellationToken.None);
+            }
+            _settings.XboxArtBackfillCompletedAt = PresenceNow();
+            SettingsStore.Save(_settings);
+            DiagnosticLog.Current.WriteNote("Xbox", "Library.ArtBackfill",
+                $"done; {Games.Count(g => string.IsNullOrEmpty(g.IconUrl))} row(s) remain without artwork");
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLog.Current.WriteException("Xbox", "Library.ArtBackfill", ex, severity: "Warning");
+        }
     }
 
     internal void ClearPresenceForReconfigure()

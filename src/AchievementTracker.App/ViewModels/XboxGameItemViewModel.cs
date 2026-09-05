@@ -15,7 +15,7 @@ public partial class XboxGameItemViewModel : ObservableObject
     {
         TitleId = game.TitleId;
         Name = game.Name;
-        IconUrl = game.IconUrl;
+        iconUrl = game.IconUrl;
         lastPlayedUnix = game.LastPlayed?.ToUnixTimeSeconds() ?? 0;
         achievementUnlocked = game.AchUnlocked;
         achievementTotal = game.AchTotal;
@@ -42,7 +42,9 @@ public partial class XboxGameItemViewModel : ObservableObject
 
     public string TitleId { get; }
     public string Name { get; }
-    public string? IconUrl { get; }
+    /// <summary>Observable since 0.54.32: a row discovered artless gains its catalogue image in place.</summary>
+    [ObservableProperty]
+    private string? iconUrl;
 
     /// <summary>Unix time the title was last played (0 = unknown). Drives list order;
     /// observable so a presence-driven advance can re-sort the list in-session.</summary>

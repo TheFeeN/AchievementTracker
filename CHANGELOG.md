@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.54.31`, 5 September 2026.**
+**Latest build: `0.54.32`, 5 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -149,6 +149,15 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.54.32`) **Xbox artwork arrives at first play**
+
+  A game you had never played before joined your Xbox list from its first achievement
+  check, with no picture, and stayed that way until the next Sync: neither presence nor the
+  achievement data carries the artwork. The app now asks the store catalogue for it the
+  moment the game appears, one small request per new game, and the session summary picks
+  the picture up as soon as it lands. Games already in your list with no artwork are filled
+  in once, quietly, after your next Sync. Nothing changes for games that already have one.
 
 - (`0.54.31`) **Colour changes preview in full**
 

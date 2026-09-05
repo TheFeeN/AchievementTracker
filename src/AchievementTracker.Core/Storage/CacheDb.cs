@@ -2289,6 +2289,27 @@ public sealed class CacheDb
         return value is string icon && icon.Length > 0 ? icon : null;
     }
 
+    /// <summary>
+    /// Fills a row's icon ONLY when it has none (0.54.32, the catalogue artwork): the
+    /// title-history walk's own image is never overwritten here, and the no-shrink guard in
+    /// <see cref="UpsertXboxGames"/> keeps this one from being wiped by an artless response
+    /// later. True when a row was filled.
+    /// </summary>
+    public bool FillXboxIconUrl(string accountId, string titleId, string iconUrl)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            UPDATE xbox_games_v2 SET icon_url = $icon
+            WHERE account_id = $account AND title_id = $title COLLATE NOCASE
+              AND IFNULL(icon_url, '') = ''
+            """;
+        cmd.Parameters.AddWithValue("$icon", iconUrl);
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$title", titleId);
+        return cmd.ExecuteNonQuery() == 1;
+    }
+
     public IReadOnlyList<Xbox.XboxGame> GetXboxGames(string accountId)
     {
         var games = new List<Xbox.XboxGame>();

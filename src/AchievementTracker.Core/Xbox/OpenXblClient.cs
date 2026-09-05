@@ -308,6 +308,22 @@ public sealed class OpenXblClient : IXboxDataSource
     public Task<XboxSnapshot> GetAchievementsAsync(string xuid, string titleId, int expectedTotal = 0, CancellationToken ct = default) =>
         ParseGuardAsync("Achievements", () => GetAchievementsCoreAsync(xuid, titleId, expectedTotal, ct));
 
+    /// <summary>
+    /// <c>GET marketplace/title/{titleId}</c> (0.54.32): the store catalogue product for an Xbox
+    /// title id, reduced to one display URL by <see cref="XboxTitleArt.Pick"/>. One request,
+    /// through the shared scheduler like every other call; null when the catalogue has no
+    /// usable image, which the caller treats as "leave the row artless".
+    /// </summary>
+    public Task<string?> GetTitleArtAsync(string titleId, CancellationToken ct = default) =>
+        ParseGuardAsync("TitleArt", () => GetTitleArtCoreAsync(titleId, ct));
+
+    private async Task<string?> GetTitleArtCoreAsync(string titleId, CancellationToken ct)
+    {
+        using var doc = await GetAsync($"marketplace/title/{Uri.EscapeDataString(titleId)}", ct)
+            .ConfigureAwait(false);
+        return XboxTitleArt.Pick(doc.RootElement);
+    }
+
     private async Task<XboxSnapshot> GetAchievementsCoreAsync(string xuid, string titleId, int expectedTotal, CancellationToken ct)
     {
         var legacyKey = $"{xuid}:{titleId}";

@@ -496,6 +496,7 @@ internal static partial class Program
             ("Tooltips and dialogs draw the app theme, and no native message box remains", CheckThemedTooltipsAndDialogsAsync),
             ("A light background flips the whole palette by the brightness rule", CheckBrightnessRulePaletteAsync),
             ("Every themed brush is a live reference, so a colour change previews in full", CheckThemedBrushesAreLiveAsync),
+            ("A first-ever Xbox title gets its artwork from the store catalogue, once, and the card heals", CheckXboxTitleArtAtDiscoveryAsync),
         };
 
         foreach (var check in checks)
@@ -15564,6 +15565,162 @@ internal static partial class Program
         Equal("#D0121214", dark.Scrim.ToString());
         return Task.CompletedTask;
     }
+
+    // Xbox artwork at discovery (0.54.32; owner direction 5 September 2026: box art "without
+    // doing a full account sync"). A title that joins the library from its first achievement
+    // snapshot has no image, because presence carries none and neither does the achievements
+    // response (probed). OpenXBL's marketplace/title/{titleId} returns the store product with
+    // BoxArt/Poster/TitledHeroArt/Logo images as PROTOCOL-RELATIVE URIs (probed). The picker
+    // prefers BoxArt and every candidate crosses IconUrlPolicy; the view model makes ONE call
+    // per artless discovered row, fills only an EMPTY icon, and raises LibraryArtArrived so
+    // MainViewModel heals the recap cards. The one-off backfill asks once for every artless
+    // row after a library sync and records the pass so it never repeats.
+    //
+    // Deliberate breaks: prefer Poster over BoxArt; forget the https prefix; skip the policy;
+    // overwrite an existing icon; call twice for one row; backfill on every launch.
+    private const string CatalogueFixture = """
+        {"code":200,"content":{"Products":[{"ProductId":"9NBLGGH4T7X4","LocalizedProperties":[
+          {"ProductTitle":"New Game","Images":[
+            {"ImagePurpose":"Screenshot","Uri":"//store-images.s-microsoft.com/image/apps.1.shot"},
+            {"ImagePurpose":"Poster","Uri":"//store-images.s-microsoft.com/image/apps.1.poster"},
+            {"ImagePurpose":"BoxArt","Uri":"//store-images.s-microsoft.com/image/apps.1.box"}]}]}]}}
+        """;
+
+    private static Task CheckXboxTitleArtAtDiscoveryAsync() => RunOnDispatcherAsync(async () =>
+    {
+        // The picker, on the probed shape.
+        static JsonElement Content(string envelope)
+        {
+            using var doc = JsonDocument.Parse(envelope);
+            return doc.RootElement.GetProperty("content").Clone();
+        }
+        const string box = "https://store-images.s-microsoft.com/image/apps.1.box";
+        Equal(box, XboxTitleArt.Pick(Content(CatalogueFixture)));
+        const string posterOnly = """
+            {"code":200,"content":{"Products":[{"LocalizedProperties":[{"Images":[
+              {"ImagePurpose":"Screenshot","Uri":"//store-images.s-microsoft.com/image/apps.1.shot"},
+              {"ImagePurpose":"Poster","Uri":"//store-images.s-microsoft.com/image/apps.1.poster"}]}]}]}}
+            """;
+        Equal("https://store-images.s-microsoft.com/image/apps.1.poster", XboxTitleArt.Pick(Content(posterOnly)));
+        // A BoxArt off the allow-list is refused and the next purpose is taken.
+        const string evilBox = """
+            {"code":200,"content":{"Products":[{"LocalizedProperties":[{"Images":[
+              {"ImagePurpose":"BoxArt","Uri":"//evil.example.com/box"},
+              {"ImagePurpose":"Poster","Uri":"//store-images.s-microsoft.com/image/apps.1.poster"}]}]}]}}
+            """;
+        Equal("https://store-images.s-microsoft.com/image/apps.1.poster", XboxTitleArt.Pick(Content(evilBox)));
+        const string screenshotsOnly = """
+            {"code":200,"content":{"Products":[{"LocalizedProperties":[{"Images":[
+              {"ImagePurpose":"Screenshot","Uri":"//store-images.s-microsoft.com/image/apps.1.shot"}]}]}]}}
+            """;
+        True(XboxTitleArt.Pick(Content(screenshotsOnly)) is null);
+        True(XboxTitleArt.Pick(Content("""{"code":200,"content":{}}""")) is null);
+        True(XboxTitleArt.Pick(Content("""{"code":200,"content":[]}""")) is null);
+        Equal("https://store-images.s-microsoft.com/image/x", XboxTitleArt.Normalize("//store-images.s-microsoft.com/image/x"));
+        Equal("https://store-images.s-microsoft.com/image/x", XboxTitleArt.Normalize("http://store-images.s-microsoft.com/image/x"));
+        True(XboxTitleArt.Normalize("//evil.example.com/x") is null);
+        True(XboxTitleArt.Normalize("   ") is null);
+
+        await WithCacheAsync(async cache =>
+        {
+            const string xuid = "446655";
+            var now = new DateTimeOffset(2026, 9, 5, 15, 30, 0, TimeSpan.Zero);
+            var handler = new PathRoutedJsonHandler(path =>
+                path.Contains("/marketplace/title/t-c", StringComparison.OrdinalIgnoreCase) ? """{"content":{},"code":200}"""
+                : path.Contains("/marketplace/title/", StringComparison.OrdinalIgnoreCase) ? CatalogueFixture
+                : path.Contains("/x360/", StringComparison.OrdinalIgnoreCase) ? """{"content":{"achievements":[]},"code":200}"""
+                : path.Contains("achievements", StringComparison.OrdinalIgnoreCase) ? """{"content":{"achievements":[]},"code":200}"""
+                : path.Contains("titleHistory", StringComparison.OrdinalIgnoreCase) ? """{"content":{"titles":[]},"code":200}"""
+                : """{"content":{},"code":200}""");
+            int ArtCalls() { lock (handler.Paths) return handler.Paths.Count(p => p.Contains("/marketplace/title/", StringComparison.OrdinalIgnoreCase)); }
+
+            // Discovery: a first-ever title's row is created artless, then filled by ONE call.
+            var settings = new AppSettings { XboxXuid = xuid, XboxAutoSyncPaused = true };
+            SettingsStore.SetXboxApiKey(settings, "key");
+            var arrived = new List<string>();
+            var artArrived = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            await using (var xbox = new XboxViewModel
+            {
+                ClientFactory = _ => new OpenXblClient(new HttpClient(handler), "key",
+                    new XboxRequestScheduler(burstCapacity: 1000, requestsPerHour: 1_000_000)),
+                NowPlayingToastPresenter = static (_, _, _, _) => { },
+                PresenceNow = () => now,
+            })
+            {
+                await xbox.InitializeAsync(settings, cache);
+                xbox.LibraryArtArrived = key => { arrived.Add(key); artArrived.TrySetResult(true); };
+                xbox.OnPresenceChanged(new XboxPresence(true, [new XboxActiveTitle("t-new", "New Game", "PC")]));
+                xbox.OnStateRefreshed(UnlistedSnapshot("t-new", unlocked: 1));
+                var row = xbox.Games.Single();
+                True(await Task.WhenAny(artArrived.Task, Task.Delay(10_000)) == artArrived.Task);
+                Equal(box, row.IconUrl);
+                Equal(box, cache.GetXboxTitleIconUrl(xuid, "t-new"));
+                Equal(1, ArtCalls());
+                Equal(1, arrived.Count);
+                Equal("t-new", arrived[0]);
+                // The same title again: the row has its image, so no second call.
+                xbox.OnStateRefreshed(UnlistedSnapshot("t-new", unlocked: 2));
+                await Task.Delay(200);
+                Equal(1, ArtCalls());
+                // The next Sync's own image wins; an artless Sync answer keeps ours.
+                cache.UpsertXboxGames(xuid, [new XboxGame("t-new", "New Game", "https://images-eds-ssl.xboxlive.com/image?url=sync", now, 2, 3, 20, 60)]);
+                Equal("https://images-eds-ssl.xboxlive.com/image?url=sync", cache.GetXboxTitleIconUrl(xuid, "t-new"));
+                cache.UpsertXboxGames(xuid, [new XboxGame("t-new", "New Game", null, now, 2, 3, 20, 60)]);
+                Equal("https://images-eds-ssl.xboxlive.com/image?url=sync", cache.GetXboxTitleIconUrl(xuid, "t-new"));
+                True(!cache.FillXboxIconUrl(xuid, "t-new", box));   // never overwrites an existing icon
+            }
+
+            // The one-off backfill: only artless rows are asked, once, and the pass is recorded.
+            // t-c is a title the catalogue cannot name: it stays artless, which is what makes a
+            // backfill that forgot it already ran VISIBLE on the next launch.
+            cache.UpsertXboxGames(xuid, [
+                new XboxGame("t-a", "Artless A", null, now, 0, 0, 0, 0),
+                new XboxGame("t-b", "Has Art", "https://store-images.s-microsoft.com/image/apps.b", now, 0, 0, 0, 0),
+                new XboxGame("t-c", "Unknown To The Store", null, now, 0, 0, 0, 0),
+            ]);
+            var settings2 = new AppSettings { XboxXuid = xuid, XboxAutoSyncPaused = false };
+            SettingsStore.SetXboxApiKey(settings2, "key");
+            var before = ArtCalls();
+            await using (var xbox = new XboxViewModel
+            {
+                ClientFactory = _ => new OpenXblClient(new HttpClient(handler), "key",
+                    new XboxRequestScheduler(burstCapacity: 1000, requestsPerHour: 1_000_000)),
+                NowPlayingToastPresenter = static (_, _, _, _) => { },
+                PresenceNow = () => now,
+                ArtBackfillDelay = static (_, _) => Task.CompletedTask,
+            })
+            {
+                await xbox.InitializeAsync(settings2, cache);
+                var deadline = DateTime.UtcNow.AddSeconds(10);
+                while (settings2.XboxArtBackfillCompletedAt is null && DateTime.UtcNow < deadline) await Task.Delay(50);
+                Equal(now, settings2.XboxArtBackfillCompletedAt);
+                Equal(before + 2, ArtCalls());   // t-a and t-c; t-b already had art, t-new has the sync's
+                Equal(box, cache.GetXboxTitleIconUrl(xuid, "t-a"));
+                Equal(box, xbox.Games.Single(g => g.TitleId == "t-a").IconUrl);
+                Equal("https://store-images.s-microsoft.com/image/apps.b", cache.GetXboxTitleIconUrl(xuid, "t-b"));
+                True(cache.GetXboxTitleIconUrl(xuid, "t-c") is null);
+            }
+            // Recorded, so a second launch asks for nothing.
+            await using (var xbox = new XboxViewModel
+            {
+                ClientFactory = _ => new OpenXblClient(new HttpClient(handler), "key",
+                    new XboxRequestScheduler(burstCapacity: 1000, requestsPerHour: 1_000_000)),
+                NowPlayingToastPresenter = static (_, _, _, _) => { },
+                PresenceNow = () => now,
+                ArtBackfillDelay = static (_, _) => Task.CompletedTask,
+            })
+            {
+                await xbox.InitializeAsync(settings2, cache);
+                await Task.Delay(300);
+                Equal(before + 2, ArtCalls());   // t-c is still artless, and still not asked again
+            }
+        });
+
+        // The card heals on arrival: MainViewModel wires the event to the recap heal.
+        var main = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
+            "src", "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
+        True(main.Contains("Xbox.LibraryArtArrived = _ => RefreshRecapHistory();", StringComparison.Ordinal));
+    });
 
     // Context menus draw the app theme, not Windows' stock light chrome
     // (0.54.18, owner screenshot the day the tag menu shipped). Implicit styles,

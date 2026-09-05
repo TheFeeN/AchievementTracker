@@ -152,6 +152,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         // latch while there was no row to show; releasing it lets the re-report that follows
         // open the game as any other session start would.
         Xbox.LibraryRowDiscovered = key => ReleaseAutoOpenLatch("Xbox", key);
+        // 0.54.32: a row that just gained its catalogue artwork re-renders every card built
+        // from it, so a first-ever title's recap shows its box art without a Sync or restart.
+        Xbox.LibraryArtArrived = _ => RefreshRecapHistory();
         // 0.54.8: a PlayStation session that started under the presence id (no trophy row
         // yet) is re-identified, not ended, when its NPWR row appears.
         Psn.ActiveGameRekeyed = (from, to, name) => RekeySession("PlayStation", from, to, name);

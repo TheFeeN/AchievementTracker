@@ -155,6 +155,18 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.54.32 — Xbox artwork at discovery (owner direction, 5 September 2026: box art
+        // "without doing a full account sync"; probes found OpenXBL's marketplace/title lookup).
+        new ReleaseNote(
+            "0.54.32",
+            new DateOnly(2026, 9, 5),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("An Xbox game you play for the first time now gets its artwork straight away, from the store catalogue, instead of waiting for the next Sync. Its session summary picks the picture up as soon as it arrives. Games already in your list with no artwork are filled in once, in the background, after your next Sync.", InTesting: true),
+            ],
+            Improvements: []),
+
         // 0.54.31 — the sweep behind the brightness rule: every themed brush reference is
         // live, so the Settings preview flips the text too, not only the panels.
         new ReleaseNote(

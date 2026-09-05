@@ -237,6 +237,17 @@ public interface IXboxDataSource
     Task<XboxPresence> GetPresenceAsync(string xuid, CancellationToken ct = default);
 
     /// <summary>
+    /// One title's artwork from the store catalogue (0.54.32): the display URL of its BoxArt,
+    /// or the next best of Poster, TitledHeroArt, Logo; null when the catalogue has nothing
+    /// usable. The ONLY way a title that joined the library from its first achievement
+    /// snapshot (0.54.7) can get an image before the next title-history walk, because
+    /// presence carries no image and neither does the achievements response (verified by
+    /// probe, 5 September 2026). Default null so every fake source keeps compiling.
+    /// </summary>
+    Task<string?> GetTitleArtAsync(string titleId, CancellationToken ct = default) =>
+        Task.FromResult<string?>(null);
+
+    /// <summary>
     /// Fetches per-title achievements. <paramref name="expectedTotal"/> is the achievement count
     /// title history reported (0 = unknown), used ONLY to pick the route.
     ///

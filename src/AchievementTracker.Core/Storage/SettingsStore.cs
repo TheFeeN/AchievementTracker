@@ -72,6 +72,14 @@ public sealed class AppSettings
     /// </summary>
     public DateTimeOffset? LastManualBackupAt { get; set; }
 
+    /// <summary>
+    /// When the one-off artwork backfill finished (0.54.32, owner decision 5 September 2026:
+    /// "backfill the 38"). Null until the first library sync on that build has asked the
+    /// store catalogue once for every Xbox row without an image; set afterwards so the pass
+    /// never repeats, whatever the catalogue answered.
+    /// </summary>
+    public DateTimeOffset? XboxArtBackfillCompletedAt { get; set; }
+
     /// <summary>Unlock-calendar streaks opt-in (owner decision, 31 July 2026: off by default).</summary>
     public bool StatsShowStreaks { get; set; }
 
