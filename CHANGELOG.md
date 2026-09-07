@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.54.37`, 7 September 2026.**
+**Latest build: `0.54.38`, 7 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -158,6 +158,12 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.54.38`) **Game recap: the figures no longer run into their labels**
+
+  On the first `0.54.37` card a full date such as "5 September 2026" was wide enough to
+  overlap the "Last unlock" label beside it. Each row on the card now puts the label above
+  the value, and a value wider than its row shrinks to fit instead of spilling over it.
 
 - (`0.54.37`) **Game recap: a card for the whole game, whenever you like**
 

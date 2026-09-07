@@ -106,10 +106,18 @@ public sealed partial class GameCardTemplate : UserControl
     }
 
     /// <summary>
-    /// One boxed row: the label at the left, the value at the right, an optional icon before
-    /// the value (the platinum). Rows share the block's height through star rows, capped so a
-    /// card with two figures does not stretch them into slabs.
+    /// One boxed row: the label over the value, an optional icon before the value (the
+    /// platinum). Rows share the block's height through star rows, capped so a card with two
+    /// figures does not stretch them into slabs.
     /// </summary>
+    /// <remarks>
+    /// <b>Stacked, not side by side (0.54.38).</b> The first live card put "5 September 2026"
+    /// at 34px beside "Last unlock" in a 316px row and the two overlapped (owner-reported
+    /// 7 September 2026, his pick: the label above the value). The value also sits in a
+    /// <see cref="Viewbox"/> that only ever shrinks, so the widest figure the card can carry —
+    /// "12,345 G of 12,345 G" — scales down to the row rather than running out of it. Nothing
+    /// is ever clipped or overlapped; at worst a value is a little smaller than its neighbours.
+    /// </remarks>
     private void AddRow(string label, string value, ImageSource? icon = null, bool valueMuted = false)
     {
         var index = RowsHost.RowDefinitions.Count;
@@ -119,50 +127,51 @@ public sealed partial class GameCardTemplate : UserControl
         {
             Background = ThemeBrush("BgPanel"),
             CornerRadius = new CornerRadius(12),
-            Padding = new Thickness(26, 0, 26, 0),
+            Padding = new Thickness(22, 8, 22, 10),
             MaxHeight = MaxRowHeight,
             // The gap lives on every row but the last, which is only known once the next row
             // arrives — so each row closes the gap of the one before it.
-            Margin = new Thickness(0, index == 0 ? 0 : 14, 0, 0),
+            Margin = new Thickness(0, index == 0 ? 0 : 12, 0, 0),
         };
-        var grid = new Grid();
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.Children.Add(new TextBlock
+        var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        stack.Children.Add(new TextBlock
         {
             Text = label,
-            FontSize = 24,
-            VerticalAlignment = VerticalAlignment.Center,
+            FontSize = 21,
             Foreground = ThemeBrush("TextMuted"),
         });
 
         var valuePanel = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 2, 0, 0),
         };
-        Grid.SetColumn(valuePanel, 1);
         if (icon is not null)
         {
             valuePanel.Children.Add(new Image
             {
                 Source = icon,
-                Width = 44,
-                Height = 44,
-                Margin = new Thickness(0, 0, 12, 0),
+                Width = 40,
+                Height = 40,
+                Margin = new Thickness(0, 0, 10, 0),
                 VerticalAlignment = VerticalAlignment.Center,
             });
         }
         valuePanel.Children.Add(new TextBlock
         {
             Text = value,
-            FontSize = 34,
+            FontSize = 32,
             FontWeight = FontWeights.SemiBold,
             VerticalAlignment = VerticalAlignment.Center,
             Foreground = ThemeBrush(valueMuted ? "TextMuted" : "TextPrimary"),
         });
-        grid.Children.Add(valuePanel);
-        border.Child = grid;
+        stack.Children.Add(new Viewbox
+        {
+            Child = valuePanel,
+            StretchDirection = StretchDirection.DownOnly,
+            HorizontalAlignment = HorizontalAlignment.Left,
+        });
+        border.Child = stack;
         Grid.SetRow(border, index);
         RowsHost.Children.Add(border);
         _rows.Add((label, value));

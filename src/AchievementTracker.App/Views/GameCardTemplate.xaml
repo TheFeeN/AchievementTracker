@@ -62,7 +62,10 @@
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
 
-                <StackPanel Grid.Column="0" Width="300" VerticalAlignment="Center">
+                <!-- 260 wide (0.54.38, from 300): the rows beside it needed the room more
+                     than the ring did — the first live card ran "5 September 2026" into its
+                     label (owner-reported 7 September 2026). -->
+                <StackPanel Grid.Column="0" Width="260" VerticalAlignment="Center">
                     <!-- The completion ring. Withheld outright when the app cannot support
                          the claim (GameCardRing.For) — never drawn as a guess. One arc only:
                          there is no session slice on this card. -->
@@ -90,20 +93,26 @@
                                Margin="0,4,0,0" Foreground="{DynamicResource TextMuted}" />
 
                     <!-- The completion span, the recap card's chip in the recap card's
-                         styling; only ever present while the game IS complete. -->
-                    <Border x:Name="CompletionSpanChip" Margin="0,14,0,0" CornerRadius="6"
-                            Padding="14,7" HorizontalAlignment="Center"
-                            Background="{DynamicResource BgItem}"
-                            BorderThickness="1" BorderBrush="{DynamicResource AccentVivid}">
-                        <TextBlock x:Name="CompletionSpanLabel" FontSize="22" FontWeight="SemiBold"
-                                   Foreground="{DynamicResource AccentVivid}" />
-                    </Border>
+                         styling; only ever present while the game IS complete. The Viewbox
+                         is the width guard: "Platinum in 2 years 11 months" is wider than
+                         this column, and shrinking beats overflowing (0.54.38). -->
+                    <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Center" Margin="0,14,0,0">
+                        <Border x:Name="CompletionSpanChip" CornerRadius="6"
+                                Padding="14,7" HorizontalAlignment="Center"
+                                Background="{DynamicResource BgItem}"
+                                BorderThickness="1" BorderBrush="{DynamicResource AccentVivid}">
+                            <TextBlock x:Name="CompletionSpanLabel" FontSize="22" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource AccentVivid}" />
+                        </Border>
+                    </Viewbox>
                 </StackPanel>
 
                 <!-- One row per figure, built in order by Populate: the platform's own figure
                      first (Gamerscore on Xbox, the platinum on PlayStation), then play time,
-                     first unlock, last unlock. Star rows share the block's height. -->
-                <Grid x:Name="RowsHost" Grid.Column="1" Margin="28,0,0,0" />
+                     first unlock, last unlock. Star rows share the block's height. Each row
+                     is the label OVER the value (owner's pick B, 7 September 2026) — side by
+                     side, a full date and a 34px value did not fit the column. -->
+                <Grid x:Name="RowsHost" Grid.Column="1" Margin="24,0,0,0" />
             </Grid>
         </Grid>
     </Grid>

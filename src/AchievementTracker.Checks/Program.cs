@@ -18173,6 +18173,20 @@ internal static partial class Program
         True(psnVm.Contains("GameRecapRequested?.Invoke(game.NpCommunicationId, game.Name)", StringComparison.Ordinal));
         True(mainVm.Contains("Xbox.GameRecapRequested = (key, name) => ShowGameCard(\"Xbox\", key, name);", StringComparison.Ordinal));
         True(mainVm.Contains("Psn.GameRecapRequested = (key, name) => ShowGameCard(\"PlayStation\", key, name);", StringComparison.Ordinal));
+
+        // 0.54.38 (owner-reported on the first live card: "5 September 2026" ran into "Last
+        // unlock"): every row is the label OVER the value, the value sits in a shrink-only
+        // Viewbox, and the chip has the same guard — nothing on the card can overlap again.
+        var template = File.ReadAllText(Path.Combine(appRoot, "Views", "GameCardTemplate.xaml.cs"));
+        var addRow = template.IndexOf("private void AddRow(", StringComparison.Ordinal);
+        True(addRow >= 0);
+        var addRowBody = template[addRow..];
+        True(addRowBody.Contains("StretchDirection = StretchDirection.DownOnly", StringComparison.Ordinal));
+        True(!addRowBody.Contains("ColumnDefinitions.Add", StringComparison.Ordinal));
+        var templateXaml = File.ReadAllText(Path.Combine(appRoot, "Views", "GameCardTemplate.xaml"));
+        var chip = templateXaml.IndexOf("x:Name=\"CompletionSpanChip\"", StringComparison.Ordinal);
+        var chipGuard = templateXaml.LastIndexOf("<Viewbox StretchDirection=\"DownOnly\"", chip, StringComparison.Ordinal);
+        True(chip >= 0 && chipGuard >= 0 && chip - chipGuard < 200);
         return Task.CompletedTask;
     }
 

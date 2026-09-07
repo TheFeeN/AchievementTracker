@@ -155,6 +155,18 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.54.38 — the game recap card's rows stack the label over the value (owner-reported on the
+        // first live card, 7 September 2026: "5 September 2026" ran into "Last unlock").
+        new ReleaseNote(
+            "0.54.38",
+            new DateOnly(2026, 9, 7),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("On the game recap card, each figure's label now sits above its value instead of beside it, so a long date or a large Gamerscore no longer runs into the label.", InTesting: true),
+            ],
+            Improvements: []),
+
         // 0.54.37 — the game recap card (owner request 5 September 2026, designed 7 September over
         // five mock rounds: layout D, "Game recap" beside Tags, shown in an overlay).
         new ReleaseNote(
