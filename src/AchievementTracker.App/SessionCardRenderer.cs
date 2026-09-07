@@ -40,7 +40,25 @@ public static class SessionCardRenderer
 
         var template = new SessionCardTemplate();
         template.Populate(data, art, platinum);
+        return RenderTemplate(template);
+    }
 
+    /// <summary>
+    /// Draws the GAME recap card (0.54.37) at the same native size, through the same
+    /// off-screen path — one renderer, two templates, so the two cards cannot drift in size,
+    /// backdrop or pixel format.
+    /// </summary>
+    public static BitmapSource Render(GameCardData data, ImageSource? art, ImageSource? platinum = null)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+
+        var template = new GameCardTemplate();
+        template.Populate(data, art, platinum);
+        return RenderTemplate(template);
+    }
+
+    private static BitmapSource RenderTemplate(FrameworkElement template)
+    {
         var size = new Size(SessionCardTemplate.CardWidth, SessionCardTemplate.CardHeight);
         template.Measure(size);
         template.Arrange(new Rect(size));
@@ -89,7 +107,7 @@ public static class SessionCardRenderer
     [SuppressMessage("Design", "CA1031", Justification =
         "Card artwork is cosmetic: any failure must fall back to the flat panel, never fail the export.")]
     public static async Task<ImageSource?> LoadArtAsync(
-        SessionCardData card, CancellationToken ct = default)
+        ICardArtwork card, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(card);
         // Steam's portrait box art does not exist for much of the back catalogue, so the
@@ -116,7 +134,7 @@ public static class SessionCardRenderer
     /// platinum, which the template renders as nothing at all.
     /// </remarks>
     public static async Task<ImageSource?> LoadPlatinumAsync(
-        SessionCardData card, CancellationToken ct = default)
+        ICardArtwork card, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(card);
         if (card.PlatinumIconUrl is not { Length: > 0 } url) return null;

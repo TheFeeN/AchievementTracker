@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.54.36`, 5 September 2026.**
+**Latest build: `0.54.37`, 7 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -158,6 +158,20 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.54.37`) **Game recap: a card for the whole game, whenever you like**
+
+  Every card the app made until now was a session card, produced when a game closed. This
+  build adds a card you ask for: open a game on any platform and press Game recap, beside
+  the Tags button, and the app draws a card for that game's whole history. It shows your
+  completion as a ring, the achievements or trophies you have earned, Gamerscore on Xbox or
+  the platinum on PlayStation, your play time, your first and last unlock, and, once the game
+  is complete, how long it took from the first unlock to the last. The card opens over the
+  page with Copy image, Export PNG and Close; Esc closes it too, and the exported file is
+  named after the game, the platform and the day it was made. It follows the same rules as
+  the session recap: no ring when the total is not known for certain, no play time or dates
+  the platform never reported, and the completion time only when the game is genuinely
+  complete. Nothing is uploaded.
 
 - (`0.54.36`) **Two games listed at once: the app asks which one you are playing**
 

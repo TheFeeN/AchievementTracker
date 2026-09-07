@@ -220,8 +220,8 @@ public sealed partial class SessionCardTemplate : UserControl
         if (SessionCardText.LifetimeScoreText(data.Lifetime) is { } score)
             AddTile(score, "Gamerscore");
         AddPlatinumTile(data, platinum);
-        if (SessionCardText.PlaytimeText(data.Lifetime) is { } played)
-            AddTile(played.Replace(" played", "", StringComparison.Ordinal), "Play time");
+        if (SessionCardText.PlaytimeValue(data.Lifetime) is { } played)
+            AddTile(played, "Play time");
 
         // Collapsed, not Hidden: a hidden Border still reserves its height and its 18px top
         // margin, which would leave a gap between the tiles and the first-unlock line on every
@@ -354,8 +354,9 @@ public sealed partial class SessionCardTemplate : UserControl
     /// An arc of the circle starting at 12 o'clock and sweeping clockwise. A zero sweep
     /// returns null rather than a degenerate segment, so a session that earned nothing
     /// leaves the bright slice genuinely absent instead of painting a round-capped dot.
+    /// Shared with the game recap card's ring (0.54.37).
     /// </summary>
-    private static Geometry? Arc(Point centre, double radius, double startFraction, double sweepFraction)
+    internal static Geometry? Arc(Point centre, double radius, double startFraction, double sweepFraction)
     {
         if (sweepFraction <= 0) return null;
         if (startFraction + sweepFraction >= 1) return new EllipseGeometry(centre, radius, radius);

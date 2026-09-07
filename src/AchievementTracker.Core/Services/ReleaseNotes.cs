@@ -155,6 +155,18 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.54.37 — the game recap card (owner request 5 September 2026, designed 7 September over
+        // five mock rounds: layout D, "Game recap" beside Tags, shown in an overlay).
+        new ReleaseNote(
+            "0.54.37",
+            new DateOnly(2026, 9, 7),
+            Features:
+            [
+                new NoteItem("Game recap: a shareable card for any game, made whenever you like. Open a game on any platform and press Game recap, beside the Tags button: a card like the session recap but for the whole game, with your completion, the achievements or trophies you have earned, Gamerscore or the platinum, play time, your first and last unlock, and how long the game took once it is complete. Copy it or save it as a PNG. Nothing is uploaded.", InTesting: true),
+            ],
+            Fixes: [],
+            Improvements: []),
+
         // 0.54.36 — "which game are you playing?" (the owner's design, 5 September 2026: a popup to
         // settle the one case presence cannot — two titles both confirmed active at once).
         new ReleaseNote(

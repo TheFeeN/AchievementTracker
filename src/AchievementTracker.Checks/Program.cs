@@ -430,6 +430,10 @@ internal static partial class Program
             ("A cached Steam load cannot seal the row or lower its counts", CheckCachedSteamLoadCannotZeroTheRowAsync),
             ("A Steam session's played time survives an app restart", CheckSteamSessionSurvivesRestartAsync),
             ("The card shows how long a completed game took, and hides when it cannot", CheckRecapCardCompletionSpanAsync),
+            ("A game recap card claims only what the library supports", CheckGameCardClaimsAsync),
+            ("A game recap card renders every stage on all three platforms", CheckGameCardTemplateAsync),
+            ("Every game pane offers Game recap and the window hosts its overlay", CheckGameCardSurfacesAsync),
+            ("The game recap card and the session card read one lookup", CheckGameCardSharesTheRecapLookupAsync),
             ("A completion span is bookended honestly, and a platinum ends its own run", CheckUnlockSpanBookendsAsync),
             ("An interrupted session resumes instead of ending", CheckSessionResumeAsync),
             ("A resumed session excludes the time nothing was running", CheckSessionResumeDurationAsync),
@@ -17864,6 +17868,375 @@ internal static partial class Program
         vm.OnGameTotalDiscovered(2, 60);
         Equal("🏆 ? / 60 · not tracked on this PC yet", fresh.AchievementText);
         return Task.CompletedTask;
+    }
+
+    // 0.54.37 — the game recap card (owner request 5 September 2026, designed 7 September over
+    // five mock rounds; his picks: layout D, "Game recap" beside Tags, an overlay). The card
+    // makes lifetime claims about a whole game, so every refusal the recap card learned applies:
+    // no ring on an unknown or lower-bound total, no "100%" below completion, the completion
+    // word only when the platform calls the game finished, the chip only with complete stamps,
+    // nothing invented for missing play time or dates.
+    private static Task CheckGameCardClaimsAsync()
+    {
+        var made = new DateTimeOffset(2026, 9, 7, 14, 0, 0, TimeSpan.Zero);
+        var first = new DateTimeOffset(2024, 3, 3, 9, 0, 0, TimeSpan.Zero);
+        var last = new DateTimeOffset(2026, 8, 21, 9, 0, 0, TimeSpan.Zero);
+
+        GameCardData Card(
+            string platform, int unlocked, int total, int? playtime = null,
+            DateTimeOffset? firstAt = null, DateTimeOffset? lastAt = null, bool stamped = false,
+            bool lowerBound = false, string? platinumIcon = null, bool platinumHeld = false,
+            int? score = null, int? scoreTotal = null) =>
+            new(platform, "Resident Evil 5", "player",
+                new SessionCardLifetime(unlocked, total, score, scoreTotal, playtime, firstAt)
+                {
+                    LastUnlockAt = lastAt,
+                    UnlockStampsComplete = stamped,
+                },
+                null, lowerBound, made)
+            {
+                PlatinumIconUrl = platinumIcon,
+                PlatinumHeld = platinumHeld,
+            };
+
+        // Below completion: the recap card's rounding, capped at 99, and NEVER a word or a
+        // count under the percentage (the owner's "12 to go" rejection, 7 September 2026).
+        var mostly = GameCardRing.For(Card("Steam", 58, 70));
+        True(mostly.Shown);
+        Equal("83%", mostly.Label);
+        Equal(null, mostly.GainLabel);
+        Equal(0.0, mostly.GainFraction);
+        Equal("99%", GameCardRing.For(Card("Steam", 199, 200)).Label);
+        Equal("58 of 70", GameCardText.CountText(Card("Steam", 58, 70)));
+        Equal("Achievements unlocked", GameCardText.CountCaption(Card("Steam", 58, 70)));
+        Equal(null, GameCardText.CompletionSpanText(Card("Steam", 58, 70, 2480, first, last, stamped: true)));
+
+        // Complete: 100%, the completion word, the chip — and the chip alone needs the stamps.
+        var complete = Card("Steam", 70, 70, 2480, first, last, stamped: true);
+        var ring = GameCardRing.For(complete);
+        Equal("100%", ring.Label);
+        Equal("Complete", ring.GainLabel);
+        Equal(1.0, ring.BaseFraction);
+        Equal("100% in 2 years 5 months", GameCardText.CompletionSpanText(complete));
+        Equal("70 of 70", GameCardText.CountText(complete));
+        var unstamped = Card("Steam", 70, 70, 2480, first, last, stamped: false);
+        Equal("Complete", GameCardRing.For(unstamped).GainLabel);
+        Equal(null, GameCardText.CompletionSpanText(unstamped));
+
+        // An Xbox lower-bound total: no ring, "+" on the count, no chip, not complete even at
+        // count parity — the recap card's refusal, on the card that would shout it loudest.
+        var floor = Card("Xbox", 30, 30, 100, first, last, stamped: true, lowerBound: true,
+            score: 500, scoreTotal: 500);
+        True(!GameCardRing.For(floor).Shown);
+        Equal("30 of 30+", GameCardText.CountText(floor));
+        Equal(null, GameCardText.CompletionSpanText(floor));
+        True(!GameCardText.IsComplete(floor));
+        Equal("500 G of 500 G", SessionCardText.LifetimeScoreText(floor.Lifetime));
+
+        // An unknown total: no ring, and the bare count rather than "3 of 0".
+        True(!GameCardRing.For(Card("Steam", 3, 0)).Shown);
+        Equal("3", GameCardText.CountText(Card("Steam", 3, 0)));
+
+        // PlayStation: a held platinum with DLC outstanding IS complete — "Platinum" under an
+        // honest 83% — and the caption says trophies. A platinum defined but not held is not
+        // complete; a set with no platinum completes at 100% of its trophies.
+        var plat = Card("PlayStation", 50, 60, 900, first, last, stamped: true,
+            platinumIcon: "https://image.api.playstation.com/plat.png", platinumHeld: true);
+        ring = GameCardRing.For(plat);
+        Equal("83%", ring.Label);
+        Equal("Platinum", ring.GainLabel);
+        Equal("Platinum in 2 years 5 months", GameCardText.CompletionSpanText(plat));
+        Equal("Trophies earned", GameCardText.CountCaption(plat));
+        Equal(null, GameCardRing.For(Card("PlayStation", 50, 60,
+            platinumIcon: "https://image.api.playstation.com/plat.png")).GainLabel);
+        Equal("Complete", GameCardRing.For(Card("PlayStation", 12, 12)).GainLabel);
+
+        // Play time and dates: absent means absent — never "0 h", never a blank date.
+        Equal(null, SessionCardText.PlaytimeValue(Card("Steam", 1, 10).Lifetime));
+        Equal("41 h 20 min", SessionCardText.PlaytimeValue(Card("Steam", 1, 10, 2480).Lifetime));
+        Equal("40 min", SessionCardText.PlaytimeValue(Card("Steam", 1, 10, 40).Lifetime));
+        Equal("142 h", SessionCardText.PlaytimeValue(Card("Steam", 1, 10, 8535).Lifetime));
+        Equal("41 h 20 min played", SessionCardText.PlaytimeText(Card("Steam", 1, 10, 2480).Lifetime));
+        Equal(null, GameCardText.FirstUnlockValue(Card("Steam", 1, 10)));
+        Equal(null, GameCardText.LastUnlockValue(Card("Steam", 1, 10)));
+        Equal(SessionCardText.DateText(first), GameCardText.FirstUnlockValue(complete));
+        Equal(SessionCardText.DateText(last), GameCardText.LastUnlockValue(complete));
+
+        // Attribution: name · platform label · the day the card was made; the name drops away.
+        var xbox360 = Card("Xbox", 5, 10) with { PlatformLabel = "Xbox 360" };
+        Equal($"player · Xbox 360 · {SessionCardText.DateText(made)}", GameCardText.Attribution(xbox360));
+        Equal($"Steam · {SessionCardText.DateText(made)}", GameCardText.Attribution(complete with { PlayerName = null }));
+
+        // The file name (owner-approved shape, 7 September 2026), sanitised like the recap's.
+        Equal("Resident Evil 5 - Steam - recap - 07_09_2026.png", GameCardText.FileName(complete));
+        Equal("Resident Evil 5 - PS4 PS5 - recap - 07_09_2026.png",
+            GameCardText.FileName(plat with { PlatformLabel = "PS4/PS5" }));
+        Equal("Game - Steam - recap - 07_09_2026.png",
+            GameCardText.FileName(complete with { GameName = "  " }));
+        return Task.CompletedTask;
+    }
+
+    // 0.54.37 — the template itself, off-screen, on every platform at every stage: the rows it
+    // builds, the ring it draws or withholds, the chip, and a real 1200x675 render through the
+    // shared renderer. The template resolves the palette through FindResource, so the check
+    // supplies the keys App.xaml would.
+    private static async Task CheckGameCardTemplateAsync()
+    {
+        await RunOnStaAsync(() =>
+        {
+            var made = new DateTimeOffset(2026, 9, 7, 14, 0, 0, TimeSpan.Zero);
+            var first = new DateTimeOffset(2024, 3, 3, 9, 0, 0, TimeSpan.Zero);
+            var last = new DateTimeOffset(2026, 8, 21, 9, 0, 0, TimeSpan.Zero);
+
+            static AchievementTracker.App.Views.GameCardTemplate Template()
+            {
+                var template = new AchievementTracker.App.Views.GameCardTemplate();
+                foreach (var key in new[]
+                {
+                    "BgDark", "BgPanel", "BgItem", "TextPrimary", "TextMuted",
+                    "Accent", "AccentVivid", "CardArtVeil",
+                })
+                {
+                    template.Resources[key] = System.Windows.Media.Brushes.Gray;
+                }
+                return template;
+            }
+
+            static IReadOnlyList<string> Labels(AchievementTracker.App.Views.GameCardTemplate t) =>
+                [.. t.Rows.Select(r => r.Label)];
+
+            // Brand new on Steam: a small arc, no word, no chip, three rows.
+            var fresh = new GameCardData("Steam", "Resident Evil 5", "player",
+                new SessionCardLifetime(2, 47, null, null, 40, made)
+                {
+                    LastUnlockAt = made,
+                    UnlockStampsComplete = true,
+                },
+                null, false, made);
+            var template = Template();
+            template.Populate(fresh, null);
+            Equal(System.Windows.Visibility.Visible, template.RingHost.Visibility);
+            Equal("4%", template.RingLabel.Text);
+            Equal(System.Windows.Visibility.Collapsed, template.RingCaption.Visibility);
+            Equal(System.Windows.Visibility.Collapsed, template.CompletionSpanChip.Visibility);
+            Equal("2 of 47", template.CountText.Text);
+            Equal("Play time|First unlock|Last unlock", string.Join("|", Labels(template)));
+            Equal("40 min", template.Rows[0].Value);
+            // No art: the panel is the flat block, the backdrop and veil gone.
+            Equal(System.Windows.Visibility.Collapsed, template.ArtBackdrop.Visibility);
+            Equal(System.Windows.Visibility.Collapsed, template.ArtVeil.Visibility);
+
+            // Complete on Steam: the word, the chip, and a name that fits at full size.
+            var complete = fresh with
+            {
+                Lifetime = new SessionCardLifetime(70, 70, null, null, 2480, first)
+                {
+                    LastUnlockAt = last,
+                    UnlockStampsComplete = true,
+                },
+            };
+            template = Template();
+            template.Populate(complete, null);
+            Equal("100%", template.RingLabel.Text);
+            Equal("Complete", template.RingCaption.Text);
+            Equal(System.Windows.Visibility.Visible, template.RingCaption.Visibility);
+            Equal(System.Windows.Visibility.Visible, template.CompletionSpanChip.Visibility);
+            Equal("100% in 2 years 5 months", template.CompletionSpanLabel.Text);
+            Equal(AchievementTracker.App.Views.SessionCardTemplate.MaxNameFontSize, template.GameNameText.FontSize);
+
+            // Xbox with a lower-bound total: NO ring, the "+" count, a Gamerscore row first,
+            // no play time row when the stats service never reported one.
+            var xbox = new GameCardData("Xbox", "Halo 3", "gamertag",
+                new SessionCardLifetime(30, 30, 500, 1000, null, first)
+                {
+                    LastUnlockAt = last,
+                    UnlockStampsComplete = false,
+                },
+                null, true, made)
+            {
+                PlatformLabel = "Xbox 360",
+            };
+            template = Template();
+            template.Populate(xbox, null);
+            Equal(System.Windows.Visibility.Collapsed, template.RingHost.Visibility);
+            Equal(System.Windows.Visibility.Collapsed, template.CompletionSpanChip.Visibility);
+            Equal("30 of 30+", template.CountText.Text);
+            Equal("Gamerscore|First unlock|Last unlock", string.Join("|", Labels(template)));
+            Equal("500 G of 1,000 G", template.Rows[0].Value);
+            True(template.AttributionText.Text.StartsWith("gamertag · Xbox 360 · ", StringComparison.Ordinal));
+
+            // PlayStation with a platinum: the Platinum row leads with the trophy's own status
+            // word, the caption says trophies, and a long name shrinks rather than clipping.
+            var psn = new GameCardData("PlayStation", "Minecraft: PlayStation®5 Edition — The Complete Collection", "onlineid",
+                new SessionCardLifetime(50, 60, null, null, 900, first)
+                {
+                    LastUnlockAt = last,
+                    UnlockStampsComplete = true,
+                },
+                null, false, made)
+            {
+                PlatformLabel = "PS5",
+                PlatinumIconUrl = "https://image.api.playstation.com/plat.png",
+                PlatinumHeld = true,
+            };
+            template = Template();
+            template.Populate(psn, null);
+            Equal("83%", template.RingLabel.Text);
+            Equal("Platinum", template.RingCaption.Text);
+            Equal("Trophies earned", template.CountCaption.Text);
+            Equal("Platinum|Play time|First unlock|Last unlock", string.Join("|", Labels(template)));
+            Equal("Unlocked", template.Rows[0].Value);
+            Equal("Platinum in 2 years 5 months", template.CompletionSpanLabel.Text);
+            True(template.GameNameText.FontSize < AchievementTracker.App.Views.SessionCardTemplate.MaxNameFontSize);
+            True(template.GameNameText.FontSize >= AchievementTracker.App.Views.SessionCardTemplate.MinNameFontSize);
+
+            // A platinum defined but not held reads "Locked", muted, and the word stays off the ring.
+            template = Template();
+            template.Populate(psn with { PlatinumHeld = false }, null);
+            Equal("Locked", template.Rows[0].Value);
+            Equal(System.Windows.Visibility.Collapsed, template.RingCaption.Visibility);
+            Equal(System.Windows.Visibility.Collapsed, template.CompletionSpanChip.Visibility);
+
+            // The real render, through the one renderer, at the recap card's size. A blank
+            // Application.Current is fine: the backdrop is optional and the template paints
+            // its own background.
+            var rendered = SessionCardRenderer.Render(complete, null);
+            Equal(AchievementTracker.App.Views.GameCardTemplate.CardWidth, rendered.PixelWidth);
+            Equal(AchievementTracker.App.Views.GameCardTemplate.CardHeight, rendered.PixelHeight);
+            Equal(AchievementTracker.App.Views.SessionCardTemplate.CardWidth, AchievementTracker.App.Views.GameCardTemplate.CardWidth);
+            Equal(AchievementTracker.App.Views.SessionCardTemplate.CardHeight, AchievementTracker.App.Views.GameCardTemplate.CardHeight);
+        });
+    }
+
+    // 0.54.37 — the surfaces: a "Game recap" button beside Tags on all THREE panes (the header
+    // must not grow — the 0.54.17 constraint), the overlay in the window with Copy, Export and
+    // Close, the background block that exempts it, Esc closing it before the drawer, and the
+    // dialog's re-block keeping it up while a notice is answered over it.
+    private static Task CheckGameCardSurfacesAsync()
+    {
+        var root = FindRepositoryRoot();
+        var appRoot = Path.Combine(root, "src", "AchievementTracker.App");
+        var xaml = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml"));
+        var window = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml.cs"));
+
+        // Three buttons, each bound to its pane's command and sitting in the same panel as
+        // that pane's tag button.
+        var buttons = 0;
+        var at = 0;
+        foreach (var tagButton in new[] { "SteamTagButton", "XboxTagButton", "PsnTagButton" })
+        {
+            var command = xaml.IndexOf("Command=\"{Binding ShowGameRecapCommand}\"", at, StringComparison.Ordinal);
+            True(command >= 0);
+            var content = xaml.LastIndexOf("Content=\"Game recap\"", command, StringComparison.Ordinal);
+            True(content >= 0 && command - content < 300);
+            var tag = xaml.IndexOf($"x:Name=\"{tagButton}\"", command, StringComparison.Ordinal);
+            True(tag >= 0 && tag - command < 700);
+            buttons++;
+            at = tag;
+        }
+        Equal(3, buttons);
+        True(xaml.IndexOf("Command=\"{Binding ShowGameRecapCommand}\"", at, StringComparison.Ordinal) < 0);
+
+        // The overlay: below the dialog (40), above what's new (30); the image and the three actions.
+        var overlay = xaml.IndexOf("x:Name=\"GameCardOverlay\"", StringComparison.Ordinal);
+        True(overlay >= 0);
+        var overlayEnd = xaml.IndexOf("x:Name=\"ConfirmOverlay\"", overlay, StringComparison.Ordinal);
+        True(overlayEnd > overlay);
+        var overlayXaml = xaml[overlay..overlayEnd];
+        True(overlayXaml.Contains("Panel.ZIndex=\"35\"", StringComparison.Ordinal));
+        True(overlayXaml.Contains("x:Name=\"GameCardImage\"", StringComparison.Ordinal));
+        True(overlayXaml.Contains("Click=\"GameCardCopy_Click\"", StringComparison.Ordinal));
+        True(overlayXaml.Contains("Click=\"GameCardExport_Click\"", StringComparison.Ordinal));
+        True(overlayXaml.Contains("Click=\"GameCardClose_Click\"", StringComparison.Ordinal));
+        True(overlayXaml.Contains("Nothing is uploaded", StringComparison.Ordinal));
+
+        // The window: exempt from the background block, closed by Esc before the drawer, and
+        // kept up by the dialog's re-block.
+        var block = window.IndexOf("private void SetBackgroundBlocked(bool blocked)", StringComparison.Ordinal);
+        True(block >= 0);
+        var exempt = window.IndexOf("child == GameCardOverlay", block, StringComparison.Ordinal);
+        True(exempt >= 0 && exempt - block < 2500);
+        var escCard = window.IndexOf("if (_shownGameCard is not null)", StringComparison.Ordinal);
+        var escDrawer = window.IndexOf("if (_settingsPanel is { } open)", StringComparison.Ordinal);
+        True(escCard >= 0 && escDrawer > escCard);
+        var closeConfirm = window.IndexOf("private void CloseConfirm(bool answer)", StringComparison.Ordinal);
+        True(closeConfirm >= 0);
+        var reblock = window.IndexOf("_settingsPanel is not null || _shownGameCard is not null", closeConfirm, StringComparison.Ordinal);
+        True(reblock >= 0 && reblock - closeConfirm < 600);
+        True(window.Contains("viewModel.GameCardPresenter = card => _ = ShowGameCardAsync(card);", StringComparison.Ordinal));
+
+        // The two polled platforms route through their seams, and the main view model wires both.
+        var xboxVm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "XboxViewModel.cs"));
+        var psnVm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "PsnViewModel.cs"));
+        var mainVm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"));
+        True(xboxVm.Contains("GameRecapRequested?.Invoke(game.TitleId, game.Name)", StringComparison.Ordinal));
+        True(psnVm.Contains("GameRecapRequested?.Invoke(game.NpCommunicationId, game.Name)", StringComparison.Ordinal));
+        True(mainVm.Contains("Xbox.GameRecapRequested = (key, name) => ShowGameCard(\"Xbox\", key, name);", StringComparison.Ordinal));
+        True(mainVm.Contains("Psn.GameRecapRequested = (key, name) => ShowGameCard(\"PlayStation\", key, name);", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
+    // 0.54.37 — one lookup for both cards: the session recap card's lifetime block and the game
+    // recap card's are built by the same method, so the same row yields the same figures, the
+    // same art chain, the same lower-bound verdict and the same generation label on both.
+    private static async Task CheckGameCardSharesTheRecapLookupAsync()
+    {
+        await RunOnStaAsync(() =>
+        {
+            var now = DateTimeOffset.UtcNow;
+            var vm = new MainViewModel();
+            vm.Games.Add(new GameItemViewModel(new OwnedGame(1, "Alive", 2480, "abc"))
+            {
+                AchievementUnlocked = 58,
+                AchievementTotal = 70,
+            });
+            var session = vm.BuildSessionCardForChecks(
+                new SessionRecap("Steam", "Alive", now, now, 1, null, 80, 82) { GameKey = "1" });
+            var game = vm.BuildGameCard("Steam", "1", "Alive");
+            Equal(session.Lifetime, game.Lifetime);
+            Equal(58, game.Lifetime.Unlocked);
+            Equal(2480, game.Lifetime.PlaytimeMinutes);
+            Equal(session.ArtUrl, game.ArtUrl);
+            Equal(session.ArtFallbackUrl, game.ArtFallbackUrl);
+            Equal(session.ArtLastResortUrl, game.ArtLastResortUrl);
+            Equal(session.PlayerName, game.PlayerName);
+            Equal(session.CompletionIsLowerBound, game.CompletionIsLowerBound);
+            True(game.ArtUrl is not null);
+
+            // Xbox: a lower-bound row reaches both cards as a lower bound, with the same label,
+            // and both refuse the ring together.
+            vm.Xbox.Games.Add(new XboxGameItemViewModel(XboxGameWith("t1", 30))
+            {
+                DefinitionsComplete = false,
+                PlaytimeMinutes = null,
+            });
+            var xboxSession = vm.BuildSessionCardForChecks(
+                new SessionRecap("Xbox", "Title t1", now, now, 1, 10, 50, 60) { GameKey = "t1" });
+            var xboxGame = vm.BuildGameCard("Xbox", "t1", "Title t1");
+            True(xboxSession.CompletionIsLowerBound);
+            True(xboxGame.CompletionIsLowerBound);
+            Equal(xboxSession.PlatformLabel, xboxGame.PlatformLabel);
+            Equal("Xbox 360", xboxGame.PlatformLabel);
+            Equal(xboxSession.Lifetime, xboxGame.Lifetime);
+            True(!SessionCardRing.For(xboxSession).Shown);
+            True(!GameCardRing.For(xboxGame).Shown);
+
+            // The seams: Xbox and PlayStation hand their key and name to the main view model,
+            // which presents the built card; the Steam command with nothing selected presents
+            // nothing.
+            GameCardData? presented = null;
+            vm.GameCardPresenter = card => presented = card;
+            vm.ShowGameRecapCommand.Execute(null);
+            True(presented is null);
+            vm.Xbox.GameRecapRequested!("t1", "Title t1");
+            True(presented is { Platform: "Xbox", GameName: "Title t1", CompletionIsLowerBound: true });
+            presented = null;
+            vm.Psn.GameRecapRequested!("NPWR_NONE", "Unknown Set");
+            True(presented is { Platform: "PlayStation", GameName: "Unknown Set" });
+            // A row the library does not hold claims nothing: no total, no ring, the bare count.
+            True(!GameCardRing.For(presented!).Shown);
+            Equal("0", GameCardText.CountText(presented!));
+        });
     }
 
     private static void Equal<T>(T expected, T actual)

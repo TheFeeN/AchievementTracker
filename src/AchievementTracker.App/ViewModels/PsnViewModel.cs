@@ -435,6 +435,18 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
         return LoadTrophiesAsync(SelectedGame, forceRefresh: true);
     }
 
+    /// <summary>
+    /// The pane's "Game recap" button (0.54.37): the trophy-set id and name go to the main
+    /// view model, which builds and presents the card. Null in the checks.
+    /// </summary>
+    internal Action<string, string>? GameRecapRequested { get; set; }
+
+    [RelayCommand]
+    private void ShowGameRecap()
+    {
+        if (SelectedGame is { } game) GameRecapRequested?.Invoke(game.NpCommunicationId, game.Name);
+    }
+
     /// <summary>Folds the open rows' highlights after a manual baseline reset.</summary>
     private void RestampProgressBaselines()
     {

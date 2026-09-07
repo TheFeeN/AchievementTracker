@@ -1,0 +1,110 @@
+<UserControl x:Class="AchievementTracker.App.Views.GameCardTemplate"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Width="1200" Height="675"
+             FontFamily="Segoe UI"
+             Background="{DynamicResource BgDark}"
+             UseLayoutRounding="True" SnapsToDevicePixels="True">
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="400" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <!-- The art panel: the session recap card's, unchanged (0.54.37). Same fixed width,
+             same blurred backdrop, same palette veil, same uncropped image with the capped
+             upscale, so the two cards read as a set. -->
+        <Grid Grid.Column="0" Background="{DynamicResource BgItem}">
+            <Grid.Clip>
+                <RectangleGeometry Rect="0,0,400,675" />
+            </Grid.Clip>
+            <Rectangle x:Name="ArtBackdrop" Margin="-70">
+                <Rectangle.Fill>
+                    <ImageBrush x:Name="ArtBrush" Stretch="UniformToFill"
+                                AlignmentX="Center" AlignmentY="Center" />
+                </Rectangle.Fill>
+                <Rectangle.Effect>
+                    <BlurEffect Radius="55" KernelType="Gaussian" />
+                </Rectangle.Effect>
+            </Rectangle>
+            <Rectangle x:Name="ArtVeil" Fill="{DynamicResource CardArtVeil}" />
+            <Image x:Name="ArtImage" Stretch="Uniform" Margin="34" />
+        </Grid>
+
+        <Grid Grid.Column="1" Margin="52,44,52,44">
+            <!-- The standing block is the star row: with no session block below it, the
+                 whole remaining height is its own, and a name that wraps to a second line
+                 costs the rows some height rather than cropping anything. -->
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <TextBlock x:Name="AttributionText" Grid.Row="0" FontSize="24"
+                       Foreground="{DynamicResource TextMuted}" />
+
+            <!-- Sized in Populate through the recap card's own fitter (at most two lines). -->
+            <TextBlock x:Name="GameNameText" Grid.Row="1" FontWeight="SemiBold"
+                       Margin="0,10,0,0" TextWrapping="Wrap" MaxHeight="130"
+                       TextTrimming="CharacterEllipsis"
+                       Foreground="{DynamicResource TextPrimary}" />
+
+            <Border Grid.Row="2" Height="1" Margin="0,26,0,0" HorizontalAlignment="Stretch"
+                    Background="{DynamicResource BgItem}" />
+
+            <!-- Layout D (owner's pick, 7 September 2026): the ring and the count in a fixed
+                 left column, one boxed row per figure filling the right. -->
+            <Grid Grid.Row="3" Margin="0,30,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Width="300" VerticalAlignment="Center">
+                    <!-- The completion ring. Withheld outright when the app cannot support
+                         the claim (GameCardRing.For) — never drawn as a guess. One arc only:
+                         there is no session slice on this card. -->
+                    <Grid x:Name="RingHost" Width="210" Height="210" HorizontalAlignment="Center">
+                        <Path x:Name="RingTrack" Stroke="{DynamicResource BgItem}" StrokeThickness="22" />
+                        <Path x:Name="RingBase" Stroke="{DynamicResource AccentVivid}"
+                              StrokeThickness="22" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <TextBlock x:Name="RingLabel" FontSize="44" FontWeight="SemiBold"
+                                       HorizontalAlignment="Center"
+                                       Foreground="{DynamicResource TextPrimary}" />
+                            <!-- ONLY the completion word, and only when complete (owner
+                                 decision, 7 September 2026: a count here reads as a second
+                                 percentage). -->
+                            <TextBlock x:Name="RingCaption" FontSize="18" FontWeight="SemiBold"
+                                       HorizontalAlignment="Center" Margin="0,2,0,0"
+                                       Foreground="{DynamicResource AccentVivid}" />
+                        </StackPanel>
+                    </Grid>
+
+                    <TextBlock x:Name="CountText" FontSize="36" FontWeight="SemiBold"
+                               HorizontalAlignment="Center" Margin="0,14,0,0"
+                               Foreground="{DynamicResource Accent}" />
+                    <TextBlock x:Name="CountCaption" FontSize="21" HorizontalAlignment="Center"
+                               Margin="0,4,0,0" Foreground="{DynamicResource TextMuted}" />
+
+                    <!-- The completion span, the recap card's chip in the recap card's
+                         styling; only ever present while the game IS complete. -->
+                    <Border x:Name="CompletionSpanChip" Margin="0,14,0,0" CornerRadius="6"
+                            Padding="14,7" HorizontalAlignment="Center"
+                            Background="{DynamicResource BgItem}"
+                            BorderThickness="1" BorderBrush="{DynamicResource AccentVivid}">
+                        <TextBlock x:Name="CompletionSpanLabel" FontSize="22" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource AccentVivid}" />
+                    </Border>
+                </StackPanel>
+
+                <!-- One row per figure, built in order by Populate: the platform's own figure
+                     first (Gamerscore on Xbox, the platinum on PlayStation), then play time,
+                     first unlock, last unlock. Star rows share the block's height. -->
+                <Grid x:Name="RowsHost" Grid.Column="1" Margin="28,0,0,0" />
+            </Grid>
+        </Grid>
+    </Grid>
+</UserControl>

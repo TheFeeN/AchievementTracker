@@ -161,6 +161,10 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         // inside LoadLibraryAsync. Presence, pushes and achievement polls never trigger this.
         Xbox.LibrarySynced = RefreshRecapHistory;
         Psn.LibrarySynced = RefreshRecapHistory;
+        // 0.54.37: the "Game recap" button on the Xbox and PlayStation panes; the card is
+        // built here because only this view model holds every platform's rows and the cache.
+        Xbox.GameRecapRequested = (key, name) => ShowGameCard("Xbox", key, name);
+        Psn.GameRecapRequested = (key, name) => ShowGameCard("PlayStation", key, name);
         // 0.54.8: a PlayStation session that started under the presence id (no trophy row
         // yet) is re-identified, not ended, when its NPWR row appears.
         Psn.ActiveGameRekeyed = (from, to, name) => RekeySession("PlayStation", from, to, name);
@@ -2584,19 +2588,63 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
 
     internal SessionCardData BuildSessionCardForChecks(SessionRecap recap) => BuildSessionCard(recap);
 
+    /// <summary>The game recap card for a library row, as the pane's button builds it (0.54.37).</summary>
+    internal GameCardData BuildGameCard(string platform, string? gameKey, string gameName)
+    {
+        var standing = StandingFor(platform, gameKey, gameName);
+        return new GameCardData(platform, gameName, standing.PlayerName, standing.Lifetime,
+            standing.ArtUrl, standing.CompletionIsLowerBound, DateTimeOffset.Now)
+        {
+            ArtFallbackUrl = standing.ArtFallbackUrl,
+            ArtLastResortUrl = standing.ArtLastResortUrl,
+            PlatformLabel = standing.PlatformLabel,
+            PlatinumIconUrl = standing.PlatinumIconUrl,
+            PlatinumHeld = standing.PlatinumHeld,
+        };
+    }
+
     private SessionCardData BuildSessionCard(SessionRecap recap)
     {
-        var key = recap.GameKey;
+        var standing = StandingFor(recap.Platform, recap.GameKey, recap.GameName);
+        return new SessionCardData(recap, standing.PlayerName, standing.Lifetime,
+            standing.ArtUrl, standing.CompletionIsLowerBound)
+        {
+            ArtFallbackUrl = standing.ArtFallbackUrl,
+            ArtLastResortUrl = standing.ArtLastResortUrl,
+            PlatformLabel = standing.PlatformLabel,
+            PlatinumIconUrl = standing.PlatinumIconUrl,
+            PlatinumHeld = standing.PlatinumHeld,
+        };
+    }
+
+    /// <summary>
+    /// A game's standing as every card reads it: the lifetime block, the art chain, the
+    /// platform label and the platinum — ONE lookup for the session recap card and the game
+    /// recap card (0.54.37), so the two cannot disagree about the same row.
+    /// </summary>
+    private sealed record GameStanding(
+        string? PlayerName,
+        SessionCardLifetime Lifetime,
+        string? ArtUrl,
+        string? ArtFallbackUrl,
+        string? ArtLastResortUrl,
+        bool CompletionIsLowerBound,
+        string? PlatformLabel,
+        string? PlatinumIconUrl,
+        bool PlatinumHeld);
+
+    private GameStanding StandingFor(string platform, string? key, string? gameName)
+    {
         // ONE read for both the "first unlock" line and the completion-span chip (0.52.49).
         // Null only when there is no cache at all; the span's own empty answer is a value.
-        var span = _cache?.GetUnlockSpan(recap.Platform, AccountIdFor(recap.Platform), key ?? "");
-        switch (recap.Platform)
+        var span = _cache?.GetUnlockSpan(platform, AccountIdFor(platform), key ?? "");
+        switch (platform)
         {
             case "Steam":
                 var steamRow = uint.TryParse(key, out var appId)
                     ? Games.FirstOrDefault(g => g.AppId == appId)
                     : null;
-                return new SessionCardData(recap, PersonaName,
+                return new GameStanding(PersonaName,
                     new SessionCardLifetime(
                         steamRow?.AchievementUnlocked ?? 0, steamRow?.AchievementTotal ?? 0,
                         null, null, steamRow?.PlaytimeMinutes,
@@ -2608,21 +2656,18 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                     // Steam's stored icon is 32x32 — unusable at card scale. The store's
                     // portrait box comes free from the app id (0.51.16).
                     steamRow is not null ? SteamArtwork.LibraryBoxUrl(steamRow.AppId) : null,
-                    CompletionIsLowerBound: false)
-                {
-                    ArtFallbackUrl = steamRow is not null
-                        ? SteamArtwork.HeaderUrl(steamRow.AppId)
-                        : null,
+                    steamRow is not null ? SteamArtwork.HeaderUrl(steamRow.AppId) : null,
                     // 0.52.6: both store URLs 404 for a brand-new title (its assets live
                     // only at the hashed store_item_assets paths) — the stored 32×32 icon
                     // is the documented last resort so the panel is never empty.
-                    ArtLastResortUrl = steamRow?.IconUrl,
-                };
+                    steamRow?.IconUrl,
+                    CompletionIsLowerBound: false,
+                    PlatformLabel: null, PlatinumIconUrl: null, PlatinumHeld: false);
             case "Xbox":
                 var xboxRow = Xbox.Games.FirstOrDefault(g =>
                     g.TitleId.Equals(key, StringComparison.OrdinalIgnoreCase))
-                    ?? XboxRowByExactName(recap.GameName);
-                return new SessionCardData(recap, Xbox.Gamertag,
+                    ?? XboxRowByExactName(gameName);
+                return new GameStanding(Xbox.Gamertag,
                     new SessionCardLifetime(
                         xboxRow?.AchievementUnlocked ?? 0, xboxRow?.AchievementTotal ?? 0,
                         xboxRow?.ScoreEarned, xboxRow?.ScoreTotal, xboxRow?.PlaytimeMinutes,
@@ -2631,20 +2676,19 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                         LastUnlockAt = span?.LastAt,
                         UnlockStampsComplete = span?.StampsComplete ?? false,
                     },
-                    xboxRow?.IconUrl,
+                    xboxRow?.IconUrl, null, null,
                     // The one platform that can under-report a total, and the whole reason
                     // the ring can be withheld. A row we cannot find claims nothing either way.
-                    CompletionIsLowerBound: xboxRow is { DefinitionsComplete: false })
-                {
-                    PlatformLabel = XboxGenerationLabel(key, xboxRow),
-                };
+                    CompletionIsLowerBound: xboxRow is { DefinitionsComplete: false },
+                    PlatformLabel: XboxGenerationLabel(key, xboxRow),
+                    PlatinumIconUrl: null, PlatinumHeld: false);
             default:
                 var psnRow = Psn.Games.FirstOrDefault(g =>
                     g.NpCommunicationId.Equals(key, StringComparison.OrdinalIgnoreCase));
                 var psnPlatinum = psnRow is null
                     ? null
                     : _cache?.GetPsnPlatinum(_settings.PsnAccountId, psnRow.NpCommunicationId);
-                return new SessionCardData(recap, Psn.OnlineId,
+                return new GameStanding(Psn.OnlineId,
                     new SessionCardLifetime(
                         psnRow?.EarnedTotal ?? 0, psnRow?.DefinedTotal ?? 0,
                         null, null, psnRow?.PlaytimeMinutes,
@@ -2653,14 +2697,30 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                         LastUnlockAt = span?.LastAt,
                         UnlockStampsComplete = span?.StampsComplete ?? false,
                     },
-                    psnRow?.IconUrl, CompletionIsLowerBound: false)
-                {
-                    PlatformLabel = SessionCardText.PlayStationLabel(psnRow?.Platform),
-                    PlatinumIconUrl = psnPlatinum?.IconUrl,
-                    PlatinumHeld = psnPlatinum?.Earned ?? false,
-                };
+                    psnRow?.IconUrl, null, null,
+                    CompletionIsLowerBound: false,
+                    PlatformLabel: SessionCardText.PlayStationLabel(psnRow?.Platform),
+                    PlatinumIconUrl: psnPlatinum?.IconUrl,
+                    PlatinumHeld: psnPlatinum?.Earned ?? false);
         }
     }
+
+    /// <summary>
+    /// Shows a game recap card (0.54.37): the window renders it into its overlay. Null in the
+    /// checks, where nothing draws.
+    /// </summary>
+    internal Action<GameCardData>? GameCardPresenter { get; set; }
+
+    /// <summary>The Steam pane's "Game recap" button; Xbox and PlayStation route through their own view models.</summary>
+    [RelayCommand]
+    private void ShowGameRecap()
+    {
+        if (SelectedGame is not { } game) return;
+        ShowGameCard("Steam", game.AppId.ToString(CultureInfo.InvariantCulture), game.Name);
+    }
+
+    private void ShowGameCard(string platform, string key, string name) =>
+        GameCardPresenter?.Invoke(BuildGameCard(platform, key, name));
 
     /// <summary>
     /// "Xbox 360" or "Xbox" for the card's attribution line (owner request, 2 August 2026).

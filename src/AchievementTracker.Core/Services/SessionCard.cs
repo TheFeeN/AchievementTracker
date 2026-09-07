@@ -52,6 +52,29 @@ public sealed record SessionCardLifetime(
 }
 
 /// <summary>
+/// The artwork every exported card resolves the same way (0.54.37): the session recap card
+/// and the game recap card share one art chain and one platinum decode, so a second card
+/// could not quietly grow its own fallback order.
+/// </summary>
+public interface ICardArtwork
+{
+    /// <summary>Resolved artwork, or null — the card renders a flat panel instead.</summary>
+    string? ArtUrl { get; }
+
+    /// <summary>Tried when <see cref="ArtUrl"/> yields nothing (Steam's header capsule).</summary>
+    string? ArtFallbackUrl { get; }
+
+    /// <summary>The row's stored icon, the documented last resort (0.52.6).</summary>
+    string? ArtLastResortUrl { get; }
+
+    /// <summary>The game's own platinum trophy icon, or null when it defines no platinum.</summary>
+    string? PlatinumIconUrl { get; }
+
+    /// <summary>Whether the platinum is held — drives muted versus full colour.</summary>
+    bool PlatinumHeld { get; }
+}
+
+/// <summary>
 /// Everything the exported 1200x675 recap card renders (owner-approved redesign, briefed
 /// 1 August 2026, designed 2 August 2026). Layout B — "split panel": a fixed art panel on
 /// the left, the content column on the right.
@@ -84,7 +107,7 @@ public sealed record SessionCardData(
     string? PlayerName,
     SessionCardLifetime Lifetime,
     string? ArtUrl,
-    bool CompletionIsLowerBound)
+    bool CompletionIsLowerBound) : ICardArtwork
 {
     /// <summary>
     /// Tried when <see cref="ArtUrl"/> yields nothing. Only Steam uses it: its portrait box
@@ -380,18 +403,30 @@ public static class SessionCardText
     /// precision have stopped meaning anything. An exact hour reads "3 h", never "3 h 0 min".
     /// </para>
     /// </remarks>
-    public static string? PlaytimeText(SessionCardLifetime lifetime)
+    public static string? PlaytimeText(SessionCardLifetime lifetime) =>
+        PlaytimeValue(lifetime) is { } value ? value + " played" : null;
+
+    /// <summary>
+    /// The play-time figure alone — "2 h 33 min", "40 min", "142 h" — for a tile whose caption
+    /// already says what it is. Same rules and same null as <see cref="PlaytimeText"/>; the
+    /// two are one method so the tile and the sentence cannot drift (0.54.37).
+    /// </summary>
+    public static string? PlaytimeValue(SessionCardLifetime lifetime)
     {
         ArgumentNullException.ThrowIfNull(lifetime);
         if (lifetime.PlaytimeMinutes is not { } minutes || minutes <= 0) return null;
-        if (minutes < 60) return string.Create(CultureInfo.InvariantCulture, $"{minutes} min played");
+        if (minutes < 60) return string.Create(CultureInfo.InvariantCulture, $"{minutes} min");
 
         var hours = minutes / 60;
         var remainder = minutes % 60;
         return hours >= 100 || remainder == 0
-            ? string.Create(CultureInfo.InvariantCulture, $"{hours:N0} h played")
-            : string.Create(CultureInfo.InvariantCulture, $"{hours:N0} h {remainder} min played");
+            ? string.Create(CultureInfo.InvariantCulture, $"{hours:N0} h")
+            : string.Create(CultureInfo.InvariantCulture, $"{hours:N0} h {remainder} min");
     }
+
+    /// <summary>"3 March 2024" — the card's date style, shared by every dated line (0.54.37).</summary>
+    public static string DateText(DateTimeOffset at) =>
+        at.ToString("d MMMM yyyy", CultureInfo.CurrentCulture);
 
     /// <summary>"first unlock 12 March 2024", or null when no dated unlock is stored.</summary>
     public static string? FirstUnlockText(SessionCardLifetime lifetime)
@@ -434,15 +469,25 @@ public static class SessionCardText
     public static string? CompletionSpanText(SessionCardData data)
     {
         ArgumentNullException.ThrowIfNull(data);
-        var lifetime = data.Lifetime;
+        return CompletionSpan(data.Lifetime, CompletionLabel(data));
+    }
+
+    /// <summary>
+    /// The chip's text from a lifetime and the platform's completion label, or null. Shared
+    /// by the session recap card and the game recap card (0.54.37) so the three refusals in
+    /// <see cref="CompletionSpanText"/> are one piece of code, not two.
+    /// </summary>
+    public static string? CompletionSpan(SessionCardLifetime lifetime, string? completionLabel)
+    {
+        ArgumentNullException.ThrowIfNull(lifetime);
+        if (completionLabel is null) return null;
         if (!lifetime.UnlockStampsComplete) return null;
         if (lifetime.FirstUnlockAt is not { } first || lifetime.LastUnlockAt is not { } last)
             return null;
         // Bookends that run backwards mean a clock we cannot trust, not a fast completion.
         if (last < first) return null;
-        if (CompletionLabel(data) is not { } label) return null;
 
-        return $"{label} in {SpanText(first, last)}";
+        return $"{completionLabel} in {SpanText(first, last)}";
     }
 
     /// <summary>
@@ -457,12 +502,22 @@ public static class SessionCardText
     /// state for the same reason, and a chip asserting 100% beside a withheld ring would be the
     /// card contradicting itself.
     /// </remarks>
-    private static string? CompletionLabel(SessionCardData data)
+    private static string? CompletionLabel(SessionCardData data) =>
+        CompletionLabel(data.Recap.Platform, data.PlatinumIconUrl is { Length: > 0 },
+            data.PlatinumHeld, data.CompletionIsLowerBound, data.Lifetime);
+
+    /// <summary>
+    /// The platform's completion label from its parts — "Platinum", "100%", or null when the
+    /// game is not finished. The rule above, made callable by any card (0.54.37).
+    /// </summary>
+    public static string? CompletionLabel(
+        string platform, bool platinumDefined, bool platinumHeld,
+        bool completionIsLowerBound, SessionCardLifetime lifetime)
     {
-        if (data.Recap.Platform == "PlayStation" && data.PlatinumIconUrl is { Length: > 0 })
-            return data.PlatinumHeld ? "Platinum" : null;
-        if (data.CompletionIsLowerBound) return null;
-        var lifetime = data.Lifetime;
+        ArgumentNullException.ThrowIfNull(lifetime);
+        if (platform == "PlayStation" && platinumDefined)
+            return platinumHeld ? "Platinum" : null;
+        if (completionIsLowerBound) return null;
         return lifetime.Total > 0 && lifetime.Unlocked >= lifetime.Total ? "100%" : null;
     }
 
@@ -566,7 +621,11 @@ public static class SessionCardText
             $"{name} - {platform} - {data.Recap.UnlocksEarned}{unit} - {data.Recap.EndedAt:HH.mm dd_MM_yyyy}.png");
     }
 
-    private static string Clean(string? value)
+    /// <summary>
+    /// One file-name segment, sanitised rather than trusted — see <see cref="FileName"/>.
+    /// Shared with the game recap card's name (0.54.37).
+    /// </summary>
+    public static string Clean(string? value)
     {
         if (string.IsNullOrWhiteSpace(value)) return "";
         var invalid = Path.GetInvalidFileNameChars();

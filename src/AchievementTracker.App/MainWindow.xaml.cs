@@ -168,7 +168,9 @@ public partial class MainWindow : Window
         if (_confirmResult is not { } result) return;
         _confirmResult = null;
         ConfirmOverlay.Visibility = Visibility.Collapsed;
-        SetBackgroundBlocked(_settingsPanel is not null);   // the drawer keeps its block
+        // The drawer keeps its block, and so does an open game recap card (0.54.37): a failed
+        // export's notice is answered while the card is still up.
+        SetBackgroundBlocked(_settingsPanel is not null || _shownGameCard is not null);
         result.TrySetResult(answer);
     }
 
@@ -342,7 +344,19 @@ public partial class MainWindow : Window
     private async Task SaveSessionCardAsync(
         Core.Services.SessionCardData card, System.Windows.Media.Imaging.BitmapSource rendered)
     {
-        var name = Core.Services.SessionCardText.FileName(card);
+        var path = await SaveCardPngAsync(
+            Core.Services.SessionCardText.FileName(card), rendered, "Export the session recap");
+        if (path is not null) RecapStatusText.Text = $"Recap saved to {path}";
+    }
+
+    /// <summary>
+    /// Writes a rendered card to disk and returns the path, or null when the user cancelled
+    /// the dialog. Shared by the session recap and the game recap (0.54.37), so both honour
+    /// the screenshot folder and the never-overwrite rule the same way.
+    /// </summary>
+    private async Task<string?> SaveCardPngAsync(
+        string name, System.Windows.Media.Imaging.BitmapSource rendered, string dialogTitle)
+    {
         var folder = (DataContext as ViewModels.MainViewModel)?.ScreenshotFolder;
         string path;
         if (!string.IsNullOrWhiteSpace(folder) && System.IO.Directory.Exists(folder))
@@ -356,16 +370,16 @@ public partial class MainWindow : Window
         {
             var dialog = new Microsoft.Win32.SaveFileDialog
             {
-                Title = "Export the session recap",
+                Title = dialogTitle,
                 Filter = "PNG image|*.png",
                 FileName = name,
             };
-            if (dialog.ShowDialog(this) != true) return;
+            if (dialog.ShowDialog(this) != true) return null;
             path = dialog.FileName;
         }
 
         await System.IO.File.WriteAllBytesAsync(path, SessionCardRenderer.ToPng(rendered));
-        RecapStatusText.Text =$"Recap saved to {path}";
+        return path;
     }
 
     /// <summary>The given path, or the first " (2)", " (3)" variant that does not exist.</summary>
@@ -418,6 +432,101 @@ public partial class MainWindow : Window
         _ = ShowNoticeAsync("Achievement Tracker", $"The PNG could not be saved: {ex.Message}");
     }
 
+    /// <summary>The game recap card in the overlay, and the data behind it (0.54.37).</summary>
+    /// <remarks>
+    /// Copy and Export write THIS bitmap — the displayed image and the saved file are one
+    /// object, the recap tab's invariant carried over.
+    /// </remarks>
+    private (Core.Services.GameCardData Card, System.Windows.Media.Imaging.BitmapSource Bitmap)? _shownGameCard;
+    private bool _gameCardRenderInFlight;
+
+    /// <summary>
+    /// Renders a game recap card and opens the overlay on it (0.54.37, owner's pick: an
+    /// overlay on the current tab, so the Recap tab's session browser is untouched).
+    /// </summary>
+    /// <remarks>
+    /// The artwork fetch is asynchronous, so a second click while it flies would start a
+    /// second render; the in-flight flag drops it. A card already open is replaced — the
+    /// button belongs to the selected game, and asking for another game's card while one is
+    /// up is a plain change of mind.
+    /// </remarks>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification =
+        "Showing the card is fail-soft; failures are logged and surfaced in a dialog.")]
+    private async Task ShowGameCardAsync(Core.Services.GameCardData card)
+    {
+        if (_gameCardRenderInFlight) return;
+        _gameCardRenderInFlight = true;
+        try
+        {
+            var art = await SessionCardRenderer.LoadArtAsync(card);
+            var platinum = await SessionCardRenderer.LoadPlatinumAsync(card);
+            var rendered = SessionCardRenderer.Render(card, art, platinum);
+            _shownGameCard = (card, rendered);
+            GameCardImage.Source = rendered;
+            GameCardStatusText.Text = "";
+            GameCardSizeNote.Text = string.Create(System.Globalization.CultureInfo.CurrentCulture,
+                $"Exports at {rendered.PixelWidth} × {rendered.PixelHeight} px. Nothing is uploaded or shared.");
+            SetBackgroundBlocked(true);
+            GameCardOverlay.Visibility = Visibility.Visible;
+            GameCardCloseButton.Focus();
+        }
+        catch (Exception ex)
+        {
+            ReportCardFailure("GameCard.Show", ex);
+        }
+        finally
+        {
+            _gameCardRenderInFlight = false;
+        }
+    }
+
+    private void CloseGameCard()
+    {
+        if (_shownGameCard is null) return;
+        _shownGameCard = null;
+        GameCardOverlay.Visibility = Visibility.Collapsed;
+        GameCardImage.Source = null;
+        SetBackgroundBlocked(_settingsPanel is not null);   // the drawer keeps its block
+    }
+
+    private void GameCardClose_Click(object sender, RoutedEventArgs e) => CloseGameCard();
+
+    /// <summary>A click on the scrim closes the card, like a click away from a menu.</summary>
+    private void GameCardScrim_MouseLeftButtonDown(object sender, MouseButtonEventArgs e) => CloseGameCard();
+
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification =
+        "A clipboard write is fail-soft; another process holding the clipboard is ordinary.")]
+    private void GameCardCopy_Click(object sender, RoutedEventArgs e)
+    {
+        if (_shownGameCard is not { } shown) return;
+        try
+        {
+            Clipboard.SetImage(shown.Bitmap);
+            GameCardStatusText.Text = "Card copied. Paste it anywhere that takes an image.";
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLog.Current.WriteException(
+                "Application", "GameCard.Copy", ex, severity: "Warning");
+            GameCardStatusText.Text = "The card could not be copied. Try again in a moment.";
+        }
+    }
+
+    private async void GameCardExport_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (_shownGameCard is not { } shown) return;
+            var path = await SaveCardPngAsync(
+                Core.Services.GameCardText.FileName(shown.Card), shown.Bitmap, "Export the game recap");
+            if (path is not null) GameCardStatusText.Text = $"Card saved to {path}";
+        }
+        catch (Exception ex)
+        {
+            ReportCardFailure("GameCard.Export", ex);
+        }
+    }
+
     /// <summary>
     /// Blocks the dimmed app behind the drawer WITHOUT WPF's disabled look
     /// (owner-reported 31 July 2026: IsEnabled=false repainted the game lists
@@ -442,7 +551,13 @@ public partial class MainWindow : Window
             // the drawer, and its own full-window scrim swallows the mouse, so the drawer
             // underneath cannot be clicked through it. Without this line the dialog would
             // appear over the drawer with a dead "Got it" button — the exact 4 August bug.
-            if (child == SettingsOverlay || child == ConfirmOverlay || child == WhatsNewOverlay) continue;
+            // GameCardOverlay joined on 7 September 2026 (0.54.37) on the same terms: it sits
+            // at ZIndex 35 with its own full-window scrim.
+            if (child == SettingsOverlay || child == ConfirmOverlay || child == WhatsNewOverlay
+                || child == GameCardOverlay)
+            {
+                continue;
+            }
             child.IsHitTestVisible = !blocked;
             if (blocked)
             {
@@ -501,6 +616,8 @@ public partial class MainWindow : Window
         viewModel.WelcomeHost = ShowWelcomeAsync;
         // Themed confirm instead of a grey native MessageBox (owner request, 4 August 2026).
         viewModel.UpdateConfirmPresenter = ShowConfirmAsync;
+        // The game recap card (0.54.37): the view model builds it, this window draws it.
+        viewModel.GameCardPresenter = card => _ = ShowGameCardAsync(card);
         PreviewKeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape)
@@ -510,6 +627,14 @@ public partial class MainWindow : Window
                 if (_confirmResult is not null)
                 {
                     CloseConfirm(false);
+                    e.Handled = true;
+                    return;
+                }
+                // The game recap card next (0.54.37): it sits above the drawer, so Esc
+                // closes the card before anything beneath it.
+                if (_shownGameCard is not null)
+                {
+                    CloseGameCard();
                     e.Handled = true;
                     return;
                 }
