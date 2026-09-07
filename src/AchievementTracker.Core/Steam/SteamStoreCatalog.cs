@@ -27,9 +27,7 @@ public sealed class SteamStoreCatalog(HttpClient http)
         {
             var dlcIds = ParseDlcIds(await FetchAsync(appId, ct).ConfigureAwait(false), appId);
             var candidates = new List<(string Name, DateTimeOffset? Released)>();
-            // App ids ascend with registration time, so the tail holds the
-            // newest DLC — the only plausible matches for a fresh batch.
-            foreach (var dlcId in dlcIds.TakeLast(MaxDlcLookups))
+            foreach (var dlcId in NewestForLookup(dlcIds))
             {
                 if (ParseNameAndDate(await FetchAsync(dlcId, ct).ConfigureAwait(false), dlcId)
                     is { } candidate)
@@ -120,6 +118,26 @@ public sealed class SteamStoreCatalog(HttpClient http)
     }
 
     /// <summary>The base app's DLC app ids, in store order; empty on any miss.</summary>
+    /// <summary>
+    /// The DLC entries worth looking up for a fresh batch: the newest
+    /// <see cref="MaxDlcLookups"/> by app id, whatever order the store lists them in.
+    /// </summary>
+    /// <remarks>
+    /// <b>Owner-reported 7 September 2026 (0.54.41): "I tried to rename and it does not auto
+    /// suggest anything."</b> This used to take the LAST eight of the store's array on the
+    /// belief that app ids ascend with registration and the tail holds the newest. App ids do
+    /// ascend, but the store's <c>dlc</c> array is NEWEST FIRST — Dead by Daylight's 39 entries
+    /// open with "Chorus of Sin" (25 August 2026) and end with the 2016 soundtrack — so the
+    /// tail held the eight oldest chapters, none within 45 days of any fresh batch, and every
+    /// game with more than eight DLC entries had been getting no suggestion since the feature
+    /// shipped. Sorting by app id makes the pick right in either order.
+    /// </remarks>
+    internal static IReadOnlyList<uint> NewestForLookup(IReadOnlyList<uint> dlcIds)
+    {
+        ArgumentNullException.ThrowIfNull(dlcIds);
+        return [.. dlcIds.OrderByDescending(id => id).Take(MaxDlcLookups)];
+    }
+
     internal static IReadOnlyList<uint> ParseDlcIds(string json, uint appId)
     {
         using var doc = JsonDocument.Parse(json);

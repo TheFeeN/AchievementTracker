@@ -155,6 +155,19 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.54.41 — the store DLC-name suggestion looked up the OLDEST eight DLC entries (the store
+        // lists them newest first), so a game with more than eight got no suggestion (owner-reported
+        // 7 September 2026 on Dead by Daylight).
+        new ReleaseNote(
+            "0.54.41",
+            new DateOnly(2026, 9, 7),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("Renaming a new \"Title Update\" group on Steam suggests the DLC's name again for games with many DLC packs. The lookup was reading the oldest eight entries in the store's list instead of the newest, so games like Dead by Daylight never got a suggestion.", InTesting: true),
+            ],
+            Improvements: []),
+
         // 0.54.40 — the filter row as buttons (owner request 7 September 2026; his pick: the selected
         // one tinted and outlined in the accent).
         new ReleaseNote(

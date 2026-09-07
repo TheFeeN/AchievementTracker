@@ -427,6 +427,7 @@ internal static partial class Program
             ("The card announces a platinum only when this session won it", CheckRecapCardPlatinumAsync),
             ("The card announces a content group only when this session finished it", CheckRecapCardGroupMilestoneAsync),
             ("A wrong-shaped Steam store body yields no suggestion instead of closing the app", CheckStoreCatalogShapeSafeAsync),
+            ("The store DLC suggestion looks up the newest entries whatever order the store lists them", CheckStoreSuggestionLooksUpNewestAsync),
             ("A cached Steam load cannot seal the row or lower its counts", CheckCachedSteamLoadCannotZeroTheRowAsync),
             ("A Steam session's played time survives an app restart", CheckSteamSessionSurvivesRestartAsync),
             ("The card shows how long a completed game took, and hides when it cannot", CheckRecapCardCompletionSpanAsync),
@@ -18307,6 +18308,60 @@ internal static partial class Program
         Equal(4, Count(mainXaml, "GroupName=\"Filter\""));
         Equal(4, Count(mainXaml, "GroupName=\"XboxFilter\""));
         Equal(4, Count(mainXaml, "GroupName=\"PsnFilter\""));
+        return Task.CompletedTask;
+    }
+
+    // 0.54.41 — owner-reported 7 September 2026 on Dead by Daylight: "I tried to rename and it does
+    // not auto suggest anything." The store's `dlc` array is NEWEST FIRST (39 entries, "Chorus of
+    // Sin" first, the 2016 soundtrack last); the lookup took the LAST eight, so every game with
+    // more than eight DLC entries was checking its oldest ones and suggesting nothing. The pick is
+    // now by app id, which ascends with registration, whatever order the store uses.
+    private static Task CheckStoreSuggestionLooksUpNewestAsync()
+    {
+        // Dead by Daylight's array exactly as the store returned it on 7 September 2026.
+        uint[] newestFirst =
+        [
+            5060920, 4791830, 4318580, 4019590, 3884020, 3796620, 3698790, 3448670, 3261720, 3103150,
+            3024580, 2958440, 2661270, 2661250, 2922730, 2526530, 2526540, 2526550, 2656010, 1135280,
+            2515990, 2469400, 2399750, 2102730, 1899750, 1634040, 1622941, 1622940, 700282, 1009821,
+            750381, 700280, 1089270, 1324970, 661770, 509060, 573940, 627510, 492140,
+        ];
+        var picked = SteamStoreCatalog.NewestForLookup(newestFirst);
+        Equal(8, picked.Count);
+        Equal(5060920u, picked[0]);
+        True(picked.Contains(4791830u) && picked.Contains(4318580u));
+        True(!picked.Contains(492140u) && !picked.Contains(661770u));
+        // The same eight from the reversed (oldest-first) order, and from a shuffled one.
+        var reversed = SteamStoreCatalog.NewestForLookup([.. newestFirst.Reverse()]);
+        Equal(string.Join(",", picked), string.Join(",", reversed));
+        var shuffled = SteamStoreCatalog.NewestForLookup([.. newestFirst.OrderBy(id => id % 7)]);
+        Equal(string.Join(",", picked), string.Join(",", shuffled));
+        // A short list is returned whole.
+        Equal(3, SteamStoreCatalog.NewestForLookup([10u, 30u, 20u]).Count);
+        Equal(0, SteamStoreCatalog.NewestForLookup([]).Count);
+
+        // End to end on the pick: a fresh batch observed 7 September 2026 against the newest
+        // chapter's release date lands the suggestion the owner expected.
+        var observed = new DateTimeOffset(2026, 9, 7, 16, 0, 0, TimeSpan.Zero);
+        var suggestion = SteamStoreCatalog.PickSuggestion(
+        [
+            ("Dead by Daylight: Chorus of Sin", new DateTimeOffset(2026, 8, 25, 0, 0, 0, TimeSpan.Zero)),
+            ("Dead by Daylight: Jason", new DateTimeOffset(2026, 6, 16, 0, 0, 0, TimeSpan.Zero)),
+            ("Dead by Daylight - Original Soundtrack", new DateTimeOffset(2016, 6, 14, 0, 0, 0, TimeSpan.Zero)),
+        ], observed);
+        Equal("Dead by Daylight: Chorus of Sin", suggestion);
+        // …and the OLD tail alone, which is what the app used to look up, yields nothing.
+        Equal(null, SteamStoreCatalog.PickSuggestion(
+        [
+            ("Dead by Daylight - Original Soundtrack", new DateTimeOffset(2016, 6, 14, 0, 0, 0, TimeSpan.Zero)),
+            ("Dead by Daylight - Left Behind", new DateTimeOffset(2017, 3, 8, 0, 0, 0, TimeSpan.Zero)),
+        ], observed));
+
+        // The lookup loop uses the helper, not the array's tail.
+        var source = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
+            "src", "AchievementTracker.Core", "Steam", "SteamStoreCatalog.cs"));
+        True(source.Contains("foreach (var dlcId in NewestForLookup(dlcIds))", StringComparison.Ordinal));
+        True(!source.Contains("TakeLast(MaxDlcLookups)", StringComparison.Ordinal));
         return Task.CompletedTask;
     }
 

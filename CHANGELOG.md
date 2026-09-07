@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.54.40`, 7 September 2026.**
+**Latest build: `0.54.41`, 7 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -158,6 +158,15 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.54.41`) **Steam DLC name suggestions work again for games with many DLC packs**
+
+  When new achievements appear for a Steam game, the app files them as a "Title Update"
+  group, and renaming that group is meant to suggest the DLC the store released around that
+  time. The lookup read the last eight entries of the store's DLC list, believing the newest
+  sat at the end; the store lists them newest first, so for any game with more than eight DLC
+  packs it was checking the oldest ones and suggesting nothing. It now takes the newest eight
+  by app id whatever order the store uses.
 
 - (`0.54.40`) **The filter row above an achievement list is a row of buttons**
 
