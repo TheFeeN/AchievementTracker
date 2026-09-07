@@ -29,7 +29,7 @@ internal sealed record CacheDatabaseInitialization(
 /// </summary>
 internal static class CacheDatabaseInitializer
 {
-    internal const int CurrentSchemaVersion = 16;
+    internal const int CurrentSchemaVersion = 17;
     internal const int BusyTimeoutMilliseconds = 5_000;
 
     private static readonly string[] RequiredTables =
@@ -257,6 +257,9 @@ internal static class CacheDatabaseInitializer
                     case 16:
                         AddPerSessionRecapsAndProvisionalMarker(connection, transaction);
                         break;
+                    case 17:
+                        AddContentBatchWindow(connection, transaction);
+                        break;
                     default:
                         throw new CacheDatabaseException(
                             $"No cache migration is registered for schema version {targetVersion}.");
@@ -282,6 +285,7 @@ internal static class CacheDatabaseInitializer
                     14 => "PRAGMA user_version = 14;",
                     15 => "PRAGMA user_version = 15;",
                     16 => "PRAGMA user_version = 16;",
+                    17 => "PRAGMA user_version = 17;",
                     _ => throw new CacheDatabaseException(
                         $"No cache version pragma is registered for schema version {targetVersion}."),
                 };
@@ -701,6 +705,19 @@ internal static class CacheDatabaseInitializer
         AddColumnIfMissing(connection, transaction, "psn_trophy_defs", "group_id", "TEXT");
         AddColumnIfMissing(connection, transaction, "xbox_achievement_defs_v2", "batch_id", "INTEGER");
         AddColumnIfMissing(connection, transaction, "steam_achievement_defs_v2", "batch_id", "INTEGER");
+    }
+
+    private static void AddContentBatchWindow(
+        SqliteConnection connection,
+        SqliteTransaction transaction)
+    {
+        // Schema v17 (0.54.42, the DLC sorter): a delta batch records when the app had
+        // previously checked the game, so the batch's rows are known to have appeared
+        // between that check and the observation — the window the sorter matches store
+        // release dates against. Nullable and unfilled for every batch that already exists:
+        // an old batch simply has no window and is sorted by name matching alone.
+        AddColumnIfMissing(connection, transaction, "steam_content_batches", "window_start", "INTEGER");
+        AddColumnIfMissing(connection, transaction, "xbox_content_batches", "window_start", "INTEGER");
     }
 
     private static void AddContentBatchSeen(

@@ -863,6 +863,11 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         return LoadAchievementsAsync(SelectedGame, forceRefresh: true);
     }
 
+    /// <summary>The shared group-header menu's "Sort into DLC groups…" (0.54.42): Steam first, Xbox next build.</summary>
+    [RelayCommand]
+    private void SortDlcGroups(string? groupHeader) =>
+        StatusMessage = "Sorting into DLC groups arrives for Xbox in the next build.";
+
     /// <summary>
     /// The pane's "Game recap" button (0.54.37): title id and name go to the main view
     /// model, which builds and presents the card. Null in the checks.

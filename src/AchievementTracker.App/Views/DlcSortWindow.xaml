@@ -1,0 +1,134 @@
+<Window x:Class="AchievementTracker.App.Views.DlcSortWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="clr-namespace:AchievementTracker.App.ViewModels"
+        Title="Sort into DLC groups" Width="680" SizeToContent="Height" MaxHeight="760"
+        WindowStartupLocation="CenterOwner" ResizeMode="NoResize" ShowInTaskbar="False"
+        Background="{DynamicResource BgPanel}">
+    <DockPanel Margin="18">
+        <TextBlock DockPanel.Dock="Top" FontSize="15" FontWeight="Bold"
+                   Foreground="{DynamicResource TextPrimary}"
+                   Text="{Binding GameName, StringFormat='Sort {0} into DLC groups'}" />
+        <TextBlock DockPanel.Dock="Top" TextWrapping="Wrap" FontSize="12" Margin="0,4,0,10"
+                   Foreground="{DynamicResource TextMuted}" Text="{Binding Intro}" />
+
+        <!-- The bottom bar: add a section, then the two answers. -->
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,12,0,0" LastChildFill="False">
+            <Button DockPanel.Dock="Right" x:Name="ConfirmButton" Style="{StaticResource ActionButton}"
+                    MinWidth="120" IsDefault="True" Click="OnConfirm"
+                    Content="{Binding ConfirmText}" IsEnabled="{Binding CanConfirm}" />
+            <Button DockPanel.Dock="Right" Content="Not now" IsCancel="True" MinWidth="80"
+                    Style="{StaticResource ActionButton}" Margin="0,0,8,0" />
+            <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock Text="Add a section:" Foreground="{DynamicResource TextMuted}" FontSize="12"
+                           VerticalAlignment="Center" Margin="0,0,6,0" />
+                <ComboBox Width="200" ItemsSource="{Binding Others}" DisplayMemberPath="Name"
+                          SelectedItem="{Binding SelectedOther}" FontSize="12"
+                          AutomationProperties.Name="A DLC from the store's list" />
+                <TextBlock Text="or" Foreground="{DynamicResource TextMuted}" FontSize="12"
+                           VerticalAlignment="Center" Margin="6,0" />
+                <TextBox Width="120" FontSize="12" Padding="4,2"
+                         Background="{DynamicResource BgItem}" Foreground="{DynamicResource TextPrimary}"
+                         BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{DynamicResource TextPrimary}"
+                         Text="{Binding CustomSectionName, UpdateSourceTrigger=PropertyChanged}"
+                         AutomationProperties.Name="A name of your own" />
+                <Button Content="Add" Style="{StaticResource ActionButton}" Padding="8,2" Margin="6,0,0,0"
+                        Command="{Binding AddSectionCommand}" />
+            </StackPanel>
+        </DockPanel>
+
+        <!-- The sections: one boxed block each, Unsorted last and dashed. -->
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <ItemsControl ItemsSource="{Binding Sections}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate DataType="{x:Type vm:DlcSortSectionViewModel}">
+                        <Border Margin="0,0,0,8" CornerRadius="4" BorderThickness="1"
+                                BorderBrush="{DynamicResource BorderMuted}" Background="{DynamicResource BgDark}">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsUnsorted}" Value="True">
+                                            <Setter Property="Opacity" Value="0.85" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <StackPanel>
+                                <DockPanel Background="{DynamicResource BgItem}" Margin="0" LastChildFill="True">
+                                    <TextBlock DockPanel.Dock="Right" Text="{Binding Reason}" FontSize="11"
+                                               Foreground="{DynamicResource TextMuted}" Margin="10,0"
+                                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="300" />
+                                    <Grid Margin="10,6">
+                                        <TextBox FontSize="13" FontWeight="SemiBold" Padding="4,2"
+                                                 Background="{DynamicResource BgDark}" Foreground="{DynamicResource TextPrimary}"
+                                                 BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{DynamicResource TextPrimary}"
+                                                 Text="{Binding Label, UpdateSourceTrigger=PropertyChanged}"
+                                                 AutomationProperties.Name="Group name">
+                                            <TextBox.Style>
+                                                <Style TargetType="TextBox">
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsUnsorted}" Value="True">
+                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBox.Style>
+                                        </TextBox>
+                                        <TextBlock Text="Unsorted — these stay in their current group" FontSize="13" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsUnsorted}" Value="True">
+                                                            <Setter Property="Visibility" Value="Visible" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </Grid>
+                                </DockPanel>
+                                <ItemsControl ItemsSource="{Binding Rows}" Margin="6,4">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate DataType="{x:Type vm:DlcSortRowViewModel}">
+                                            <Grid Margin="4,2">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="220" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="{Binding Name}" FontSize="12" VerticalAlignment="Center"
+                                                           Foreground="{DynamicResource TextPrimary}" TextTrimming="CharacterEllipsis"
+                                                           ToolTip="{Binding Description}" />
+                                                <!-- The move: pick the section this row belongs to. The list is
+                                                     the window's sections, reached through the window's context. -->
+                                                <ComboBox Grid.Column="1" FontSize="11" Margin="8,0,0,0"
+                                                          ItemsSource="{Binding DataContext.Sections, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                          DisplayMemberPath="DisplayLabel"
+                                                          SelectedItem="{Binding Section, Mode=TwoWay}"
+                                                          AutomationProperties.Name="Move to group" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <TextBlock Text="No achievements here yet. Move some in with the box on a row." FontSize="11"
+                                           Foreground="{DynamicResource TextMuted}" Margin="10,2,10,8">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Rows.Count}" Value="0">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </StackPanel>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
+    </DockPanel>
+</Window>

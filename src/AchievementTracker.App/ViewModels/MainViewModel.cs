@@ -685,6 +685,122 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         = (appId, observedAt) =>
             new SteamStoreCatalog(App.Http).SuggestDlcNameAsync(appId, observedAt);
 
+    // ---- The DLC sorter (0.54.42, DLC separation Phase 6; the owner's design, 7 Sept 2026) ----
+
+    /// <summary>Test seam: the sorter window. Checks never open it.</summary>
+    internal Func<DlcSortViewModel, bool> DlcSortPresenter { get; set; } = Views.DlcSortWindow.Prompt;
+
+    /// <summary>Test seam: the store's DLC list (one keyless call).</summary>
+    internal Func<uint, Task<IReadOnlyList<StoreDlc>>> StoreDlcListFetcher { get; set; } =
+        appId => new SteamStoreCatalog(App.Http).GetDlcListAsync(appId);
+
+    /// <summary>Test seam: a DLC's store blurb, for the names it introduces.</summary>
+    internal Func<uint, Task<string?>> StoreBlurbFetcher { get; set; } =
+        appId => new SteamStoreCatalog(App.Http).GetShortDescriptionAsync(appId);
+
+    /// <summary>How many DLC blurbs one sorting session may fetch; older entries match by name only.</summary>
+    internal const int MaxBlurbLookups = 24;
+
+    private bool _dlcSortOpen;
+
+    /// <summary>Header right-click: sort this group's achievements ("Base game" = the unbatched remainder).</summary>
+    [RelayCommand]
+    private Task SortDlcGroups(string? groupHeader) => SortDlcAsync(SelectedGame, groupHeader, automatic: false);
+
+    /// <summary>Game-row right-click: sort everything in the game that has no confirmed name.</summary>
+    [RelayCommand]
+    private Task SortGameDlc(object? row)
+    {
+        if (row is GameItemViewModel game)
+        {
+            if (!ReferenceEquals(SelectedGame, game)) SelectedGame = game;
+            return SortDlcAsync(game, null, automatic: false);
+        }
+        StatusMessage = "Sorting into DLC groups arrives for Xbox and PlayStation in the next build.";
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// Opens the sorter for a game: chooses the rows (<see cref="DlcSorter.Scope"/>), fetches the
+    /// store's DLC list and, unless the window rule settles it, the newest blurbs, builds the
+    /// proposal (<see cref="DlcSorter.Plan"/>), shows it, and applies what the user confirmed.
+    /// </summary>
+    /// <param name="automatic">
+    /// True for the once-per-batch offer on opening a game with a fresh batch: silent when there
+    /// is nothing to sort, and never stacked on a sorter already open.
+    /// </param>
+    internal async Task SortDlcAsync(GameItemViewModel? game, string? groupHeader, bool automatic)
+    {
+        if (game is null || _cache is null || _provider is null || _settings.SteamId64 is not { } account) return;
+        if (_dlcSortOpen) return;
+        var snapshot = _provider.GetCachedGameAchievements(game.AppId);
+        if (snapshot is null || snapshot.Defs.Count == 0)
+        {
+            if (!automatic) StatusMessage = $"{game.Name}: no achievement list is cached yet — open the game once, then try again.";
+            return;
+        }
+        var batches = _cache.GetSteamContentBatches(account, game.AppId);
+        var stamps = _cache.GetSteamDefBatchIds(account, game.AppId);
+        var allKeys = snapshot.Defs.Select(d => d.ApiName).ToList();
+        var scope = DlcSorter.Scope(groupHeader, batches, stamps, allKeys);
+        if (scope is null)
+        {
+            if (!automatic)
+            {
+                StatusMessage = groupHeader is { Length: > 0 }
+                    ? $"{game.Name}: nothing to sort in that group."
+                    : $"{game.Name}: every group already has a name. Right-click a group header to sort it anyway.";
+            }
+            return;
+        }
+
+        _dlcSortOpen = true;
+        try
+        {
+            var wanted = scope.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var rows = snapshot.Defs
+                .Where(d => wanted.Contains(d.ApiName))
+                .Select(d => new DlcSortRow(d.ApiName, d.DisplayName.Length > 0 ? d.DisplayName : d.ApiName, d.Description))
+                .ToList();
+            StatusMessage = $"Looking up {game.Name}'s DLC on the Steam store…";
+            var store = await StoreDlcListFetcher(game.AppId);
+            var candidates = store
+                .Select(d => new DlcSortCandidate(d.Id, d.Name, d.Released, null))
+                .ToList();
+            // The window rule needs no blurbs; only name matching does, and only for the
+            // newest entries — the ones a back catalogue is most likely to be missing.
+            var plan = DlcSorter.Plan(rows, candidates, game.Name, scope.WindowStart, scope.WindowEnd);
+            if (!(plan.Sections.Count == 1 && plan.Unsorted.Count == 0))
+            {
+                var withBlurbs = new List<DlcSortCandidate>(candidates.Count);
+                var newest = candidates.OrderByDescending(c => c.Released ?? DateTimeOffset.MinValue).ToList();
+                for (var i = 0; i < newest.Count; i++)
+                {
+                    var c = newest[i];
+                    withBlurbs.Add(i < MaxBlurbLookups ? c with { Description = await StoreBlurbFetcher(c.Id) } : c);
+                }
+                plan = DlcSorter.Plan(rows, withBlurbs, game.Name, scope.WindowStart, scope.WindowEnd);
+            }
+            var viewModel = new DlcSortViewModel(game.Name, scope.Intro, plan, rows);
+            StatusMessage = LoadedSummaryLine();
+            if (!DlcSortPresenter(viewModel)) return;
+            var groups = viewModel.Plan();
+            var applied = await Task.Run(() => _cache.ApplySteamSortPlan(account, game.AppId, groups));
+            game.HasUnseenContentBatch = false;
+            if (applied)
+            {
+                StatusMessage = groups.Count == 1
+                    ? $"{game.Name}: 1 group applied."
+                    : $"{game.Name}: {groups.Count} groups applied.";
+                if (ReferenceEquals(SelectedGame, game)) _ = LoadAchievementsAsync(game);
+            }
+        }
+        finally
+        {
+            _dlcSortOpen = false;
+        }
+    }
+
     /// <summary>Header right-click (Phase 3c): Steam batches rename; "Base
     /// game" is the unbatched remainder and has nothing durable to label. A
     /// dated delta batch auto-fetches a store suggestion first (Steam has no
@@ -1049,6 +1165,10 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             // cached paint stamps no freshness and makes no API request.
             // Opening the game acknowledges its content batches: the durable
             // glow clears here, not on the toast (which can be missed).
+            // 0.54.42: an unseen batch also OFFERS the DLC sorter once, after the live
+            // list is in (below) — the owner's answer to "what happens if you miss the
+            // toast?": opening the game brings the same dialog.
+            var offerDlcSort = game.HasUnseenContentBatch;
             if (game.HasUnseenContentBatch && _cache is { } seenCache &&
                 _settings.SteamId64 is { } seenAccount)
             {
@@ -1106,6 +1226,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                 ApplySteamStateToVisibleList(game.AppId, latest);
             RecalculateCounts();
             AchievementsView.Refresh();
+            // The once-per-batch offer (0.54.42): the list is in, the batch is durable, the
+            // sorter can now name it. Fire-and-forget; the sorter guards against stacking.
+            if (offerDlcSort) _ = SortDlcAsync(game, null, automatic: true);
 
             // Viewing a game gives us authoritative fresh counts for the list — but ONLY when
             // the fetch was LIVE. Audit round 1, verify-phase lead 4 (29 July, still open on
@@ -1211,9 +1334,14 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                 gameName = row?.Name;
             }
             var rows = rowCount == 1 ? "1 new achievement" : $"{rowCount} new achievements";
+            // 0.54.42: the click opens the game, and opening a game with a fresh batch opens
+            // the DLC sorter — so the toast can promise the sort (Steam; Xbox next build).
+            var promise = platform == "steam"
+                ? "Click to sort them into a DLC group."
+                : "Shown as a new group in the game's list.";
             ContentBatchToastPresenter(
                 gameName ?? "A game in your library",
-                $"{rows} found, shown as a new group in the game's list.",
+                $"{rows} found. {promise}",
                 null,
                 () => ContentBatchViewRequested?.Invoke(platform, titleKey));
         });

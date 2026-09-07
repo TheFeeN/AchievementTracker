@@ -15,6 +15,17 @@ public sealed record ContentBatch(
     DateTimeOffset ObservedAt)
 {
     /// <summary>
+    /// When the app had previously checked this game's list before the batch appeared, or null
+    /// for batches born before 0.54.42 recorded it and for imports. With
+    /// <see cref="ObservedAt"/> it bounds when the rows were added, which is what lets the DLC
+    /// sorter name a fresh batch from the store's release dates.
+    /// </summary>
+    public DateTimeOffset? WindowStart { get; init; }
+
+    /// <summary>A dated batch the user has not named or sorted: "Title Update N" from a delta.</summary>
+    public bool IsUnnamed => Source.Equals("delta", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
     /// Header text. Only a delta batch carries its observed date ("Title
     /// Update 1 · added 30 Jul 2026") — the date is WHEN THE APP SAW IT, which
     /// is honest for an observation but meaningless for an imported Sony group

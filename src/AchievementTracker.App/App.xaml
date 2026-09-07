@@ -677,6 +677,10 @@
                                                     <MenuItem Header="Rename this group…"
                                                               Command="{Binding PlacementTarget.Tag.RenameContentGroupCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
                                                               CommandParameter="{Binding PlacementTarget.DataContext.Name, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                                                    <!-- 0.54.42: the DLC sorter, from any group including Base game. -->
+                                                    <MenuItem Header="Sort into DLC groups…"
+                                                              Command="{Binding PlacementTarget.Tag.SortDlcGroupsCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                                              CommandParameter="{Binding PlacementTarget.DataContext.Name, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
                                                 </ContextMenu>
                                             </ToggleButton.ContextMenu>
                                             <ToggleButton.Template>
@@ -771,7 +775,8 @@
                             </Style>
                         </Border.Style>
                     </Border>
-                <Border CornerRadius="5" Padding="2">
+                <Border CornerRadius="5" Padding="2"
+                        Tag="{Binding DataContext, RelativeSource={RelativeSource AncestorType=Window}}">
                     <!-- Owner report, 15 Aug 2026: "sometimes it will open with a single left
                          click, most of the time you have to double left click". The cause was a
                          MouseAction="LeftClick" binding here. A matched InputBinding marks the
@@ -791,6 +796,17 @@
                                       Command="{Binding DataContext.MarkGameReadCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                       CommandParameter="{Binding}" />
                     </Border.InputBindings>
+                    <!-- 0.54.42: the DLC sorter from the game row (owner's pick "both" menus), so it
+                         works before a game has any group. The right-click still clears the glow. -->
+                    <Border.ContextMenu>
+                        <ContextMenu>
+                            <!-- The menu lives outside the window's tree, so the window's view
+                                 model is reached through the Border's Tag (the header menu's idiom). -->
+                            <MenuItem Header="Sort into DLC groups…"
+                                      Command="{Binding PlacementTarget.Tag.SortGameDlcCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                      CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                        </ContextMenu>
+                    </Border.ContextMenu>
                     <Border.Style>
                         <Style TargetType="Border">
                             <Setter Property="BorderBrush" Value="Transparent" />

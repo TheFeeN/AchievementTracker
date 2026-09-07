@@ -435,6 +435,11 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
         return LoadTrophiesAsync(SelectedGame, forceRefresh: true);
     }
 
+    /// <summary>The shared group-header menu's "Sort into DLC groups…" (0.54.42): PlayStation's groups are Sony's own.</summary>
+    [RelayCommand]
+    private void SortDlcGroups(string? groupHeader) =>
+        StatusMessage = "PlayStation trophy groups come from Sony; there is nothing to sort here.";
+
     /// <summary>
     /// The pane's "Game recap" button (0.54.37): the trophy-set id and name go to the main
     /// view model, which builds and presents the card. Null in the checks.

@@ -15,6 +15,9 @@ namespace AchievementTracker.Core.Steam;
 /// observation date. No plausible candidate = no suggestion; a wrong name
 /// pre-filled is worse than none.
 /// </summary>
+/// <summary>One entry of a game's store DLC list: app id, cleaned name, Steam release date.</summary>
+public sealed record StoreDlc(uint Id, string Name, DateTimeOffset? Released);
+
 public sealed class SteamStoreCatalog(HttpClient http)
 {
     private const int MaxDlcLookups = 8;
@@ -118,6 +121,100 @@ public sealed class SteamStoreCatalog(HttpClient http)
     }
 
     /// <summary>The base app's DLC app ids, in store order; empty on any miss.</summary>
+    /// <summary>
+    /// The game's full DLC list from the store's <c>dlcforapp</c> endpoint (0.54.42, the DLC
+    /// sorter): every purchasable entry with its name and Steam release date, in ONE keyless
+    /// call — unlike <c>appdetails</c>, whose per-entry lookups this replaces for listing.
+    /// Fail-soft: an empty list on any failure.
+    /// </summary>
+    public async Task<IReadOnlyList<StoreDlc>> GetDlcListAsync(uint appId, CancellationToken ct = default)
+    {
+        try
+        {
+            using var response = await http.GetAsync(
+                new Uri($"https://store.steampowered.com/api/dlcforapp/?appid={appId}"), ct)
+                .ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+            return ParseDlcForApp(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+        }
+        catch (Exception ex) when (IsFailSoft(ex))
+        {
+            return [];
+        }
+    }
+
+    /// <summary>
+    /// The store's short blurb for an app, tags stripped, or null. The sorter reads a DLC's
+    /// blurb for the capitalised names it introduces ("The Huntress", "David King").
+    /// </summary>
+    public async Task<string?> GetShortDescriptionAsync(uint appId, CancellationToken ct = default)
+    {
+        try
+        {
+            return ParseShortDescription(await FetchAsync(appId, ct).ConfigureAwait(false), appId);
+        }
+        catch (Exception ex) when (IsFailSoft(ex))
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// <c>{"status":1,"dlc":[{"id":5060920,"name":"…","release_date":{"steam":"1756..."}}]}</c>.
+    /// Entries without a numeric id or a name are skipped; a missing or odd release date
+    /// leaves the date null rather than dropping the entry.
+    /// </summary>
+    internal static IReadOnlyList<StoreDlc> ParseDlcForApp(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        if (doc.RootElement.ValueKind != JsonValueKind.Object ||
+            !doc.RootElement.TryGetProperty("dlc", out var dlc) || dlc.ValueKind != JsonValueKind.Array)
+        {
+            return [];
+        }
+        var list = new List<StoreDlc>();
+        foreach (var entry in dlc.EnumerateArray())
+        {
+            if (entry.ValueKind != JsonValueKind.Object) continue;
+            if (!entry.TryGetProperty("id", out var idElement) || idElement.ValueKind != JsonValueKind.Number
+                || !idElement.TryGetUInt32(out var id))
+            {
+                continue;
+            }
+            if (StringOrNull(entry, "name") is not { Length: > 0 } rawName) continue;
+            DateTimeOffset? released = null;
+            if (entry.TryGetProperty("release_date", out var release) && release.ValueKind == JsonValueKind.Object
+                && release.TryGetProperty("steam", out var steamAt))
+            {
+                if (steamAt.ValueKind == JsonValueKind.String
+                    && long.TryParse(steamAt.GetString(), NumberStyles.None, CultureInfo.InvariantCulture, out var unixText))
+                {
+                    released = DateTimeOffset.FromUnixTimeSeconds(unixText);
+                }
+                else if (steamAt.ValueKind == JsonValueKind.Number && steamAt.TryGetInt64(out var unix))
+                {
+                    released = DateTimeOffset.FromUnixTimeSeconds(unix);
+                }
+            }
+            list.Add(new StoreDlc(id, DisplayName.Clean(rawName), released));
+        }
+        return list;
+    }
+
+    /// <summary>The app's <c>short_description</c> with any HTML tags removed, or null.</summary>
+    internal static string? ParseShortDescription(string json, uint appId)
+    {
+        using var doc = JsonDocument.Parse(json);
+        if (!TryGetData(doc, appId, out var data) ||
+            StringOrNull(data, "short_description") is not { Length: > 0 } raw)
+        {
+            return null;
+        }
+        var text = System.Text.RegularExpressions.Regex.Replace(raw, "<[^>]+>", " ");
+        text = System.Net.WebUtility.HtmlDecode(text);
+        return System.Text.RegularExpressions.Regex.Replace(text, @"\s+", " ").Trim();
+    }
+
     /// <summary>
     /// The DLC entries worth looking up for a fresh batch: the newest
     /// <see cref="MaxDlcLookups"/> by app id, whatever order the store lists them in.

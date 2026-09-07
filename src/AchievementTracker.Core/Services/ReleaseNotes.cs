@@ -155,6 +155,18 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.54.42 — the DLC sorter on Steam (the owner's design, 7 September 2026: one section per
+        // suggested DLC, achievements pre-placed where the evidence allows, Confirm applies them all).
+        new ReleaseNote(
+            "0.54.42",
+            new DateOnly(2026, 9, 7),
+            Features:
+            [
+                new NoteItem("Sort a Steam game's achievements into DLC groups. When new achievements appear, clicking the toast, or opening the game, brings up a sorter that names them after the DLC the store released since the app last checked the game, with the achievements already placed; when several DLCs could apply, each gets its own section and achievements are placed only where a name in the store's text matches, the rest waiting in Unsorted for you to move. Right-click any group header, or a game in the list, to sort a game's older achievements the same way. Nothing changes until you press Confirm.", InTesting: true),
+            ],
+            Fixes: [],
+            Improvements: []),
+
         // 0.54.41 — the store DLC-name suggestion looked up the OLDEST eight DLC entries (the store
         // lists them newest first), so a game with more than eight got no suggestion (owner-reported
         // 7 September 2026 on Dead by Daylight).

@@ -428,6 +428,10 @@ internal static partial class Program
             ("The card announces a content group only when this session finished it", CheckRecapCardGroupMilestoneAsync),
             ("A wrong-shaped Steam store body yields no suggestion instead of closing the app", CheckStoreCatalogShapeSafeAsync),
             ("The store DLC suggestion looks up the newest entries whatever order the store lists them", CheckStoreSuggestionLooksUpNewestAsync),
+            ("The DLC sorter places achievements only by a single-DLC window or a distinctive store name", CheckDlcSorterRulesAsync),
+            ("A confirmed DLC sort moves rows, reuses labels, prunes emptied batches and records the batch window", CheckDlcSortCacheApplyAsync),
+            ("The DLC sorter dialog moves rows between sections, adds sections and hands back the confirmed plan", CheckDlcSortViewModelAsync),
+            ("The DLC sorter opens from the toast, the game's next open, and both menus", CheckDlcSorterSurfacesAsync),
             ("A cached Steam load cannot seal the row or lower its counts", CheckCachedSteamLoadCannotZeroTheRowAsync),
             ("A Steam session's played time survives an app restart", CheckSteamSessionSurvivesRestartAsync),
             ("The card shows how long a completed game took, and hides when it cannot", CheckRecapCardCompletionSpanAsync),
@@ -4758,7 +4762,9 @@ internal static partial class Program
         // what let this reach the dispatcher.
         var catalog = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src",
             "AchievementTracker.Core", "Steam", "SteamStoreCatalog.cs"));
-        Equal(2, System.Text.RegularExpressions.Regex.Matches(
+        // Four since 0.54.42: the suggestion, the app lookup, the DLC list and the blurb — every
+        // entry point on the catalogue shares the one predicate.
+        Equal(4, System.Text.RegularExpressions.Regex.Matches(
             catalog, @"catch \(Exception ex\) when \(IsFailSoft\(ex\)\)").Count);
         True(catalog.Contains("or InvalidOperationException", StringComparison.Ordinal));
         return Task.CompletedTask;
@@ -18362,6 +18368,282 @@ internal static partial class Program
             "src", "AchievementTracker.Core", "Steam", "SteamStoreCatalog.cs"));
         True(source.Contains("foreach (var dlcId in NewestForLookup(dlcIds))", StringComparison.Ordinal));
         True(!source.Contains("TakeLast(MaxDlcLookups)", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
+    // 0.54.42 — the DLC sorter's two honest signals (owner's design, 7 September 2026): a fresh
+    // batch whose window holds exactly one store DLC goes to it whole; otherwise a row is placed
+    // only by a word distinctive to one DLC's store name or blurb; anything else stays unsorted.
+    private static Task CheckDlcSorterRulesAsync()
+    {
+        var chorus = new DlcSortCandidate(5060920, "Dead by Daylight: Chorus of Sin", new DateTimeOffset(2026, 8, 25, 0, 0, 0, TimeSpan.Zero),
+            "A new Chapter with the Killer known as The Chorister and a Survivor named Adalind Vane.");
+        var jason = new DlcSortCandidate(4791830, "Dead by Daylight: Jason", new DateTimeOffset(2026, 6, 16, 0, 0, 0, TimeSpan.Zero),
+            "Jason Voorhees stalks the fog. A new Killer for Dead by Daylight and the Camp Crystal Lake map.");
+        var lullaby = new DlcSortCandidate(661770, "Dead by Daylight - A Lullaby for the Dark Chapter", new DateTimeOffset(2017, 7, 27, 0, 0, 0, TimeSpan.Zero),
+            "The Huntress will never miss her mark. A new Killer and a new Survivor, David King.");
+        var soundtrack = new DlcSortCandidate(492140, "Dead by Daylight - Original Soundtrack", new DateTimeOffset(2016, 6, 14, 0, 0, 0, TimeSpan.Zero), null);
+        var candidates = new[] { lullaby, soundtrack, jason, chorus };
+
+        // Rule 1: a fresh batch, one DLC in the window → every row, whatever its name says.
+        var fresh = new[]
+        {
+            new DlcSortRow("a1", "Adept Adalind", ""), new DlcSortRow("a2", "Choir Practice", ""),
+            new DlcSortRow("a3", "Dissonance", "Escape three times"),
+        };
+        var plan = DlcSorter.Plan(fresh, candidates, "Dead by Daylight",
+            new DateTimeOffset(2026, 8, 14, 0, 0, 0, TimeSpan.Zero), new DateTimeOffset(2026, 9, 7, 0, 0, 0, TimeSpan.Zero));
+        Equal(1, plan.Sections.Count);
+        Equal("Dead by Daylight: Chorus of Sin", plan.Sections[0].Label);
+        Equal(5060920u, plan.Sections[0].DlcId);
+        Equal(3, plan.Sections[0].Keys.Count);
+        Equal(0, plan.Unsorted.Count);
+        Equal(3, plan.Others.Count);
+        True(plan.Sections[0].Reason.Contains("only DLC since", StringComparison.Ordinal));
+        // The grace after release: a DLC released 20 days AFTER the observation still counts
+        // (achievements are staged early); one released 60 days after does not.
+        var staged = DlcSorter.Plan(fresh, [chorus with { Released = new DateTimeOffset(2026, 9, 27, 0, 0, 0, TimeSpan.Zero) }], "Dead by Daylight",
+            new DateTimeOffset(2026, 8, 14, 0, 0, 0, TimeSpan.Zero), new DateTimeOffset(2026, 9, 7, 0, 0, 0, TimeSpan.Zero));
+        Equal(1, staged.Sections.Count);
+        // …and with the window rule out, rule 2 still places "Adept Adalind" by the blurb's
+        // name and leaves the other two unsorted — no whole-batch claim any more.
+        var late = DlcSorter.Plan(fresh, [chorus with { Released = new DateTimeOffset(2026, 11, 7, 0, 0, 0, TimeSpan.Zero) }], "Dead by Daylight",
+            new DateTimeOffset(2026, 8, 14, 0, 0, 0, TimeSpan.Zero), new DateTimeOffset(2026, 9, 7, 0, 0, 0, TimeSpan.Zero));
+        Equal(1, late.Sections.Count);
+        Equal("a1", string.Join(",", late.Sections[0].Keys));
+        Equal(2, late.Unsorted.Count);
+
+        // Rule 2: no window → distinctive words. "Huntress"/"David" → Lullaby, "Jason" → Jason,
+        // "Adalind" (blurb) → Chorus; "Killer" and "Chapter" are shared or stopwords and place
+        // nothing; a row naming two DLCs is ambiguous and stays unsorted.
+        var backlog = new[]
+        {
+            new DlcSortRow("h1", "Adept Huntress", "Achieve a merciless victory with The Huntress"),
+            new DlcSortRow("h2", "Adept David", "Escape with David King using only his perks"),
+            new DlcSortRow("j1", "Adept Jason", ""),
+            new DlcSortRow("c1", "Adept Adalind", ""),
+            new DlcSortRow("k1", "Killer Instinct", "Sacrifice a Survivor in a Chapter map"),
+            new DlcSortRow("x1", "Crossover", "Play as Jason against The Huntress"),
+            new DlcSortRow("s1", "Survival treasures", "Open 20 chests"),
+        };
+        plan = DlcSorter.Plan(backlog, candidates, "Dead by Daylight", null, null);
+        var byLabel = plan.Sections.ToDictionary(s => s.Label, s => s.Keys);
+        Equal(3, plan.Sections.Count);
+        Equal("h1,h2", string.Join(",", byLabel["Dead by Daylight - A Lullaby for the Dark Chapter"]));
+        Equal("j1", string.Join(",", byLabel["Dead by Daylight: Jason"]));
+        Equal("c1", string.Join(",", byLabel["Dead by Daylight: Chorus of Sin"]));
+        Equal("k1,x1,s1", string.Join(",", plan.Unsorted));
+        // Sections come in release order, and the soundtrack (nothing placed) is an "other".
+        Equal("Dead by Daylight - A Lullaby for the Dark Chapter", plan.Sections[0].Label);
+        Equal(1, plan.Others.Count);
+        Equal(492140u, plan.Others[0].Id);
+        // The game's own words and stopwords never count as distinctive.
+        var tokens = DlcSorter.DistinctiveTokens(candidates, "Dead by Daylight");
+        True(tokens[661770].Contains("Huntress") && tokens[661770].Contains("David"));
+        True(!tokens[661770].Contains("Dead") && !tokens[661770].Contains("Chapter") && !tokens[661770].Contains("Killer"));
+        True(tokens[4791830].Contains("Jason") && tokens[4791830].Contains("Voorhees"));
+
+        // Scope: which rows a session covers.
+        var t0 = new DateTimeOffset(2026, 8, 14, 0, 0, 0, TimeSpan.Zero);
+        var t1 = new DateTimeOffset(2026, 9, 7, 0, 0, 0, TimeSpan.Zero);
+        var batches = new Dictionary<long, ContentBatch>
+        {
+            [1] = new(1, "Dead by Daylight: Jason", "psn-import", t0),
+            [2] = new(2, "Title Update 2", "delta", t1) { WindowStart = t0 },
+        };
+        var stamps = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase) { ["j1"] = 1, ["a1"] = 2, ["a2"] = 2 };
+        string[] all = ["j1", "a1", "a2", "s1"];
+        var scope = DlcSorter.Scope(null, batches, stamps, all)!;
+        Equal("a1,a2", string.Join(",", scope.Keys));
+        Equal(t0, scope.WindowStart);
+        Equal(t1, scope.WindowEnd);
+        True(scope.Intro.Contains("appeared between", StringComparison.Ordinal));
+        var header = DlcSorter.Scope(batches[2].DisplayLabel, batches, stamps, all)!;
+        Equal("a1,a2", string.Join(",", header.Keys));
+        var named = DlcSorter.Scope("Dead by Daylight: Jason", batches, stamps, all)!;
+        Equal("j1", string.Join(",", named.Keys));
+        Equal(null, named.WindowStart);
+        var baseGame = DlcSorter.Scope(DlcSorter.BaseGameHeader, batches, stamps, all)!;
+        Equal("s1", string.Join(",", baseGame.Keys));
+        Equal(null, DlcSorter.Scope("No such group", batches, stamps, all));
+        // All named → nothing to sort automatically; never grouped → everything.
+        var onlyNamed = new Dictionary<long, ContentBatch> { [1] = batches[1] };
+        Equal(null, DlcSorter.Scope(null, onlyNamed, new Dictionary<string, long> { ["j1"] = 1 }, all));
+        var never = DlcSorter.Scope(null, new Dictionary<long, ContentBatch>(), new Dictionary<string, long>(), all)!;
+        Equal(4, never.Keys.Count);
+        Equal(null, never.WindowStart);
+
+        // The store list parse: the real dlcforapp shape, and the blurb with its tags stripped.
+        var list = SteamStoreCatalog.ParseDlcForApp(
+            """{"status":1,"appid":"381210","name":"Dead by Daylight","dlc":[{"id":5060920,"name":"Dead by Daylight: Chorus of Sin","release_date":{"steam":"1787616000"}},{"id":"x","name":"broken"},{"id":492140,"name":"Dead by Daylight - Original Soundtrack"}]}""");
+        Equal(2, list.Count);
+        Equal(5060920u, list[0].Id);
+        Equal(new DateTimeOffset(2026, 8, 25, 0, 0, 0, TimeSpan.Zero), list[0].Released);
+        Equal(null, list[1].Released);
+        Equal(0, SteamStoreCatalog.ParseDlcForApp("""{"status":0}""").Count);
+        Equal("The Huntress will never miss her mark. Hopefully a former rugby star might bring her down.",
+            SteamStoreCatalog.ParseShortDescription(
+                """{"661770":{"success":true,"data":{"name":"x","short_description":"<b>The Huntress</b> will never miss her mark.<br>Hopefully a former rugby star might bring her down."}}}""", 661770));
+        return Task.CompletedTask;
+    }
+
+    // 0.54.42 — the cache side: v17 records the window a delta batch appeared in, and a confirmed
+    // plan is the ONE write that may move a stamped row — reusing a batch by label, pruning any
+    // batch left empty, marking the game's batches seen, and doing nothing on a second run.
+    private static async Task CheckDlcSortCacheApplyAsync()
+    {
+        await WithCacheAsync(cache =>
+        {
+            const string account = "steam-acct";
+            var t0 = DateTimeOffset.FromUnixTimeSeconds(1_700_000_000);
+            cache.UpsertOwnedGames(account, [new OwnedGame(381210, "Dead by Daylight", 0, null)]);
+            static GameAchievementSnapshot Snapshot(DateTimeOffset at, params string[] names) => new(381210,
+                [.. names.Select(n => new AchievementDef(n, n.Replace('_', ' '), "", false, "", ""))],
+                new Dictionary<string, PlayerAchievement>(StringComparer.OrdinalIgnoreCase),
+                new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase), at);
+
+            // Baseline, then a second save with three new rows: a delta batch is born with
+            // window_start = the game's previous snapshot time (stamped at the first save, so
+            // it falls between the test's start and the batch's own observation).
+            var testStart = DateTimeOffset.UtcNow.AddSeconds(-1);
+            cache.SaveSnapshot(account, Snapshot(t0, "base_1", "base_2"));
+            cache.SaveSnapshot(account, Snapshot(t0.AddDays(30), "base_1", "base_2", "adept_adalind", "choir_practice", "dissonance"));
+            var batches = cache.GetSteamContentBatches(account, 381210);
+            Equal(1, batches.Count);
+            var delta = batches.Values.Single();
+            True(delta.IsUnnamed);
+            True(delta.WindowStart is { } window && window >= testStart && window <= delta.ObservedAt);
+            var stamps = cache.GetSteamDefBatchIds(account, 381210);
+            Equal(3, stamps.Count);
+            True(stamps.Values.All(id => id == delta.BatchId));
+
+            // Confirm two groups: two rows to Chorus of Sin, one to a typed name.
+            var changed = cache.ApplySteamSortPlan(account, 381210,
+            [
+                ("Dead by Daylight: Chorus of Sin", ["adept_adalind", "choir_practice"]),
+                ("My own pack", ["dissonance"]),
+            ]);
+            True(changed);
+            batches = cache.GetSteamContentBatches(account, 381210);
+            Equal(2, batches.Count);                        // the emptied delta batch is gone
+            True(batches.Values.All(b => b.Source == "manual"));
+            True(batches.Values.All(b => !b.IsUnnamed));
+            stamps = cache.GetSteamDefBatchIds(account, 381210);
+            var chorusId = batches.Values.Single(b => b.Label == "Dead by Daylight: Chorus of Sin").BatchId;
+            Equal(chorusId, stamps["adept_adalind"]);
+            Equal(chorusId, stamps["choir_practice"]);
+            Equal(batches.Values.Single(b => b.Label == "My own pack").BatchId, stamps["dissonance"]);
+            True(!stamps.ContainsKey("base_1"));
+            True(batches.Values.All(b => !b.IsUnnamed));   // and nothing is left unseen: seen = 1 on both
+
+            // Idempotent, and a label already in use is reused rather than duplicated.
+            True(!cache.ApplySteamSortPlan(account, 381210, [("Dead by Daylight: Chorus of Sin", ["adept_adalind", "choir_practice"])]));
+            Equal(2, cache.GetSteamContentBatches(account, 381210).Count);
+            // Moving the last row out of a group prunes that group.
+            True(cache.ApplySteamSortPlan(account, 381210, [("Dead by Daylight: Chorus of Sin", ["dissonance"])]));
+            batches = cache.GetSteamContentBatches(account, 381210);
+            Equal(1, batches.Count);
+            Equal(3, cache.GetSteamDefBatchIds(account, 381210).Count);
+            // Empty or blank sections change nothing.
+            True(!cache.ApplySteamSortPlan(account, 381210, [("  ", ["base_1"]), ("Nothing", [])]));
+            return Task.CompletedTask;
+        });
+    }
+
+    // 0.54.42 — the dialog's view model: sections from a plan, a move by setting a row's section,
+    // sections added from the store's leftovers or a typed name, and the plan handed back.
+    private static Task CheckDlcSortViewModelAsync()
+    {
+        var rows = new[]
+        {
+            new DlcSortRow("a1", "Adept Adalind", ""), new DlcSortRow("a2", "Choir Practice", ""),
+            new DlcSortRow("u1", "Dissonance", ""),
+        };
+        var other = new DlcSortCandidate(4791830, "Dead by Daylight: Jason", null, null);
+        var plan = new DlcSortPlan(
+            [new DlcSortSection("Dead by Daylight: Chorus of Sin", 5060920, null, "reason", ["a1", "a2"])],
+            ["u1"],
+            [other]);
+        var vm = new DlcSortViewModel("Dead by Daylight", "intro", plan, rows);
+        Equal(2, vm.Sections.Count);                         // the section + Unsorted
+        Equal(2, vm.Sections[0].Rows.Count);
+        Equal(1, vm.Unsorted.Rows.Count);
+        True(vm.Sections[^1].IsUnsorted);
+        Equal("Confirm 1 group", vm.ConfirmText);
+        True(vm.CanConfirm);
+
+        // A move by the combo box: setting the row's section shifts the lists.
+        var moved = vm.Unsorted.Rows[0];
+        moved.Section = vm.Sections[0];
+        Equal(3, vm.Sections[0].Rows.Count);
+        Equal(0, vm.Unsorted.Rows.Count);
+        vm.Move(moved, vm.Unsorted);
+        Equal(2, vm.Sections[0].Rows.Count);
+        Equal(1, vm.Unsorted.Rows.Count);
+
+        // Add a section from the store's leftovers, move a row in; then a typed one.
+        vm.SelectedOther = other;
+        vm.AddSectionCommand.Execute(null);
+        Equal(3, vm.Sections.Count);
+        Equal(0, vm.Others.Count);
+        Equal("Dead by Daylight: Jason", vm.Sections[1].Label);
+        True(vm.Sections[^1].IsUnsorted);
+        vm.Move(moved, vm.Sections[1]);
+        vm.CustomSectionName = "  My own pack ";
+        vm.AddSectionCommand.Execute(null);
+        Equal(4, vm.Sections.Count);
+        Equal("My own pack", vm.Sections[2].Label);
+        Equal("", vm.CustomSectionName);
+        vm.AddSectionCommand.Execute(null);                  // nothing chosen, nothing typed
+        Equal(4, vm.Sections.Count);
+        Equal("Confirm 2 groups", vm.ConfirmText);
+
+        // The plan: named sections with rows only; the empty typed one and Unsorted are left out.
+        vm.Sections[0].Label = "Chorus of Sin";
+        var confirmed = vm.Plan();
+        Equal(2, confirmed.Count);
+        Equal("Chorus of Sin", confirmed[0].Label);
+        Equal("a1,a2", string.Join(",", confirmed[0].Keys));
+        Equal("Dead by Daylight: Jason", confirmed[1].Label);
+        Equal("u1", string.Join(",", confirmed[1].Keys));
+        // A blanked label drops that section from the plan and from CanConfirm's count.
+        vm.Sections[0].Label = " ";
+        vm.Sections[1].Label = "";
+        True(!vm.CanConfirm);
+        Equal(0, vm.Plan().Count);
+        return Task.CompletedTask;
+    }
+
+    // 0.54.42 — the surfaces: the toast promises the sort, opening a game with a fresh batch
+    // offers it once, both menus reach it, the other panes answer honestly, and the schema is v17.
+    private static Task CheckDlcSorterSurfacesAsync()
+    {
+        var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var main = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"));
+        True(main.Contains("\"Click to sort them into a DLC group.\"", StringComparison.Ordinal));
+        var offer = main.IndexOf("var offerDlcSort = game.HasUnseenContentBatch;", StringComparison.Ordinal);
+        var fire = main.IndexOf("if (offerDlcSort) _ = SortDlcAsync(game, null, automatic: true);", StringComparison.Ordinal);
+        True(offer >= 0 && fire > offer);
+        // The offer fires AFTER the live list is painted, never before.
+        var livePaint = main.IndexOf("Achievements.Clear(); // replace the cached paint with the live result", StringComparison.Ordinal);
+        True(livePaint > offer && fire > livePaint);
+        True(main.Contains("internal Func<DlcSortViewModel, bool> DlcSortPresenter", StringComparison.Ordinal));
+        True(main.Contains("if (!DlcSortPresenter(viewModel)) return;", StringComparison.Ordinal));
+        True(main.Contains("_cache.ApplySteamSortPlan(account, game.AppId, groups)", StringComparison.Ordinal));
+
+        var appXaml = File.ReadAllText(Path.Combine(appRoot, "App.xaml"));
+        True(appXaml.Contains("Command=\"{Binding PlacementTarget.Tag.SortDlcGroupsCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}\"", StringComparison.Ordinal));
+        True(appXaml.Contains("Command=\"{Binding PlacementTarget.Tag.SortGameDlcCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}\"", StringComparison.Ordinal));
+        // The game row's Tag carries the window's view model for that menu.
+        var rowMenu = appXaml.IndexOf("SortGameDlcCommand", StringComparison.Ordinal);
+        var rowTag = appXaml.LastIndexOf("Tag=\"{Binding DataContext, RelativeSource={RelativeSource AncestorType=Window}}\"", rowMenu, StringComparison.Ordinal);
+        True(rowTag >= 0 && rowMenu - rowTag < 3000);
+
+        var xbox = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "XboxViewModel.cs"));
+        var psn = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "PsnViewModel.cs"));
+        True(xbox.Contains("private void SortDlcGroups(string? groupHeader)", StringComparison.Ordinal));
+        True(psn.Contains("private void SortDlcGroups(string? groupHeader)", StringComparison.Ordinal));
+        Equal(17, CacheDb.CurrentSchemaVersion);
         return Task.CompletedTask;
     }
 

@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.54.41`, 7 September 2026.**
+**Latest build: `0.54.42`, 7 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -158,6 +158,23 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.54.42`) **Sort a Steam game's achievements into DLC groups**
+
+  Until now a batch of new achievements arrived as "Title Update N" and naming it meant
+  finding a right-click. Now the app asks. When new achievements appear for a Steam game,
+  clicking the toast, or simply opening that game, brings up a sorter: it names the batch
+  after the DLC the store released between the app's previous check of the game and this
+  one, with the achievements already placed, so agreeing is one press of Confirm. When
+  several DLCs could apply, each gets its own section, achievements are placed only where a
+  name in the store's text matches (the Huntress chapter's "Adept Huntress", say), and the
+  rest wait in an Unsorted section with a box on each row to move it. Sections can be
+  renamed, and further sections added from the store's list or typed. The same sorter opens
+  from any group header's right-click, including Base game, and from a game in the list, so
+  a back catalogue with a lump of Added after launch can be sorted by hand with the store's
+  names to pick from. Nothing changes until Confirm; Not now leaves everything as it was.
+  Xbox gets the same in the next build. This build also updates the cache to schema
+  version 17, so a build older than this one cannot open the cache afterwards.
 
 - (`0.54.41`) **Steam DLC name suggestions work again for games with many DLC packs**
 

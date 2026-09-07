@@ -294,10 +294,14 @@ public sealed class CacheDb
         using var cmd = conn.CreateCommand();
         cmd.Transaction = tx;
         // seen = 0: a delta batch is BORN unseen — that is what drives the row glow.
+        // window_start (v17, 0.54.42): the game's previous snapshot time, read BEFORE this
+        // save touches it — the rows appeared between that check and now, which is the
+        // window the DLC sorter matches the store's release dates against.
         cmd.CommandText = """
-            INSERT INTO steam_content_batches(account_id, app_id, batch_id, label, source, observed_at, seen)
+            INSERT INTO steam_content_batches(account_id, app_id, batch_id, label, source, observed_at, seen, window_start)
             SELECT $account, $id, COALESCE(MAX(batch_id), 0) + 1,
-                   'Title Update ' || (COALESCE(MAX(batch_id), 0) + 1), 'delta', $now, 0
+                   'Title Update ' || (COALESCE(MAX(batch_id), 0) + 1), 'delta', $now, 0,
+                   (SELECT last_synced FROM steam_games_v2 WHERE account_id = $account AND app_id = $id)
             FROM steam_content_batches WHERE account_id = $account AND app_id = $id
             RETURNING batch_id;
             """;
@@ -565,7 +569,7 @@ public sealed class CacheDb
         var batches = new Dictionary<long, ContentBatch>();
         using var conn = Open();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT batch_id, label, source, observed_at FROM steam_content_batches WHERE account_id = $account AND app_id = $id";
+        cmd.CommandText = "SELECT batch_id, label, source, observed_at, window_start FROM steam_content_batches WHERE account_id = $account AND app_id = $id";
         cmd.Parameters.AddWithValue("$account", accountId);
         cmd.Parameters.AddWithValue("$id", (long)appId);
         using var reader = cmd.ExecuteReader();
@@ -573,9 +577,110 @@ public sealed class CacheDb
         {
             batches[reader.GetInt64(0)] = new ContentBatch(
                 reader.GetInt64(0), reader.GetString(1), reader.GetString(2),
-                DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(3)));
+                DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(3)))
+            {
+                WindowStart = reader.IsDBNull(4) ? null : DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(4)),
+            };
         }
         return batches;
+    }
+
+    /// <summary>
+    /// Applies the DLC sorter's confirmed groups to one Steam title (0.54.42): each section
+    /// becomes a batch — an existing batch with that exact label is reused, else a new
+    /// <c>manual</c> one — and its rows are stamped into it, MOVING them from wherever they
+    /// were. Batches left with no rows are removed, and the game's batches are marked seen.
+    /// True when anything changed.
+    /// </summary>
+    /// <remarks>
+    /// This is the one write that may re-stamp a row. The imports and the delta save never
+    /// move a stamped row (their whole safety rests on it); a user pressing Confirm in the
+    /// sorter is the owner of the grouping and may put any row anywhere. An emptied batch is
+    /// deleted rather than kept, because a batch with no rows draws no header and would only
+    /// resurface as a stale label in a later find-by-label.
+    /// </remarks>
+    public bool ApplySteamSortPlan(
+        string accountId, uint appId,
+        IReadOnlyList<(string Label, IReadOnlyList<string> Keys)> sections)
+    {
+        ArgumentNullException.ThrowIfNull(sections);
+        using var conn = Open();
+        using var tx = conn.BeginTransaction();
+        var changed = false;
+        foreach (var (label, keys) in sections)
+        {
+            if (string.IsNullOrWhiteSpace(label) || keys.Count == 0) continue;
+            var batchId = FindOrCreateManualBatch(conn, tx, accountId, appId, label.Trim());
+            using var stamp = conn.CreateCommand();
+            stamp.Transaction = tx;
+            stamp.CommandText = """
+                UPDATE steam_achievement_defs_v2 SET batch_id = $batch
+                WHERE account_id = $account AND app_id = $id AND api_name = $api
+                  AND (batch_id IS NULL OR batch_id != $batch)
+                """;
+            stamp.Parameters.AddWithValue("$batch", batchId);
+            stamp.Parameters.AddWithValue("$account", accountId);
+            stamp.Parameters.AddWithValue("$id", (long)appId);
+            var pApi = stamp.Parameters.Add("$api", SqliteType.Text);
+            foreach (var key in keys)
+            {
+                pApi.Value = key;
+                changed |= stamp.ExecuteNonQuery() > 0;
+            }
+        }
+
+        using (var prune = conn.CreateCommand())
+        {
+            prune.Transaction = tx;
+            prune.CommandText = """
+                DELETE FROM steam_content_batches
+                WHERE account_id = $account AND app_id = $id AND batch_id NOT IN (
+                    SELECT DISTINCT batch_id FROM steam_achievement_defs_v2
+                    WHERE account_id = $account AND app_id = $id AND batch_id IS NOT NULL)
+                """;
+            prune.Parameters.AddWithValue("$account", accountId);
+            prune.Parameters.AddWithValue("$id", (long)appId);
+            changed |= prune.ExecuteNonQuery() > 0;
+        }
+
+        using (var seen = conn.CreateCommand())
+        {
+            seen.Transaction = tx;
+            seen.CommandText = "UPDATE steam_content_batches SET seen = 1 WHERE account_id = $account AND app_id = $id AND COALESCE(seen, 1) != 1";
+            seen.Parameters.AddWithValue("$account", accountId);
+            seen.Parameters.AddWithValue("$id", (long)appId);
+            changed |= seen.ExecuteNonQuery() > 0;
+        }
+        tx.Commit();
+        return changed;
+    }
+
+    private static long FindOrCreateManualBatch(
+        SqliteConnection conn, SqliteTransaction tx, string accountId, uint appId, string label)
+    {
+        using (var find = conn.CreateCommand())
+        {
+            find.Transaction = tx;
+            find.CommandText =
+                "SELECT batch_id FROM steam_content_batches WHERE account_id = $account AND app_id = $id AND label = $label";
+            find.Parameters.AddWithValue("$account", accountId);
+            find.Parameters.AddWithValue("$id", (long)appId);
+            find.Parameters.AddWithValue("$label", label);
+            if (find.ExecuteScalar() is long existing) return existing;
+        }
+        using var create = conn.CreateCommand();
+        create.Transaction = tx;
+        create.CommandText = """
+            INSERT INTO steam_content_batches(account_id, app_id, batch_id, label, source, observed_at, seen)
+            SELECT $account, $id, COALESCE(MAX(batch_id), 0) + 1, $label, 'manual', $now, 1
+            FROM steam_content_batches WHERE account_id = $account AND app_id = $id
+            RETURNING batch_id;
+            """;
+        create.Parameters.AddWithValue("$account", accountId);
+        create.Parameters.AddWithValue("$id", (long)appId);
+        create.Parameters.AddWithValue("$label", label);
+        create.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        return (long)create.ExecuteScalar()!;
     }
 
     /// <summary>api_name → batch id for one Steam title (stamped rows only).</summary>
