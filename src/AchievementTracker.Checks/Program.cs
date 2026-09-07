@@ -434,6 +434,7 @@ internal static partial class Program
             ("A game recap card renders every stage on all three platforms", CheckGameCardTemplateAsync),
             ("Every game pane offers Game recap and the window hosts its overlay", CheckGameCardSurfacesAsync),
             ("The game recap card and the session card read one lookup", CheckGameCardSharesTheRecapLookupAsync),
+            ("The achievement filter row is a row of buttons, the selected one lit in the accent", CheckFilterRowIsButtonsAsync),
             ("A completion span is bookended honestly, and a platinum ends its own run", CheckUnlockSpanBookendsAsync),
             ("An interrupted session resumes instead of ending", CheckSessionResumeAsync),
             ("A resumed session excludes the time nothing was running", CheckSessionResumeDurationAsync),
@@ -15557,7 +15558,9 @@ internal static partial class Program
         var appXaml = File.ReadAllText(Path.Combine(app, "App.xaml"));
         True(appXaml.Contains("x:Key=\"AccentHover\"", StringComparison.Ordinal));
         True(appXaml.Contains("x:Key=\"Scrim\"", StringComparison.Ordinal));
-        Equal(2, appXaml.Split("{DynamicResource AccentHover}").Length - 1);
+        // Three since 0.54.40: the two tag chips' lit look, plus the filter row's checked
+        // button, which borrows exactly that look (owner's pick, 7 September 2026).
+        Equal(3, appXaml.Split("{DynamicResource AccentHover}").Length - 1);
         var mainXaml = File.ReadAllText(Path.Combine(app, "MainWindow.xaml"));
         Equal(3, mainXaml.Split("{DynamicResource Scrim}").Length - 1);
 
@@ -18259,6 +18262,52 @@ internal static partial class Program
             True(!GameCardRing.For(presented!).Shown);
             Equal("0", GameCardText.CountText(presented!));
         });
+    }
+
+    // 0.54.40 — the All / Locked / Unlocked / Pinned filters draw as buttons (owner request
+    // 7 September 2026: "everything else is like this so it would match"; his pick: the selected
+    // one tinted and outlined in the accent, the tag chips' lit look). The controls stay
+    // RadioButtons, one exclusive group per pane, so the commands and the exclusivity are the
+    // same as before — the pin is on the chrome and on the panes still using it.
+    private static Task CheckFilterRowIsButtonsAsync()
+    {
+        var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var appXaml = File.ReadAllText(Path.Combine(appRoot, "App.xaml"));
+        var style = appXaml.IndexOf("x:Key=\"FilterRadio\"", StringComparison.Ordinal);
+        True(style >= 0);
+        var styleEnd = appXaml.IndexOf("<Style ", style, StringComparison.Ordinal);
+        True(styleEnd > style);
+        var filterStyle = appXaml[style..styleEnd];
+        True(filterStyle.Contains("<ControlTemplate TargetType=\"RadioButton\">", StringComparison.Ordinal));
+        True(filterStyle.Contains("<Border x:Name=\"Chrome\"", StringComparison.Ordinal));
+        True(!filterStyle.Contains("BulletDecorator", StringComparison.Ordinal));
+        var hover = filterStyle.IndexOf("<Trigger Property=\"IsMouseOver\" Value=\"True\">", StringComparison.Ordinal);
+        var checkedAt = filterStyle.IndexOf("<Trigger Property=\"IsChecked\" Value=\"True\">", StringComparison.Ordinal);
+        // The checked trigger comes AFTER hover, so the lit look wins under the pointer.
+        True(hover >= 0 && checkedAt > hover);
+        var checkedBlock = filterStyle[checkedAt..];
+        True(checkedBlock.Contains("Value=\"{DynamicResource Accent}\"", StringComparison.Ordinal));
+        True(checkedBlock.Contains("Value=\"{DynamicResource AccentHover}\"", StringComparison.Ordinal));
+        // Every brush is a live reference (the 0.54.31 rule holds here too).
+        True(!filterStyle.Contains("StaticResource", StringComparison.Ordinal));
+
+        // All three panes still use it: four exclusive radios each.
+        var mainXaml = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml"));
+        static int Count(string text, string needle)
+        {
+            var count = 0;
+            for (var at = text.IndexOf(needle, StringComparison.Ordinal); at >= 0;
+                 at = text.IndexOf(needle, at + 1, StringComparison.Ordinal))
+            {
+                count++;
+            }
+            return count;
+        }
+        Equal(12, Count(mainXaml, "Style=\"{StaticResource FilterRadio}\""));
+        Equal(4, Count(mainXaml, "GroupName=\"Filter\""));
+        Equal(4, Count(mainXaml, "GroupName=\"XboxFilter\""));
+        Equal(4, Count(mainXaml, "GroupName=\"PsnFilter\""));
+        return Task.CompletedTask;
     }
 
     private static void Equal<T>(T expected, T actual)

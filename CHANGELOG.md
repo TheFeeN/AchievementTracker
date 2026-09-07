@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.54.39`, 7 September 2026.**
+**Latest build: `0.54.40`, 7 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -158,6 +158,13 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.54.40`) **The filter row above an achievement list is a row of buttons**
+
+  All, Locked (closest first), Unlocked and Pinned were round radio dots while everything
+  around them was a button. They now draw as buttons in the app's usual shape, with the
+  selected one outlined and tinted in your accent colour, the same way a ticked tag chip
+  is. They still work as one exclusive choice per list.
 
 - (`0.54.39`) **Game recap: the button moves to the game's own line**
 

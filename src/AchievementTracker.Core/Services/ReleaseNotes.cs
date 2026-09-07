@@ -155,6 +155,18 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.54.40 — the filter row as buttons (owner request 7 September 2026; his pick: the selected
+        // one tinted and outlined in the accent).
+        new ReleaseNote(
+            "0.54.40",
+            new DateOnly(2026, 9, 7),
+            Features: [],
+            Fixes: [],
+            Improvements:
+            [
+                new NoteItem("The All, Locked, Unlocked and Pinned filters above an achievement list are now buttons like the rest of the app, with the selected one outlined in your accent colour, instead of round radio dots.", InTesting: true),
+            ]),
+
         // 0.54.39 — the Game recap button moves to the game's own line (owner-reported 7 September
         // 2026: beside Tags it widened the button column and pushed the hours line out of place).
         new ReleaseNote(
