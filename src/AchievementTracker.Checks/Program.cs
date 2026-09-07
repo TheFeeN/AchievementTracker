@@ -18119,23 +18119,31 @@ internal static partial class Program
         var xaml = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml"));
         var window = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml.cs"));
 
-        // Three buttons, each bound to its pane's command and sitting in the same panel as
-        // that pane's tag button.
+        // Three buttons, each bound to its pane's command, each on the game's own line —
+        // right after that pane's progress bar and AFTER its tag button in document order
+        // (0.54.39, owner's pick: beside Tags it widened the button column and pushed the
+        // hours line out of place). The tag button's own column is a single button again.
         var buttons = 0;
         var at = 0;
         foreach (var tagButton in new[] { "SteamTagButton", "XboxTagButton", "PsnTagButton" })
         {
-            var command = xaml.IndexOf("Command=\"{Binding ShowGameRecapCommand}\"", at, StringComparison.Ordinal);
+            var tag = xaml.IndexOf($"x:Name=\"{tagButton}\"", at, StringComparison.Ordinal);
+            True(tag >= 0);
+            // The tag button aligns itself again, which is what a lone button in its column does.
+            True(xaml.Substring(tag, 80).Contains("HorizontalAlignment=\"Right\" Margin=\"0,5,0,0\"", StringComparison.Ordinal));
+            var command = xaml.IndexOf("Command=\"{Binding ShowGameRecapCommand}\"", tag, StringComparison.Ordinal);
             True(command >= 0);
             var content = xaml.LastIndexOf("Content=\"Game recap\"", command, StringComparison.Ordinal);
             True(content >= 0 && command - content < 300);
-            var tag = xaml.IndexOf($"x:Name=\"{tagButton}\"", command, StringComparison.Ordinal);
-            True(tag >= 0 && tag - command < 700);
+            var bar = xaml.LastIndexOf("<ProgressBar Width=\"220\"", command, StringComparison.Ordinal);
+            // The bar's own element plus the button's comment and opening lines: ~1,050 on the
+            // Steam pane, whose comment carries the reason. Anything past 1,400 is a different row.
+            True(bar > tag && command - bar < 1400);
             buttons++;
-            at = tag;
+            at = command;
         }
         Equal(3, buttons);
-        True(xaml.IndexOf("Command=\"{Binding ShowGameRecapCommand}\"", at, StringComparison.Ordinal) < 0);
+        True(xaml.IndexOf("Command=\"{Binding ShowGameRecapCommand}\"", at + 1, StringComparison.Ordinal) < 0);
 
         // The overlay: below the dialog (40), above what's new (30); the image and the three actions.
         var overlay = xaml.IndexOf("x:Name=\"GameCardOverlay\"", StringComparison.Ordinal);

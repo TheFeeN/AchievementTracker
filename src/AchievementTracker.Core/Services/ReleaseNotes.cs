@@ -155,6 +155,18 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.54.39 — the Game recap button moves to the game's own line (owner-reported 7 September
+        // 2026: beside Tags it widened the button column and pushed the hours line out of place).
+        new ReleaseNote(
+            "0.54.39",
+            new DateOnly(2026, 9, 7),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("The Game recap button now sits after the progress bar under the game's name, and the play-time figures at the top right are back where they were.", InTesting: true),
+            ],
+            Improvements: []),
+
         // 0.54.38 — the game recap card's rows stack the label over the value (owner-reported on the
         // first live card, 7 September 2026: "5 September 2026" ran into "Last unlock").
         new ReleaseNote(

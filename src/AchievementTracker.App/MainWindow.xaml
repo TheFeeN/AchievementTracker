@@ -302,23 +302,13 @@
                                             <ContentControl Content="{Binding TagFilter}"
                                                             ContentTemplate="{StaticResource TagFilterPopupTemplate}" />
                                         </Popup>
-                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,5,0,0">
-                                            <!-- 0.54.37: the game recap card on demand (owner request, 5 Sept
-                                                 2026), beside Tags in the header's dead space so the header
-                                                 does not grow — the same constraint the tag button met. -->
-                                            <Button Content="Game recap" Style="{StaticResource ActionButton}"
-                                                    Padding="8,1" FontSize="11" Margin="0,0,6,0"
-                                                    Command="{Binding ShowGameRecapCommand}"
-                                                    AutomationProperties.Name="Game recap"
-                                                    ToolTip="Make a shareable card for this game: completion, play time, first and last unlock. Nothing is uploaded" />
-                                            <Button x:Name="SteamTagButton"
-                                                    Style="{StaticResource ActionButton}" Padding="8,1" FontSize="11"
-                                                    Tag="{x:Reference SteamTagPopup}" Click="OnOpenTagFilter"
-                                                    AutomationProperties.Name="Tag filter"
-                                                    ToolTip="Show only achievements with the tags you pick. Right-click any achievement to tag it">
-                                                <emoji:TextBlock Text="{Binding TagFilter.ButtonText}" />
-                                            </Button>
-                                        </StackPanel>
+                                        <Button x:Name="SteamTagButton" HorizontalAlignment="Right" Margin="0,5,0,0"
+                                                Style="{StaticResource ActionButton}" Padding="8,1" FontSize="11"
+                                                Tag="{x:Reference SteamTagPopup}" Click="OnOpenTagFilter"
+                                                AutomationProperties.Name="Tag filter"
+                                                ToolTip="Show only achievements with the tags you pick. Right-click any achievement to tag it">
+                                            <emoji:TextBlock Text="{Binding TagFilter.ButtonText}" />
+                                        </Button>
                                     </StackPanel>
                                     <StackPanel DockPanel.Dock="Right" Margin="0,2,10,0" VerticalAlignment="Top">
                                         <TextBlock Text="{Binding SelectedGameHoursLine}" FontSize="13" TextAlignment="Right"
@@ -344,6 +334,14 @@
                                                          Minimum="0" Maximum="100" Value="{Binding CompletionPercent, Mode=OneWay}"
                                                          Background="{DynamicResource BgItem}" Foreground="{DynamicResource UnlockGreen}"
                                                          BorderThickness="0" />
+                                            <!-- 0.54.39: Game recap lives with the game's own line (owner's pick,
+                                                 7 September 2026). Beside Tags (0.54.37) it widened the button
+                                                 column and pushed the hours line out of its place. -->
+                                            <Button Content="Game recap" Style="{StaticResource ActionButton}"
+                                                    Padding="8,1" FontSize="11" Margin="14,0,0,0" VerticalAlignment="Center"
+                                                    Command="{Binding ShowGameRecapCommand}"
+                                                    AutomationProperties.Name="Game recap"
+                                                    ToolTip="Make a shareable card for this game: completion, play time, first and last unlock. Nothing is uploaded" />
                                         </StackPanel>
                                     </StackPanel>
                                 </DockPanel>
@@ -576,21 +574,13 @@
                                                 <ContentControl Content="{Binding TagFilter}"
                                                                 ContentTemplate="{StaticResource TagFilterPopupTemplate}" />
                                             </Popup>
-                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,5,0,0">
-                                                <!-- 0.54.37: the game recap card, as on the Steam header. -->
-                                                <Button Content="Game recap" Style="{StaticResource ActionButton}"
-                                                        Padding="8,1" FontSize="11" Margin="0,0,6,0"
-                                                        Command="{Binding ShowGameRecapCommand}"
-                                                        AutomationProperties.Name="Game recap"
-                                                        ToolTip="Make a shareable card for this game: completion, Gamerscore, play time, first and last unlock. Nothing is uploaded" />
-                                                <Button x:Name="XboxTagButton"
-                                                        Style="{StaticResource ActionButton}" Padding="8,1" FontSize="11"
-                                                        Tag="{x:Reference XboxTagPopup}" Click="OnOpenTagFilter"
-                                                        AutomationProperties.Name="Tag filter"
-                                                        ToolTip="Show only achievements with the tags you pick. Right-click any achievement to tag it">
-                                                    <emoji:TextBlock Text="{Binding TagFilter.ButtonText}" />
-                                                </Button>
-                                            </StackPanel>
+                                            <Button x:Name="XboxTagButton" HorizontalAlignment="Right" Margin="0,5,0,0"
+                                                    Style="{StaticResource ActionButton}" Padding="8,1" FontSize="11"
+                                                    Tag="{x:Reference XboxTagPopup}" Click="OnOpenTagFilter"
+                                                    AutomationProperties.Name="Tag filter"
+                                                    ToolTip="Show only achievements with the tags you pick. Right-click any achievement to tag it">
+                                                <emoji:TextBlock Text="{Binding TagFilter.ButtonText}" />
+                                            </Button>
                                         </StackPanel>
                                         <StackPanel DockPanel.Dock="Right" Margin="0,2,10,0" VerticalAlignment="Top">
                                             <TextBlock Text="{Binding SelectedGameHoursLine}" FontSize="13" TextAlignment="Right"
@@ -616,6 +606,12 @@
                                                              Minimum="0" Maximum="100" Value="{Binding CompletionPercent, Mode=OneWay}"
                                                              Background="{DynamicResource BgItem}" Foreground="{DynamicResource UnlockGreen}"
                                                              BorderThickness="0" />
+                                                <!-- 0.54.39: Game recap with the game's own line, as on the Steam header. -->
+                                                <Button Content="Game recap" Style="{StaticResource ActionButton}"
+                                                        Padding="8,1" FontSize="11" Margin="14,0,0,0" VerticalAlignment="Center"
+                                                        Command="{Binding ShowGameRecapCommand}"
+                                                        AutomationProperties.Name="Game recap"
+                                                        ToolTip="Make a shareable card for this game: completion, Gamerscore, play time, first and last unlock. Nothing is uploaded" />
                                             </StackPanel>
                                         </StackPanel>
                                     </DockPanel>
@@ -851,21 +847,13 @@
                                             <ContentControl Content="{Binding TagFilter}"
                                                             ContentTemplate="{StaticResource TagFilterPopupTemplate}" />
                                         </Popup>
-                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,5,0,0">
-                                            <!-- 0.54.37: the game recap card, as on the Steam header. -->
-                                            <Button Content="Game recap" Style="{StaticResource ActionButton}"
-                                                    Padding="8,1" FontSize="11" Margin="0,0,6,0"
-                                                    Command="{Binding ShowGameRecapCommand}"
-                                                    AutomationProperties.Name="Game recap"
-                                                    ToolTip="Make a shareable card for this game: completion, the platinum, play time, first and last trophy. Nothing is uploaded" />
-                                            <Button x:Name="PsnTagButton"
-                                                    Style="{StaticResource ActionButton}" Padding="8,1" FontSize="11"
-                                                    Tag="{x:Reference PsnTagPopup}" Click="OnOpenTagFilter"
-                                                    AutomationProperties.Name="Tag filter"
-                                                    ToolTip="Show only trophies with the tags you pick. Right-click any trophy to tag it">
-                                                <emoji:TextBlock Text="{Binding TagFilter.ButtonText}" />
-                                            </Button>
-                                        </StackPanel>
+                                        <Button x:Name="PsnTagButton" HorizontalAlignment="Right" Margin="0,5,0,0"
+                                                Style="{StaticResource ActionButton}" Padding="8,1" FontSize="11"
+                                                Tag="{x:Reference PsnTagPopup}" Click="OnOpenTagFilter"
+                                                AutomationProperties.Name="Tag filter"
+                                                ToolTip="Show only trophies with the tags you pick. Right-click any trophy to tag it">
+                                            <emoji:TextBlock Text="{Binding TagFilter.ButtonText}" />
+                                        </Button>
                                     </StackPanel>
                                     <StackPanel DockPanel.Dock="Right" Margin="0,2,10,0" VerticalAlignment="Top">
                                         <TextBlock Text="{Binding SelectedGameHoursLine}" FontSize="13" TextAlignment="Right"
@@ -891,6 +879,12 @@
                                                          Minimum="0" Maximum="100" Value="{Binding CompletionPercent, Mode=OneWay}"
                                                          Background="{DynamicResource BgItem}" Foreground="{DynamicResource UnlockGreen}"
                                                          BorderThickness="0" />
+                                            <!-- 0.54.39: Game recap with the game's own line, as on the Steam header. -->
+                                            <Button Content="Game recap" Style="{StaticResource ActionButton}"
+                                                    Padding="8,1" FontSize="11" Margin="14,0,0,0" VerticalAlignment="Center"
+                                                    Command="{Binding ShowGameRecapCommand}"
+                                                    AutomationProperties.Name="Game recap"
+                                                    ToolTip="Make a shareable card for this game: completion, the platinum, play time, first and last trophy. Nothing is uploaded" />
                                         </StackPanel>
                                     </StackPanel>
                                 </DockPanel>
