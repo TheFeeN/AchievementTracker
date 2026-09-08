@@ -548,8 +548,9 @@ public sealed class CacheDb
     {
         using var conn = Open();
         using var cmd = conn.CreateCommand();
+        // 0.54.52: a rename settles the sorter's offer here too (the Steam mirror did from v18).
         cmd.CommandText = """
-            UPDATE xbox_content_batches SET label = $label, source = 'manual', seen = 1
+            UPDATE xbox_content_batches SET label = $label, source = 'manual', seen = 1, sort_settled = 1
             WHERE account_id = $account AND title_id = $id AND batch_id = $batch
             """;
         cmd.Parameters.AddWithValue("$label", label);
@@ -634,42 +635,66 @@ public sealed class CacheDb
         ArgumentNullException.ThrowIfNull(sections);
         using var conn = Open();
         using var tx = conn.BeginTransaction();
+        var changed = ApplySortPlanCore(conn, tx,
+            "steam_content_batches", "steam_achievement_defs_v2", "app_id", (long)appId, accountId, sections,
+            (c, t, batchId, keys) =>
+            {
+                using var stamp = c.CreateCommand();
+                stamp.Transaction = t;
+                stamp.CommandText = """
+                    UPDATE steam_achievement_defs_v2 SET batch_id = $batch
+                    WHERE account_id = $account AND app_id = $id AND api_name = $api
+                      AND (batch_id IS NULL OR batch_id != $batch)
+                    """;
+                stamp.Parameters.AddWithValue("$batch", batchId);
+                stamp.Parameters.AddWithValue("$account", accountId);
+                stamp.Parameters.AddWithValue("$id", (long)appId);
+                var pApi = stamp.Parameters.Add("$api", SqliteType.Text);
+                var moved = false;
+                foreach (var key in keys)
+                {
+                    pApi.Value = key;
+                    moved |= stamp.ExecuteNonQuery() > 0;
+                }
+                return moved;
+            });
+        tx.Commit();
+        return changed;
+    }
+
+    /// <summary>
+    /// The sort plan's batch-table half, shared by both platforms (0.54.52): per section a
+    /// find-or-create manual batch and the platform's own row stamp, then the prune of emptied
+    /// batches, the seen/settled mark, and the ranks (0.54.48, v19). Only the batches the dialog
+    /// showed are ranked; any other keeps its rank, and the panes fall back to the batch id for
+    /// a rank never chosen. A rank already in place writes nothing.
+    /// </summary>
+    [SuppressMessage("Security", "CA2100", Justification =
+        "Table/column names are private compile-time constants; values are parameterized.")]
+    private static bool ApplySortPlanCore(
+        SqliteConnection conn, SqliteTransaction tx,
+        string batchTable, string defsTable, string keyColumn, object titleKey, string accountId,
+        IReadOnlyList<(string Label, IReadOnlyList<string> Keys)> sections,
+        Func<SqliteConnection, SqliteTransaction, long, IReadOnlyList<string>, bool> stampRows)
+    {
         var changed = false;
         var order = new List<long>();
         foreach (var (label, keys) in sections)
         {
             if (string.IsNullOrWhiteSpace(label) || keys.Count == 0) continue;
-            var batchId = FindOrCreateManualBatch(conn, tx, accountId, appId, label.Trim());
+            var batchId = FindOrCreateManualBatch(conn, tx, batchTable, keyColumn, titleKey, accountId, label.Trim());
             if (!order.Contains(batchId)) order.Add(batchId);
-            using var stamp = conn.CreateCommand();
-            stamp.Transaction = tx;
-            stamp.CommandText = """
-                UPDATE steam_achievement_defs_v2 SET batch_id = $batch
-                WHERE account_id = $account AND app_id = $id AND api_name = $api
-                  AND (batch_id IS NULL OR batch_id != $batch)
-                """;
-            stamp.Parameters.AddWithValue("$batch", batchId);
-            stamp.Parameters.AddWithValue("$account", accountId);
-            stamp.Parameters.AddWithValue("$id", (long)appId);
-            var pApi = stamp.Parameters.Add("$api", SqliteType.Text);
-            foreach (var key in keys)
-            {
-                pApi.Value = key;
-                changed |= stamp.ExecuteNonQuery() > 0;
-            }
+            changed |= stampRows(conn, tx, batchId, keys);
         }
 
         using (var prune = conn.CreateCommand())
         {
             prune.Transaction = tx;
-            prune.CommandText = """
-                DELETE FROM steam_content_batches
-                WHERE account_id = $account AND app_id = $id AND batch_id NOT IN (
-                    SELECT DISTINCT batch_id FROM steam_achievement_defs_v2
-                    WHERE account_id = $account AND app_id = $id AND batch_id IS NOT NULL)
-                """;
+            prune.CommandText =
+                $"DELETE FROM {batchTable} WHERE account_id = $account AND {keyColumn} = $id AND batch_id NOT IN (" +
+                $"SELECT DISTINCT batch_id FROM {defsTable} WHERE account_id = $account AND {keyColumn} = $id AND batch_id IS NOT NULL)";
             prune.Parameters.AddWithValue("$account", accountId);
-            prune.Parameters.AddWithValue("$id", (long)appId);
+            prune.Parameters.AddWithValue("$id", titleKey);
             changed |= prune.ExecuteNonQuery() > 0;
         }
 
@@ -677,21 +702,22 @@ public sealed class CacheDb
         {
             seen.Transaction = tx;
             // 0.54.44: Confirm also settles the automatic offer (v18), even with rows left unsorted.
-            seen.CommandText = "UPDATE steam_content_batches SET seen = 1, sort_settled = 1 WHERE account_id = $account AND app_id = $id AND (COALESCE(seen, 1) != 1 OR COALESCE(sort_settled, 1) != 1)";
+            seen.CommandText =
+                $"UPDATE {batchTable} SET seen = 1, sort_settled = 1 WHERE account_id = $account AND {keyColumn} = $id " +
+                "AND (COALESCE(seen, 1) != 1 OR COALESCE(sort_settled, 1) != 1)";
             seen.Parameters.AddWithValue("$account", accountId);
-            seen.Parameters.AddWithValue("$id", (long)appId);
+            seen.Parameters.AddWithValue("$id", titleKey);
             changed |= seen.ExecuteNonQuery() > 0;
         }
 
-        // 0.54.48 (v19): the sections' order is the groups' order in the list. Only the batches
-        // the dialog showed are ranked; any other keeps its rank, and the panes fall back to
-        // the batch id for a rank never chosen. A rank already in place writes nothing.
         using (var rank = conn.CreateCommand())
         {
             rank.Transaction = tx;
-            rank.CommandText = "UPDATE steam_content_batches SET sort_rank = $rank WHERE account_id = $account AND app_id = $id AND batch_id = $batch AND COALESCE(sort_rank, -1) != $rank";
+            rank.CommandText =
+                $"UPDATE {batchTable} SET sort_rank = $rank WHERE account_id = $account AND {keyColumn} = $id " +
+                "AND batch_id = $batch AND COALESCE(sort_rank, -1) != $rank";
             rank.Parameters.AddWithValue("$account", accountId);
-            rank.Parameters.AddWithValue("$id", (long)appId);
+            rank.Parameters.AddWithValue("$id", titleKey);
             var pBatch = rank.Parameters.Add("$batch", SqliteType.Integer);
             var pRank = rank.Parameters.Add("$rank", SqliteType.Integer);
             for (var i = 0; i < order.Count; i++)
@@ -701,33 +727,33 @@ public sealed class CacheDb
                 changed |= rank.ExecuteNonQuery() > 0;
             }
         }
-        tx.Commit();
         return changed;
     }
 
+    [SuppressMessage("Security", "CA2100", Justification =
+        "Table/column names are private compile-time constants; values are parameterized.")]
     private static long FindOrCreateManualBatch(
-        SqliteConnection conn, SqliteTransaction tx, string accountId, uint appId, string label)
+        SqliteConnection conn, SqliteTransaction tx,
+        string table, string keyColumn, object titleKey, string accountId, string label)
     {
         using (var find = conn.CreateCommand())
         {
             find.Transaction = tx;
             find.CommandText =
-                "SELECT batch_id FROM steam_content_batches WHERE account_id = $account AND app_id = $id AND label = $label";
+                $"SELECT batch_id FROM {table} WHERE account_id = $account AND {keyColumn} = $id AND label = $label";
             find.Parameters.AddWithValue("$account", accountId);
-            find.Parameters.AddWithValue("$id", (long)appId);
+            find.Parameters.AddWithValue("$id", titleKey);
             find.Parameters.AddWithValue("$label", label);
             if (find.ExecuteScalar() is long existing) return existing;
         }
         using var create = conn.CreateCommand();
         create.Transaction = tx;
-        create.CommandText = """
-            INSERT INTO steam_content_batches(account_id, app_id, batch_id, label, source, observed_at, seen)
-            SELECT $account, $id, COALESCE(MAX(batch_id), 0) + 1, $label, 'manual', $now, 1
-            FROM steam_content_batches WHERE account_id = $account AND app_id = $id
-            RETURNING batch_id;
-            """;
+        create.CommandText =
+            $"INSERT INTO {table}(account_id, {keyColumn}, batch_id, label, source, observed_at, seen) " +
+            $"SELECT $account, $id, COALESCE(MAX(batch_id), 0) + 1, $label, 'manual', $now, 1 " +
+            $"FROM {table} WHERE account_id = $account AND {keyColumn} = $id RETURNING batch_id;";
         create.Parameters.AddWithValue("$account", accountId);
-        create.Parameters.AddWithValue("$id", (long)appId);
+        create.Parameters.AddWithValue("$id", titleKey);
         create.Parameters.AddWithValue("$label", label);
         create.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
         return (long)create.ExecuteScalar()!;
@@ -3299,10 +3325,15 @@ public sealed class CacheDb
         using var cmd = conn.CreateCommand();
         cmd.Transaction = tx;
         // seen = 0: a delta batch is BORN unseen — that is what drives the row glow.
+        // window_start (0.54.52, sorter stage 2): the Steam mirror has recorded it since v17;
+        // this INSERT never did, so every Xbox batch sorted by name only. The per-game fetch
+        // time is state_synced (advanced only by a COMPLETE save, which is the only kind that
+        // creates a batch), read here BEFORE this save's touch advances it.
         cmd.CommandText = """
-            INSERT INTO xbox_content_batches(account_id, title_id, batch_id, label, source, observed_at, seen, sort_settled)
+            INSERT INTO xbox_content_batches(account_id, title_id, batch_id, label, source, observed_at, seen, sort_settled, window_start)
             SELECT $account, $id, COALESCE(MAX(batch_id), 0) + 1,
-                   'Title Update ' || (COALESCE(MAX(batch_id), 0) + 1), 'delta', $now, 0, 0
+                   'Title Update ' || (COALESCE(MAX(batch_id), 0) + 1), 'delta', $now, 0, 0,
+                   (SELECT state_synced FROM xbox_games_v2 WHERE account_id = $account AND title_id = $id)
             FROM xbox_content_batches WHERE account_id = $account AND title_id = $id
             RETURNING batch_id;
             """;
@@ -3318,7 +3349,8 @@ public sealed class CacheDb
         var batches = new Dictionary<long, ContentBatch>();
         using var conn = Open();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT batch_id, label, source, observed_at FROM xbox_content_batches WHERE account_id = $account AND title_id = $id";
+        // 0.54.52: the window and the rank, which the Steam reader has carried since v17/v19.
+        cmd.CommandText = "SELECT batch_id, label, source, observed_at, window_start, sort_rank FROM xbox_content_batches WHERE account_id = $account AND title_id = $id";
         cmd.Parameters.AddWithValue("$account", accountId);
         cmd.Parameters.AddWithValue("$id", titleId);
         using var reader = cmd.ExecuteReader();
@@ -3326,9 +3358,77 @@ public sealed class CacheDb
         {
             batches[reader.GetInt64(0)] = new ContentBatch(
                 reader.GetInt64(0), reader.GetString(1), reader.GetString(2),
-                DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(3)));
+                DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(3)))
+            {
+                WindowStart = reader.IsDBNull(4) ? null : DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(4)),
+                SortRank = reader.IsDBNull(5) ? null : reader.GetInt64(5),
+            };
         }
         return batches;
+    }
+
+    /// <summary>
+    /// Xbox mirror of <see cref="ApplySteamSortPlan"/> (0.54.52, sorter stage 2): keys are
+    /// "{scid}:{id}", the batch table is the Xbox one, and everything else is the shared core.
+    /// </summary>
+    public bool ApplyXboxSortPlan(
+        string accountId, string titleId,
+        IReadOnlyList<(string Label, IReadOnlyList<string> Keys)> sections)
+    {
+        ArgumentNullException.ThrowIfNull(sections);
+        using var conn = Open();
+        using var tx = conn.BeginTransaction();
+        var changed = ApplySortPlanCore(conn, tx,
+            "xbox_content_batches", "xbox_achievement_defs_v2", "title_id", titleId, accountId, sections,
+            (c, t, batchId, keys) =>
+            {
+                using var stamp = c.CreateCommand();
+                stamp.Transaction = t;
+                stamp.CommandText = """
+                    UPDATE xbox_achievement_defs_v2 SET batch_id = $batch
+                    WHERE account_id = $account AND title_id = $id AND scid = $scid
+                      AND achievement_id = $ach AND (batch_id IS NULL OR batch_id != $batch)
+                    """;
+                stamp.Parameters.AddWithValue("$batch", batchId);
+                stamp.Parameters.AddWithValue("$account", accountId);
+                stamp.Parameters.AddWithValue("$id", titleId);
+                var pScid = stamp.Parameters.Add("$scid", SqliteType.Text);
+                var pAch = stamp.Parameters.Add("$ach", SqliteType.Text);
+                var moved = false;
+                foreach (var key in keys)
+                {
+                    var separator = key.IndexOf(':', StringComparison.Ordinal);
+                    if (separator <= 0) continue;
+                    pScid.Value = key[..separator];
+                    pAch.Value = key[(separator + 1)..];
+                    moved |= stamp.ExecuteNonQuery() > 0;
+                }
+                return moved;
+            });
+        tx.Commit();
+        return changed;
+    }
+
+    /// <summary>Xbox mirror of <see cref="HasPendingSteamSortOffer"/> (0.54.52).</summary>
+    public bool HasPendingXboxSortOffer(string accountId, string titleId)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT 1 FROM xbox_content_batches WHERE account_id = $account AND title_id = $id AND source = 'delta' AND COALESCE(sort_settled, 1) != 1 LIMIT 1";
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$id", titleId);
+        return cmd.ExecuteScalar() is not null;
+    }
+
+    /// <summary>Xbox mirror of <see cref="SettleSteamSortOffers"/> (0.54.52).</summary>
+    public bool SettleXboxSortOffers(string accountId, string titleId)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "UPDATE xbox_content_batches SET sort_settled = 1 WHERE account_id = $account AND title_id = $id AND COALESCE(sort_settled, 1) != 1";
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$id", titleId);
+        return cmd.ExecuteNonQuery() > 0;
     }
 
     /// <summary>"{scid}:{id}" → batch id for one Xbox title (stamped rows only).</summary>

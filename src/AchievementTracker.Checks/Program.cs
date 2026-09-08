@@ -443,6 +443,9 @@ internal static partial class Program
             ("A themed dropdown's closed box shows the entry, not its type name", CheckComboBoxClosedBoxShowsDisplayMemberAsync),
             ("The DLC sorter's offer survives X and Not now, and settles on Confirm, Don't ask, or a rename", CheckDlcSortOfferSettlesAsync),
             ("A store that does not answer opens no sorter and is logged, and the session keeps the store's answers", CheckDlcSorterStoreFailureAsync),
+            ("An Xbox delta batch records its window, and a confirmed Xbox sort moves rows, reuses labels, prunes emptied batches and ranks the groups", CheckXboxDlcSortCacheApplyAsync),
+            ("An Xbox title's Steam twin is the unique name match in the library, else in the store's search, and ambiguity finds nothing", CheckSteamSiblingLookupAsync),
+            ("The Xbox sorter opens from a header, the game row and the automatic offer, plans from the twin's store list, applies on Confirm and ranks the list", CheckXboxDlcSorterSurfacesAsync),
             ("Xbox progress reads the requirement's rule: a par time is lower-is-better and a many-part achievement counts parts met", CheckXboxProgressRuleAsync),
             ("The recap card's all-time tiles shrink to fit rather than run off the card", CheckRecapCardTilesFitAsync),
             ("A completion span is bookended honestly, and a platinum ends its own run", CheckUnlockSpanBookendsAsync),
@@ -4803,9 +4806,9 @@ internal static partial class Program
         // what let this reach the dispatcher.
         var catalog = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src",
             "AchievementTracker.Core", "Steam", "SteamStoreCatalog.cs"));
-        // Four since 0.54.42: the suggestion, the app lookup, the DLC list and the blurb — every
-        // entry point on the catalogue shares the one predicate.
-        Equal(4, System.Text.RegularExpressions.Regex.Matches(
+        // Five since 0.54.52: the suggestion, the app lookup, the DLC list, the blurb and the
+        // store search — every entry point on the catalogue shares the one predicate.
+        Equal(5, System.Text.RegularExpressions.Regex.Matches(
             catalog, @"catch \(Exception ex\) when \(IsFailSoft\(ex\)\)").Count);
         True(catalog.Contains("or InvalidOperationException", StringComparison.Ordinal));
         return Task.CompletedTask;
@@ -18948,7 +18951,12 @@ internal static partial class Program
         True(main.Contains("_cache.ApplySteamSortPlan(account, game.AppId, groups)", StringComparison.Ordinal));
         // 0.54.45: the game row asks for the whole game; the popup and the toast do not.
         True(main.Contains("DlcSorter.Scope(groupHeader, batches, stamps, allKeys, wholeGame: !automatic && groupHeader is null)", StringComparison.Ordinal));
-        Equal(2, main.Split("scope.WindowEnd, scope.FreshKeys.Count == 0 ? null : scope.FreshKeys)").Length - 1);
+        // 0.54.52: the store half lives in the shared lookup — both plans (before and after the
+        // blurbs) pass the scope's fresh keys, and both panes ask the same instance.
+        var lookup = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "DlcStoreLookup.cs"));
+        Equal(2, lookup.Split("scope.WindowStart, scope.WindowEnd, freshKeys)").Length - 1);
+        True(lookup.Contains("var freshKeys = scope.FreshKeys.Count == 0 ? null : scope.FreshKeys;", StringComparison.Ordinal));
+        True(main.Contains("await DlcStore.PlanAsync(rows, store, game.Name, scope, \"Steam\")", StringComparison.Ordinal));
 
         var appXaml = File.ReadAllText(Path.Combine(appRoot, "App.xaml"));
         True(appXaml.Contains("Command=\"{Binding PlacementTarget.Tag.SortDlcGroupsCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}\"", StringComparison.Ordinal));
@@ -18960,7 +18968,8 @@ internal static partial class Program
 
         var xbox = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "XboxViewModel.cs"));
         var psn = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "PsnViewModel.cs"));
-        True(xbox.Contains("private void SortDlcGroups(string? groupHeader)", StringComparison.Ordinal));
+        // 0.54.52: the Xbox pane's header command reaches its own sorter; PlayStation's stays Sony's.
+        True(xbox.Contains("private Task SortDlcGroups(string? groupHeader) => SortDlcAsync(SelectedGame, groupHeader, automatic: false);", StringComparison.Ordinal));
         True(psn.Contains("private void SortDlcGroups(string? groupHeader)", StringComparison.Ordinal));
         Equal(20, CacheDb.CurrentSchemaVersion);
         return Task.CompletedTask;
@@ -19077,6 +19086,390 @@ internal static partial class Program
             True(shown!.Intro.Contains("lists no DLC", StringComparison.Ordinal));
             Equal(0, shown.Others.Count);
         });
+    }
+
+    // 0.54.52 — the DLC sorter's Xbox stage, the cache half. The records said the Xbox batch
+    // table "already recorded" its window since v17; the column existed, but the Xbox delta
+    // INSERT never filled it (the Steam one reads steam_games_v2.last_synced; the Xbox one had
+    // no subselect), so the pin the Steam check has carried since 0.54.42 was red here until
+    // this build. The apply is the Steam one's mirror through the shared core: keys are
+    // "{scid}:{id}", labels are reused, emptied batches pruned, the offer settled, the sections
+    // ranked (v19), and the rename settles the offer as the Steam rename has since v18.
+    private static Task CheckXboxDlcSortCacheApplyAsync()
+    {
+        // Its own file rather than WithCacheAsync, because one pin below reads a stored value
+        // the readers do not expose (the 8 September rule: a predicate that reads NULL and 0
+        // alike cannot prove a write; pin the column).
+        var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var path = Path.Combine(dir, "cache.db");
+        try
+        {
+            var cache = new CacheDb(path);
+            const string xuid = "xuid-sort";
+            const string title = "t1";
+            cache.UpsertXboxGames(xuid, [new XboxGame(title, "Dead by Daylight", null, null, 0, 0, 0, 0)]);
+            static XboxSnapshot Snapshot(params (string Id, string Name)[] defs) => new(title,
+                [.. defs.Select(d => new XboxAchievementDef(d.Id, "scid", d.Name, "", "", false, "", 10, null))],
+                new Dictionary<string, XboxAchievementState>(StringComparer.OrdinalIgnoreCase), DateTimeOffset.UtcNow);
+            (string, string)[] baseRows = [("1", "First Blood"), ("2", "Bloodletting")];
+            (string, string)[] fresh = [.. baseRows, ("3", "Adept Adalind"), ("4", "Choir Practice"), ("5", "Dissonance")];
+
+            // Baseline, then three new rows: a delta batch is born pending, with window_start =
+            // the title's previous fetch time (state_synced, stamped by the first save).
+            var testStart = DateTimeOffset.UtcNow.AddSeconds(-1);
+            cache.SaveXboxSnapshot(xuid, Snapshot(baseRows));
+            cache.SaveXboxSnapshot(xuid, Snapshot(fresh));
+            var batches = cache.GetXboxContentBatches(xuid, title);
+            Equal(1, batches.Count);
+            var delta = batches.Values.Single();
+            True(delta.IsUnnamed);
+            True(delta.WindowStart is { } window && window >= testStart && window <= delta.ObservedAt);
+            True(cache.HasPendingXboxSortOffer(xuid, title));
+            var stamps = cache.GetXboxDefBatchIds(xuid, title);
+            Equal(3, stamps.Count);
+            True(stamps.Values.All(id => id == delta.BatchId));
+
+            // Confirm two groups: two rows to Chorus of Sin, one to a typed name.
+            True(cache.ApplyXboxSortPlan(xuid, title,
+            [
+                ("Dead by Daylight: Chorus of Sin", ["scid:3", "scid:4"]),
+                ("My own pack", ["scid:5"]),
+            ]));
+            batches = cache.GetXboxContentBatches(xuid, title);
+            Equal(2, batches.Count);                        // the emptied delta batch is gone
+            True(batches.Values.All(b => b.Source == "manual"));
+            stamps = cache.GetXboxDefBatchIds(xuid, title);
+            var chorusId = batches.Values.Single(b => b.Label == "Dead by Daylight: Chorus of Sin").BatchId;
+            Equal(chorusId, stamps["scid:3"]);
+            Equal(chorusId, stamps["scid:4"]);
+            Equal(batches.Values.Single(b => b.Label == "My own pack").BatchId, stamps["scid:5"]);
+            True(!stamps.ContainsKey("scid:1"));
+            True(!cache.HasPendingXboxSortOffer(xuid, title));   // Confirm settled the offer
+            Equal(1L, batches.Values.Single(b => b.Label == "Dead by Daylight: Chorus of Sin").Rank);
+            Equal(2L, batches.Values.Single(b => b.Label == "My own pack").Rank);
+            True(batches.Values.All(b => b.SortRank is not null));
+            // Idempotent, and a label already in use is reused rather than duplicated.
+            True(!cache.ApplyXboxSortPlan(xuid, title, [("Dead by Daylight: Chorus of Sin", ["scid:3", "scid:4"])]));
+            Equal(2, cache.GetXboxContentBatches(xuid, title).Count);
+            // The same groups in the other order: only the ranks change, and that counts.
+            True(cache.ApplyXboxSortPlan(xuid, title, [("My own pack", ["scid:5"]), ("Dead by Daylight: Chorus of Sin", ["scid:3", "scid:4"])]));
+            batches = cache.GetXboxContentBatches(xuid, title);
+            Equal(1L, batches.Values.Single(b => b.Label == "My own pack").Rank);
+            Equal(2L, batches.Values.Single(b => b.Label == "Dead by Daylight: Chorus of Sin").Rank);
+            // Moving the last row out of a group prunes that group; a blank or empty section changes nothing.
+            True(cache.ApplyXboxSortPlan(xuid, title, [("Dead by Daylight: Chorus of Sin", ["scid:5"])]));
+            Equal(1, cache.GetXboxContentBatches(xuid, title).Count);
+            Equal(3, cache.GetXboxDefBatchIds(xuid, title).Count);
+            True(!cache.ApplyXboxSortPlan(xuid, title, [("  ", ["scid:1"]), ("Nothing", [])]));
+
+            // A later batch is pending again; a rename settles it, and so does "Don't ask".
+            cache.SaveXboxSnapshot(xuid, Snapshot([.. fresh, ("6", "Sixth")]));
+            True(cache.HasPendingXboxSortOffer(xuid, title));
+            var second = cache.GetXboxContentBatches(xuid, title).Values.Single(b => b.IsUnnamed);
+            cache.RenameXboxContentBatch(xuid, title, second.BatchId, "Named by me");
+            True(!cache.HasPendingXboxSortOffer(xuid, title));
+            // The pending predicate stops counting a renamed batch by its SOURCE alone, so the
+            // settled flag the rename writes (the Steam rename's since v18) is pinned in the row.
+            SqliteConnection.ClearAllPools();
+            using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ConnectionString))
+            {
+                connection.Open();
+                using var stored = connection.CreateCommand();
+                stored.CommandText = "SELECT sort_settled FROM xbox_content_batches WHERE account_id = $account AND title_id = $id AND batch_id = $batch";
+                stored.Parameters.AddWithValue("$account", xuid);
+                stored.Parameters.AddWithValue("$id", title);
+                stored.Parameters.AddWithValue("$batch", second.BatchId);
+                Equal(1L, (long)stored.ExecuteScalar()!);
+            }
+            cache.SaveXboxSnapshot(xuid, Snapshot([.. fresh, ("6", "Sixth"), ("7", "Seventh")]));
+            True(cache.HasPendingXboxSortOffer(xuid, title));
+            True(cache.SettleXboxSortOffers(xuid, title));
+            True(!cache.HasPendingXboxSortOffer(xuid, title));
+            True(!cache.SettleXboxSortOffers(xuid, title));
+            // The Steam side still reads and writes through the same core.
+            Equal(20, CacheDb.CurrentSchemaVersion);
+            return Task.CompletedTask;
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            try { Directory.Delete(dir, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    // 0.54.52 — an Xbox title's Steam twin, so the twin's store DLC list can name the Xbox
+    // groups (nothing lists DLC for an Xbox title; the 7 September 2026 research). The PSN
+    // import's rule: exact normalised match, else a UNIQUE containment either way, and two
+    // different candidates credit nobody. The library first (free, the owner's own), the
+    // store's search only after it; the search parser keeps apps with a numeric id and a name.
+    private static async Task CheckSteamSiblingLookupAsync()
+    {
+        var library = new List<OwnedGame>
+        {
+            new(976730, "Halo: The Master Chief Collection", 0, null),
+            new(381210, "Dead by Daylight", 0, null),
+            new(1172620, "Sea of Thieves: 2025 Edition", 0, null),
+            new(1672970, "Minecraft Legends", 0, null),
+            new(1672971, "Minecraft Dungeons", 0, null),
+            new(400, "Portal", 0, null),
+            new(620, "Portal 2", 0, null),
+        };
+        Equal(976730u, SteamSibling.FindInLibrary("Halo: The Master Chief Collection", library));   // exact
+        Equal(976730u, SteamSibling.FindInLibrary("HALO - the master chief collection", library));   // punctuation-blind
+        Equal(1172620u, SteamSibling.FindInLibrary("Sea of Thieves", library));                     // unique containment
+        Equal(400u, SteamSibling.FindInLibrary("Portal", library));                                  // exact beats containment
+        Equal(null, SteamSibling.FindInLibrary("Minecraft", library));                               // two containments: nobody
+        Equal(null, SteamSibling.FindInLibrary("Gears of War 4", library));
+        Equal(null, SteamSibling.FindInLibrary("", library));
+        Equal(null, SteamSibling.FindInLibrary("Portal", []));
+        // The same app listed twice is one candidate; two apps under one name are none.
+        Equal(400u, SteamSibling.FindInLibrary("Portal", [new(400, "Portal", 0, null), new(400, "Portal", 5, null)]));
+        Equal(null, SteamSibling.FindInLibrary("Portal", [new(400, "Portal", 0, null), new(401, "Portal", 0, null)]));
+        Equal(null, SteamSibling.FindInLibrary("Sea of Thieves",
+            [new(1, "Sea of Thieves: 2025 Edition", 0, null), new(2, "Sea of Thieves Season Pass", 0, null)]));
+
+        // The store's search: apps only, numeric ids, cleaned names; the twin picked the same way.
+        const string json = """{"total":5,"items":[{"type":"app","name":"  Gears 5 ","id":1097840},{"type":"app","name":"Gears Tactics","id":1184050},{"type":"bundle","name":"Gears of War 4","id":77},{"type":"app","name":"No id"},{"type":"app","id":5,"name":""}]}""";
+        var hits = SteamStoreCatalog.ParseStoreSearch(json);
+        Equal(2, hits.Count);
+        Equal(new SteamSearchHit(1097840, "Gears 5"), hits[0]);
+        Equal(null, SteamSibling.PickFromSearch("Gears of War 4", hits));
+        Equal(1097840u, SteamSibling.PickFromSearch("Gears 5", hits));
+        Equal(0, SteamStoreCatalog.ParseStoreSearch("""{"total":0,"items":[]}""").Count);
+        Equal(0, SteamStoreCatalog.ParseStoreSearch("[]").Count);
+
+        var handler = new StaticJsonHandler(json);
+        var found = await new SteamStoreCatalog(new HttpClient(handler)).SearchAsync("Gears of War 4");
+        Equal(2, found!.Count);
+        True(handler.LastRequestUri!.AbsoluteUri.StartsWith(
+            "https://store.steampowered.com/api/storesearch/?term=Gears%20of%20War%204&", StringComparison.Ordinal));
+        // Fail-soft the 0.54.46 way: a 503 or a throttle page is null, never an empty answer.
+        var down = new SteamStoreCatalog(new HttpClient(new PsnResponseHandler(() =>
+            new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) { Content = new StringContent("") })));
+        Equal(null, await down.SearchAsync("Gears of War 4"));
+        Equal(null, await new SteamStoreCatalog(new HttpClient(new StaticJsonHandler("<html>Too many requests</html>"))).SearchAsync("x"));
+    }
+
+    // 0.54.52 — the Xbox pane's sorter, driven end to end through its seams: the automatic
+    // offer after the paint (durable per-batch state; X postpones), the header menus (the
+    // batch's own, "Base game" = the unbatched remainder, "Added after launch" = that split's
+    // rows), the game row (the whole title, named groups folded), Confirm applied through the
+    // Xbox write and the pane repainted in the sorter's order (the RANK, not the batch id),
+    // "Don't ask for this game" settling the offer, and the twin: the Steam library first, the
+    // store's search only after it, a search that did not answer opening nothing, and "none"
+    // remembered for the session. The main view model routes an Xbox row here and the toast
+    // promises the sort on Xbox too.
+    private static async Task CheckXboxDlcSorterSurfacesAsync()
+    {
+        // The pane's collection view is bound to the thread that built it, so the pane is
+        // driven on a dispatcher thread, as CheckAutoUnpinXboxAsync drives it.
+        await RunOnDispatcherAsync(() => WithCacheAsync(async cache =>
+        {
+            const string xuid = "xuid-sorter";
+            const string steamId = "76561190000000001";
+            var settings = new AppSettings { XboxXuid = xuid, SteamId64 = steamId, XboxAutoSyncPaused = true };
+            SettingsStore.SetXboxApiKey(settings, "key");
+            // The Steam library holds Dead by Daylight, so the store's search is never asked for it.
+            cache.UpsertOwnedGames(steamId, [new OwnedGame(381210, "Dead by Daylight", 0, null)]);
+
+            static XboxSnapshot Snapshot(string titleId, params (string Id, string Name, string Text)[] defs) => new(titleId,
+                [.. defs.Select(d => new XboxAchievementDef(d.Id, "scid", d.Name, d.Text, "", false, "", 10, null))],
+                new Dictionary<string, XboxAchievementState>(StringComparer.OrdinalIgnoreCase), DateTimeOffset.UtcNow);
+            (string, string, string)[] baseRows = [("1", "First Blood", ""), ("2", "Bloodletting", "")];
+            (string, string, string)[] fresh = [.. baseRows, ("3", "Adept Adalind", ""), ("4", "Choir Practice", ""), ("5", "Dissonance", "Escape three times")];
+            cache.UpsertXboxGames(xuid,
+            [
+                new XboxGame("t1", "Dead by Daylight", null, null, 0, 5, 0, 50),
+                new XboxGame("t2", "Gears of War 4", null, null, 0, 2, 0, 20),
+            ]);
+            cache.SaveXboxSnapshot(xuid, Snapshot("t1", baseRows));
+            cache.SaveXboxSnapshot(xuid, Snapshot("t1", fresh));
+            cache.SaveXboxSnapshot(xuid, Snapshot("t2", ("1", "Rookie", ""), ("2", "Veteran", "")));
+            var delta = cache.GetXboxContentBatches(xuid, "t1").Values.Single();
+            True(delta.IsUnnamed && delta.WindowStart is not null);
+
+            var handler = new PathRoutedJsonHandler(path =>
+                path.Contains("achievements", StringComparison.OrdinalIgnoreCase)
+                    ? """{"content":{"achievements":[]},"code":200}"""
+                    : """{"content":{"titles":[]},"code":200}""");
+            await using var xbox = new XboxViewModel
+            {
+                ClientFactory = _ => new OpenXblClient(new HttpClient(handler), "key",
+                    new XboxRequestScheduler(burstCapacity: 1000, requestsPerHour: 1_000_000)),
+                NowPlayingToastPresenter = static (_, _, _, _) => { },
+            };
+            var searchCalls = 0;
+            IReadOnlyList<SteamSearchHit>? searchAnswer = [];
+            xbox.SteamStoreSearch = _ => { searchCalls++; return Task.FromResult<IReadOnlyList<SteamSearchHit>?>(searchAnswer); };
+            var listCalls = 0;
+            uint askedApp = 0;
+            var chorus = new StoreDlc(5060920, "Dead by Daylight: Chorus of Sin", DateTimeOffset.UtcNow);
+            xbox.DlcStore.ListFetcher = appId => { listCalls++; askedApp = appId; return Task.FromResult<IReadOnlyList<StoreDlc>?>([chorus]); };
+            var blurbCalls = 0;
+            xbox.DlcStore.BlurbFetcher = _ => { blurbCalls++; return Task.FromResult<string?>("The Chorister arrives."); };
+            var opened = 0;
+            DlcSortViewModel? shown = null;
+            Func<DlcSortViewModel, bool> answer = _ => false;
+            xbox.DlcSortPresenter = vm => { opened++; shown = vm; return answer(vm); };
+            await xbox.InitializeAsync(settings, cache);
+            var game = new XboxGameItemViewModel(new XboxGame("t1", "Dead by Daylight", null, null, 0, 5, 0, 50));
+            var gears = new XboxGameItemViewModel(new XboxGame("t2", "Gears of War 4", null, null, 0, 2, 0, 20));
+            xbox.Games.Add(game);
+            xbox.Games.Add(gears);
+
+            // 1. Opening the title paints the list, then the pending batch offers the sorter by
+            //    itself: the twin from the Steam library (no search), one list call, the window
+            //    rule settling every fresh row (no blurbs). X leaves the offer pending.
+            xbox.SelectedGame = game;
+            await WaitForConditionAsync(() => xbox.Achievements.Count == 5, "the pane load");
+            await WaitForConditionAsync(() => opened == 1, $"the automatic offer (status: {xbox.StatusMessage})");
+            True(shown!.OffersDontAsk);
+            True(shown.Intro.Contains("appeared between the app's last check", StringComparison.Ordinal));
+            Equal(0, searchCalls);
+            Equal(1, listCalls);
+            Equal(381210u, askedApp);
+            Equal(0, blurbCalls);
+            Equal(2, shown.Sections.Count);
+            Equal("Dead by Daylight: Chorus of Sin", shown.Sections[0].Label);
+            Equal(3, shown.Sections[0].Rows.Count);
+            Equal(0, shown.Unsorted.Rows.Count);
+            True(cache.HasPendingXboxSortOffer(xuid, "t1"));
+
+            // 2. The header menus. The batch's header covers its rows and keeps the session's
+            //    answers; "Base game" covers the two unbatched rows (no window, so the blurbs are
+            //    asked once and nothing matches); "Added after launch" has no split at 50 G.
+            await xbox.SortDlcAsync(game, delta.DisplayLabel, automatic: false);
+            Equal(2, opened);
+            True(!shown!.OffersDontAsk);
+            Equal(3, shown.Sections[0].Rows.Count);
+            Equal(1, listCalls);
+            await xbox.SortDlcAsync(game, XboxLaunchBoundary.BaseLabel, automatic: false);
+            Equal(3, opened);
+            Equal(1, blurbCalls);
+            Equal(1, shown!.Sections.Count);
+            Equal(2, shown.Unsorted.Rows.Count);
+            Equal(1, shown.Others.Count);
+            await xbox.SortDlcAsync(game, XboxLaunchBoundary.PostLaunchLabel, automatic: false);
+            Equal(3, opened);
+            True(xbox.StatusMessage.Contains("nothing to sort in that group", StringComparison.Ordinal));
+
+            // 3. The game row covers the whole title. Confirm: Dissonance to a typed section
+            //    below the store's one; the offer settles; the pane repaints under the labels.
+            answer = vm =>
+            {
+                vm.CustomSectionName = "My own pack";
+                vm.AddSectionCommand.Execute(null);
+                var mine = vm.Sections.Single(s => s.Label == "My own pack");
+                vm.Move(vm.Sections[0].Rows.Single(r => r.Name == "Dissonance"), mine);
+                return true;
+            };
+            await xbox.SortGameDlcAsync(game);
+            Equal(4, opened);
+            True(shown!.Intro.Contains("2 more sit in the base game", StringComparison.Ordinal));
+            True(xbox.StatusMessage.Contains("2 groups applied", StringComparison.Ordinal));
+            True(!cache.HasPendingXboxSortOffer(xuid, "t1"));
+            var batches = cache.GetXboxContentBatches(xuid, "t1");
+            Equal(2, batches.Count);
+            Equal(1L, batches.Values.Single(b => b.Label == "Dead by Daylight: Chorus of Sin").Rank);
+            Equal(2L, batches.Values.Single(b => b.Label == "My own pack").Rank);
+            await WaitForConditionAsync(() => xbox.Achievements.Any(a => a.ContentGroupName == "My own pack"), "the repaint");
+            Equal("Dead by Daylight: Chorus of Sin", xbox.Achievements.Single(a => a.StateKey == "scid:3").ContentGroupName);
+
+            // 4. The game row again: both groups ride along folded; the arrow puts his own pack
+            //    first. Only the ranks change, and the list follows the RANK: "My own pack" is
+            //    the newer batch (the higher id) yet draws first.
+            answer = vm =>
+            {
+                True(vm.Sections.Count == 3 && vm.Sections[0].IsExisting && vm.Sections[1].IsExisting);
+                Equal(2, vm.Unsorted.Rows.Count);
+                vm.MoveSectionUpCommand.Execute(vm.Sections.Single(s => s.Label == "My own pack"));
+                return true;
+            };
+            await xbox.SortGameDlcAsync(game);
+            Equal(5, opened);
+            batches = cache.GetXboxContentBatches(xuid, "t1");
+            var mineBatch = batches.Values.Single(b => b.Label == "My own pack");
+            var chorusBatch = batches.Values.Single(b => b.Label == "Dead by Daylight: Chorus of Sin");
+            Equal(1L, mineBatch.Rank);
+            Equal(2L, chorusBatch.Rank);
+            True(mineBatch.BatchId > chorusBatch.BatchId);
+            await WaitForConditionAsync(() =>
+                xbox.Achievements.FirstOrDefault(a => a.StateKey == "scid:5") is { } d &&
+                xbox.Achievements.FirstOrDefault(a => a.StateKey == "scid:3") is { } a &&
+                d.ContentGroupRank < a.ContentGroupRank, "the ranked repaint");
+
+            // 5. A later batch: the offer is pending again, and "Don't ask for this game" settles it.
+            cache.SaveXboxSnapshot(xuid, Snapshot("t1", [.. fresh, ("6", "Sixth", "")]));
+            True(cache.HasPendingXboxSortOffer(xuid, "t1"));
+            answer = vm => { vm.DontAskAgain = true; return false; };
+            await xbox.SortDlcAsync(game, null, automatic: true);
+            Equal(6, opened);
+            True(shown!.OffersDontAsk);
+            True(!cache.HasPendingXboxSortOffer(xuid, "t1"));
+            True(xbox.StatusMessage.Contains("will not open by itself", StringComparison.Ordinal));
+            Equal(1, listCalls);
+
+            // 6. No twin in the library: the store's search. Not answering opens nothing; two
+            //    candidates credit nobody, so the sorter opens with nothing to suggest (his
+            //    decision, 8 September 2026) and no list is asked for; "none" is remembered.
+            searchAnswer = null;
+            answer = _ => false;
+            await xbox.SortGameDlcAsync(gears);
+            Equal(6, opened);
+            Equal(1, searchCalls);
+            True(xbox.StatusMessage.Contains("did not answer", StringComparison.Ordinal));
+            searchAnswer = [new SteamSearchHit(1097840, "Gears 5"), new SteamSearchHit(1184050, "Gears Tactics")];
+            await xbox.SortDlcAsync(gears, null, automatic: false);
+            Equal(7, opened);
+            Equal(2, searchCalls);
+            True(shown!.Intro.Contains("No Steam listing was found", StringComparison.Ordinal));
+            Equal(0, shown.Others.Count);
+            Equal(2, shown.Unsorted.Rows.Count);
+            Equal(1, listCalls);
+            searchAnswer = [new SteamSearchHit(999, "Gears of War 4")];
+            await xbox.SortDlcAsync(gears, null, automatic: false);
+            Equal(8, opened);
+            Equal(2, searchCalls);
+            True(shown!.Intro.Contains("No Steam listing was found", StringComparison.Ordinal));
+
+            // 7. The launch split's computed headers on a title with an exact 1,000 G crossing:
+            //    "Added after launch" covers that split's unbatched rows alone, "Base game" the
+            //    launch set. Neither is a batch, so nothing is folded and nothing is windowed.
+            var splitDefs = Enumerable.Range(1, 12).Select(i => new XboxAchievementDef(
+                i.ToString(CultureInfo.InvariantCulture), "scid", $"Row {i}", "", "", false, "", i <= 10 ? 100 : 50, null)).ToList();
+            cache.UpsertXboxGames(xuid, [new XboxGame("t3", "Split Title", null, null, 0, 12, 0, 1100)]);
+            cache.SaveXboxSnapshot(xuid, new XboxSnapshot("t3", splitDefs,
+                new Dictionary<string, XboxAchievementState>(StringComparer.OrdinalIgnoreCase), DateTimeOffset.UtcNow));
+            var split = new XboxGameItemViewModel(new XboxGame("t3", "Split Title", null, null, 0, 12, 0, 1100));
+            xbox.Games.Add(split);
+            searchAnswer = [];
+            await xbox.SortDlcAsync(split, XboxLaunchBoundary.PostLaunchLabel, automatic: false);
+            Equal(9, opened);
+            Equal(2, shown!.Unsorted.Rows.Count);
+            True(shown.Unsorted.Rows.All(r => r.Key is "scid:11" or "scid:12"));
+            Equal(0, shown.Sections.Count(s => s.IsExisting));
+            await xbox.SortDlcAsync(split, XboxLaunchBoundary.BaseLabel, automatic: false);
+            Equal(10, opened);
+            Equal(10, shown!.Unsorted.Rows.Count);
+        }));
+
+        // The wiring the run above cannot see: the offer is read before the seen-mark and fired
+        // after the paint's perf line; the list ranks by the batch's Rank; the main view model
+        // routes an Xbox row here, shares its lookup, and the toast promises the sort on Xbox.
+        var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var xboxSource = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "XboxViewModel.cs"));
+        var offer = xboxSource.IndexOf("offerCache.HasPendingXboxSortOffer(accountId, game.TitleId)", StringComparison.Ordinal);
+        var seen = xboxSource.IndexOf("seenCache.MarkXboxContentBatchesSeen(seenXuid, game.TitleId)", StringComparison.Ordinal);
+        var perf = xboxSource.IndexOf("DiagnosticLog.Current.WritePerf(\"Xbox\", \"Achievements.Load\"", StringComparison.Ordinal);
+        var fire = xboxSource.IndexOf("if (offerDlcSort) _ = SortDlcAsync(game, null, automatic: true);", StringComparison.Ordinal);
+        True(offer >= 0 && seen > offer && perf > seen && fire > perf);
+        True(xboxSource.Contains("groupRank = 1 + (int)Math.Min(batch.Rank, int.MaxValue - 2);", StringComparison.Ordinal));
+        True(xboxSource.Contains("internal Func<DlcSortViewModel, bool> DlcSortPresenter", StringComparison.Ordinal));
+        var mainSource = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"));
+        True(mainSource.Contains("if (row is XboxGameItemViewModel xboxGame) return Xbox.SortGameDlcAsync(xboxGame);", StringComparison.Ordinal));
+        True(mainSource.Contains("var promise = platform is \"steam\" or \"xbox\"", StringComparison.Ordinal));
+        True(mainSource.Contains("Xbox.DlcStore = DlcStore;", StringComparison.Ordinal));
     }
 
     // 0.54.50 — owner-found 8 September 2026 on Halo: The Master Chief Collection, probe-settled

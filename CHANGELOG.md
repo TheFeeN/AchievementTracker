@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.54.51`, 8 September 2026.**
+**Latest build: `0.54.52`, 8 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -158,6 +158,18 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.54.52`) **Sort an Xbox game's achievements into DLC groups**
+
+  The DLC sorter that Steam gained over the last few builds now works on Xbox. Right-click
+  an Xbox game or one of its group headers to open it, and a game whose achievement list has
+  just grown offers it by itself the next time you open the game, with Not now and Don't ask
+  for this game working as they do on Steam. Xbox never says which DLC an achievement belongs
+  to, so the suggested names come from the game's Steam listing: your own Steam library is
+  checked first, then the Steam store, and an uncertain match is never used. When no listing
+  is found the sorter still opens and you can name the groups yourself. The order you leave
+  the groups in is now the order the Xbox list shows them, and a new group's date range is
+  recorded so the next one can be matched against the store's release dates.
 
 - (`0.54.51`) **The recap card's all-time figures no longer run off the card**
 

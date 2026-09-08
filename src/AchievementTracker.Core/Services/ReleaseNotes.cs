@@ -155,6 +155,18 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.54.52 — the DLC sorter's Xbox stage (queued at the 7 September 2026 close; his
+        // "let's do sorter stage 2 on Xbox" on 8 September; no schema bump).
+        new ReleaseNote(
+            "0.54.52",
+            new DateOnly(2026, 9, 8),
+            Features:
+            [
+                new NoteItem("Sort an Xbox game's achievements into DLC groups. The sorter Steam gained over the last few builds now works on Xbox: right-click a game or one of its group headers, and a game whose list has just grown offers it by itself the next time you open it. Xbox never says which DLC an achievement belongs to, so the suggested names come from the game's Steam listing, found through your own Steam library first and then the Steam store; when no listing is found the sorter still opens and you can name the groups yourself. The order you leave the groups in is now the order the Xbox list shows them.", InTesting: true),
+            ],
+            Fixes: [],
+            Improvements: []),
+
         // 0.54.51 — the recap card's all-time tiles ran off the card's edge (owner-reported
         // 8 September 2026 on Halo MCC: "82 h 14 mi").
         new ReleaseNote(

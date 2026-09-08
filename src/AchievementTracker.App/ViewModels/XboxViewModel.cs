@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Data;
 using AchievementTracker.Core.Models;
 using AchievementTracker.Core.Services;
+using AchievementTracker.Core.Steam;
 using AchievementTracker.Core.Storage;
 using AchievementTracker.Core.Xbox;
 using AchievementTracker.Core.XboxLive;
@@ -864,10 +865,197 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         return LoadAchievementsAsync(SelectedGame, forceRefresh: true);
     }
 
-    /// <summary>The shared group-header menu's "Sort into DLC groups…" (0.54.42): Steam first, Xbox next build.</summary>
+    // ---- The DLC sorter, Xbox stage (0.54.52; the Steam stage is 0.54.42–0.54.48) ----
+
+    /// <summary>Test seam: the sorter window. Checks never open it.</summary>
+    internal Func<DlcSortViewModel, bool> DlcSortPresenter { get; set; } = Views.DlcSortWindow.Prompt;
+
+    /// <summary>
+    /// Test seam: the Steam store's search by name (keyless), for a title the owner's Steam
+    /// library does not hold. Null when the store did not answer.
+    /// </summary>
+    internal Func<string, Task<IReadOnlyList<SteamSearchHit>?>> SteamStoreSearch { get; set; } =
+        term => new SteamStoreCatalog(App.Http).SearchAsync(term);
+
+    /// <summary>
+    /// The sorter's store half. The main view model hands over its own instance so both
+    /// panes share one set of answers; a pane built alone (the checks) has its own.
+    /// </summary>
+    internal DlcStoreLookup DlcStore { get; set; } = new();
+
+    private bool _dlcSortOpen;
+
+    // Title id → its Steam twin's app id, or null for a title that has none (the library
+    // does not hold it and the store's search found no unique match). A search that did not
+    // ANSWER is not remembered, so the next opening asks again.
+    private readonly Dictionary<string, uint?> _steamTwins = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The shared group-header menu's "Sort into DLC groups…": this group's rows.</summary>
     [RelayCommand]
-    private void SortDlcGroups(string? groupHeader) =>
-        StatusMessage = "Sorting into DLC groups arrives for Xbox in the next build.";
+    private Task SortDlcGroups(string? groupHeader) => SortDlcAsync(SelectedGame, groupHeader, automatic: false);
+
+    /// <summary>Game-row right-click (routed here by the main view model): everything in the title without a confirmed name.</summary>
+    internal Task SortGameDlcAsync(XboxGameItemViewModel game)
+    {
+        ArgumentNullException.ThrowIfNull(game);
+        if (!ReferenceEquals(SelectedGame, game)) SelectedGame = game;
+        return SortDlcAsync(game, null, automatic: false);
+    }
+
+    /// <summary>
+    /// Opens the sorter for a title: chooses the rows (<see cref="DlcSorter.Scope"/>), finds the
+    /// title's Steam twin, asks the shared lookup for the twin's DLC list and the proposal, shows
+    /// it, and applies what the user confirmed. The Xbox mirror of the Steam pane's
+    /// <c>SortDlcAsync</c>, with two differences: the store is asked about the TWIN, and the
+    /// launch split's computed headers map onto the unbatched rows they show.
+    /// </summary>
+    /// <param name="automatic">
+    /// True for the once-per-batch offer on opening a title with a fresh batch: silent when there
+    /// is nothing to sort, and never stacked on a sorter already open.
+    /// </param>
+    internal async Task SortDlcAsync(XboxGameItemViewModel? game, string? groupHeader, bool automatic)
+    {
+        if (game is null || _cache is not { } cache || _settings.XboxXuid is not { } account) return;
+        if (_dlcSortOpen)
+        {
+            if (!automatic) StatusMessage = "The DLC sorter is already open, or still looking up the store.";
+            return;
+        }
+        var snapshot = cache.TryLoadXboxSnapshot(account, game.TitleId);
+        if (snapshot is null || snapshot.Defs.Count == 0)
+        {
+            if (!automatic) StatusMessage = $"{game.Name}: no achievement list is cached yet — open the game once, then try again.";
+            return;
+        }
+        var batches = cache.GetXboxContentBatches(account, game.TitleId);
+        var stamps = cache.GetXboxDefBatchIds(account, game.TitleId);
+        var allKeys = snapshot.Defs.Select(d => $"{d.Scid}:{d.Id}").ToList();
+        // The launch split's two headers are computed per open, not batches (XboxLaunchBoundary).
+        // Where the split exists, "Base game" is the launch set's unbatched rows and "Added
+        // after launch" the rest's, each header covering exactly the rows it draws; without a
+        // split, "Base game" is the unbatched remainder, as on Steam, and the other header
+        // draws nothing. Both reach the sorter as its "Base game" scope over those keys.
+        var header = groupHeader;
+        if (groupHeader is { Length: > 0 } &&
+            (groupHeader.Equals(XboxLaunchBoundary.PostLaunchLabel, StringComparison.Ordinal) ||
+             groupHeader.Equals(XboxLaunchBoundary.BaseLabel, StringComparison.Ordinal)))
+        {
+            var launchSet = XboxLaunchBoundary.LaunchSet(snapshot.Defs);
+            var postLaunch = groupHeader.Equals(XboxLaunchBoundary.PostLaunchLabel, StringComparison.Ordinal);
+            if (launchSet is not null)
+                allKeys = [.. snapshot.Defs.Where(d => launchSet.Contains(d.Id) != postLaunch).Select(d => $"{d.Scid}:{d.Id}")];
+            else if (postLaunch)
+                allKeys = [];
+            header = DlcSorter.BaseGameHeader;
+        }
+        var scope = DlcSorter.Scope(header, batches, stamps, allKeys, wholeGame: !automatic && groupHeader is null);
+        if (scope is null)
+        {
+            if (!automatic)
+            {
+                StatusMessage = groupHeader is { Length: > 0 }
+                    ? $"{game.Name}: nothing to sort in that group."
+                    : $"{game.Name}: every achievement is already in a named group. Right-click a group header to sort it anyway.";
+            }
+            return;
+        }
+
+        _dlcSortOpen = true;
+        var previousStatus = StatusMessage;
+        try
+        {
+            var wanted = scope.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            // The locked text stands in for a row whose description is withheld until unlock.
+            static DlcSortRow ToRow(XboxAchievementDef d) => new($"{d.Scid}:{d.Id}",
+                d.Name.Length > 0 ? d.Name : d.Id,
+                d.Description.Length > 0 ? d.Description : d.LockedDescription);
+            var rows = snapshot.Defs.Where(d => wanted.Contains($"{d.Scid}:{d.Id}")).Select(ToRow).ToList();
+            var shown = new HashSet<string>(wanted, StringComparer.OrdinalIgnoreCase);
+            foreach (var group in scope.Existing) shown.UnionWith(group.Keys);
+            var allRows = snapshot.Defs.Where(d => shown.Contains($"{d.Scid}:{d.Id}")).Select(ToRow).ToList();
+
+            StatusMessage = $"Looking for {game.Name} on the Steam store…";
+            var (answered, twin) = await FindSteamTwinAsync(game);
+            if (!answered)
+            {
+                StatusMessage = $"{game.Name}: the Steam store did not answer, so the sorter did not open. Try again in a minute.";
+                return;
+            }
+            IReadOnlyList<StoreDlc> store = [];
+            string intro;
+            if (twin is { } appId)
+            {
+                StatusMessage = $"Looking up {game.Name}'s DLC on the Steam store…";
+                var list = await DlcStore.ListAsync(appId, "Xbox");
+                if (list is null)
+                {
+                    StatusMessage = $"{game.Name}: the Steam store did not answer, so the sorter did not open. Try again in a minute.";
+                    return;
+                }
+                store = list;
+                intro = store.Count == 0
+                    ? scope.Intro + " The Steam store lists no DLC for this game, so there is nothing to suggest; you can still name groups yourself."
+                    : scope.Intro;
+            }
+            else
+            {
+                // His decision (8 September 2026): open anyway, with nothing to suggest.
+                intro = scope.Intro + " No Steam listing was found for this game, so there is nothing to suggest; you can still name groups yourself and order them with the arrows.";
+            }
+            var plan = await DlcStore.PlanAsync(rows, store, game.Name, scope, "Xbox");
+            var viewModel = new DlcSortViewModel(game.Name, intro, plan, allRows, offersDontAsk: automatic, existing: scope.Existing);
+            StatusMessage = previousStatus;
+            if (!DlcSortPresenter(viewModel))
+            {
+                // X and Not now postpone; only "Don't ask for this game" settles the offer.
+                if (viewModel.DontAskAgain && await Task.Run(() => cache.SettleXboxSortOffers(account, game.TitleId)))
+                    StatusMessage = $"{game.Name}: the sorter will not open by itself for this game again; the right-click menus still reach it.";
+                return;
+            }
+            var groups = viewModel.Plan();
+            var applied = await Task.Run(() => cache.ApplyXboxSortPlan(account, game.TitleId, groups));
+            game.HasUnseenContentBatch = false;
+            if (applied)
+            {
+                StatusMessage = groups.Count == 1
+                    ? $"{game.Name}: 1 group applied."
+                    : $"{game.Name}: {groups.Count} groups applied.";
+                if (ReferenceEquals(SelectedGame, game)) _ = LoadAchievementsAsync(game);
+            }
+        }
+        finally
+        {
+            _dlcSortOpen = false;
+        }
+    }
+
+    /// <summary>
+    /// The title's Steam twin for the session: the owner's own Steam library by unique name
+    /// first (free, and his), else the store's search by name (<see cref="SteamSibling"/>). A
+    /// twin found, or a search that answered with none, is remembered; a search that did not
+    /// answer is reported as such and not remembered.
+    /// </summary>
+    private async Task<(bool Answered, uint? Twin)> FindSteamTwinAsync(XboxGameItemViewModel game)
+    {
+        if (_steamTwins.TryGetValue(game.TitleId, out var known)) return (true, known);
+        uint? twin = null;
+        if (_cache is { } cache && _settings.SteamId64 is { Length: > 0 } steamAccount)
+            twin = SteamSibling.FindInLibrary(game.Name, await Task.Run(() => cache.GetOwnedGames(steamAccount)));
+        if (twin is null)
+        {
+            var hits = await SteamStoreSearch(game.Name);
+            if (hits is null)
+            {
+                DiagnosticLog.Current.WriteNote("Xbox", "Store.Search",
+                    "The Steam store's search did not answer, so the sorter did not open; the next opening asks again.",
+                    severity: "Warning");
+                return (false, null);
+            }
+            twin = SteamSibling.PickFromSearch(game.Name, hits);
+        }
+        _steamTwins[game.TitleId] = twin;
+        return (true, twin);
+    }
 
     /// <summary>
     /// The pane's "Game recap" button (0.54.37): title id and name go to the main view
@@ -1299,6 +1487,14 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
 
             if (SelectedGame?.TitleId != game.TitleId) return; // user moved on
 
+            // 0.54.52 (the sorter's Xbox stage): a fresh "Title Update" batch offers the sorter
+            // once the list is painted — the Steam pane's rule since 0.54.42/0.54.44: a durable
+            // per-batch state (v18), not the glow; X and Not now postpone it, so the title asks
+            // again on its next open until Confirm, "Don't ask for this game", or a rename.
+            var offerCache = _cache;
+            var offerDlcSort = await Task.Run(() => offerCache.HasPendingXboxSortOffer(accountId, game.TitleId));
+            if (!operation.IsCurrent) return;
+
             // Opening the game acknowledges its content batches: the durable
             // glow clears here, not on the toast (which can be missed).
             if (game.HasUnseenContentBatch && _settings.XboxXuid is { } seenXuid)
@@ -1382,6 +1578,9 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
                     : $"{cacheNote}{partialNote}".TrimStart();
             DiagnosticLog.Current.WritePerf("Xbox", "Achievements.Load", perf.Elapsed,
                 $"{Achievements.Count} rows, cached={fromCache}");
+            // The once-per-batch offer: the list is in, the batch is durable, the sorter can
+            // name it. Fire-and-forget; the sorter guards against stacking.
+            if (offerDlcSort) _ = SortDlcAsync(game, null, automatic: true);
         }
         catch (OperationCanceledException) when (operation.Token.IsCancellationRequested)
         {
@@ -1483,15 +1682,15 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
             var unlocked = state?.Unlocked ?? false;
 
             // Precedence: dated batch stamp → launch split → base. Rank keeps
-            // base 0, the launch split's remainder 1, then batches in creation
-            // order after it.
+            // base 0, the launch split's remainder 1, then batches after it in
+            // the order the owner left in the sorter (0.54.52, v19), else creation order.
             var groupName = "";
             var groupRank = 0;
             if (batchIds.TryGetValue(stateKey, out var batchId) &&
                 batches.TryGetValue(batchId, out var batch))
             {
                 groupName = batch.DisplayLabel;
-                groupRank = 1 + (int)Math.Min(batchId, int.MaxValue - 2);
+                groupRank = 1 + (int)Math.Min(batch.Rank, int.MaxValue - 2);
             }
             else if (grouped)
             {

@@ -18,6 +18,9 @@ namespace AchievementTracker.Core.Steam;
 /// <summary>One entry of a game's store DLC list: app id, cleaned name, Steam release date.</summary>
 public sealed record StoreDlc(uint Id, string Name, DateTimeOffset? Released);
 
+/// <summary>One hit of the store's search (0.54.52): app id and cleaned name.</summary>
+public sealed record SteamSearchHit(uint Id, string Name);
+
 public sealed class SteamStoreCatalog(HttpClient http)
 {
     private const int MaxDlcLookups = 8;
@@ -159,6 +162,57 @@ public sealed class SteamStoreCatalog(HttpClient http)
         {
             return null;
         }
+    }
+
+    /// <summary>
+    /// The store's search for a name (0.54.52, the DLC sorter's Xbox stage): the keyless
+    /// <c>storesearch</c> endpoint behind the store's own search box, apps only, in the
+    /// store's order. Fail-soft the 0.54.46 way: <b>null</b> when the store did not answer, an
+    /// EMPTY list when it answered with nothing. The Xbox sorter uses it to find a title's
+    /// Steam twin when the owner's own Steam library does not hold it.
+    /// </summary>
+    public async Task<IReadOnlyList<SteamSearchHit>?> SearchAsync(string term, CancellationToken ct = default)
+    {
+        try
+        {
+            using var response = await http.GetAsync(
+                new Uri($"https://store.steampowered.com/api/storesearch/?term={Uri.EscapeDataString(term)}&l=english&cc=GB"), ct)
+                .ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+            return ParseStoreSearch(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+        }
+        catch (Exception ex) when (IsFailSoft(ex))
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// <c>{"total":2,"items":[{"type":"app","name":"Portal 2","id":620,…}]}</c>. Only entries
+    /// typed <c>app</c> (a bundle or a sub is not a game) with a numeric id and a name.
+    /// </summary>
+    internal static IReadOnlyList<SteamSearchHit> ParseStoreSearch(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        if (doc.RootElement.ValueKind != JsonValueKind.Object ||
+            !doc.RootElement.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array)
+        {
+            return [];
+        }
+        var hits = new List<SteamSearchHit>();
+        foreach (var item in items.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object) continue;
+            if (StringOrNull(item, "type") is { } type && !type.Equals("app", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!item.TryGetProperty("id", out var idElement) || idElement.ValueKind != JsonValueKind.Number
+                || !idElement.TryGetUInt32(out var id))
+            {
+                continue;
+            }
+            if (StringOrNull(item, "name") is not { Length: > 0 } rawName) continue;
+            hits.Add(new SteamSearchHit(id, DisplayName.Clean(rawName)));
+        }
+        return hits;
     }
 
     /// <summary>

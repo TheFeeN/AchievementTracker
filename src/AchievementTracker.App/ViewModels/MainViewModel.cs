@@ -146,6 +146,8 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         Psn.InAppAchievementUnlocked += info => RunOnUi(() => RecordInAppUnlock(info));
         // The session recorder (0.50.8): both handlers already arrive on the UI
         // thread through the VMs' own RunOnUi presence wrapping.
+        // 0.54.52: one store lookup for both panes, so a game's DLC list is fetched once.
+        Xbox.DlcStore = DlcStore;
         Xbox.ActiveGameObserved = (key, name) => ObserveSession("Xbox", key, name);
         Psn.ActiveGameObserved = (key, name) => ObserveSession("PlayStation", key, name);
         // 0.54.7: a title that joins the library from its first snapshot took the auto-open
@@ -690,24 +692,27 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     /// <summary>Test seam: the sorter window. Checks never open it.</summary>
     internal Func<DlcSortViewModel, bool> DlcSortPresenter { get; set; } = Views.DlcSortWindow.Prompt;
 
+    /// <summary>
+    /// The sorter's store half (0.54.52): the list and blurb lookups with the session's
+    /// answers (0.54.46). Shared with the Xbox pane, which asks it about a title's Steam twin.
+    /// </summary>
+    internal DlcStoreLookup DlcStore { get; } = new();
+
     /// <summary>Test seam: the store's DLC list (one keyless call).</summary>
-    internal Func<uint, Task<IReadOnlyList<StoreDlc>?>> StoreDlcListFetcher { get; set; } =
-        appId => new SteamStoreCatalog(App.Http).GetDlcListAsync(appId);
+    internal Func<uint, Task<IReadOnlyList<StoreDlc>?>> StoreDlcListFetcher
+    {
+        get => DlcStore.ListFetcher;
+        set => DlcStore.ListFetcher = value;
+    }
 
     /// <summary>Test seam: a DLC's store blurb, for the names it introduces.</summary>
-    internal Func<uint, Task<string?>> StoreBlurbFetcher { get; set; } =
-        appId => new SteamStoreCatalog(App.Http).GetShortDescriptionAsync(appId);
-
-    /// <summary>How many DLC blurbs one sorting session may fetch; older entries match by name only.</summary>
-    internal const int MaxBlurbLookups = 24;
+    internal Func<uint, Task<string?>> StoreBlurbFetcher
+    {
+        get => DlcStore.BlurbFetcher;
+        set => DlcStore.BlurbFetcher = value;
+    }
 
     private bool _dlcSortOpen;
-
-    // 0.54.46: the store's answers for the session, so a second opening (after X, or after a
-    // failed first try) costs no calls and cannot be throttled into a blank sorter. Only
-    // answers are kept: a list or blurb that did not arrive is asked for again next time.
-    private readonly Dictionary<uint, IReadOnlyList<StoreDlc>> _storeDlcLists = [];
-    private readonly Dictionary<uint, string> _storeBlurbs = [];
 
     /// <summary>Header right-click: sort this group's achievements ("Base game" = the unbatched remainder).</summary>
     [RelayCommand]
@@ -722,7 +727,10 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             if (!ReferenceEquals(SelectedGame, game)) SelectedGame = game;
             return SortDlcAsync(game, null, automatic: false);
         }
-        StatusMessage = "Sorting into DLC groups arrives for Xbox and PlayStation in the next build.";
+        // 0.54.52: the shared row template reaches this command from every pane; an Xbox row
+        // goes to the Xbox pane's sorter. PlayStation's groups are Sony's own.
+        if (row is XboxGameItemViewModel xboxGame) return Xbox.SortGameDlcAsync(xboxGame);
+        StatusMessage = "PlayStation trophy groups come from Sony; there is nothing to sort here.";
         return Task.CompletedTask;
     }
 
@@ -777,63 +785,19 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             var shown = new HashSet<string>(wanted, StringComparer.OrdinalIgnoreCase);
             foreach (var group in scope.Existing) shown.UnionWith(group.Keys);
             var allRows = snapshot.Defs.Where(d => shown.Contains(d.ApiName)).Select(ToRow).ToList();
-            if (!_storeDlcLists.TryGetValue(game.AppId, out var store))
+            StatusMessage = $"Looking up {game.Name}'s DLC on the Steam store…";
+            var store = await DlcStore.ListAsync(game.AppId, "Steam");
+            if (store is null)
             {
-                StatusMessage = $"Looking up {game.Name}'s DLC on the Steam store…";
-                store = await StoreDlcListFetcher(game.AppId);
-                if (store is null)
-                {
-                    // 0.54.46: a store that did not answer is not a game with no DLC. The old
-                    // path opened a blank sorter with nothing to place and nothing to add, and
-                    // wrote no log line (the watch item from 0.54.41's silent miss).
-                    DiagnosticLog.Current.WriteNote("Steam", "Store.DlcList",
-                        "The store's DLC list did not arrive, so the sorter did not open; the next opening asks again.",
-                        severity: "Warning");
-                    StatusMessage = $"{game.Name}: the Steam store did not answer, so the sorter did not open. Try again in a minute.";
-                    return;
-                }
-                _storeDlcLists[game.AppId] = store;
+                // 0.54.46: a store that did not answer is not a game with no DLC (the lookup
+                // logged it); nothing opens, and the next opening asks again.
+                StatusMessage = $"{game.Name}: the Steam store did not answer, so the sorter did not open. Try again in a minute.";
+                return;
             }
-            var candidates = store
-                .Select(d => new DlcSortCandidate(d.Id, d.Name, d.Released, null))
-                .ToList();
             var intro = store.Count == 0
                 ? scope.Intro + " The Steam store lists no DLC for this game, so there is nothing to suggest; you can still name groups yourself."
                 : scope.Intro;
-            // The window rule needs no blurbs; only name matching does, and only for the
-            // newest entries — the ones a back catalogue is most likely to be missing.
-            var plan = DlcSorter.Plan(rows, candidates, game.Name, scope.WindowStart, scope.WindowEnd, scope.FreshKeys.Count == 0 ? null : scope.FreshKeys);
-            if (rows.Count > 0 && !(plan.Sections.Count == 1 && plan.Unsorted.Count == 0))
-            {
-                var withBlurbs = new List<DlcSortCandidate>(candidates.Count);
-                var newest = candidates.OrderByDescending(c => c.Released ?? DateTimeOffset.MinValue).ToList();
-                var asked = 0;
-                var missed = 0;
-                for (var i = 0; i < newest.Count; i++)
-                {
-                    var c = newest[i];
-                    if (i >= MaxBlurbLookups)
-                    {
-                        withBlurbs.Add(c);
-                        continue;
-                    }
-                    if (!_storeBlurbs.TryGetValue(c.Id, out var blurb))
-                    {
-                        asked++;
-                        blurb = await StoreBlurbFetcher(c.Id);
-                        if (blurb is null) missed++;
-                        else _storeBlurbs[c.Id] = blurb;
-                    }
-                    withBlurbs.Add(c with { Description = blurb });
-                }
-                if (missed > 0)
-                {
-                    DiagnosticLog.Current.WriteNote("Steam", "Store.DlcBlurbs",
-                        $"{missed} of {asked} DLC blurb lookups returned nothing; those entries match by name only this time.",
-                        severity: "Warning");
-                }
-                plan = DlcSorter.Plan(rows, withBlurbs, game.Name, scope.WindowStart, scope.WindowEnd, scope.FreshKeys.Count == 0 ? null : scope.FreshKeys);
-            }
+            var plan = await DlcStore.PlanAsync(rows, store, game.Name, scope, "Steam");
             var viewModel = new DlcSortViewModel(game.Name, intro, plan, allRows, offersDontAsk: automatic, existing: scope.Existing);
             StatusMessage = LoadedSummaryLine();
             if (!DlcSortPresenter(viewModel))
@@ -1400,8 +1364,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             }
             var rows = rowCount == 1 ? "1 new achievement" : $"{rowCount} new achievements";
             // 0.54.42: the click opens the game, and opening a game with a fresh batch opens
-            // the DLC sorter — so the toast can promise the sort (Steam; Xbox next build).
-            var promise = platform == "steam"
+            // the DLC sorter — so the toast can promise the sort. Steam first; Xbox since
+            // 0.54.52 (its pane offers the same sorter on open). PlayStation's groups are Sony's.
+            var promise = platform is "steam" or "xbox"
                 ? "Click to sort them into a DLC group."
                 : "Shown as a new group in the game's list.";
             ContentBatchToastPresenter(
