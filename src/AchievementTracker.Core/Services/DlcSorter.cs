@@ -62,7 +62,17 @@ public sealed record DlcSortScope(
     /// or when there is no window at all.
     /// </summary>
     public IReadOnlyList<string> FreshKeys { get; init; } = [];
+
+    /// <summary>
+    /// The groups that already have a name, with their rows, in the list's order (0.54.48):
+    /// shown folded by the whole-game dialog so they can be reordered, or a row moved out.
+    /// Never proposed for; empty for every other scope.
+    /// </summary>
+    public IReadOnlyList<DlcSortExistingGroup> Existing { get; init; } = [];
 }
+
+/// <summary>A named group as the dialog shows it: its label, where the name came from, its rows.</summary>
+public sealed record DlcSortExistingGroup(string Label, string Source, IReadOnlyList<string> Keys);
 
 public static partial class DlcSorter
 {
@@ -133,16 +143,31 @@ public static partial class DlcSorter
         var freshKeys = allKeys.Where(k => stampsByKey.TryGetValue(k, out var id) && ids.Contains(id)).ToList();
         var baseRows = wholeGame ? allKeys.Where(k => !stampsByKey.ContainsKey(k)).ToList() : [];
         List<string> covered = [.. freshKeys, .. baseRows];
-        if (covered.Count == 0) return null;
+        // 0.54.48: from the game row the named groups ride along, folded, in the list's order.
+        List<DlcSortExistingGroup> existing = wholeGame
+            ? [.. batches.Values
+                .Where(b => !b.IsUnnamed)
+                .OrderBy(b => b.Rank).ThenBy(b => b.BatchId)
+                .Select(b => new DlcSortExistingGroup(b.Label, b.Source,
+                    [.. allKeys.Where(k => stampsByKey.TryGetValue(k, out var id) && id == b.BatchId)]))
+                .Where(g => g.Keys.Count > 0)]
+            : [];
+        if (covered.Count == 0)
+        {
+            return existing.Count == 0 ? null : new DlcSortScope([], null, null,
+                "Every achievement is already in a named group. Reorder the groups with the arrows, or move a row; nothing changes until you press Confirm.")
+            { Existing = existing };
+        }
         if (unnamed.Count == 1 && unnamed[0].WindowStart is { } windowStart && freshKeys.Count > 0)
         {
             return new DlcSortScope(covered, windowStart, unnamed[0].ObservedAt,
                 FreshIntro(freshKeys.Count, windowStart, unnamed[0].ObservedAt, baseRows.Count))
-            { FreshKeys = baseRows.Count == 0 ? [] : freshKeys };
+            { FreshKeys = baseRows.Count == 0 ? [] : freshKeys, Existing = existing };
         }
         return new DlcSortScope(covered, null, null, baseRows.Count == 0
             ? $"{Count(covered.Count)} in unnamed groups. Suggested from the store's DLC list; nothing changes until you press Confirm."
-            : $"{Count(covered.Count)} in no named group. Suggested from the store's DLC list; nothing changes until you press Confirm.");
+            : $"{Count(covered.Count)} in no named group. Suggested from the store's DLC list; nothing changes until you press Confirm.")
+        { Existing = existing };
     }
 
     private static string FreshIntro(int count, DateTimeOffset start, DateTimeOffset end, int baseCount)

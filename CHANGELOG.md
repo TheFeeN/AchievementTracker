@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.54.47`, 8 September 2026.**
+**Latest build: `0.54.48`, 8 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -158,6 +158,19 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.54.48`) **The DLC sorter decides the order of a game's groups**
+
+  Groups in an achievement list appeared in the order they were created, so a "Title
+  Update" group from before the DLC sorter sat above the DLC groups confirmed later, and
+  nothing could move it. Every section in the sorter now has up and down arrows, and the
+  order you leave them in when you press Confirm is the order the achievement list shows
+  the groups, base game first. Opened from a game in the list, the sorter also shows the
+  groups that already have a name, folded to a header with a count (unfold one to see or
+  move its rows), so an older game's order can be fixed. A section added from the store's
+  list slots in by release date, so the oldest DLC sits at the top by default. The cache
+  moves to schema version 19 for the saved order; a cache from before shows nothing
+  different until you confirm an order.
 
 - (`0.54.47`) **DLC sorter: zebra rows, names A to Z, a Find box, and no empty tooltip**
 

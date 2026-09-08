@@ -29,7 +29,7 @@ internal sealed record CacheDatabaseInitialization(
 /// </summary>
 internal static class CacheDatabaseInitializer
 {
-    internal const int CurrentSchemaVersion = 18;
+    internal const int CurrentSchemaVersion = 19;
     internal const int BusyTimeoutMilliseconds = 5_000;
 
     private static readonly string[] RequiredTables =
@@ -263,6 +263,9 @@ internal static class CacheDatabaseInitializer
                     case 18:
                         AddContentBatchSortOffer(connection, transaction);
                         break;
+                    case 19:
+                        AddContentBatchSortRank(connection, transaction);
+                        break;
                     default:
                         throw new CacheDatabaseException(
                             $"No cache migration is registered for schema version {targetVersion}.");
@@ -290,6 +293,7 @@ internal static class CacheDatabaseInitializer
                     16 => "PRAGMA user_version = 16;",
                     17 => "PRAGMA user_version = 17;",
                     18 => "PRAGMA user_version = 18;",
+                    19 => "PRAGMA user_version = 19;",
                     _ => throw new CacheDatabaseException(
                         $"No cache version pragma is registered for schema version {targetVersion}."),
                 };
@@ -724,6 +728,19 @@ internal static class CacheDatabaseInitializer
         AddColumnIfMissing(connection, transaction, "xbox_content_batches", "window_start", "INTEGER");
     }
 
+    private static void AddContentBatchSortRank(
+        SqliteConnection connection,
+        SqliteTransaction transaction)
+    {
+        // Schema v19 (0.54.48): the order the owner leaves the sorter's sections in is the
+        // order the achievement list shows the groups (his ask, 8 September 2026: the oldest
+        // DLC at the top, the newest at the bottom). NULL = no order chosen yet, and the list
+        // falls back to the batch id, which is creation order — exactly what every existing
+        // cache showed before, so the upgrade changes nothing on screen.
+        AddColumnIfMissing(connection, transaction, "steam_content_batches", "sort_rank", "INTEGER");
+        AddColumnIfMissing(connection, transaction, "xbox_content_batches", "sort_rank", "INTEGER");
+    }
+
     private static void AddContentBatchSortOffer(
         SqliteConnection connection,
         SqliteTransaction transaction)
@@ -1111,6 +1128,8 @@ internal static class CacheDatabaseInitializer
             ("xbox_content_batches", "seen"),
             ("steam_content_batches", "sort_settled"),
             ("xbox_content_batches", "sort_settled"),
+            ("steam_content_batches", "sort_rank"),
+            ("xbox_content_batches", "sort_rank"),
         })
         {
             if (!HasColumn(connection, null, table, column))

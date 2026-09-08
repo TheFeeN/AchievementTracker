@@ -596,7 +596,7 @@ public sealed class CacheDb
         var batches = new Dictionary<long, ContentBatch>();
         using var conn = Open();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT batch_id, label, source, observed_at, window_start FROM steam_content_batches WHERE account_id = $account AND app_id = $id";
+        cmd.CommandText = "SELECT batch_id, label, source, observed_at, window_start, sort_rank FROM steam_content_batches WHERE account_id = $account AND app_id = $id";
         cmd.Parameters.AddWithValue("$account", accountId);
         cmd.Parameters.AddWithValue("$id", (long)appId);
         using var reader = cmd.ExecuteReader();
@@ -607,6 +607,7 @@ public sealed class CacheDb
                 DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(3)))
             {
                 WindowStart = reader.IsDBNull(4) ? null : DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(4)),
+                SortRank = reader.IsDBNull(5) ? null : reader.GetInt64(5),
             };
         }
         return batches;
@@ -634,10 +635,12 @@ public sealed class CacheDb
         using var conn = Open();
         using var tx = conn.BeginTransaction();
         var changed = false;
+        var order = new List<long>();
         foreach (var (label, keys) in sections)
         {
             if (string.IsNullOrWhiteSpace(label) || keys.Count == 0) continue;
             var batchId = FindOrCreateManualBatch(conn, tx, accountId, appId, label.Trim());
+            if (!order.Contains(batchId)) order.Add(batchId);
             using var stamp = conn.CreateCommand();
             stamp.Transaction = tx;
             stamp.CommandText = """
@@ -678,6 +681,25 @@ public sealed class CacheDb
             seen.Parameters.AddWithValue("$account", accountId);
             seen.Parameters.AddWithValue("$id", (long)appId);
             changed |= seen.ExecuteNonQuery() > 0;
+        }
+
+        // 0.54.48 (v19): the sections' order is the groups' order in the list. Only the batches
+        // the dialog showed are ranked; any other keeps its rank, and the panes fall back to
+        // the batch id for a rank never chosen. A rank already in place writes nothing.
+        using (var rank = conn.CreateCommand())
+        {
+            rank.Transaction = tx;
+            rank.CommandText = "UPDATE steam_content_batches SET sort_rank = $rank WHERE account_id = $account AND app_id = $id AND batch_id = $batch AND COALESCE(sort_rank, -1) != $rank";
+            rank.Parameters.AddWithValue("$account", accountId);
+            rank.Parameters.AddWithValue("$id", (long)appId);
+            var pBatch = rank.Parameters.Add("$batch", SqliteType.Integer);
+            var pRank = rank.Parameters.Add("$rank", SqliteType.Integer);
+            for (var i = 0; i < order.Count; i++)
+            {
+                pBatch.Value = order[i];
+                pRank.Value = i + 1;
+                changed |= rank.ExecuteNonQuery() > 0;
+            }
         }
         tx.Commit();
         return changed;

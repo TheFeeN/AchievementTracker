@@ -73,6 +73,26 @@
                             </Border.Style>
                             <StackPanel>
                                 <DockPanel Background="{DynamicResource BgItem}" Margin="0" LastChildFill="True">
+                                    <!-- 0.54.48: fold a section (named groups start folded: the header only,
+                                         no rows drawn). Never on Unsorted. -->
+                                    <ToggleButton DockPanel.Dock="Left" IsChecked="{Binding IsCollapsed}" Focusable="False"
+                                                  Cursor="Hand" Margin="8,0,0,0" VerticalAlignment="Center"
+                                                  AutomationProperties.Name="Fold this section"
+                                                  Visibility="{Binding IsUnsorted, Converter={StaticResource InvBoolToVis}}">
+                                        <ToggleButton.Template>
+                                            <ControlTemplate TargetType="ToggleButton">
+                                                <Border Background="Transparent" Padding="4,2">
+                                                    <TextBlock x:Name="FoldGlyph" Text="▾" FontSize="12"
+                                                               Foreground="{DynamicResource TextMuted}" />
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsChecked" Value="True">
+                                                        <Setter TargetName="FoldGlyph" Property="Text" Value="▸" />
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </ToggleButton.Template>
+                                    </ToggleButton>
                                     <!-- 0.54.44: remove the section (his pick A, 8 Sept 2026). Its rows go back
                                          to Unsorted and a store entry back to the Add list; never on Unsorted. -->
                                     <Button DockPanel.Dock="Right" Content="×" FontSize="12" Padding="7,1" Margin="0,0,8,0"
@@ -82,6 +102,24 @@
                                             Command="{Binding DataContext.RemoveSectionCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                             CommandParameter="{Binding}"
                                             Visibility="{Binding IsUnsorted, Converter={StaticResource InvBoolToVis}}" />
+                                    <!-- 0.54.48: the arrows (his ask, 8 Sept 2026): the order left here is the
+                                         order the achievement list shows the groups after Confirm. -->
+                                    <Button DockPanel.Dock="Right" Content="▼" FontSize="10" Padding="6,2" Margin="0,0,4,0"
+                                            VerticalAlignment="Center" Style="{StaticResource ActionButton}"
+                                            ToolTip="Move this section down" AutomationProperties.Name="Move this section down"
+                                            Command="{Binding DataContext.MoveSectionDownCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                            CommandParameter="{Binding}"
+                                            Visibility="{Binding IsUnsorted, Converter={StaticResource InvBoolToVis}}" />
+                                    <Button DockPanel.Dock="Right" Content="▲" FontSize="10" Padding="6,2" Margin="0,0,4,0"
+                                            VerticalAlignment="Center" Style="{StaticResource ActionButton}"
+                                            ToolTip="Move this section up" AutomationProperties.Name="Move this section up"
+                                            Command="{Binding DataContext.MoveSectionUpCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                            CommandParameter="{Binding}"
+                                            Visibility="{Binding IsUnsorted, Converter={StaticResource InvBoolToVis}}" />
+                                    <TextBlock DockPanel.Dock="Right" FontSize="11" Foreground="{DynamicResource TextMuted}"
+                                               Margin="0,0,6,0" VerticalAlignment="Center"
+                                               Text="{Binding Rows.Count, StringFormat='{}{0} achievements'}"
+                                               Visibility="{Binding IsCollapsed, Converter={StaticResource BoolToVis}}" />
                                     <TextBlock DockPanel.Dock="Right" Text="{Binding Reason}" FontSize="11"
                                                Foreground="{DynamicResource TextMuted}" Margin="10,0"
                                                VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="300" />
@@ -116,7 +154,8 @@
                                         </TextBlock>
                                     </Grid>
                                 </DockPanel>
-                                <ItemsControl ItemsSource="{Binding Rows}" Margin="6,4">
+                                <ItemsControl ItemsSource="{Binding Rows}" Margin="6,4"
+                                              Visibility="{Binding IsCollapsed, Converter={StaticResource InvBoolToVis}}">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate DataType="{x:Type vm:DlcSortRowViewModel}">
                                             <!-- 0.54.47: zebra rows (his pick A) over the rows that show; a row the

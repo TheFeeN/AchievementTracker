@@ -22,6 +22,15 @@ public sealed record ContentBatch(
     /// </summary>
     public DateTimeOffset? WindowStart { get; init; }
 
+    /// <summary>
+    /// The position the owner gave this group in the sorter (0.54.48, schema v19), or null
+    /// when no order was ever chosen; <see cref="Rank"/> is what the panes sort by.
+    /// </summary>
+    public long? SortRank { get; init; }
+
+    /// <summary>The group's place in the list: the chosen order, else creation order.</summary>
+    public long Rank => SortRank ?? BatchId;
+
     /// <summary>A dated batch the user has not named or sorted: "Title Update N" from a delta.</summary>
     public bool IsUnnamed => Source.Equals("delta", StringComparison.OrdinalIgnoreCase);
 

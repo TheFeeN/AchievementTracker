@@ -770,10 +770,13 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         try
         {
             var wanted = scope.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var rows = snapshot.Defs
-                .Where(d => wanted.Contains(d.ApiName))
-                .Select(d => new DlcSortRow(d.ApiName, d.DisplayName.Length > 0 ? d.DisplayName : d.ApiName, d.Description))
-                .ToList();
+            static DlcSortRow ToRow(AchievementDef d) =>
+                new(d.ApiName, d.DisplayName.Length > 0 ? d.DisplayName : d.ApiName, d.Description);
+            var rows = snapshot.Defs.Where(d => wanted.Contains(d.ApiName)).Select(ToRow).ToList();
+            // 0.54.48: the named groups' rows ride along for the dialog (folded), never for the plan.
+            var shown = new HashSet<string>(wanted, StringComparer.OrdinalIgnoreCase);
+            foreach (var group in scope.Existing) shown.UnionWith(group.Keys);
+            var allRows = snapshot.Defs.Where(d => shown.Contains(d.ApiName)).Select(ToRow).ToList();
             if (!_storeDlcLists.TryGetValue(game.AppId, out var store))
             {
                 StatusMessage = $"Looking up {game.Name}'s DLC on the Steam store…";
@@ -800,7 +803,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             // The window rule needs no blurbs; only name matching does, and only for the
             // newest entries — the ones a back catalogue is most likely to be missing.
             var plan = DlcSorter.Plan(rows, candidates, game.Name, scope.WindowStart, scope.WindowEnd, scope.FreshKeys.Count == 0 ? null : scope.FreshKeys);
-            if (!(plan.Sections.Count == 1 && plan.Unsorted.Count == 0))
+            if (rows.Count > 0 && !(plan.Sections.Count == 1 && plan.Unsorted.Count == 0))
             {
                 var withBlurbs = new List<DlcSortCandidate>(candidates.Count);
                 var newest = candidates.OrderByDescending(c => c.Released ?? DateTimeOffset.MinValue).ToList();
@@ -831,7 +834,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                 }
                 plan = DlcSorter.Plan(rows, withBlurbs, game.Name, scope.WindowStart, scope.WindowEnd, scope.FreshKeys.Count == 0 ? null : scope.FreshKeys);
             }
-            var viewModel = new DlcSortViewModel(game.Name, intro, plan, rows, offersDontAsk: automatic);
+            var viewModel = new DlcSortViewModel(game.Name, intro, plan, allRows, offersDontAsk: automatic, existing: scope.Existing);
             StatusMessage = LoadedSummaryLine();
             if (!DlcSortPresenter(viewModel))
             {
@@ -1593,8 +1596,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                       batches.TryGetValue(batchId, out var batch)
                         ? batch.DisplayLabel
                         : "Base game",
+                // 0.54.48: the order the owner left in the sorter (v19), else creation order.
                 ContentGroupRank = grouped && batchIds.TryGetValue(def.ApiName, out var rankBatch)
-                    ? (int)Math.Min(rankBatch, int.MaxValue - 1)
+                    ? (int)Math.Min(batches.TryGetValue(rankBatch, out var ranked) ? ranked.Rank : rankBatch, int.MaxValue - 1)
                     : 0,
                 RevealedDescription = knownDescription,
                 HiddenDetailsResolver = needsHiddenDetails

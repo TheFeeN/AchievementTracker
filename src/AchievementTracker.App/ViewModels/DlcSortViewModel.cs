@@ -45,6 +45,13 @@ public sealed partial class DlcSortSectionViewModel(
     /// <summary>The store entry behind this section, so removing it can offer the entry again; null for a typed name.</summary>
     public DlcSortCandidate? Candidate { get; } = candidate;
 
+    /// <summary>A group that already had a name when the dialog opened (0.54.48): shown folded, never proposed for.</summary>
+    public bool IsExisting { get; init; }
+
+    /// <summary>Folded: the header only, no rows drawn (0.54.48; named groups start this way).</summary>
+    [ObservableProperty]
+    private bool isCollapsed;
+
     /// <summary>The rows that stay where they are: never applied, never renamed.</summary>
     public bool IsUnsorted { get; } = isUnsorted;
 
@@ -70,7 +77,8 @@ public sealed partial class DlcSortViewModel : ObservableObject
     private readonly List<DlcSortCandidate> _others;
 
     public DlcSortViewModel(
-        string gameName, string intro, DlcSortPlan plan, IReadOnlyList<DlcSortRow> rows, bool offersDontAsk = false)
+        string gameName, string intro, DlcSortPlan plan, IReadOnlyList<DlcSortRow> rows, bool offersDontAsk = false,
+        IReadOnlyList<DlcSortExistingGroup>? existing = null)
     {
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(rows);
@@ -78,6 +86,19 @@ public sealed partial class DlcSortViewModel : ObservableObject
         Intro = intro;
         OffersDontAsk = offersDontAsk;
         var byKey = rows.ToDictionary(r => r.Key, StringComparer.OrdinalIgnoreCase);
+        // 0.54.48: the named groups first, folded, in the list's order — so the arrows can put
+        // a new DLC among them and an old game's order can be fixed.
+        foreach (var group in existing ?? [])
+        {
+            if (group.Keys.Count == 0) continue;   // a named group with no rows draws no header anywhere
+            var vm = new DlcSortSectionViewModel(group.Label, ExistingReason(group.Source), null, isUnsorted: false)
+            { IsExisting = true, IsCollapsed = true };
+            foreach (var key in group.Keys)
+            {
+                if (byKey.TryGetValue(key, out var row)) Place(new DlcSortRowViewModel(row.Key, row.Name, row.Description), vm);
+            }
+            Sections.Add(vm);
+        }
         foreach (var section in plan.Sections)
         {
             var vm = new DlcSortSectionViewModel(section.Label, section.Reason, section.DlcId, isUnsorted: false,
@@ -157,6 +178,30 @@ public sealed partial class DlcSortViewModel : ObservableObject
     public string GameName { get; }
     public string Intro { get; }
 
+    private static string ExistingReason(string source) => source switch
+    {
+        "psn-import" => "named from your PlayStation trophies",
+        _ => "your group",
+    };
+
+    /// <summary>Moves a section one place up (0.54.48); Unsorted stays last.</summary>
+    [RelayCommand]
+    private void MoveSectionUp(DlcSortSectionViewModel? section)
+    {
+        var at = section is null ? -1 : Sections.IndexOf(section);
+        if (at <= 0 || section!.IsUnsorted) return;
+        Sections.Move(at, at - 1);
+    }
+
+    /// <summary>Moves a section one place down (0.54.48); never past Unsorted.</summary>
+    [RelayCommand]
+    private void MoveSectionDown(DlcSortSectionViewModel? section)
+    {
+        var at = section is null ? -1 : Sections.IndexOf(section);
+        if (at < 0 || section!.IsUnsorted || at >= Sections.Count - 2) return;
+        Sections.Move(at, at + 1);
+    }
+
     /// <summary>
     /// True when the sorter opened by itself (0.54.44): only then does the window offer "Don't ask
     /// for this game", because only the automatic offer is what that answer switches off.
@@ -224,7 +269,21 @@ public sealed partial class DlcSortViewModel : ObservableObject
         {
             return;
         }
-        Sections.Insert(Sections.Count - 1, section);   // above Unsorted
+        // 0.54.48: a store entry slots into date order among the dated sections (the oldest DLC
+        // stays at the top); a typed name, or an entry with no date, goes just above Unsorted.
+        var at = Sections.Count - 1;
+        if (section.Candidate?.Released is { } released)
+        {
+            for (var i = 0; i < Sections.Count - 1; i++)
+            {
+                if (Sections[i].Candidate?.Released is { } laterThan && laterThan > released)
+                {
+                    at = i;
+                    break;
+                }
+            }
+        }
+        Sections.Insert(at, section);
         RefreshConfirmText();
     }
 

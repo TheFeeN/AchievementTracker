@@ -155,6 +155,18 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.54.48 — the sorter orders the groups (his ask, 8 September 2026: the oldest DLC at the
+        // top, the newest at the bottom, done in the popup); schema v19.
+        new ReleaseNote(
+            "0.54.48",
+            new DateOnly(2026, 9, 8),
+            Features:
+            [
+                new NoteItem("The DLC sorter decides the order of a game's groups. Every section has up and down arrows, and the order you leave them in when you press Confirm is the order the achievement list shows the groups, base game first. Opened from a game in the list, the sorter also shows the groups that already have a name, folded to a header with a count, so an older game's order can be fixed, a group renamed, or a row moved out of one; a section added from the store's list slots in by release date, so the oldest DLC sits at the top by default.", InTesting: true),
+            ],
+            Fixes: [],
+            Improvements: []),
+
         // 0.54.47 — the sorter's rows: zebra (his pick A), A to Z, a find box (his ask on
         // Borderlands 4's 63 rows), and no blank tooltip (all 8 September 2026).
         new ReleaseNote(

@@ -18493,7 +18493,27 @@ internal static partial class Program
         Equal(0, namedWhole.FreshKeys.Count);
         True(namedWhole.Intro.Contains("in no named group", StringComparison.Ordinal));
         Equal(4, DlcSorter.Scope(null, new Dictionary<long, ContentBatch>(), new Dictionary<string, long>(), all, wholeGame: true)!.Keys.Count);
-        Equal(null, DlcSorter.Scope(null, onlyNamed, new Dictionary<string, long> { ["j1"] = 1, ["a1"] = 1, ["a2"] = 1, ["s1"] = 1 }, all, wholeGame: true));
+        // 0.54.48: the named groups ride along from the game row, in rank order, with their rows;
+        // never from the popup; and a game with nothing left to name still opens for reordering.
+        Equal(1, whole.Existing.Count);
+        Equal("Dead by Daylight: Jason", whole.Existing[0].Label);
+        Equal("psn-import", whole.Existing[0].Source);
+        Equal("j1", string.Join(",", whole.Existing[0].Keys));
+        Equal(0, DlcSorter.Scope(null, batches, stamps, all)!.Existing.Count);
+        var allNamed = DlcSorter.Scope(null, onlyNamed, new Dictionary<string, long> { ["j1"] = 1, ["a1"] = 1, ["a2"] = 1, ["s1"] = 1 }, all, wholeGame: true)!;
+        Equal(0, allNamed.Keys.Count);
+        Equal(1, allNamed.Existing.Count);
+        Equal(4, allNamed.Existing[0].Keys.Count);
+        True(allNamed.Intro.Contains("Reorder the groups", StringComparison.Ordinal));
+        Equal(null, DlcSorter.Scope(null, onlyNamed, new Dictionary<string, long> { ["j1"] = 1, ["a1"] = 1, ["a2"] = 1, ["s1"] = 1 }, all));
+        var ranked = new Dictionary<long, ContentBatch>
+        {
+            [1] = new(1, "Later by rank", "manual", t0) { SortRank = 2 },
+            [2] = new(2, "First by rank", "manual", t0) { SortRank = 1 },
+            [3] = new(3, "Unranked", "psn-import", t0),
+        };
+        var byRank = DlcSorter.Scope(null, ranked, new Dictionary<string, long> { ["j1"] = 1, ["a1"] = 2, ["a2"] = 3 }, all, wholeGame: true)!;
+        Equal("First by rank,Later by rank,Unranked", string.Join(",", byRank.Existing.Select(g => g.Label)));
 
         // Plan with a fresh set inside a wider scope: the window claims only the fresh rows; the
         // rest go by name, into the window's own section when the name says so, else elsewhere
@@ -18578,9 +18598,20 @@ internal static partial class Program
             True(!stamps.ContainsKey("base_1"));
             True(batches.Values.All(b => !b.IsUnnamed));   // and nothing is left unseen: seen = 1 on both
 
+            // 0.54.48 (v19): the sections' order became the groups' rank; the delta batch that
+            // was pruned never had one, and a batch never ranked falls back to its id.
+            Equal(1L, batches.Values.Single(b => b.Label == "Dead by Daylight: Chorus of Sin").Rank);
+            Equal(2L, batches.Values.Single(b => b.Label == "My own pack").Rank);
+            True(batches.Values.All(b => b.SortRank is not null));
             // Idempotent, and a label already in use is reused rather than duplicated.
             True(!cache.ApplySteamSortPlan(account, 381210, [("Dead by Daylight: Chorus of Sin", ["adept_adalind", "choir_practice"])]));
             Equal(2, cache.GetSteamContentBatches(account, 381210).Count);
+            // The same groups in the other order: only the ranks change, and that counts as a change.
+            True(cache.ApplySteamSortPlan(account, 381210, [("My own pack", ["dissonance"]), ("Dead by Daylight: Chorus of Sin", ["adept_adalind", "choir_practice"])]));
+            batches = cache.GetSteamContentBatches(account, 381210);
+            Equal(1L, batches.Values.Single(b => b.Label == "My own pack").Rank);
+            Equal(2L, batches.Values.Single(b => b.Label == "Dead by Daylight: Chorus of Sin").Rank);
+            Equal(3L, new ContentBatch(3, "Title Update 3", "delta", DateTimeOffset.UnixEpoch).Rank);
             // Moving the last row out of a group prunes that group.
             True(cache.ApplySteamSortPlan(account, 381210, [("Dead by Daylight: Chorus of Sin", ["dissonance"])]));
             batches = cache.GetSteamContentBatches(account, 381210);
@@ -18723,6 +18754,38 @@ internal static partial class Program
         True(sorted.Sections[0].Rows.All(r => r.IsVisible) && sorted.Unsorted.Rows.All(r => r.IsVisible));
         Equal("", sorted.FilterSummary);
         True(!sorted.Sections[0].Rows[2].IsAlternate && sorted.Sections[0].Rows[1].IsAlternate);
+
+        // 0.54.48 — named groups come first and folded, the arrows reorder (never past Unsorted),
+        // a store entry slots into date order, and the plan hands the sections back in the
+        // order they were left, named groups included.
+        var june = new DlcSortCandidate(10, "June pack", new DateTimeOffset(2026, 6, 1, 0, 0, 0, TimeSpan.Zero), null);
+        var august = new DlcSortCandidate(20, "August pack", new DateTimeOffset(2026, 8, 1, 0, 0, 0, TimeSpan.Zero), null);
+        var july = new DlcSortCandidate(15, "July pack", new DateTimeOffset(2026, 7, 1, 0, 0, 0, TimeSpan.Zero), null);
+        var withNamed = new DlcSortViewModel("Game", "intro",
+            new DlcSortPlan(
+                [new DlcSortSection(june.Name, june.Id, june.Released, "r", ["a1"]), new DlcSortSection(august.Name, august.Id, august.Released, "r", ["a2"])],
+                ["u1"], [july]),
+            [.. rows, new DlcSortRow("n1", "Named one", ""), new DlcSortRow("n2", "Named two", "")],
+            existing: [new DlcSortExistingGroup("Old group", "manual", ["n1", "n2"]), new DlcSortExistingGroup("Imported", "psn-import", [])]);
+        Equal("Old group,June pack,August pack,Unsorted", string.Join(",", withNamed.Sections.Select(s => s.Label)));
+        True(withNamed.Sections[0].IsExisting && withNamed.Sections[0].IsCollapsed && !withNamed.Sections[1].IsCollapsed);
+        Equal("your group", withNamed.Sections[0].Reason);
+        Equal(2, withNamed.Sections[0].Rows.Count);
+        withNamed.SelectedOther = july;
+        withNamed.AddSectionCommand.Execute(null);                            // slots between June and August
+        Equal("Old group,June pack,July pack,August pack,Unsorted", string.Join(",", withNamed.Sections.Select(s => s.Label)));
+        withNamed.MoveSectionUpCommand.Execute(withNamed.Sections[0]);        // already first: nothing
+        withNamed.MoveSectionDownCommand.Execute(withNamed.Sections[3]);      // last before Unsorted: nothing
+        withNamed.MoveSectionDownCommand.Execute(withNamed.Unsorted);         // never
+        withNamed.MoveSectionUpCommand.Execute(withNamed.Unsorted);
+        Equal("Old group,June pack,July pack,August pack,Unsorted", string.Join(",", withNamed.Sections.Select(s => s.Label)));
+        withNamed.MoveSectionDownCommand.Execute(withNamed.Sections[0]);      // the old group after June
+        withNamed.MoveSectionUpCommand.Execute(withNamed.Sections[3]);        // August above July
+        Equal("June pack,Old group,August pack,July pack,Unsorted", string.Join(",", withNamed.Sections.Select(s => s.Label)));
+        withNamed.CustomSectionName = "Typed";
+        withNamed.AddSectionCommand.Execute(null);                            // no date: just above Unsorted
+        Equal("June pack,Old group,August pack,July pack,Typed,Unsorted", string.Join(",", withNamed.Sections.Select(s => s.Label)));
+        Equal("June pack,Old group,August pack", string.Join(",", withNamed.Plan().Select(p => p.Label)));   // July and Typed hold no rows
         return Task.CompletedTask;
     }
 
@@ -18826,7 +18889,14 @@ internal static partial class Program
         // 0.54.44: the automatic offer reads the durable state, not the glow; only "Don't ask
         // for this game" settles it on a declined dialog; the window carries both new controls.
         True(main.Contains("if (viewModel.DontAskAgain && await Task.Run(() => _cache.SettleSteamSortOffers(account, game.AppId)))", StringComparison.Ordinal));
-        True(main.Contains("new DlcSortViewModel(game.Name, intro, plan, rows, offersDontAsk: automatic)", StringComparison.Ordinal));
+        True(main.Contains("new DlcSortViewModel(game.Name, intro, plan, allRows, offersDontAsk: automatic, existing: scope.Existing)", StringComparison.Ordinal));
+        // 0.54.48: the list follows the rank the sorter saved; the arrows and the fold are wired.
+        True(main.Contains("batches.TryGetValue(rankBatch, out var ranked) ? ranked.Rank : rankBatch", StringComparison.Ordinal));
+        var sortWindowXaml = File.ReadAllText(Path.Combine(appRoot, "Views", "DlcSortWindow.xaml"));
+        True(sortWindowXaml.Contains("Command=\"{Binding DataContext.MoveSectionUpCommand, RelativeSource={RelativeSource AncestorType=Window}}\"", StringComparison.Ordinal));
+        True(sortWindowXaml.Contains("Command=\"{Binding DataContext.MoveSectionDownCommand, RelativeSource={RelativeSource AncestorType=Window}}\"", StringComparison.Ordinal));
+        True(sortWindowXaml.Contains("IsChecked=\"{Binding IsCollapsed}\"", StringComparison.Ordinal));
+        True(sortWindowXaml.Contains("Visibility=\"{Binding IsCollapsed, Converter={StaticResource InvBoolToVis}}\"", StringComparison.Ordinal));
         var sortWindow = File.ReadAllText(Path.Combine(appRoot, "Views", "DlcSortWindow.xaml"));
         True(sortWindow.Contains("Command=\"{Binding DataContext.RemoveSectionCommand, RelativeSource={RelativeSource AncestorType=Window}}\"", StringComparison.Ordinal));
         True(sortWindow.Contains("Visibility=\"{Binding IsUnsorted, Converter={StaticResource InvBoolToVis}}\"", StringComparison.Ordinal));
@@ -18854,7 +18924,7 @@ internal static partial class Program
         var psn = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "PsnViewModel.cs"));
         True(xbox.Contains("private void SortDlcGroups(string? groupHeader)", StringComparison.Ordinal));
         True(psn.Contains("private void SortDlcGroups(string? groupHeader)", StringComparison.Ordinal));
-        Equal(18, CacheDb.CurrentSchemaVersion);
+        Equal(19, CacheDb.CurrentSchemaVersion);
         return Task.CompletedTask;
     }
 
