@@ -444,6 +444,7 @@ internal static partial class Program
             ("The DLC sorter's offer survives X and Not now, and settles on Confirm, Don't ask, or a rename", CheckDlcSortOfferSettlesAsync),
             ("A store that does not answer opens no sorter and is logged, and the session keeps the store's answers", CheckDlcSorterStoreFailureAsync),
             ("Xbox progress reads the requirement's rule: a par time is lower-is-better and a many-part achievement counts parts met", CheckXboxProgressRuleAsync),
+            ("The recap card's all-time tiles shrink to fit rather than run off the card", CheckRecapCardTilesFitAsync),
             ("A completion span is bookended honestly, and a platinum ends its own run", CheckUnlockSpanBookendsAsync),
             ("An interrupted session resumes instead of ending", CheckSessionResumeAsync),
             ("A resumed session excludes the time nothing was running", CheckSessionResumeDurationAsync),
@@ -19194,6 +19195,54 @@ internal static partial class Program
         True(File.ReadAllText(Path.Combine(core, "XboxLive", "XboxRtaWatcher.cs")).Contains("XboxProgressRequirements.Pick(rules)", StringComparison.Ordinal));
         True(File.ReadAllText(Path.Combine(core, "Xbox", "OpenXblClient.cs")).Contains("XboxProgressRequirements.Pick(rules)", StringComparison.Ordinal));
         True(File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels", "XboxViewModel.cs")).Contains("ProgressKind = state?.ProgressKind,", StringComparison.Ordinal));
+    }
+
+    // 0.54.51 — owner-reported 8 September 2026 on Halo: The Master Chief Collection's recap
+    // card: "82 h 14 mi". The three all-time tiles (326 / 700 · 2,600 G of 7,000 G · 82 h
+    // 14 min) sit in one horizontal row at 34px semibold with 56px gaps, wider than the
+    // 696px content column, and the card's fixed 1200px edge cut the third. The row now sits
+    // in a shrink-only Viewbox, the guard the game card gained in 0.54.38: laid out at the
+    // card's size, the row ends inside the column and the third tile still reads in full.
+    // Deliberate break: remove the Viewbox — the row's right edge passes the column.
+    private static Task CheckRecapCardTilesFitAsync()
+    {
+        return RunOnStaAsync(() =>
+        {
+            var template = new AchievementTracker.App.Views.SessionCardTemplate();
+            foreach (var key in new[]
+            {
+                "BgDark", "BgPanel", "BgItem", "TextPrimary", "TextMuted",
+                "Accent", "AccentVivid", "CardArtVeil",
+            })
+            {
+                template.Resources[key] = System.Windows.Media.Brushes.Gray;
+            }
+            var data = new SessionCardData(
+                new SessionRecap("Xbox", "Halo: The Master Chief Collection",
+                    new DateTimeOffset(2026, 9, 8, 9, 17, 0, TimeSpan.Zero),
+                    new DateTimeOffset(2026, 9, 8, 9, 22, 0, TimeSpan.Zero),
+                    0, 0, 46.6, 46.6) { Duration = TimeSpan.FromMinutes(5) },
+                "Th3 FeeN",
+                new SessionCardLifetime(326, 700, 2600, 7000, 82 * 60 + 14,
+                    new DateTimeOffset(2014, 11, 11, 18, 13, 0, TimeSpan.Zero)),
+                null, false);
+            template.Populate(data, null);
+            template.Measure(new System.Windows.Size(1200, 675));
+            template.Arrange(new System.Windows.Rect(0, 0, 1200, 675));
+            template.UpdateLayout();
+
+            var tiles = template.LifetimeTiles;
+            Equal(3, tiles.Children.Count);
+            var third = (System.Windows.Controls.StackPanel)tiles.Children[2];
+            Equal("82 h 14 min", ((System.Windows.Controls.TextBlock)third.Children[0]).Text);
+            // The row is genuinely wider than the column at its natural size…
+            True(tiles.DesiredSize.Width > 696 || tiles.ActualWidth > 696);
+            // …and yet ends inside it once laid out: the guard scaled it, not the edge.
+            var bounds = tiles.TransformToAncestor(template)
+                .TransformBounds(new System.Windows.Rect(0, 0, tiles.ActualWidth, tiles.ActualHeight));
+            True(bounds.Right <= 1200 - 52 + 0.5);
+            True(bounds.Right > 400 + 52);
+        });
     }
 
     private static void Equal<T>(T expected, T actual)

@@ -155,6 +155,18 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.54.51 — the recap card's all-time tiles ran off the card's edge (owner-reported
+        // 8 September 2026 on Halo MCC: "82 h 14 mi").
+        new ReleaseNote(
+            "0.54.51",
+            new DateOnly(2026, 9, 8),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("The recap card's all-time figures no longer run off the card. With a wide Gamerscore figure the play time was cut short (\"82 h 14 mi\"); the three figures now shrink together to fit the card, the way the game recap card already did.", InTesting: true),
+            ],
+            Improvements: []),
+
         // 0.54.50 — Xbox progress reads the requirement's rule (owner-found 8 September 2026 on
         // Halo: The Master Chief Collection; probe-settled the same day); schema v20.
         new ReleaseNote(

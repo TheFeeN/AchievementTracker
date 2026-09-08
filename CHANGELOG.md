@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.54.50`, 8 September 2026.**
+**Latest build: `0.54.51`, 8 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -158,6 +158,13 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.54.51`) **The recap card's all-time figures no longer run off the card**
+
+  On a game with a wide Gamerscore figure, such as Halo: The Master Chief Collection's
+  "2,600 G of 7,000 G", the three all-time figures overran the card and the play time was
+  cut short ("82 h 14 mi"). The row now shrinks as one to fit the card, the way the game
+  recap card already did, so the third figure reads in full.
 
 - (`0.54.50`) **Xbox progress bars read the achievement's own rule**
 

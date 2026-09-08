@@ -149,7 +149,13 @@
                      The platinum takes the MIDDLE slot — the one Gamerscore occupies on
                      Xbox — so the three platforms read the same way (owner request,
                      2 August 2026). -->
-                <StackPanel x:Name="LifetimeTiles" Orientation="Horizontal" />
+                <!-- 0.54.51 (owner-reported 8 Sept 2026, Halo MCC: "82 h 14 mi"): three wide
+                     tiles overran the content column and the card's edge cut the third. The
+                     Viewbox is the width guard the game card already had: the row shrinks
+                     as one, keeping the tiles' shared baseline, and never grows. -->
+                <Viewbox x:Name="LifetimeTilesGuard" StretchDirection="DownOnly" HorizontalAlignment="Left">
+                    <StackPanel x:Name="LifetimeTiles" Orientation="Horizontal" />
+                </Viewbox>
 
                 <!-- The completion span (0.52.49). Only ever present while the game IS
                      complete, so it reads as a standing badge rather than session news.
