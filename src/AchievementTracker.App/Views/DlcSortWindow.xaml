@@ -9,8 +9,21 @@
         <TextBlock DockPanel.Dock="Top" FontSize="15" FontWeight="Bold"
                    Foreground="{DynamicResource TextPrimary}"
                    Text="{Binding GameName, StringFormat='Sort {0} into DLC groups'}" />
-        <TextBlock DockPanel.Dock="Top" TextWrapping="Wrap" FontSize="12" Margin="0,4,0,10"
+        <TextBlock DockPanel.Dock="Top" TextWrapping="Wrap" FontSize="12" Margin="0,4,0,8"
                    Foreground="{DynamicResource TextMuted}" Text="{Binding Intro}" />
+        <!-- 0.54.47: the find box (his ask, 8 Sept 2026): hides rows that miss the text, in
+             every section, so one achievement among sixty can be found and moved. -->
+        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10" LastChildFill="False">
+            <TextBlock DockPanel.Dock="Left" Text="Find:" Foreground="{DynamicResource TextMuted}" FontSize="12"
+                       VerticalAlignment="Center" Margin="0,0,6,0" />
+            <TextBox DockPanel.Dock="Left" x:Name="FindBox" Width="260" FontSize="12" Padding="4,2"
+                     Background="{DynamicResource BgItem}" Foreground="{DynamicResource TextPrimary}"
+                     BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{DynamicResource TextPrimary}"
+                     Text="{Binding Filter, UpdateSourceTrigger=PropertyChanged}"
+                     AutomationProperties.Name="Find an achievement" />
+            <TextBlock DockPanel.Dock="Left" Text="{Binding FilterSummary}" Foreground="{DynamicResource TextMuted}"
+                       FontSize="11" VerticalAlignment="Center" Margin="8,0,0,0" />
+        </DockPanel>
 
         <!-- The bottom bar: add a section, then the two answers. -->
         <DockPanel DockPanel.Dock="Bottom" Margin="0,12,0,0" LastChildFill="False">
@@ -106,14 +119,29 @@
                                 <ItemsControl ItemsSource="{Binding Rows}" Margin="6,4">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate DataType="{x:Type vm:DlcSortRowViewModel}">
-                                            <Grid Margin="4,2">
+                                            <!-- 0.54.47: zebra rows (his pick A) over the rows that show; a row the
+                                                 find box hides collapses; the tooltip only with a description. -->
+                                            <Border Padding="4,3" CornerRadius="2"
+                                                    Visibility="{Binding IsVisible, Converter={StaticResource BoolToVis}}">
+                                                <Border.Style>
+                                                    <Style TargetType="Border">
+                                                        <Setter Property="Background" Value="Transparent" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsAlternate}" Value="True">
+                                                                <Setter Property="Background" Value="{DynamicResource BgItem}" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Border.Style>
+                                            <Grid>
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*" />
                                                     <ColumnDefinition Width="220" />
                                                 </Grid.ColumnDefinitions>
                                                 <TextBlock Text="{Binding Name}" FontSize="12" VerticalAlignment="Center"
                                                            Foreground="{DynamicResource TextPrimary}" TextTrimming="CharacterEllipsis"
-                                                           ToolTip="{Binding Description}" />
+                                                           ToolTip="{Binding Description}"
+                                                           ToolTipService.IsEnabled="{Binding HasDescription}" />
                                                 <!-- The move: pick the section this row belongs to. The list is
                                                      the window's sections, reached through the window's context. -->
                                                 <ComboBox Grid.Column="1" FontSize="11" Margin="8,0,0,0"
@@ -122,6 +150,7 @@
                                                           SelectedItem="{Binding Section, Mode=TwoWay}"
                                                           AutomationProperties.Name="Move to group" />
                                             </Grid>
+                                            </Border>
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>

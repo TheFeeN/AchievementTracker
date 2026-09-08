@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.54.46`, 8 September 2026.**
+**Latest build: `0.54.47`, 8 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -158,6 +158,16 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.54.47`) **DLC sorter: zebra rows, names A to Z, a Find box, and no empty tooltip**
+
+  With sixty rows in the sorter it was hard to tell which box belonged to which name, and
+  finding one achievement meant reading the whole list. Every other row is now lightly
+  tinted, rows sit A to Z inside each section, and a Find box above the sections hides
+  everything that does not match what you type (name or description, any case) and says
+  how many rows are showing; a hidden row still counts when you press Confirm. Hovering a
+  name used to pop an empty box for the many achievements that have no description; the
+  tooltip now appears only when there is one.
 
 - (`0.54.46`) **The DLC sorter no longer opens empty when the Steam store does not answer**
 

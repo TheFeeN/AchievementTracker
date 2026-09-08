@@ -18689,6 +18689,40 @@ internal static partial class Program
         Equal(2, again.Sections.Count);
         Equal(5060920u, again.Sections[0].DlcId);
         Equal(1, again.Others.Count);
+
+        // 0.54.47 — rows sit A to Z however they arrive, the find box hides misses in every
+        // section (name or description, any case) and says how many show, the zebra alternates
+        // over the rows that show, and a blank description gets no tooltip.
+        var unordered = new[]
+        {
+            new DlcSortRow("z", "Zeal", "Win with zeal"), new DlcSortRow("m", "Mercy", ""),
+            new DlcSortRow("b", "Bravery", "Dissonant bravery"), new DlcSortRow("d", "Dissonance", ""),
+        };
+        var sorted = new DlcSortViewModel("Dead by Daylight", "intro",
+            new DlcSortPlan([new DlcSortSection("Pack", 1, null, "reason", ["z", "b"])], ["m", "d"], []), unordered);
+        Equal("Bravery,Zeal", string.Join(",", sorted.Sections[0].Rows.Select(r => r.Name)));
+        Equal("Dissonance,Mercy", string.Join(",", sorted.Unsorted.Rows.Select(r => r.Name)));
+        True(!sorted.Sections[0].Rows[0].IsAlternate && sorted.Sections[0].Rows[1].IsAlternate);
+        True(sorted.Sections[0].Rows[1].HasDescription && !sorted.Unsorted.Rows[1].HasDescription);
+        sorted.Move(sorted.Unsorted.Rows[1], sorted.Sections[0]);            // Mercy lands between Bravery and Zeal
+        Equal("Bravery,Mercy,Zeal", string.Join(",", sorted.Sections[0].Rows.Select(r => r.Name)));
+        True(!sorted.Sections[0].Rows[2].IsAlternate && !sorted.Unsorted.Rows[0].IsAlternate);
+        sorted.Unsorted.Rows[0].Section = sorted.Sections[0];                 // the combo path sorts too
+        Equal("Bravery,Dissonance,Mercy,Zeal", string.Join(",", sorted.Sections[0].Rows.Select(r => r.Name)));
+        sorted.Move(sorted.Sections[0].Rows[1], sorted.Unsorted);
+        sorted.Filter = "DISS";
+        Equal("Bravery", string.Join(",", sorted.Sections[0].Rows.Where(r => r.IsVisible).Select(r => r.Name)));
+        Equal("Dissonance", string.Join(",", sorted.Unsorted.Rows.Where(r => r.IsVisible).Select(r => r.Name)));
+        Equal("2 of 4 shown", sorted.FilterSummary);
+        sorted.Filter = "a";                                                  // Bravery, Zeal and Dissonance; not Mercy
+        Equal("Bravery,Zeal", string.Join(",", sorted.Sections[0].Rows.Where(r => r.IsVisible).Select(r => r.Name)));
+        True(!sorted.Sections[0].Rows[0].IsAlternate && sorted.Sections[0].Rows[2].IsAlternate);   // restriped over the two that show
+        Equal("3 of 4 shown", sorted.FilterSummary);
+        Equal(4, sorted.Plan().Sum(p => p.Keys.Count) + sorted.Unsorted.Rows.Count);   // hidden rows still count
+        sorted.Filter = "";
+        True(sorted.Sections[0].Rows.All(r => r.IsVisible) && sorted.Unsorted.Rows.All(r => r.IsVisible));
+        Equal("", sorted.FilterSummary);
+        True(!sorted.Sections[0].Rows[2].IsAlternate && sorted.Sections[0].Rows[1].IsAlternate);
         return Task.CompletedTask;
     }
 
@@ -18798,6 +18832,11 @@ internal static partial class Program
         True(sortWindow.Contains("Visibility=\"{Binding IsUnsorted, Converter={StaticResource InvBoolToVis}}\"", StringComparison.Ordinal));
         True(sortWindow.Contains("x:Name=\"DontAskButton\" Content=\"Don't ask for this game\"", StringComparison.Ordinal));
         True(sortWindow.Contains("Visibility=\"{Binding OffersDontAsk, Converter={StaticResource BoolToVis}}\"", StringComparison.Ordinal));
+        // 0.54.47: the find box, the zebra over shown rows, a hidden row collapsing, no blank tooltip.
+        True(sortWindow.Contains("Text=\"{Binding Filter, UpdateSourceTrigger=PropertyChanged}\"", StringComparison.Ordinal));
+        True(sortWindow.Contains("<DataTrigger Binding=\"{Binding IsAlternate}\" Value=\"True\">", StringComparison.Ordinal));
+        True(sortWindow.Contains("Visibility=\"{Binding IsVisible, Converter={StaticResource BoolToVis}}\"", StringComparison.Ordinal));
+        True(sortWindow.Contains("ToolTipService.IsEnabled=\"{Binding HasDescription}\"", StringComparison.Ordinal));
         True(main.Contains("_cache.ApplySteamSortPlan(account, game.AppId, groups)", StringComparison.Ordinal));
         // 0.54.45: the game row asks for the whole game; the popup and the toast do not.
         True(main.Contains("DlcSorter.Scope(groupHeader, batches, stamps, allKeys, wholeGame: !automatic && groupHeader is null)", StringComparison.Ordinal));

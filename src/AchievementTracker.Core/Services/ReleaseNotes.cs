@@ -155,6 +155,21 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.54.47 — the sorter's rows: zebra (his pick A), A to Z, a find box (his ask on
+        // Borderlands 4's 63 rows), and no blank tooltip (all 8 September 2026).
+        new ReleaseNote(
+            "0.54.47",
+            new DateOnly(2026, 9, 8),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("Hovering an achievement's name in the DLC sorter no longer pops an empty box. The tooltip shows the achievement's description, and most have none; it now appears only when there is one.", InTesting: true),
+            ],
+            Improvements:
+            [
+                new NoteItem("The DLC sorter's rows are easier to tell apart and to find: every other row is lightly tinted so a name and its box line up at a glance, rows sit A to Z inside each section, and a Find box above the sections hides everything that does not match what you type, so one achievement among sixty can be found and moved.", InTesting: true),
+            ]),
+
         // 0.54.46 — a Steam store that does not answer no longer opens a blank sorter, and the
         // store's answers are kept for the session (the watch item from 0.54.41's silent miss).
         new ReleaseNote(

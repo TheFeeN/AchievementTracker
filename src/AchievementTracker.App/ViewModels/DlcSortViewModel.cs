@@ -18,6 +18,17 @@ public sealed partial class DlcSortRowViewModel(string key, string name, string 
     /// </summary>
     [ObservableProperty]
     private DlcSortSectionViewModel? section;
+
+    /// <summary>The tooltip only when there is a description (0.54.47: an empty one drew a blank box).</summary>
+    public bool HasDescription => Description.Length > 0;
+
+    /// <summary>False while the find box hides this row (0.54.47).</summary>
+    [ObservableProperty]
+    private bool isVisible = true;
+
+    /// <summary>True on every second row that SHOWS in its section: the zebra tint (0.54.47).</summary>
+    [ObservableProperty]
+    private bool isAlternate;
 }
 
 /// <summary>One proposed group in the sorter: an editable label, the reason it exists, its rows.</summary>
@@ -83,9 +94,64 @@ public sealed partial class DlcSortViewModel : ObservableObject
             if (byKey.TryGetValue(key, out var row)) Place(new DlcSortRowViewModel(row.Key, row.Name, row.Description), Unsorted);
         }
         Sections.Add(Unsorted);
+        foreach (var section in Sections) Restripe(section);
         _others = [.. plan.Others];
         Others = new ObservableCollection<DlcSortCandidate>(_others);
         RefreshConfirmText();
+    }
+
+    /// <summary>The find box's text (0.54.47, his ask on Borderlands 4's 63 rows): hides rows that miss it, in every section.</summary>
+    [ObservableProperty]
+    private string filter = "";
+
+    /// <summary>"n of m shown" while the find box has text; empty otherwise.</summary>
+    [ObservableProperty]
+    private string filterSummary = "";
+
+    partial void OnFilterChanged(string value) => ApplyFilter();
+
+    private void ApplyFilter()
+    {
+        var text = Filter.Trim();
+        var shown = 0;
+        var total = 0;
+        foreach (var section in Sections)
+        {
+            foreach (var row in section.Rows)
+            {
+                total++;
+                row.IsVisible = text.Length == 0
+                    || row.Name.Contains(text, StringComparison.OrdinalIgnoreCase)
+                    || row.Description.Contains(text, StringComparison.OrdinalIgnoreCase);
+                if (row.IsVisible) shown++;
+            }
+            Restripe(section);
+        }
+        FilterSummary = text.Length == 0 ? "" : $"{shown} of {total} shown";
+    }
+
+    /// <summary>The zebra alternates over the rows that show, not over hidden ones.</summary>
+    private static void Restripe(DlcSortSectionViewModel section)
+    {
+        var visible = 0;
+        foreach (var row in section.Rows)
+        {
+            if (!row.IsVisible) continue;
+            row.IsAlternate = visible % 2 == 1;
+            visible++;
+        }
+    }
+
+    /// <summary>Rows sit A to Z inside a section (0.54.47), whichever way they arrive.</summary>
+    private static void InsertByName(DlcSortSectionViewModel section, DlcSortRowViewModel row)
+    {
+        var at = 0;
+        while (at < section.Rows.Count
+               && string.Compare(section.Rows[at].Name, row.Name, StringComparison.CurrentCultureIgnoreCase) < 0)
+        {
+            at++;
+        }
+        section.Rows.Insert(at, row);
     }
 
     public string GameName { get; }
@@ -126,9 +192,12 @@ public sealed partial class DlcSortViewModel : ObservableObject
         ArgumentNullException.ThrowIfNull(row);
         ArgumentNullException.ThrowIfNull(target);
         if (ReferenceEquals(row.Section, target)) return;
-        row.Section?.Rows.Remove(row);
-        target.Rows.Add(row);
+        var from = row.Section;
+        from?.Rows.Remove(row);
+        InsertByName(target, row);
         row.Section = target;
+        if (from is not null) Restripe(from);
+        Restripe(target);
         RefreshConfirmText();
     }
 
@@ -194,15 +263,19 @@ public sealed partial class DlcSortViewModel : ObservableObject
 
     private void Place(DlcSortRowViewModel row, DlcSortSectionViewModel section)
     {
-        section.Rows.Add(row);
+        InsertByName(section, row);
         row.Section = section;
         row.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(DlcSortRowViewModel.Section) && row.Section is { } target && !target.Rows.Contains(row))
             {
                 // The combo box changed the row's section; complete the move on the lists.
-                foreach (var s in Sections) s.Rows.Remove(row);
-                target.Rows.Add(row);
+                foreach (var s in Sections)
+                {
+                    if (s.Rows.Remove(row)) Restripe(s);
+                }
+                InsertByName(target, row);
+                Restripe(target);
                 RefreshConfirmText();
             }
         };
