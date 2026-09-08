@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.54.45`, 8 September 2026.**
+**Latest build: `0.54.46`, 8 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -158,6 +158,17 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.54.46`) **The DLC sorter no longer opens empty when the Steam store does not answer**
+
+  A store lookup that failed looked, to the sorter, like a game with no DLC, so it opened
+  with nothing to suggest and nothing to add, and nothing was written to the diagnostics
+  log; a store that throttles a second burst of requests could do exactly that. Now the
+  status line says the store did not answer, the log records it, and the sorter waits for
+  you to try again. The sorter also keeps the store's answers for the session, so opening it
+  again for the same game, after closing it with X or after a failed first try, asks the
+  store for nothing and opens at once. A game the store lists no DLC for still opens, and
+  says so at the top.
 
 - (`0.54.45`) **Sorting from a game's right-click covers the whole game**
 

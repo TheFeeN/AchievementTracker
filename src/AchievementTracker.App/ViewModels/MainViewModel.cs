@@ -691,7 +691,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     internal Func<DlcSortViewModel, bool> DlcSortPresenter { get; set; } = Views.DlcSortWindow.Prompt;
 
     /// <summary>Test seam: the store's DLC list (one keyless call).</summary>
-    internal Func<uint, Task<IReadOnlyList<StoreDlc>>> StoreDlcListFetcher { get; set; } =
+    internal Func<uint, Task<IReadOnlyList<StoreDlc>?>> StoreDlcListFetcher { get; set; } =
         appId => new SteamStoreCatalog(App.Http).GetDlcListAsync(appId);
 
     /// <summary>Test seam: a DLC's store blurb, for the names it introduces.</summary>
@@ -702,6 +702,12 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     internal const int MaxBlurbLookups = 24;
 
     private bool _dlcSortOpen;
+
+    // 0.54.46: the store's answers for the session, so a second opening (after X, or after a
+    // failed first try) costs no calls and cannot be throttled into a blank sorter. Only
+    // answers are kept: a list or blurb that did not arrive is asked for again next time.
+    private readonly Dictionary<uint, IReadOnlyList<StoreDlc>> _storeDlcLists = [];
+    private readonly Dictionary<uint, string> _storeBlurbs = [];
 
     /// <summary>Header right-click: sort this group's achievements ("Base game" = the unbatched remainder).</summary>
     [RelayCommand]
@@ -732,7 +738,11 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     internal async Task SortDlcAsync(GameItemViewModel? game, string? groupHeader, bool automatic)
     {
         if (game is null || _cache is null || _provider is null || _settings.SteamId64 is not { } account) return;
-        if (_dlcSortOpen) return;
+        if (_dlcSortOpen)
+        {
+            if (!automatic) StatusMessage = "The DLC sorter is already open, or still looking up the store.";
+            return;
+        }
         var snapshot = _provider.GetCachedGameAchievements(game.AppId);
         if (snapshot is null || snapshot.Defs.Count == 0)
         {
@@ -764,11 +774,29 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                 .Where(d => wanted.Contains(d.ApiName))
                 .Select(d => new DlcSortRow(d.ApiName, d.DisplayName.Length > 0 ? d.DisplayName : d.ApiName, d.Description))
                 .ToList();
-            StatusMessage = $"Looking up {game.Name}'s DLC on the Steam store…";
-            var store = await StoreDlcListFetcher(game.AppId);
+            if (!_storeDlcLists.TryGetValue(game.AppId, out var store))
+            {
+                StatusMessage = $"Looking up {game.Name}'s DLC on the Steam store…";
+                store = await StoreDlcListFetcher(game.AppId);
+                if (store is null)
+                {
+                    // 0.54.46: a store that did not answer is not a game with no DLC. The old
+                    // path opened a blank sorter with nothing to place and nothing to add, and
+                    // wrote no log line (the watch item from 0.54.41's silent miss).
+                    DiagnosticLog.Current.WriteNote("Steam", "Store.DlcList",
+                        "The store's DLC list did not arrive, so the sorter did not open; the next opening asks again.",
+                        severity: "Warning");
+                    StatusMessage = $"{game.Name}: the Steam store did not answer, so the sorter did not open. Try again in a minute.";
+                    return;
+                }
+                _storeDlcLists[game.AppId] = store;
+            }
             var candidates = store
                 .Select(d => new DlcSortCandidate(d.Id, d.Name, d.Released, null))
                 .ToList();
+            var intro = store.Count == 0
+                ? scope.Intro + " The Steam store lists no DLC for this game, so there is nothing to suggest; you can still name groups yourself."
+                : scope.Intro;
             // The window rule needs no blurbs; only name matching does, and only for the
             // newest entries — the ones a back catalogue is most likely to be missing.
             var plan = DlcSorter.Plan(rows, candidates, game.Name, scope.WindowStart, scope.WindowEnd, scope.FreshKeys.Count == 0 ? null : scope.FreshKeys);
@@ -776,14 +804,34 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             {
                 var withBlurbs = new List<DlcSortCandidate>(candidates.Count);
                 var newest = candidates.OrderByDescending(c => c.Released ?? DateTimeOffset.MinValue).ToList();
+                var asked = 0;
+                var missed = 0;
                 for (var i = 0; i < newest.Count; i++)
                 {
                     var c = newest[i];
-                    withBlurbs.Add(i < MaxBlurbLookups ? c with { Description = await StoreBlurbFetcher(c.Id) } : c);
+                    if (i >= MaxBlurbLookups)
+                    {
+                        withBlurbs.Add(c);
+                        continue;
+                    }
+                    if (!_storeBlurbs.TryGetValue(c.Id, out var blurb))
+                    {
+                        asked++;
+                        blurb = await StoreBlurbFetcher(c.Id);
+                        if (blurb is null) missed++;
+                        else _storeBlurbs[c.Id] = blurb;
+                    }
+                    withBlurbs.Add(c with { Description = blurb });
+                }
+                if (missed > 0)
+                {
+                    DiagnosticLog.Current.WriteNote("Steam", "Store.DlcBlurbs",
+                        $"{missed} of {asked} DLC blurb lookups returned nothing; those entries match by name only this time.",
+                        severity: "Warning");
                 }
                 plan = DlcSorter.Plan(rows, withBlurbs, game.Name, scope.WindowStart, scope.WindowEnd, scope.FreshKeys.Count == 0 ? null : scope.FreshKeys);
             }
-            var viewModel = new DlcSortViewModel(game.Name, scope.Intro, plan, rows, offersDontAsk: automatic);
+            var viewModel = new DlcSortViewModel(game.Name, intro, plan, rows, offersDontAsk: automatic);
             StatusMessage = LoadedSummaryLine();
             if (!DlcSortPresenter(viewModel))
             {

@@ -125,9 +125,11 @@ public sealed class SteamStoreCatalog(HttpClient http)
     /// The game's full DLC list from the store's <c>dlcforapp</c> endpoint (0.54.42, the DLC
     /// sorter): every purchasable entry with its name and Steam release date, in ONE keyless
     /// call — unlike <c>appdetails</c>, whose per-entry lookups this replaces for listing.
-    /// Fail-soft: an empty list on any failure.
+    /// Fail-soft: <b>null</b> on any failure (0.54.46), so a caller can tell a store that did
+    /// not answer from a game the store lists no DLC for, which is an EMPTY list. Until 0.54.46
+    /// both were an empty list, and the sorter opened blank, silently, on a throttled store.
     /// </summary>
-    public async Task<IReadOnlyList<StoreDlc>> GetDlcListAsync(uint appId, CancellationToken ct = default)
+    public async Task<IReadOnlyList<StoreDlc>?> GetDlcListAsync(uint appId, CancellationToken ct = default)
     {
         try
         {
@@ -139,7 +141,7 @@ public sealed class SteamStoreCatalog(HttpClient http)
         }
         catch (Exception ex) when (IsFailSoft(ex))
         {
-            return [];
+            return null;
         }
     }
 

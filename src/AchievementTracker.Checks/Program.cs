@@ -442,6 +442,7 @@ internal static partial class Program
             ("The achievement filter row is a row of buttons, the selected one lit in the accent", CheckFilterRowIsButtonsAsync),
             ("A themed dropdown's closed box shows the entry, not its type name", CheckComboBoxClosedBoxShowsDisplayMemberAsync),
             ("The DLC sorter's offer survives X and Not now, and settles on Confirm, Don't ask, or a rename", CheckDlcSortOfferSettlesAsync),
+            ("A store that does not answer opens no sorter and is logged, and the session keeps the store's answers", CheckDlcSorterStoreFailureAsync),
             ("A completion span is bookended honestly, and a platinum ends its own run", CheckUnlockSpanBookendsAsync),
             ("An interrupted session resumes instead of ending", CheckSessionResumeAsync),
             ("A resumed session excludes the time nothing was running", CheckSessionResumeDurationAsync),
@@ -18791,7 +18792,7 @@ internal static partial class Program
         // 0.54.44: the automatic offer reads the durable state, not the glow; only "Don't ask
         // for this game" settles it on a declined dialog; the window carries both new controls.
         True(main.Contains("if (viewModel.DontAskAgain && await Task.Run(() => _cache.SettleSteamSortOffers(account, game.AppId)))", StringComparison.Ordinal));
-        True(main.Contains("new DlcSortViewModel(game.Name, scope.Intro, plan, rows, offersDontAsk: automatic)", StringComparison.Ordinal));
+        True(main.Contains("new DlcSortViewModel(game.Name, intro, plan, rows, offersDontAsk: automatic)", StringComparison.Ordinal));
         var sortWindow = File.ReadAllText(Path.Combine(appRoot, "Views", "DlcSortWindow.xaml"));
         True(sortWindow.Contains("Command=\"{Binding DataContext.RemoveSectionCommand, RelativeSource={RelativeSource AncestorType=Window}}\"", StringComparison.Ordinal));
         True(sortWindow.Contains("Visibility=\"{Binding IsUnsorted, Converter={StaticResource InvBoolToVis}}\"", StringComparison.Ordinal));
@@ -18849,6 +18850,86 @@ internal static partial class Program
                 .Contains($"DisplayMemberPath=\"{member}\"", StringComparison.Ordinal));
         }
         return Task.CompletedTask;
+    }
+
+    // 0.54.46 — the store's DLC list used to fail-soft to an EMPTY list, which the sorter read as
+    // "this game has no DLC" and opened with nothing to place and nothing to add, silently (the
+    // watch item from 0.54.41's silent miss). Now a failed lookup is null: the catalogue tells the
+    // two apart, the sorter says so in the status line and the log and opens nothing, a game the
+    // store lists no DLC for still opens with the intro saying so, and the answers that DO arrive
+    // are kept for the session, so a second opening (after X, or after the first try failed)
+    // asks the store for nothing.
+    private static async Task CheckDlcSorterStoreFailureAsync()
+    {
+        // The catalogue: a 503 and an HTML throttle page are null; an empty list is a list.
+        var down = new SteamStoreCatalog(new HttpClient(new PsnResponseHandler(() =>
+            new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) { Content = new StringContent("") })));
+        Equal(null, await down.GetDlcListAsync(1285190));
+        var throttled = new SteamStoreCatalog(new HttpClient(new StaticJsonHandler("<html>Too many requests</html>")));
+        Equal(null, await throttled.GetDlcListAsync(1285190));
+        var none = new SteamStoreCatalog(new HttpClient(new StaticJsonHandler("""{"status":1,"dlc":[]}""")));
+        Equal(0, (await none.GetDlcListAsync(1285190))!.Count);
+
+        await WithCacheAsync(async cache =>
+        {
+            var settings = new AppSettings { SteamId64 = "76561190000000000" };
+            var main = new MainViewModel();
+            main.UnlockToastPresenter = static (_, _, _) => { };
+            main.ConfigureSteamForChecks(settings, cache,
+                new Core.Steam.SteamWebApiClient(new HttpClient(new StaticJsonHandler("{}")), "key"));
+            static GameAchievementSnapshot Snapshot(uint appId, params (string Key, string Name, string Text)[] defs) => new(appId,
+                [.. defs.Select(d => new AchievementDef(d.Key, d.Name, d.Text, false, "", ""))],
+                new Dictionary<string, PlayerAchievement>(StringComparer.OrdinalIgnoreCase),
+                new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase), DateTimeOffset.UtcNow);
+            var game = new GameItemViewModel(new OwnedGame(1285190, "Borderlands 4", 0, null));
+            main.Games.Add(game);
+            cache.UpsertOwnedGames(settings.SteamId64!, [new OwnedGame(1285190, "Borderlands 4", 0, null)]);
+            cache.SaveSnapshot(settings.SteamId64!, Snapshot(1285190,
+                ("b1", "First Blood", ""), ("b2", "Mad Ellie's Sidekick", "Help Mad Ellie")));
+
+            var listCalls = 0;
+            var blurbCalls = 0;
+            var opened = 0;
+            DlcSortViewModel? shown = null;
+            IReadOnlyList<StoreDlc>? answer = null;
+            main.StoreDlcListFetcher = _ => { listCalls++; return Task.FromResult(answer); };
+            main.StoreBlurbFetcher = _ => { blurbCalls++; return Task.FromResult<string?>("Mad Ellie returns with the Vault of the Damned."); };
+            main.DlcSortPresenter = vm => { opened++; shown = vm; return false; };
+
+            // The store does not answer: nothing opens, the status line says so, the log has it.
+            var events = Path.Combine(DiagnosticLog.Current.DirectoryPath, "events.ndjson");
+            var before = File.Exists(events) ? File.ReadAllText(events) : "";
+            await main.SortDlcAsync(game, null, automatic: false);
+            Equal(1, listCalls);
+            Equal(0, opened);
+            True(main.StatusMessage.Contains("did not answer", StringComparison.Ordinal));
+            var after = File.ReadAllText(events);
+            True(after.Length > before.Length && after[before.Length..].Contains("\"Store.DlcList\"", StringComparison.Ordinal));
+
+            // It answers: the sorter opens, and the list and the blurb are kept for the session.
+            answer = [new StoreDlc(3300000, "Borderlands 4: Mad Ellie and the Vault of the Damned", new DateTimeOffset(2026, 2, 26, 0, 0, 0, TimeSpan.Zero))];
+            await main.SortDlcAsync(game, null, automatic: false);
+            Equal(2, listCalls);
+            Equal(1, opened);
+            Equal(1, blurbCalls);
+            True(shown!.Sections.Count == 2 && shown.Sections[0].Rows.Count == 1);   // "Mad Ellie" placed by name
+            await main.SortDlcAsync(game, null, automatic: false);                   // after X: no store call at all
+            Equal(2, listCalls);
+            Equal(1, blurbCalls);
+            Equal(2, opened);
+
+            // A game the store lists no DLC for still opens, with the intro saying so.
+            var other = new GameItemViewModel(new OwnedGame(440, "Portal", 0, null));
+            main.Games.Add(other);
+            cache.UpsertOwnedGames(settings.SteamId64!, [new OwnedGame(440, "Portal", 0, null)]);
+            cache.SaveSnapshot(settings.SteamId64!, Snapshot(440, ("p1", "Cake", "")));
+            answer = [];
+            await main.SortDlcAsync(other, null, automatic: false);
+            Equal(3, listCalls);
+            Equal(3, opened);
+            True(shown!.Intro.Contains("lists no DLC", StringComparison.Ordinal));
+            Equal(0, shown.Others.Count);
+        });
     }
 
     private static void Equal<T>(T expected, T actual)

@@ -155,6 +155,21 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.54.46 — a Steam store that does not answer no longer opens a blank sorter, and the
+        // store's answers are kept for the session (the watch item from 0.54.41's silent miss).
+        new ReleaseNote(
+            "0.54.46",
+            new DateOnly(2026, 9, 8),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("The DLC sorter no longer opens empty when the Steam store does not answer. A store lookup that failed looked, to the sorter, like a game with no DLC, so it opened with nothing to suggest and nothing to add, and nothing was written to the diagnostics log. Now the status line says the store did not answer, the log records it, and the sorter waits for you to try again.", InTesting: true),
+            ],
+            Improvements:
+            [
+                new NoteItem("The sorter remembers the Steam store's answers for the session, so opening it again for the same game, after closing it with X or after a failed first try, asks the store for nothing and opens at once.", InTesting: true),
+            ]),
+
         // 0.54.45 — the game-row sorter covers the whole game minus named groups (owner decision,
         // 8 September 2026, after Borderlands 4's older achievements "vanished" once a batch existed).
         new ReleaseNote(
