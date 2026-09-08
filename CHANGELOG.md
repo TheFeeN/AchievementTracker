@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.54.44`, 8 September 2026.**
+**Latest build: `0.54.45`, 8 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -158,6 +158,17 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.54.45`) **Sorting from a game's right-click covers the whole game**
+
+  "Sort into DLC groups" on a game in the list now covers every achievement not yet in a
+  named group: a new "Title Update" batch and the base game together, with the batch's rows
+  placed by the store's release date and the rest by name. Once a game had a "Title Update"
+  batch it used to cover only that batch, so the older achievements vanished from the
+  sorter and it looked as if closing it with X had thrown work away; they had only moved to
+  the Base game header's own sorter. The popup that opens by itself still covers just the
+  new achievements, so its one-click "the only DLC since the app last checked" rule stays
+  exact.
 
 - (`0.54.44`) **DLC sorter: sections can be removed, and X no longer counts as an answer**
 

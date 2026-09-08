@@ -54,7 +54,15 @@ public sealed record DlcSortPlan(
 /// unknown), and the sentence the dialog opens with.
 /// </summary>
 public sealed record DlcSortScope(
-    IReadOnlyList<string> Keys, DateTimeOffset? WindowStart, DateTimeOffset? WindowEnd, string Intro);
+    IReadOnlyList<string> Keys, DateTimeOffset? WindowStart, DateTimeOffset? WindowEnd, string Intro)
+{
+    /// <summary>
+    /// The rows the window rule may claim (0.54.45): the fresh batch's rows, when the scope is
+    /// wider than that batch. Empty when the scope IS the batch (the window covers every key)
+    /// or when there is no window at all.
+    /// </summary>
+    public IReadOnlyList<string> FreshKeys { get; init; } = [];
+}
 
 public static partial class DlcSorter
 {
@@ -75,18 +83,23 @@ public static partial class DlcSorter
     /// <item>A group header names ONE group: a dated batch's rows with its window when the
     /// batch recorded one, or the unbatched remainder for "Base game". An unknown header
     /// covers nothing.</item>
-    /// <item>No header (the game row, the toast, the automatic offer) covers every row that has
-    /// no confirmed name: the rows of every unnamed "Title Update" batch — with the window when
-    /// there is exactly one such batch — or, for a game that has never been grouped at all,
-    /// every row. A game whose groups are all named has nothing to sort this way; a header
-    /// still can.</item>
+    /// <item>No header, the automatic offer or the toast (<paramref name="wholeGame"/> false),
+    /// covers the fresh content only: the rows of every unnamed "Title Update" batch — with the
+    /// window when there is exactly one such batch — or, for a game that has never been grouped
+    /// at all, every row. A game whose groups are all named has nothing to offer.</item>
+    /// <item>No header from the game row (<paramref name="wholeGame"/> true; 0.54.45, the owner's
+    /// decision of 8 September 2026 after Borderlands 4's older achievements "vanished" once a
+    /// batch existed) covers EVERYTHING without a confirmed name: the unnamed batches' rows AND
+    /// the base game's. The window, when there is one, applies to the batch's rows only
+    /// (<see cref="DlcSortScope.FreshKeys"/>); the rest are placed by name.</item>
     /// </list>
     /// </remarks>
     public static DlcSortScope? Scope(
         string? groupHeader,
         IReadOnlyDictionary<long, Models.ContentBatch> batches,
         IReadOnlyDictionary<string, long> stampsByKey,
-        IReadOnlyList<string> allKeys)
+        IReadOnlyList<string> allKeys,
+        bool wholeGame = false)
     {
         ArgumentNullException.ThrowIfNull(batches);
         ArgumentNullException.ThrowIfNull(stampsByKey);
@@ -105,32 +118,44 @@ public static partial class DlcSorter
             var keys = allKeys.Where(k => stampsByKey.TryGetValue(k, out var id) && id == batch.BatchId).ToList();
             if (keys.Count == 0) return null;
             return batch.IsUnnamed && batch.WindowStart is { } start
-                ? new DlcSortScope(keys, start, batch.ObservedAt, FreshIntro(keys.Count, start, batch.ObservedAt))
+                ? new DlcSortScope(keys, start, batch.ObservedAt, FreshIntro(keys.Count, start, batch.ObservedAt, 0))
                 : new DlcSortScope(keys, null, null,
                     $"{Count(keys.Count)} in \"{batch.Label}\". Suggested from the store's DLC list; nothing changes until you press Confirm.");
         }
 
-        var unnamed = batches.Values.Where(b => b.IsUnnamed).OrderBy(b => b.BatchId).ToList();
-        if (unnamed.Count > 0)
+        if (batches.Count == 0)
         {
-            var ids = unnamed.Select(b => b.BatchId).ToHashSet();
-            var keys = allKeys.Where(k => stampsByKey.TryGetValue(k, out var id) && ids.Contains(id)).ToList();
-            if (keys.Count == 0) return null;
-            if (unnamed.Count == 1 && unnamed[0].WindowStart is { } start)
-                return new DlcSortScope(keys, start, unnamed[0].ObservedAt, FreshIntro(keys.Count, start, unnamed[0].ObservedAt));
-            return new DlcSortScope(keys, null, null,
-                $"{Count(keys.Count)} in unnamed groups. Suggested from the store's DLC list; nothing changes until you press Confirm.");
-        }
-        if (batches.Count == 0 && allKeys.Count > 0)
-        {
-            return new DlcSortScope([.. allKeys], null, null,
+            return allKeys.Count == 0 ? null : new DlcSortScope([.. allKeys], null, null,
                 $"{Count(allKeys.Count)} and no groups yet. Suggested from the store's DLC list; anything you leave unsorted stays in the base game.");
         }
-        return null;
+        var unnamed = batches.Values.Where(b => b.IsUnnamed).OrderBy(b => b.BatchId).ToList();
+        var ids = unnamed.Select(b => b.BatchId).ToHashSet();
+        var freshKeys = allKeys.Where(k => stampsByKey.TryGetValue(k, out var id) && ids.Contains(id)).ToList();
+        var baseRows = wholeGame ? allKeys.Where(k => !stampsByKey.ContainsKey(k)).ToList() : [];
+        List<string> covered = [.. freshKeys, .. baseRows];
+        if (covered.Count == 0) return null;
+        if (unnamed.Count == 1 && unnamed[0].WindowStart is { } windowStart && freshKeys.Count > 0)
+        {
+            return new DlcSortScope(covered, windowStart, unnamed[0].ObservedAt,
+                FreshIntro(freshKeys.Count, windowStart, unnamed[0].ObservedAt, baseRows.Count))
+            { FreshKeys = baseRows.Count == 0 ? [] : freshKeys };
+        }
+        return new DlcSortScope(covered, null, null, baseRows.Count == 0
+            ? $"{Count(covered.Count)} in unnamed groups. Suggested from the store's DLC list; nothing changes until you press Confirm."
+            : $"{Count(covered.Count)} in no named group. Suggested from the store's DLC list; nothing changes until you press Confirm.");
     }
 
-    private static string FreshIntro(int count, DateTimeOffset start, DateTimeOffset end) =>
-        $"{Count(count)} appeared between the app's last check on {start.ToLocalTime().ToString("d MMM yyyy", CultureInfo.InvariantCulture)} and {end.ToLocalTime().ToString("d MMM yyyy", CultureInfo.InvariantCulture)}. Nothing changes until you press Confirm.";
+    private static string FreshIntro(int count, DateTimeOffset start, DateTimeOffset end, int baseCount)
+    {
+        var appeared = $"{Count(count)} appeared between the app's last check on {start.ToLocalTime().ToString("d MMM yyyy", CultureInfo.InvariantCulture)} and {end.ToLocalTime().ToString("d MMM yyyy", CultureInfo.InvariantCulture)}";
+        var rest = baseCount switch
+        {
+            0 => "",
+            1 => ", and 1 more sits in the base game, placed by name",
+            _ => $", and {baseCount} more sit in the base game, placed by name",
+        };
+        return $"{appeared}{rest}. Nothing changes until you press Confirm.";
+    }
 
     private static string Count(int n) => n == 1 ? "1 achievement is" : $"{n} achievements are";
 
@@ -155,12 +180,18 @@ public static partial class DlcSorter
     /// (the back catalogue, an old batch, a launch split).
     /// </param>
     /// <param name="windowEnd">When the rows were first seen, or null with <paramref name="windowStart"/>.</param>
+    /// <param name="freshKeys">
+    /// The rows the window rule may claim, when <paramref name="rows"/> is wider than the fresh
+    /// batch (0.54.45, the game-row scope); null when every row is the batch's. The rest are
+    /// placed by name, into the window's section when the name says so.
+    /// </param>
     public static DlcSortPlan Plan(
         IReadOnlyList<DlcSortRow> rows,
         IReadOnlyList<DlcSortCandidate> candidates,
         string gameName,
         DateTimeOffset? windowStart,
-        DateTimeOffset? windowEnd)
+        DateTimeOffset? windowEnd,
+        IReadOnlyCollection<string>? freshKeys = null)
     {
         ArgumentNullException.ThrowIfNull(rows);
         ArgumentNullException.ThrowIfNull(candidates);
@@ -168,9 +199,12 @@ public static partial class DlcSorter
             .OrderBy(c => c.Released ?? DateTimeOffset.MaxValue)
             .ThenBy(c => c.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
-        var allKeys = rows.Select(r => r.Key).ToList();
 
-        // Rule 1: a fresh batch with exactly one DLC in its window.
+        // Rule 1: a fresh batch with exactly one DLC in its window claims the fresh rows whole.
+        var placed = new Dictionary<uint, List<string>>();
+        DlcSortCandidate? only = null;
+        var byWindow = 0;
+        IReadOnlyList<DlcSortRow> byName = rows;
         if (windowStart is { } start && windowEnd is { } end && rows.Count > 0)
         {
             var inWindow = ordered
@@ -178,21 +212,19 @@ public static partial class DlcSorter
                 .ToList();
             if (inWindow.Count == 1)
             {
-                var only = inWindow[0];
-                return new DlcSortPlan(
-                    [new DlcSortSection(only.Name, only.Id, only.Released,
-                        $"released {DateText(only.Released)} · the only DLC since the app last checked this game · {rows.Count} placed",
-                        allKeys)],
-                    [],
-                    [.. ordered.Where(c => c.Id != only.Id)]);
+                only = inWindow[0];
+                var fresh = freshKeys is null ? new HashSet<string>(StringComparer.OrdinalIgnoreCase) : new HashSet<string>(freshKeys, StringComparer.OrdinalIgnoreCase);
+                var claimed = rows.Where(r => freshKeys is null || fresh.Contains(r.Key)).Select(r => r.Key).ToList();
+                placed[only.Id] = claimed;
+                byWindow = claimed.Count;
+                byName = freshKeys is null ? [] : [.. rows.Where(r => !fresh.Contains(r.Key))];
             }
         }
 
-        // Rule 2: distinctive words.
+        // Rule 2: distinctive words, for every row the window did not claim.
         var tokens = DistinctiveTokens(ordered, gameName);
-        var placed = new Dictionary<uint, List<string>>();
         var unsorted = new List<string>();
-        foreach (var row in rows)
+        foreach (var row in byName)
         {
             var text = row.Name + " " + row.Description;
             uint? match = null;
@@ -221,9 +253,11 @@ public static partial class DlcSorter
         {
             if (placed.TryGetValue(candidate.Id, out var keys) && keys.Count > 0)
             {
-                sections.Add(new DlcSortSection(candidate.Name, candidate.Id, candidate.Released,
-                    $"released {DateText(candidate.Released)} · {keys.Count} matched by name to the store's text",
-                    keys));
+                var reason = only is not null && candidate.Id == only.Id
+                    ? $"released {DateText(candidate.Released)} · the only DLC since the app last checked this game · {byWindow} placed"
+                      + (keys.Count > byWindow ? $" · {keys.Count - byWindow} more matched by name" : "")
+                    : $"released {DateText(candidate.Released)} · {keys.Count} matched by name to the store's text";
+                sections.Add(new DlcSortSection(candidate.Name, candidate.Id, candidate.Released, reason, keys));
             }
             else
             {

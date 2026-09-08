@@ -155,6 +155,18 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.54.45 — the game-row sorter covers the whole game minus named groups (owner decision,
+        // 8 September 2026, after Borderlands 4's older achievements "vanished" once a batch existed).
+        new ReleaseNote(
+            "0.54.45",
+            new DateOnly(2026, 9, 8),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("\"Sort into DLC groups\" on a game in the list now covers every achievement not yet in a named group: a new \"Title Update\" batch and the base game together, with the batch's rows placed by the store's release date and the rest by name. Once a game had a \"Title Update\" batch it used to cover only that batch, so the older achievements vanished from the sorter and it looked as if closing it with X had thrown work away; they had only moved to the Base game header's own sorter. The popup that opens by itself still covers just the new achievements.", InTesting: true),
+            ],
+            Improvements: []),
+
         // 0.54.44 — the sorter's sections can be removed, and X or Not now no longer ends the
         // automatic offer (owner reports and decisions, 8 September 2026; schema v18).
         new ReleaseNote(

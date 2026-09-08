@@ -742,14 +742,16 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         var batches = _cache.GetSteamContentBatches(account, game.AppId);
         var stamps = _cache.GetSteamDefBatchIds(account, game.AppId);
         var allKeys = snapshot.Defs.Select(d => d.ApiName).ToList();
-        var scope = DlcSorter.Scope(groupHeader, batches, stamps, allKeys);
+        // 0.54.45: from the game row the sorter covers the whole game minus named groups; the
+        // automatic offer (and the toast, which opens the game) covers the fresh batch only.
+        var scope = DlcSorter.Scope(groupHeader, batches, stamps, allKeys, wholeGame: !automatic && groupHeader is null);
         if (scope is null)
         {
             if (!automatic)
             {
                 StatusMessage = groupHeader is { Length: > 0 }
                     ? $"{game.Name}: nothing to sort in that group."
-                    : $"{game.Name}: every group already has a name. Right-click a group header to sort it anyway.";
+                    : $"{game.Name}: every achievement is already in a named group. Right-click a group header to sort it anyway.";
             }
             return;
         }
@@ -769,7 +771,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                 .ToList();
             // The window rule needs no blurbs; only name matching does, and only for the
             // newest entries — the ones a back catalogue is most likely to be missing.
-            var plan = DlcSorter.Plan(rows, candidates, game.Name, scope.WindowStart, scope.WindowEnd);
+            var plan = DlcSorter.Plan(rows, candidates, game.Name, scope.WindowStart, scope.WindowEnd, scope.FreshKeys.Count == 0 ? null : scope.FreshKeys);
             if (!(plan.Sections.Count == 1 && plan.Unsorted.Count == 0))
             {
                 var withBlurbs = new List<DlcSortCandidate>(candidates.Count);
@@ -779,7 +781,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                     var c = newest[i];
                     withBlurbs.Add(i < MaxBlurbLookups ? c with { Description = await StoreBlurbFetcher(c.Id) } : c);
                 }
-                plan = DlcSorter.Plan(rows, withBlurbs, game.Name, scope.WindowStart, scope.WindowEnd);
+                plan = DlcSorter.Plan(rows, withBlurbs, game.Name, scope.WindowStart, scope.WindowEnd, scope.FreshKeys.Count == 0 ? null : scope.FreshKeys);
             }
             var viewModel = new DlcSortViewModel(game.Name, scope.Intro, plan, rows, offersDontAsk: automatic);
             StatusMessage = LoadedSummaryLine();

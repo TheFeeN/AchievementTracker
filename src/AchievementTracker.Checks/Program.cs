@@ -18474,6 +18474,45 @@ internal static partial class Program
         var never = DlcSorter.Scope(null, new Dictionary<long, ContentBatch>(), new Dictionary<string, long>(), all)!;
         Equal(4, never.Keys.Count);
         Equal(null, never.WindowStart);
+        Equal(0, scope.FreshKeys.Count);                                    // the batch IS the scope: no subset
+
+        // 0.54.45 — the game row covers the whole game minus named groups: the batch's rows AND
+        // the base game's, the window applying to the batch's rows only (FreshKeys); the popup
+        // is unchanged; all-named still reaches the base game; never-grouped is the same either way.
+        var whole = DlcSorter.Scope(null, batches, stamps, all, wholeGame: true)!;
+        Equal("a1,a2,s1", string.Join(",", whole.Keys));
+        Equal("a1,a2", string.Join(",", whole.FreshKeys));
+        Equal(t0, whole.WindowStart);
+        True(whole.Intro.Contains("appeared between", StringComparison.Ordinal));
+        True(whole.Intro.Contains(", and 1 more sits in the base game", StringComparison.Ordinal));
+        Equal("a1,a2", string.Join(",", DlcSorter.Scope(null, batches, stamps, all)!.Keys));
+        var namedWhole = DlcSorter.Scope(null, onlyNamed, new Dictionary<string, long> { ["j1"] = 1 }, all, wholeGame: true)!;
+        Equal("a1,a2,s1", string.Join(",", namedWhole.Keys));
+        Equal(null, namedWhole.WindowStart);
+        Equal(0, namedWhole.FreshKeys.Count);
+        True(namedWhole.Intro.Contains("in no named group", StringComparison.Ordinal));
+        Equal(4, DlcSorter.Scope(null, new Dictionary<long, ContentBatch>(), new Dictionary<string, long>(), all, wholeGame: true)!.Keys.Count);
+        Equal(null, DlcSorter.Scope(null, onlyNamed, new Dictionary<string, long> { ["j1"] = 1, ["a1"] = 1, ["a2"] = 1, ["s1"] = 1 }, all, wholeGame: true));
+
+        // Plan with a fresh set inside a wider scope: the window claims only the fresh rows; the
+        // rest go by name, into the window's own section when the name says so, else elsewhere
+        // or unsorted; and the reason line counts both.
+        var mixed = new[]
+        {
+            new DlcSortRow("a1", "Adept Adalind", ""), new DlcSortRow("a2", "Choir Practice", ""),
+            new DlcSortRow("j1", "Adept Jason", ""), new DlcSortRow("s1", "Survival treasures", "Open 20 chests"),
+            new DlcSortRow("c9", "Chorister's choice", "Hook a Survivor as The Chorister"),
+        };
+        var wider = DlcSorter.Plan(mixed, candidates, "Dead by Daylight",
+            new DateTimeOffset(2026, 8, 14, 0, 0, 0, TimeSpan.Zero), new DateTimeOffset(2026, 9, 7, 0, 0, 0, TimeSpan.Zero),
+            freshKeys: ["a1", "a2"]);
+        var widerByLabel = wider.Sections.ToDictionary(s => s.Label, s => s.Keys);
+        Equal(2, wider.Sections.Count);
+        Equal("a1,a2,c9", string.Join(",", widerByLabel["Dead by Daylight: Chorus of Sin"]));
+        Equal("j1", string.Join(",", widerByLabel["Dead by Daylight: Jason"]));
+        Equal("s1", string.Join(",", wider.Unsorted));
+        True(wider.Sections.Single(s => s.DlcId == 5060920).Reason.Contains("2 placed · 1 more matched by name", StringComparison.Ordinal));
+        Equal(2, wider.Others.Count);
 
         // The store list parse: the real dlcforapp shape, and the blurb with its tags stripped.
         var list = SteamStoreCatalog.ParseDlcForApp(
@@ -18759,6 +18798,9 @@ internal static partial class Program
         True(sortWindow.Contains("x:Name=\"DontAskButton\" Content=\"Don't ask for this game\"", StringComparison.Ordinal));
         True(sortWindow.Contains("Visibility=\"{Binding OffersDontAsk, Converter={StaticResource BoolToVis}}\"", StringComparison.Ordinal));
         True(main.Contains("_cache.ApplySteamSortPlan(account, game.AppId, groups)", StringComparison.Ordinal));
+        // 0.54.45: the game row asks for the whole game; the popup and the toast do not.
+        True(main.Contains("DlcSorter.Scope(groupHeader, batches, stamps, allKeys, wholeGame: !automatic && groupHeader is null)", StringComparison.Ordinal));
+        Equal(2, main.Split("scope.WindowEnd, scope.FreshKeys.Count == 0 ? null : scope.FreshKeys)").Length - 1);
 
         var appXaml = File.ReadAllText(Path.Combine(appRoot, "App.xaml"));
         True(appXaml.Contains("Command=\"{Binding PlacementTarget.Tag.SortDlcGroupsCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}\"", StringComparison.Ordinal));
