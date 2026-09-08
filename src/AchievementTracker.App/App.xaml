@@ -954,46 +954,49 @@
             </DataTemplate>
 
             <!-- Achievement row: shared by all three platforms. -->
+            <!-- The achievement row's right-click menu (the v12 flags; owner decision 1 Aug
+                 2026: right-click is the one entry point, mirroring the group-header rename
+                 menu's PlacementTarget.Tag command routing). Menu order is the owner's
+                 (31 August 2026): mode tags first, separator, then the maintenance pair.
+                 0.54.53: ONE shared instance for every row rather than a menu built inside
+                 each row's template — the per-row build was 10 of the 13 ms a realised row
+                 cost, measured. Every binding reads PlacementTarget, which is the row's Border
+                 at the moment the menu opens, so a shared menu serves any row. -->
+            <ContextMenu x:Key="AchievementRowMenu">
+                <MenuItem Header="📖 Campaign"
+                          IsChecked="{Binding PlacementTarget.DataContext.IsFlaggedCampaign, RelativeSource={RelativeSource AncestorType=ContextMenu}, Mode=OneWay}"
+                          Command="{Binding PlacementTarget.Tag.FlagCampaignCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                          CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                <MenuItem Header="🤝 Co-op / partner needed"
+                          IsChecked="{Binding PlacementTarget.DataContext.IsFlaggedCoop, RelativeSource={RelativeSource AncestorType=ContextMenu}, Mode=OneWay}"
+                          Command="{Binding PlacementTarget.Tag.FlagCoopCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                          CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                <MenuItem Header="🌐 Multiplayer (other players needed)"
+                          IsChecked="{Binding PlacementTarget.DataContext.IsFlaggedMultiplayer, RelativeSource={RelativeSource AncestorType=ContextMenu}, Mode=OneWay}"
+                          Command="{Binding PlacementTarget.Tag.FlagMultiplayerCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                          CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                <MenuItem Header="⏳ Missable"
+                          IsChecked="{Binding PlacementTarget.DataContext.IsFlaggedMissable, RelativeSource={RelativeSource AncestorType=ContextMenu}, Mode=OneWay}"
+                          Command="{Binding PlacementTarget.Tag.FlagMissableCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                          CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                <Separator />
+                <MenuItem Header="⚠ Glitched"
+                          IsChecked="{Binding PlacementTarget.DataContext.IsFlaggedGlitched, RelativeSource={RelativeSource AncestorType=ContextMenu}, Mode=OneWay}"
+                          Command="{Binding PlacementTarget.Tag.FlagGlitchedCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                          CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                <MenuItem Header="⛔ Unobtainable (servers down)"
+                          IsChecked="{Binding PlacementTarget.DataContext.IsFlaggedUnobtainable, RelativeSource={RelativeSource AncestorType=ContextMenu}, Mode=OneWay}"
+                          Command="{Binding PlacementTarget.Tag.FlagUnobtainableCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                          CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+            </ContextMenu>
+
             <DataTemplate x:Key="AchievementRowTemplate">
                 <Border Background="{DynamicResource BgItem}" CornerRadius="6" Padding="10" Margin="0,3"
-                        Tag="{Binding DataContext, RelativeSource={RelativeSource AncestorType=Window}}">
+                        Tag="{Binding DataContext, RelativeSource={RelativeSource AncestorType=Window}}"
+                        ContextMenu="{StaticResource AchievementRowMenu}">
                     <Border.InputBindings>
                         <MouseBinding MouseAction="LeftClick" Command="{Binding RevealCommand}" />
                     </Border.InputBindings>
-                    <!-- The v12 flags (owner decision 1 Aug 2026): right-click is the one
-                         entry point, mirroring the group-header rename menu's
-                         PlacementTarget.Tag command routing. -->
-                    <!-- Menu order is the owner's (31 August 2026): mode tags
-                         first, separator, then the maintenance pair. -->
-                    <Border.ContextMenu>
-                        <ContextMenu>
-                            <MenuItem Header="📖 Campaign"
-                                      IsChecked="{Binding PlacementTarget.DataContext.IsFlaggedCampaign, RelativeSource={RelativeSource AncestorType=ContextMenu}, Mode=OneWay}"
-                                      Command="{Binding PlacementTarget.Tag.FlagCampaignCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
-                                      CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
-                            <MenuItem Header="🤝 Co-op / partner needed"
-                                      IsChecked="{Binding PlacementTarget.DataContext.IsFlaggedCoop, RelativeSource={RelativeSource AncestorType=ContextMenu}, Mode=OneWay}"
-                                      Command="{Binding PlacementTarget.Tag.FlagCoopCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
-                                      CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
-                            <MenuItem Header="🌐 Multiplayer (other players needed)"
-                                      IsChecked="{Binding PlacementTarget.DataContext.IsFlaggedMultiplayer, RelativeSource={RelativeSource AncestorType=ContextMenu}, Mode=OneWay}"
-                                      Command="{Binding PlacementTarget.Tag.FlagMultiplayerCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
-                                      CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
-                            <MenuItem Header="⏳ Missable"
-                                      IsChecked="{Binding PlacementTarget.DataContext.IsFlaggedMissable, RelativeSource={RelativeSource AncestorType=ContextMenu}, Mode=OneWay}"
-                                      Command="{Binding PlacementTarget.Tag.FlagMissableCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
-                                      CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
-                            <Separator />
-                            <MenuItem Header="⚠ Glitched"
-                                      IsChecked="{Binding PlacementTarget.DataContext.IsFlaggedGlitched, RelativeSource={RelativeSource AncestorType=ContextMenu}, Mode=OneWay}"
-                                      Command="{Binding PlacementTarget.Tag.FlagGlitchedCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
-                                      CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
-                            <MenuItem Header="⛔ Unobtainable (servers down)"
-                                      IsChecked="{Binding PlacementTarget.DataContext.IsFlaggedUnobtainable, RelativeSource={RelativeSource AncestorType=ContextMenu}, Mode=OneWay}"
-                                      Command="{Binding PlacementTarget.Tag.FlagUnobtainableCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
-                                      CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
-                        </ContextMenu>
-                    </Border.ContextMenu>
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="58" />

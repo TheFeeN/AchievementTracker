@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.54.52`, 8 September 2026.**
+**Latest build: `0.54.53`, 8 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -158,6 +158,19 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.54.53`) **Big achievement lists no longer stall the app**
+
+  A game with hundreds of achievements, such as Idle Slayer on Steam (651) or Halo: The
+  Master Chief Collection on Xbox (700), took seconds to draw and froze the window while
+  it did. The list was building a row for every achievement rather than only the ones on
+  screen: a grouped list built all of them on every paint, and even a flat list built one
+  per achievement the first time it was shown. The three achievement lists now build only
+  the rows in view, reuse rows as you scroll, and share one right-click menu between rows
+  instead of building a menu inside each one. Measured on the real templates, a 651-row
+  paint went from two to five seconds to about a quarter of a second. The diagnostics log
+  gains an Achievements.Paint line that times each list to the moment it is drawn, so a
+  slow game can be measured rather than guessed at.
 
 - (`0.54.52`) **Sort an Xbox game's achievements into DLC groups**
 

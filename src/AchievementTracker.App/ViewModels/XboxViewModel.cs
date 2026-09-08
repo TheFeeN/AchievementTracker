@@ -1531,6 +1531,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
                 : new Dictionary<long, ContentBatch>();
             ApplyContentGrouping(launchSet is not null || batchIds.Count > 0);
 
+            PaintTimer.LogWhenLaidOut("Xbox", snapshot.Defs.Count);   // 0.54.53: add-to-laid-out, in the log
             foreach (var item in BuildItems(accountId, snapshot, game.Name, launchSet, batchIds, batches))
                 Achievements.Add(item);
             RecalculateCounts();

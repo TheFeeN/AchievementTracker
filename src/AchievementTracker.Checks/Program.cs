@@ -446,6 +446,7 @@ internal static partial class Program
             ("An Xbox delta batch records its window, and a confirmed Xbox sort moves rows, reuses labels, prunes emptied batches and ranks the groups", CheckXboxDlcSortCacheApplyAsync),
             ("An Xbox title's Steam twin is the unique name match in the library, else in the store's search, and ambiguity finds nothing", CheckSteamSiblingLookupAsync),
             ("The Xbox sorter opens from a header, the game row and the automatic offer, plans from the twin's store list, applies on Confirm and ranks the list", CheckXboxDlcSorterSurfacesAsync),
+            ("The achievement lists virtualise their rows when grouped, recycle containers, share one row menu, and time their paints", CheckAchievementListsVirtualiseWhenGroupedAsync),
             ("Xbox progress reads the requirement's rule: a par time is lower-is-better and a many-part achievement counts parts met", CheckXboxProgressRuleAsync),
             ("The recap card's all-time tiles shrink to fit rather than run off the card", CheckRecapCardTilesFitAsync),
             ("A completion span is bookended honestly, and a platinum ends its own run", CheckUnlockSpanBookendsAsync),
@@ -19470,6 +19471,163 @@ internal static partial class Program
         True(mainSource.Contains("if (row is XboxGameItemViewModel xboxGame) return Xbox.SortGameDlcAsync(xboxGame);", StringComparison.Ordinal));
         True(mainSource.Contains("var promise = platform is \"steam\" or \"xbox\"", StringComparison.Ordinal));
         True(mainSource.Contains("Xbox.DlcStore = DlcStore;", StringComparison.Ordinal));
+    }
+
+    // 0.54.53 — owner-reported 7 September 2026: Idle Slayer (651 achievements) "takes a few
+    // seconds to load (and semi freezes the whole app)", and Halo MCC the same on Xbox. Measured
+    // on 8 September with a throwaway probe against the real App.xaml templates: with a
+    // GroupStyle attached, a GROUPED list realised every row (651 containers; 4.6 to 5.7 s a
+    // paint, warm), and a FLAT list's first paint generated a container per item (653 generator
+    // batches, 2 to 5 s) though only nine stayed realised. Dead by Daylight's 50 groups and
+    // MCC's launch split were the grouped case; Idle Slayer the flat one. The one attribute,
+    // IsVirtualizingWhenGrouping, makes both hierarchical and virtual (9 realised, 65 ms);
+    // recycling reuses containers on scroll (59 ms to 11 ms a step); and the row's right-click
+    // menu, built inside every row's template, was 10 of the 13 ms a realised row cost, so it is
+    // one shared resource now. The paint timer puts add-to-laid-out in the log, which the
+    // Achievements.Load line never covered. The runner has no dispatcher, so the behaviour
+    // half lays the lists out by hand on an STA thread and counts containers and batches.
+    private static Task CheckAchievementListsVirtualiseWhenGroupedAsync() => RunOnStaAsync(() =>
+    {
+        var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var mainXaml = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml"));
+        var achievementLists = System.Text.RegularExpressions.Regex.Matches(
+            mainXaml, "<ListBox[^>]*ItemsSource=\"\\{Binding AchievementsView\\}\"[^>]*>");
+        Equal(3, achievementLists.Count);
+        foreach (System.Text.RegularExpressions.Match list in achievementLists)
+        {
+            True(list.Value.Contains("VirtualizingPanel.IsVirtualizingWhenGrouping=\"True\"", StringComparison.Ordinal));
+            True(list.Value.Contains("VirtualizingPanel.VirtualizationMode=\"Recycling\"", StringComparison.Ordinal));
+            True(list.Value.Contains("VirtualizingPanel.ScrollUnit=\"Pixel\"", StringComparison.Ordinal));
+        }
+        // The game lists have no GroupStyle and need nothing.
+        var gameLists = System.Text.RegularExpressions.Regex.Matches(
+            mainXaml, "<ListBox[^>]*ItemsSource=\"\\{Binding GamesView\\}\"[^>]*>");
+        Equal(3, gameLists.Count);
+        True(gameLists.All(list => !list.Value.Contains("IsVirtualizingWhenGrouping", StringComparison.Ordinal)));
+        var appXaml = File.ReadAllText(Path.Combine(appRoot, "App.xaml"));
+        True(appXaml.Contains("<ContextMenu x:Key=\"AchievementRowMenu\">", StringComparison.Ordinal));
+        var rowTemplate = appXaml[appXaml.IndexOf("x:Key=\"AchievementRowTemplate\"", StringComparison.Ordinal)..];
+        rowTemplate = rowTemplate[..rowTemplate.IndexOf("</DataTemplate>", StringComparison.Ordinal)];
+        True(rowTemplate.Contains("ContextMenu=\"{StaticResource AchievementRowMenu}\"", StringComparison.Ordinal));
+        True(!rowTemplate.Contains("<Border.ContextMenu>", StringComparison.Ordinal));
+        foreach (var (file, platform) in new[] { ("MainViewModel.cs", "Steam"), ("XboxViewModel.cs", "Xbox"), ("PsnViewModel.cs", "PlayStation") })
+        {
+            True(File.ReadAllText(Path.Combine(appRoot, "ViewModels", file))
+                .Contains($"PaintTimer.LogWhenLaidOut(\"{platform}\", snapshot.Defs.Count);", StringComparison.Ordinal));
+        }
+
+        // The mechanism, on the real templates, 300 rows at 1200x800. Grouped in twenty: without
+        // the attribute every row is built; with it, the rows in view and a small cache.
+        var dict = LoadAppResourceDictionary();
+        var (grouped, groupedMs) = PaintList(dict, rows: 300, groups: 20, virtualizeWhenGrouping: false);
+        var (groupedFixed, groupedFixedMs) = PaintList(dict, rows: 300, groups: 20, virtualizeWhenGrouping: true);
+        Equal(300, RealisedRows(grouped));
+        True(RealisedRows(groupedFixed) < 60);
+        // Flat, with the GroupStyle attached: the first paint does something for every item
+        // without the attribute (nine rows realised, seconds spent) and almost nothing with it.
+        // The only observable is time, so the two are measured in the same process, the fixed
+        // one second (warmer, so the margin only widens), and compared with a wide margin: the
+        // probe read 2 to 4 s against 65 ms for 651 rows.
+        var (_, flatMs) = PaintList(dict, rows: 300, groups: 0, virtualizeWhenGrouping: false);
+        var (flatFixed, flatFixedMs) = PaintList(dict, rows: 300, groups: 0, virtualizeWhenGrouping: true);
+        True(RealisedRows(flatFixed) < 60);
+        True(flatFixedMs * 4 < flatMs);
+        True(groupedFixedMs * 4 < groupedMs);
+        // The row menu is ONE instance across rows, with the owner's seven entries.
+        var firstRow = RowBorder(flatFixed, 0);
+        var secondRow = RowBorder(flatFixed, 1);
+        True(firstRow.ContextMenu is not null && ReferenceEquals(firstRow.ContextMenu, secondRow.ContextMenu));
+        Equal(7, firstRow.ContextMenu!.Items.Count);
+    });
+
+    /// <summary>
+    /// App.xaml's resource dictionary, loaded outside the application (0.54.53): the file's
+    /// ResourceDictionary block, with the two clr namespaces assembly-qualified so the parser
+    /// can find the converters and Emoji.Wpf from the runner.
+    /// </summary>
+    private static System.Windows.ResourceDictionary LoadAppResourceDictionary()
+    {
+        var xaml = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App", "App.xaml"));
+        var start = xaml.IndexOf("<ResourceDictionary>", StringComparison.Ordinal);
+        var end = xaml.LastIndexOf("</ResourceDictionary>", StringComparison.Ordinal) + "</ResourceDictionary>".Length;
+        var dictionaryXaml = xaml[start..end].Replace("<ResourceDictionary>",
+            "<ResourceDictionary xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" " +
+            "xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\" " +
+            "xmlns:conv=\"clr-namespace:AchievementTracker.App;assembly=AchievementTracker.App\" " +
+            "xmlns:emoji=\"clr-namespace:Emoji.Wpf;assembly=Emoji.Wpf\">", StringComparison.Ordinal);
+        return (System.Windows.ResourceDictionary)System.Windows.Markup.XamlReader.Parse(dictionaryXaml);
+    }
+
+    /// <summary>
+    /// A ListBox declared as MainWindow declares the achievement lists (template, container
+    /// style, GroupStyle, pixel scrolling), bound to a main view model's AchievementsView, laid
+    /// out at 1200x800 with the rows added and the view refreshed as the panes do. Returns the
+    /// list and how long the paint's layout pass took.
+    /// </summary>
+    private static (System.Windows.Controls.ListBox List, long LayoutMilliseconds) PaintList(
+        System.Windows.ResourceDictionary dict, int rows, int groups, bool virtualizeWhenGrouping)
+    {
+        var vm = new MainViewModel();
+        var list = new System.Windows.Controls.ListBox
+        {
+            ItemTemplate = (System.Windows.DataTemplate)dict["AchievementRowTemplate"],
+            ItemContainerStyle = (System.Windows.Style)dict["PlainListItem"],
+            HorizontalContentAlignment = System.Windows.HorizontalAlignment.Stretch,
+        };
+        System.Windows.Controls.ScrollViewer.SetHorizontalScrollBarVisibility(list, System.Windows.Controls.ScrollBarVisibility.Disabled);
+        System.Windows.Controls.VirtualizingPanel.SetScrollUnit(list, System.Windows.Controls.ScrollUnit.Pixel);
+        list.GroupStyle.Add((System.Windows.Controls.GroupStyle)dict["ContentGroupStyle"]);
+        if (virtualizeWhenGrouping) System.Windows.Controls.VirtualizingPanel.SetIsVirtualizingWhenGrouping(list, true);
+        var host = new System.Windows.Controls.Grid { Width = 1200, Height = 800, DataContext = vm, Resources = dict };
+        host.Children.Add(list);
+        list.SetBinding(System.Windows.Controls.ItemsControl.ItemsSourceProperty, new Binding(nameof(MainViewModel.AchievementsView)));
+        static void Layout(System.Windows.UIElement element)
+        {
+            element.Measure(new System.Windows.Size(1200, 800));
+            element.Arrange(new System.Windows.Rect(0, 0, 1200, 800));
+            element.UpdateLayout();
+        }
+        Layout(host);
+        if (groups > 0)
+            vm.AchievementsView.GroupDescriptions.Add(new PropertyGroupDescription(nameof(AchievementItemViewModel.ContentGroupName)));
+        for (var i = 0; i < rows; i++)
+        {
+            vm.Achievements.Add(new AchievementItemViewModel(
+                $"ACH_{i}", $"Achievement {i}", $"Do the thing {i} times.", hidden: false, "", "", 50.0,
+                unlocked: i % 3 == 0, i % 3 == 0 ? DateTimeOffset.UtcNow.AddDays(-i) : null, null, null,
+                gamerscore: null, isPinnable: true)
+            {
+                GameName = "Probe",
+                ContentGroupName = groups > 0 ? $"Group {i % groups}" : "",
+                ContentGroupRank = groups > 0 ? i % groups : 0,
+            });
+        }
+        vm.AchievementsView.Refresh();
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        Layout(host);
+        return (list, stopwatch.ElapsedMilliseconds);
+    }
+
+    private static int RealisedRows(System.Windows.Controls.ListBox list)
+    {
+        var realised = 0;
+        for (var i = 0; i < list.Items.Count; i++)
+        {
+            if (list.ItemContainerGenerator.ContainerFromIndex(i) is not null) realised++;
+        }
+        return realised;
+    }
+
+    /// <summary>The row's Border (the template's root) inside the container at the index.</summary>
+    private static System.Windows.Controls.Border RowBorder(System.Windows.Controls.ListBox list, int index)
+    {
+        var container = (System.Windows.DependencyObject)list.ItemContainerGenerator.ContainerFromIndex(index);
+        while (container is not System.Windows.Controls.Border)
+        {
+            True(System.Windows.Media.VisualTreeHelper.GetChildrenCount(container) > 0);
+            container = System.Windows.Media.VisualTreeHelper.GetChild(container, 0);
+        }
+        return (System.Windows.Controls.Border)container;
     }
 
     // 0.54.50 — owner-found 8 September 2026 on Halo: The Master Chief Collection, probe-settled

@@ -155,6 +155,18 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.54.53 — big achievement lists stalled the app (owner-reported 7 September 2026 on
+        // Idle Slayer's 651 achievements, and Halo MCC on Xbox; measured 8 September).
+        new ReleaseNote(
+            "0.54.53",
+            new DateOnly(2026, 9, 8),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("Big achievement lists no longer stall the app. A game with hundreds of achievements, such as Idle Slayer or Halo: The Master Chief Collection, took seconds to draw and froze the window while it did, because the list built a row for every achievement instead of only the ones on screen; grouped lists were worst. The lists now build only what is visible, reuse rows while you scroll, and share one right-click menu between rows. The diagnostics log gains an Achievements.Paint line that times each list to the moment it is drawn.", InTesting: true),
+            ],
+            Improvements: []),
+
         // 0.54.52 — the DLC sorter's Xbox stage (queued at the 7 September 2026 close; his
         // "let's do sorter stage 2 on Xbox" on 8 September; no schema bump).
         new ReleaseNote(

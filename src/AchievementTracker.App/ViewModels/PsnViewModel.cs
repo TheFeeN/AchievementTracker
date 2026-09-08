@@ -790,6 +790,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
             }
             ApplyContentGrouping(grouped);
 
+            PaintTimer.LogWhenLaidOut("PlayStation", snapshot.Defs.Count);   // 0.54.53: add-to-laid-out, in the log
             foreach (var item in BuildItems(accountId, snapshot, game.Name, grouped, groups))
                 Achievements.Add(item);
             RecalculateCounts();

@@ -393,7 +393,16 @@
                                          ItemContainerStyle="{StaticResource PlainListItem}"
                                          HorizontalContentAlignment="Stretch"
                                          ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                         VirtualizingPanel.ScrollUnit="Pixel">
+                                         VirtualizingPanel.ScrollUnit="Pixel"
+                                         VirtualizingPanel.IsVirtualizingWhenGrouping="True"
+                                         VirtualizingPanel.VirtualizationMode="Recycling">
+                                    <!-- 0.54.53 (owner-reported 7 Sept 2026: Idle Slayer's 651 rows "semi
+                                         freeze the whole app"): with a GroupStyle attached, WPF builds a
+                                         container for EVERY row on a grouped list, and generates one per
+                                         item on a flat list's first paint — 2 to 5 s here, measured. The
+                                         attribute makes both hierarchical and virtual; recycling reuses
+                                         containers while scrolling. The three achievement lists carry it;
+                                         the game lists have no GroupStyle and need nothing. -->
                                     <!-- DLC separation: headers appear only when the view model
                                          applies its group description (dated delta batches). -->
                                     <ListBox.GroupStyle>
@@ -663,7 +672,11 @@
                                              ItemContainerStyle="{StaticResource PlainListItem}"
                                              HorizontalContentAlignment="Stretch"
                                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                             VirtualizingPanel.ScrollUnit="Pixel">
+                                             VirtualizingPanel.ScrollUnit="Pixel"
+                                             VirtualizingPanel.IsVirtualizingWhenGrouping="True"
+                                             VirtualizingPanel.VirtualizationMode="Recycling">
+                                        <!-- 0.54.53: see the Steam list — Halo MCC's 700 rows under the
+                                             launch split realised every container before this. -->
                                         <!-- DLC separation: headers appear only when the view model
                                              applies its group description (launch/post-launch split). -->
                                         <ListBox.GroupStyle>
@@ -936,7 +949,11 @@
                                          ItemContainerStyle="{StaticResource PlainListItem}"
                                          HorizontalContentAlignment="Stretch"
                                          ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                         VirtualizingPanel.ScrollUnit="Pixel">
+                                         VirtualizingPanel.ScrollUnit="Pixel"
+                                         VirtualizingPanel.IsVirtualizingWhenGrouping="True"
+                                         VirtualizingPanel.VirtualizationMode="Recycling">
+                                    <!-- 0.54.53: see the Steam list — Sony's groups made every big
+                                         trophy list realise all of its rows before this. -->
                                     <!-- DLC separation: headers appear only when the view model
                                          applies its group description (multi-group titles). -->
                                     <ListBox.GroupStyle>

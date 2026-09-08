@@ -1247,6 +1247,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             }
             if (SelectedGame?.AppId != game.AppId) return; // user moved on while we were loading
 
+            PaintTimer.LogWhenLaidOut("Steam", snapshot.Defs.Count);   // 0.54.53: add-to-laid-out, in the log
             Achievements.Clear(); // replace the cached paint with the live result
             // Batches re-resolve here rather than reusing the cached paint's —
             // the live fetch's save may have just created one.
