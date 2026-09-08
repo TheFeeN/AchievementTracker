@@ -155,6 +155,18 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.54.43 — a dropdown's closed box showed the item's type name wherever the box was told
+        // which property to display (owner-reported 8 September 2026: the sorter's move boxes).
+        new ReleaseNote(
+            "0.54.43",
+            new DateOnly(2026, 9, 8),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("Dropdown boxes show their chosen entry again. The DLC sorter's move boxes and its \"Add a section\" box, and the New goal window's game and target boxes, showed a line of internal text (\"AchievementTracker.App.ViewModels...\") in place of the entry you had picked; the list that opened was right, only the closed box was wrong.", InTesting: true),
+            ],
+            Improvements: []),
+
         // 0.54.42 — the DLC sorter on Steam (the owner's design, 7 September 2026: one section per
         // suggested DLC, achievements pre-placed where the evidence allows, Confirm applies them all).
         new ReleaseNote(

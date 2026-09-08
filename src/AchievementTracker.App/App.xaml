@@ -493,8 +493,14 @@
                                         </ControlTemplate>
                                     </ToggleButton.Template>
                                 </ToggleButton>
+                                <!-- 0.54.43: ContentTemplateSelector is where WPF puts the
+                                     DisplayMemberPath template, and the closed box needs it too;
+                                     without it a box told which property to show fell back to the
+                                     item's ToString, the type name (the sorter's boxes, 8 Sept 2026). -->
                                 <ContentPresenter Content="{TemplateBinding SelectionBoxItem}"
                                                   ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                                                  ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}"
+                                                  ContentStringFormat="{TemplateBinding SelectionBoxItemStringFormat}"
                                                   Margin="9,4,24,4" VerticalAlignment="Center"
                                                   IsHitTestVisible="False" />
                                 <Popup IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom"

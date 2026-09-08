@@ -440,6 +440,7 @@ internal static partial class Program
             ("Every game pane offers Game recap and the window hosts its overlay", CheckGameCardSurfacesAsync),
             ("The game recap card and the session card read one lookup", CheckGameCardSharesTheRecapLookupAsync),
             ("The achievement filter row is a row of buttons, the selected one lit in the accent", CheckFilterRowIsButtonsAsync),
+            ("A themed dropdown's closed box shows the entry, not its type name", CheckComboBoxClosedBoxShowsDisplayMemberAsync),
             ("A completion span is bookended honestly, and a platinum ends its own run", CheckUnlockSpanBookendsAsync),
             ("An interrupted session resumes instead of ending", CheckSessionResumeAsync),
             ("A resumed session excludes the time nothing was running", CheckSessionResumeDurationAsync),
@@ -18644,6 +18645,39 @@ internal static partial class Program
         True(xbox.Contains("private void SortDlcGroups(string? groupHeader)", StringComparison.Ordinal));
         True(psn.Contains("private void SortDlcGroups(string? groupHeader)", StringComparison.Ordinal));
         Equal(17, CacheDb.CurrentSchemaVersion);
+        return Task.CompletedTask;
+    }
+
+    // 0.54.43 — the themed ComboBox's closed box showed the item's TYPE NAME for any box using
+    // DisplayMemberPath (the sorter's move boxes and its "Add a section" box, the goal dialog's
+    // game and target boxes): the 0.45.11 template bound the selection box's Content and
+    // ContentTemplate but never its ContentTemplateSelector, which is where WPF puts the
+    // DisplayMemberPath template. The dropdown's own items were right all along (a bare
+    // ContentPresenter in a ContentControl template inherits the selector), which is why the
+    // fault only showed in the closed box (owner-reported 8 September 2026 with a screenshot).
+    private static Task CheckComboBoxClosedBoxShowsDisplayMemberAsync()
+    {
+        var app = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var appXaml = File.ReadAllText(Path.Combine(app, "App.xaml"));
+        var start = appXaml.IndexOf("<Style TargetType=\"ComboBox\">", StringComparison.Ordinal);
+        True(start >= 0);
+        var style = appXaml[start..appXaml.IndexOf("</Style>", start, StringComparison.Ordinal)];
+        var presenter = style.IndexOf("<ContentPresenter Content=\"{TemplateBinding SelectionBoxItem}\"", StringComparison.Ordinal);
+        True(presenter >= 0);
+        var tag = style[presenter..style.IndexOf("/>", presenter, StringComparison.Ordinal)];
+        True(tag.Contains("ContentTemplate=\"{TemplateBinding SelectionBoxItemTemplate}\"", StringComparison.Ordinal));
+        True(tag.Contains("ContentTemplateSelector=\"{TemplateBinding ItemTemplateSelector}\"", StringComparison.Ordinal));
+        True(tag.Contains("ContentStringFormat=\"{TemplateBinding SelectionBoxItemStringFormat}\"", StringComparison.Ordinal));
+        // The boxes that depend on it, so a future rewrite of either side keeps the pair honest.
+        foreach (var (file, member) in new[]
+        {
+            ("DlcSortWindow.xaml", "DisplayLabel"), ("DlcSortWindow.xaml", "Name"),
+            ("GoalWindow.xaml", "Name"), ("GoalWindow.xaml", "Label"),
+        })
+        {
+            True(File.ReadAllText(Path.Combine(app, "Views", file))
+                .Contains($"DisplayMemberPath=\"{member}\"", StringComparison.Ordinal));
+        }
         return Task.CompletedTask;
     }
 
