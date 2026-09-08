@@ -441,6 +441,7 @@ internal static partial class Program
             ("The game recap card and the session card read one lookup", CheckGameCardSharesTheRecapLookupAsync),
             ("The achievement filter row is a row of buttons, the selected one lit in the accent", CheckFilterRowIsButtonsAsync),
             ("A themed dropdown's closed box shows the entry, not its type name", CheckComboBoxClosedBoxShowsDisplayMemberAsync),
+            ("The DLC sorter's offer survives X and Not now, and settles on Confirm, Don't ask, or a rename", CheckDlcSortOfferSettlesAsync),
             ("A completion span is bookended honestly, and a platinum ends its own run", CheckUnlockSpanBookendsAsync),
             ("An interrupted session resumes instead of ending", CheckSessionResumeAsync),
             ("A resumed session excludes the time nothing was running", CheckSessionResumeDurationAsync),
@@ -18612,7 +18613,125 @@ internal static partial class Program
         vm.Sections[1].Label = "";
         True(!vm.CanConfirm);
         Equal(0, vm.Plan().Count);
+
+        // 0.54.44 — Remove: rows go back to Unsorted, a store-backed section returns to the Add
+        // list in release order, a typed one just goes, and Unsorted itself can never be removed.
+        var jason = new DlcSortCandidate(4791830, "Dead by Daylight: Jason", new DateTimeOffset(2026, 6, 16, 0, 0, 0, TimeSpan.Zero), null);
+        var chorus = new DlcSortCandidate(5060920, "Dead by Daylight: Chorus of Sin", new DateTimeOffset(2026, 8, 25, 0, 0, 0, TimeSpan.Zero), null);
+        var again = new DlcSortViewModel("Dead by Daylight", "intro",
+            new DlcSortPlan([new DlcSortSection(chorus.Name, chorus.Id, chorus.Released, "reason", ["a1", "a2"])], ["u1"], [jason]),
+            rows, offersDontAsk: true);
+        True(again.OffersDontAsk && !again.DontAskAgain);
+        True(!vm.OffersDontAsk);                             // a menu-opened sorter never offers it
+        again.RemoveSectionCommand.Execute(again.Unsorted);
+        Equal(2, again.Sections.Count);                      // Unsorted stays
+        again.CustomSectionName = "Typed";
+        again.AddSectionCommand.Execute(null);
+        again.Move(again.Unsorted.Rows[0], again.Sections[1]);
+        Equal("Typed", again.Sections[1].Label);
+        Equal(0, again.Unsorted.Rows.Count);
+        again.RemoveSectionCommand.Execute(again.Sections[1]);
+        Equal(2, again.Sections.Count);
+        Equal(1, again.Unsorted.Rows.Count);                 // u1 came back
+        Equal(1, again.Others.Count);                        // a typed section has no store entry to return
+        again.RemoveSectionCommand.Execute(again.Sections[0]);   // the proposed Chorus section
+        Equal(1, again.Sections.Count);
+        Equal(3, again.Unsorted.Rows.Count);
+        True(again.Unsorted.Rows.All(r => ReferenceEquals(r.Section, again.Unsorted)));
+        Equal(2, again.Others.Count);
+        Equal("Dead by Daylight: Jason", again.Others[0].Name);   // June before August
+        Equal("Dead by Daylight: Chorus of Sin", again.Others[1].Name);
+        Equal("Confirm", again.ConfirmText);
+        True(!again.CanConfirm);
+        // And a removed store entry can come back from the list.
+        again.SelectedOther = again.Others[1];
+        again.AddSectionCommand.Execute(null);
+        Equal(2, again.Sections.Count);
+        Equal(5060920u, again.Sections[0].DlcId);
+        Equal(1, again.Others.Count);
         return Task.CompletedTask;
+    }
+
+    // 0.54.44 — the automatic offer is per batch and durable (schema v18): born pending with a
+    // delta batch, untouched by X, Not now, or the glow clearing, settled by Confirm (even with
+    // rows left over), by "Don't ask for this game", or by a rename; and every batch that existed
+    // before v18 migrates as SETTLED, so the upgrade does not open the sorter on twenty old
+    // "Title Update" groups — only a batch born after it asks.
+    private static Task CheckDlcSortOfferSettlesAsync()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var path = Path.Combine(dir, "cache.db");
+            const string account = "steam-acct";
+            var t0 = DateTimeOffset.FromUnixTimeSeconds(1_700_000_000);
+            static GameAchievementSnapshot Snapshot(DateTimeOffset at, params string[] names) => new(381210,
+                [.. names.Select(n => new AchievementDef(n, n.Replace('_', ' '), "", false, "", ""))],
+                new Dictionary<string, PlayerAchievement>(StringComparer.OrdinalIgnoreCase),
+                new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase), at);
+            var cache = new CacheDb(path);
+            cache.UpsertOwnedGames(account, [new OwnedGame(381210, "Dead by Daylight", 0, null)]);
+            True(!cache.HasPendingSteamSortOffer(account, 381210));           // no batch, nothing owed
+            cache.SaveSnapshot(account, Snapshot(t0, "base_1", "base_2"));
+            True(!cache.HasPendingSteamSortOffer(account, 381210));           // baseline seeding is not content
+            cache.SaveSnapshot(account, Snapshot(t0.AddDays(30), "base_1", "base_2", "adept_adalind", "choir_practice"));
+            True(cache.HasPendingSteamSortOffer(account, 381210));            // a delta batch is born pending
+            cache.MarkSteamContentBatchesSeen(account, 381210);              // opening the game clears the glow only
+            True(cache.HasPendingSteamSortOffer(account, 381210));
+            // Confirm settles it, even with a row left in the batch.
+            True(cache.ApplySteamSortPlan(account, 381210, [("Dead by Daylight: Chorus of Sin", ["adept_adalind"])]));
+            True(!cache.HasPendingSteamSortOffer(account, 381210));
+            True(cache.GetSteamContentBatches(account, 381210).Values.Any(b => b.IsUnnamed));
+            // A later delta is pending again; "Don't ask for this game" settles every batch.
+            cache.SaveSnapshot(account, Snapshot(t0.AddDays(60), "base_1", "base_2", "adept_adalind", "choir_practice", "dissonance"));
+            True(cache.HasPendingSteamSortOffer(account, 381210));
+            True(cache.SettleSteamSortOffers(account, 381210));
+            True(!cache.HasPendingSteamSortOffer(account, 381210));
+            True(!cache.SettleSteamSortOffers(account, 381210));              // nothing left to settle
+            // A rename settles too: the batch has a name, the sorter owes nothing.
+            cache.SaveSnapshot(account, Snapshot(t0.AddDays(90), "base_1", "base_2", "adept_adalind", "choir_practice", "dissonance", "encore"));
+            True(cache.HasPendingSteamSortOffer(account, 381210));
+            var newest = cache.GetSteamContentBatches(account, 381210).Values.Where(b => b.IsUnnamed).MaxBy(b => b.BatchId)!;
+            cache.RenameSteamContentBatch(account, 381210, newest.BatchId, "Dead by Daylight: Jason");
+            True(!cache.HasPendingSteamSortOffer(account, 381210));
+
+            // The upgrade: a v17 cache (no column) gains it with every existing batch SETTLED.
+            cache.SaveSnapshot(account, Snapshot(t0.AddDays(120), "base_1", "base_2", "adept_adalind", "choir_practice", "dissonance", "encore", "finale"));
+            True(cache.HasPendingSteamSortOffer(account, 381210));
+            SqliteConnection.ClearAllPools();
+            using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ConnectionString))
+            {
+                connection.Open();
+                using var rewind = connection.CreateCommand();
+                rewind.CommandText = """
+                    ALTER TABLE steam_content_batches DROP COLUMN sort_settled;
+                    ALTER TABLE xbox_content_batches DROP COLUMN sort_settled;
+                    PRAGMA user_version = 17;
+                    """;
+                rewind.ExecuteNonQuery();
+            }
+            var migrated = new CacheDb(path);
+            Equal(CacheDb.CurrentSchemaVersion, migrated.GetSchemaVersion());
+            True(!migrated.HasPendingSteamSortOffer(account, 381210));       // the old batch does not pop
+            // The predicate reads NULL as settled, so pin the backfill itself: every existing
+            // batch carries an explicit 1 (a later "!= 1" reader must never see NULL as pending).
+            using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ConnectionString))
+            {
+                connection.Open();
+                using var stored = connection.CreateCommand();
+                stored.CommandText = "SELECT COUNT(*) FROM steam_content_batches WHERE sort_settled IS NOT 1";
+                Equal(0L, (long)stored.ExecuteScalar()!);
+            }
+            migrated.SaveSnapshot(account, Snapshot(t0.AddDays(150), "base_1", "base_2", "adept_adalind", "choir_practice", "dissonance", "encore", "finale", "coda"));
+            True(migrated.HasPendingSteamSortOffer(account, 381210));       // a new one does
+            return Task.CompletedTask;
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            try { Directory.Delete(dir, recursive: true); } catch (IOException) { }
+        }
     }
 
     // 0.54.42 — the surfaces: the toast promises the sort, opening a game with a fresh batch
@@ -18622,14 +18741,23 @@ internal static partial class Program
         var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
         var main = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"));
         True(main.Contains("\"Click to sort them into a DLC group.\"", StringComparison.Ordinal));
-        var offer = main.IndexOf("var offerDlcSort = game.HasUnseenContentBatch;", StringComparison.Ordinal);
+        var offer = main.IndexOf("offerDlcSort = await Task.Run(() => seenCache.HasPendingSteamSortOffer(seenAccount, game.AppId));", StringComparison.Ordinal);
         var fire = main.IndexOf("if (offerDlcSort) _ = SortDlcAsync(game, null, automatic: true);", StringComparison.Ordinal);
         True(offer >= 0 && fire > offer);
         // The offer fires AFTER the live list is painted, never before.
         var livePaint = main.IndexOf("Achievements.Clear(); // replace the cached paint with the live result", StringComparison.Ordinal);
         True(livePaint > offer && fire > livePaint);
         True(main.Contains("internal Func<DlcSortViewModel, bool> DlcSortPresenter", StringComparison.Ordinal));
-        True(main.Contains("if (!DlcSortPresenter(viewModel)) return;", StringComparison.Ordinal));
+        True(main.Contains("if (!DlcSortPresenter(viewModel))", StringComparison.Ordinal));
+        // 0.54.44: the automatic offer reads the durable state, not the glow; only "Don't ask
+        // for this game" settles it on a declined dialog; the window carries both new controls.
+        True(main.Contains("if (viewModel.DontAskAgain && await Task.Run(() => _cache.SettleSteamSortOffers(account, game.AppId)))", StringComparison.Ordinal));
+        True(main.Contains("new DlcSortViewModel(game.Name, scope.Intro, plan, rows, offersDontAsk: automatic)", StringComparison.Ordinal));
+        var sortWindow = File.ReadAllText(Path.Combine(appRoot, "Views", "DlcSortWindow.xaml"));
+        True(sortWindow.Contains("Command=\"{Binding DataContext.RemoveSectionCommand, RelativeSource={RelativeSource AncestorType=Window}}\"", StringComparison.Ordinal));
+        True(sortWindow.Contains("Visibility=\"{Binding IsUnsorted, Converter={StaticResource InvBoolToVis}}\"", StringComparison.Ordinal));
+        True(sortWindow.Contains("x:Name=\"DontAskButton\" Content=\"Don't ask for this game\"", StringComparison.Ordinal));
+        True(sortWindow.Contains("Visibility=\"{Binding OffersDontAsk, Converter={StaticResource BoolToVis}}\"", StringComparison.Ordinal));
         True(main.Contains("_cache.ApplySteamSortPlan(account, game.AppId, groups)", StringComparison.Ordinal));
 
         var appXaml = File.ReadAllText(Path.Combine(appRoot, "App.xaml"));
@@ -18644,7 +18772,7 @@ internal static partial class Program
         var psn = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "PsnViewModel.cs"));
         True(xbox.Contains("private void SortDlcGroups(string? groupHeader)", StringComparison.Ordinal));
         True(psn.Contains("private void SortDlcGroups(string? groupHeader)", StringComparison.Ordinal));
-        Equal(17, CacheDb.CurrentSchemaVersion);
+        Equal(18, CacheDb.CurrentSchemaVersion);
         return Task.CompletedTask;
     }
 

@@ -155,6 +155,19 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.54.44 — the sorter's sections can be removed, and X or Not now no longer ends the
+        // automatic offer (owner reports and decisions, 8 September 2026; schema v18).
+        new ReleaseNote(
+            "0.54.44",
+            new DateOnly(2026, 9, 8),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("Sections in the DLC sorter can be removed. A section the sorter suggested, or one you added from the store's list, could not be taken away again, so a wrong guess sat there empty. The \u00d7 on a section's header sends its achievements back to Unsorted and puts a store entry back in the \"Add a section\" list.", InTesting: true),
+                new NoteItem("Closing the DLC sorter with X or \"Not now\" no longer counts as an answer. It used to end the offer for good, leaving only the right-click menus; the sorter now opens again the next time you open the game, until you press Confirm or the new \"Don't ask for this game\" button, which appears only when the sorter opened by itself. Groups that existed before this build do not start asking; only new achievements do.", InTesting: true),
+            ],
+            Improvements: []),
+
         // 0.54.43 — a dropdown's closed box showed the item's type name wherever the box was told
         // which property to display (owner-reported 8 September 2026: the sorter's move boxes).
         new ReleaseNote(

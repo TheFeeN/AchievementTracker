@@ -298,10 +298,10 @@ public sealed class CacheDb
         // save touches it — the rows appeared between that check and now, which is the
         // window the DLC sorter matches the store's release dates against.
         cmd.CommandText = """
-            INSERT INTO steam_content_batches(account_id, app_id, batch_id, label, source, observed_at, seen, window_start)
+            INSERT INTO steam_content_batches(account_id, app_id, batch_id, label, source, observed_at, seen, window_start, sort_settled)
             SELECT $account, $id, COALESCE(MAX(batch_id), 0) + 1,
                    'Title Update ' || (COALESCE(MAX(batch_id), 0) + 1), 'delta', $now, 0,
-                   (SELECT last_synced FROM steam_games_v2 WHERE account_id = $account AND app_id = $id)
+                   (SELECT last_synced FROM steam_games_v2 WHERE account_id = $account AND app_id = $id), 0
             FROM steam_content_batches WHERE account_id = $account AND app_id = $id
             RETURNING batch_id;
             """;
@@ -483,6 +483,33 @@ public sealed class CacheDb
         cmd.ExecuteNonQuery();
     }
 
+    /// <summary>
+    /// True while a "Title Update" batch of this game still owes the user the DLC sorter's
+    /// automatic offer (0.54.44, schema v18): every delta batch is born pending; Confirm, the
+    /// sorter's "Don't ask for this game", and a rename settle it; X and "Not now" leave it, so
+    /// the game asks again on its next open. Batches from before v18 are settled by migration.
+    /// </summary>
+    public bool HasPendingSteamSortOffer(string accountId, uint appId)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT 1 FROM steam_content_batches WHERE account_id = $account AND app_id = $id AND source = 'delta' AND COALESCE(sort_settled, 1) != 1 LIMIT 1";
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$id", (long)appId);
+        return cmd.ExecuteScalar() is not null;
+    }
+
+    /// <summary>"Don't ask for this game": every batch of the game stops offering. True when any did.</summary>
+    public bool SettleSteamSortOffers(string accountId, uint appId)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "UPDATE steam_content_batches SET sort_settled = 1 WHERE account_id = $account AND app_id = $id AND COALESCE(sort_settled, 1) != 1";
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$id", (long)appId);
+        return cmd.ExecuteNonQuery() > 0;
+    }
+
     /// <summary>Xbox mirror of <see cref="MarkSteamContentBatchesSeen"/>.</summary>
     public void MarkXboxContentBatchesSeen(string accountId, string titleId)
     {
@@ -506,7 +533,7 @@ public sealed class CacheDb
         using var conn = Open();
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
-            UPDATE steam_content_batches SET label = $label, source = 'manual', seen = 1
+            UPDATE steam_content_batches SET label = $label, source = 'manual', seen = 1, sort_settled = 1
             WHERE account_id = $account AND app_id = $id AND batch_id = $batch
             """;
         cmd.Parameters.AddWithValue("$label", label);
@@ -646,7 +673,8 @@ public sealed class CacheDb
         using (var seen = conn.CreateCommand())
         {
             seen.Transaction = tx;
-            seen.CommandText = "UPDATE steam_content_batches SET seen = 1 WHERE account_id = $account AND app_id = $id AND COALESCE(seen, 1) != 1";
+            // 0.54.44: Confirm also settles the automatic offer (v18), even with rows left unsorted.
+            seen.CommandText = "UPDATE steam_content_batches SET seen = 1, sort_settled = 1 WHERE account_id = $account AND app_id = $id AND (COALESCE(seen, 1) != 1 OR COALESCE(sort_settled, 1) != 1)";
             seen.Parameters.AddWithValue("$account", accountId);
             seen.Parameters.AddWithValue("$id", (long)appId);
             changed |= seen.ExecuteNonQuery() > 0;
@@ -3242,9 +3270,9 @@ public sealed class CacheDb
         cmd.Transaction = tx;
         // seen = 0: a delta batch is BORN unseen — that is what drives the row glow.
         cmd.CommandText = """
-            INSERT INTO xbox_content_batches(account_id, title_id, batch_id, label, source, observed_at, seen)
+            INSERT INTO xbox_content_batches(account_id, title_id, batch_id, label, source, observed_at, seen, sort_settled)
             SELECT $account, $id, COALESCE(MAX(batch_id), 0) + 1,
-                   'Title Update ' || (COALESCE(MAX(batch_id), 0) + 1), 'delta', $now, 0
+                   'Title Update ' || (COALESCE(MAX(batch_id), 0) + 1), 'delta', $now, 0, 0
             FROM xbox_content_batches WHERE account_id = $account AND title_id = $id
             RETURNING batch_id;
             """;

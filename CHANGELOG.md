@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.54.43`, 8 September 2026.**
+**Latest build: `0.54.44`, 8 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -158,6 +158,18 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.54.44`) **DLC sorter: sections can be removed, and X no longer counts as an answer**
+
+  A section the sorter suggested, or one you added from the store's list, could not be taken
+  away again, so a wrong guess sat there empty. Every section header now has an x button that
+  sends its achievements back to Unsorted and puts a store entry back in the "Add a section"
+  list. Closing the sorter with X or "Not now" used to end the offer for good, leaving only the
+  right-click menus; it now asks again the next time you open the game, until you press
+  Confirm or the new "Don't ask for this game" button, which appears only when the sorter
+  opened by itself. Groups that existed before this build do not start asking; only new
+  achievements do. The window is a little wider to fit the third button. The cache moves to
+  schema version 18 for this, so a build older than this one cannot open the cache afterwards.
 
 - (`0.54.43`) **Dropdown boxes show their chosen entry again**
 

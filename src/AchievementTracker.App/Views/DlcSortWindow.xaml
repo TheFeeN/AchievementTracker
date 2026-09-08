@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="clr-namespace:AchievementTracker.App.ViewModels"
-        Title="Sort into DLC groups" Width="680" SizeToContent="Height" MaxHeight="760"
+        Title="Sort into DLC groups" Width="880" SizeToContent="Height" MaxHeight="760"
         WindowStartupLocation="CenterOwner" ResizeMode="NoResize" ShowInTaskbar="False"
         Background="{DynamicResource BgPanel}">
     <DockPanel Margin="18">
@@ -19,15 +19,20 @@
                     Content="{Binding ConfirmText}" IsEnabled="{Binding CanConfirm}" />
             <Button DockPanel.Dock="Right" Content="Not now" IsCancel="True" MinWidth="80"
                     Style="{StaticResource ActionButton}" Margin="0,0,8,0" />
+            <!-- 0.54.44: only when the sorter opened by itself (his pick 1, 8 Sept 2026). X and
+                 Not now only postpone the offer; this one settles it for the game. -->
+            <Button DockPanel.Dock="Right" x:Name="DontAskButton" Content="Don't ask for this game"
+                    Style="{StaticResource ActionButton}" Margin="0,0,8,0" Click="OnDontAsk"
+                    Visibility="{Binding OffersDontAsk, Converter={StaticResource BoolToVis}}" />
             <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
                 <TextBlock Text="Add a section:" Foreground="{DynamicResource TextMuted}" FontSize="12"
                            VerticalAlignment="Center" Margin="0,0,6,0" />
-                <ComboBox Width="200" ItemsSource="{Binding Others}" DisplayMemberPath="Name"
+                <ComboBox Width="180" ItemsSource="{Binding Others}" DisplayMemberPath="Name"
                           SelectedItem="{Binding SelectedOther}" FontSize="12"
                           AutomationProperties.Name="A DLC from the store's list" />
                 <TextBlock Text="or" Foreground="{DynamicResource TextMuted}" FontSize="12"
                            VerticalAlignment="Center" Margin="6,0" />
-                <TextBox Width="120" FontSize="12" Padding="4,2"
+                <TextBox Width="110" FontSize="12" Padding="4,2"
                          Background="{DynamicResource BgItem}" Foreground="{DynamicResource TextPrimary}"
                          BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{DynamicResource TextPrimary}"
                          Text="{Binding CustomSectionName, UpdateSourceTrigger=PropertyChanged}"
@@ -55,6 +60,15 @@
                             </Border.Style>
                             <StackPanel>
                                 <DockPanel Background="{DynamicResource BgItem}" Margin="0" LastChildFill="True">
+                                    <!-- 0.54.44: remove the section (his pick A, 8 Sept 2026). Its rows go back
+                                         to Unsorted and a store entry back to the Add list; never on Unsorted. -->
+                                    <Button DockPanel.Dock="Right" Content="×" FontSize="12" Padding="7,1" Margin="0,0,8,0"
+                                            VerticalAlignment="Center" Style="{StaticResource ActionButton}"
+                                            ToolTip="Remove this section; its achievements go back to Unsorted"
+                                            AutomationProperties.Name="Remove this section"
+                                            Command="{Binding DataContext.RemoveSectionCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                            CommandParameter="{Binding}"
+                                            Visibility="{Binding IsUnsorted, Converter={StaticResource InvBoolToVis}}" />
                                     <TextBlock DockPanel.Dock="Right" Text="{Binding Reason}" FontSize="11"
                                                Foreground="{DynamicResource TextMuted}" Margin="10,0"
                                                VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="300" />

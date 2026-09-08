@@ -21,7 +21,8 @@ public sealed partial class DlcSortRowViewModel(string key, string name, string 
 }
 
 /// <summary>One proposed group in the sorter: an editable label, the reason it exists, its rows.</summary>
-public sealed partial class DlcSortSectionViewModel(string initialLabel, string reason, uint? dlcId, bool isUnsorted) : ObservableObject
+public sealed partial class DlcSortSectionViewModel(
+    string initialLabel, string reason, uint? dlcId, bool isUnsorted, DlcSortCandidate? candidate = null) : ObservableObject
 {
     /// <summary>The group's name; editable for every section but Unsorted.</summary>
     [ObservableProperty]
@@ -29,6 +30,9 @@ public sealed partial class DlcSortSectionViewModel(string initialLabel, string 
 
     public string Reason { get; } = reason;
     public uint? DlcId { get; } = dlcId;
+
+    /// <summary>The store entry behind this section, so removing it can offer the entry again; null for a typed name.</summary>
+    public DlcSortCandidate? Candidate { get; } = candidate;
 
     /// <summary>The rows that stay where they are: never applied, never renamed.</summary>
     public bool IsUnsorted { get; } = isUnsorted;
@@ -54,16 +58,19 @@ public sealed partial class DlcSortViewModel : ObservableObject
 {
     private readonly List<DlcSortCandidate> _others;
 
-    public DlcSortViewModel(string gameName, string intro, DlcSortPlan plan, IReadOnlyList<DlcSortRow> rows)
+    public DlcSortViewModel(
+        string gameName, string intro, DlcSortPlan plan, IReadOnlyList<DlcSortRow> rows, bool offersDontAsk = false)
     {
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(rows);
         GameName = gameName;
         Intro = intro;
+        OffersDontAsk = offersDontAsk;
         var byKey = rows.ToDictionary(r => r.Key, StringComparer.OrdinalIgnoreCase);
         foreach (var section in plan.Sections)
         {
-            var vm = new DlcSortSectionViewModel(section.Label, section.Reason, section.DlcId, isUnsorted: false);
+            var vm = new DlcSortSectionViewModel(section.Label, section.Reason, section.DlcId, isUnsorted: false,
+                candidate: section.DlcId is { } dlcId ? new DlcSortCandidate(dlcId, section.Label, section.Released, null) : null);
             foreach (var key in section.Keys)
             {
                 if (byKey.TryGetValue(key, out var row)) Place(new DlcSortRowViewModel(row.Key, row.Name, row.Description), vm);
@@ -83,6 +90,15 @@ public sealed partial class DlcSortViewModel : ObservableObject
 
     public string GameName { get; }
     public string Intro { get; }
+
+    /// <summary>
+    /// True when the sorter opened by itself (0.54.44): only then does the window offer "Don't ask
+    /// for this game", because only the automatic offer is what that answer switches off.
+    /// </summary>
+    public bool OffersDontAsk { get; }
+
+    /// <summary>Set by the window when "Don't ask for this game" closed it; the caller settles the offer.</summary>
+    public bool DontAskAgain { get; set; }
 
     /// <summary>Every section, Unsorted always last.</summary>
     public ObservableCollection<DlcSortSectionViewModel> Sections { get; } = [];
@@ -126,7 +142,7 @@ public sealed partial class DlcSortViewModel : ObservableObject
         DlcSortSectionViewModel section;
         if (SelectedOther is { } other)
         {
-            section = new DlcSortSectionViewModel(other.Name, "added by you from the store's list", other.Id, isUnsorted: false);
+            section = new DlcSortSectionViewModel(other.Name, "added by you from the store's list", other.Id, isUnsorted: false, candidate: other);
             Others.Remove(other);
             SelectedOther = null;
         }
@@ -141,6 +157,33 @@ public sealed partial class DlcSortViewModel : ObservableObject
         }
         Sections.Insert(Sections.Count - 1, section);   // above Unsorted
         RefreshConfirmText();
+    }
+
+    /// <summary>
+    /// Removes a section (0.54.44; the owner's report of 8 September 2026: <i>"I can't delete auto
+    /// suggested DLC name groups so they are just blank"</i>): its rows go back to Unsorted, and a
+    /// store-backed section returns to the "Add a section" list, in release order, so it can come
+    /// back. Unsorted itself is never removed.
+    /// </summary>
+    [RelayCommand]
+    private void RemoveSection(DlcSortSectionViewModel? section)
+    {
+        if (section is null || section.IsUnsorted || !Sections.Contains(section)) return;
+        foreach (var row in section.Rows.ToList()) Move(row, Unsorted);
+        Sections.Remove(section);
+        if (section.Candidate is { } candidate && !Others.Any(o => o.Id == candidate.Id))
+        {
+            var at = 0;
+            while (at < Others.Count && ReleasedBefore(Others[at], candidate)) at++;
+            Others.Insert(at, candidate);
+        }
+        RefreshConfirmText();
+    }
+
+    private static bool ReleasedBefore(DlcSortCandidate a, DlcSortCandidate b)
+    {
+        var byDate = (a.Released ?? DateTimeOffset.MaxValue).CompareTo(b.Released ?? DateTimeOffset.MaxValue);
+        return byDate != 0 ? byDate < 0 : string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase) < 0;
     }
 
     /// <summary>The confirmed groups: every named section that holds rows, with their keys.</summary>

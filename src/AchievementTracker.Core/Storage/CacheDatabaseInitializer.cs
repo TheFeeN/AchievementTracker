@@ -29,7 +29,7 @@ internal sealed record CacheDatabaseInitialization(
 /// </summary>
 internal static class CacheDatabaseInitializer
 {
-    internal const int CurrentSchemaVersion = 17;
+    internal const int CurrentSchemaVersion = 18;
     internal const int BusyTimeoutMilliseconds = 5_000;
 
     private static readonly string[] RequiredTables =
@@ -260,6 +260,9 @@ internal static class CacheDatabaseInitializer
                     case 17:
                         AddContentBatchWindow(connection, transaction);
                         break;
+                    case 18:
+                        AddContentBatchSortOffer(connection, transaction);
+                        break;
                     default:
                         throw new CacheDatabaseException(
                             $"No cache migration is registered for schema version {targetVersion}.");
@@ -286,6 +289,7 @@ internal static class CacheDatabaseInitializer
                     15 => "PRAGMA user_version = 15;",
                     16 => "PRAGMA user_version = 16;",
                     17 => "PRAGMA user_version = 17;",
+                    18 => "PRAGMA user_version = 18;",
                     _ => throw new CacheDatabaseException(
                         $"No cache version pragma is registered for schema version {targetVersion}."),
                 };
@@ -720,6 +724,30 @@ internal static class CacheDatabaseInitializer
         AddColumnIfMissing(connection, transaction, "xbox_content_batches", "window_start", "INTEGER");
     }
 
+    private static void AddContentBatchSortOffer(
+        SqliteConnection connection,
+        SqliteTransaction transaction)
+    {
+        // Schema v18 (0.54.44): the DLC sorter's automatic offer is a per-batch state that
+        // outlives a closed dialog (owner decision, 8 September 2026: X and "Not now" only
+        // postpone). 0 = the sorter still owes the user a look at this batch when the game
+        // opens; 1 = settled, by Confirm, by "Don't ask for this game", by a rename, or by
+        // predating the rule. Backfilled to 1 on upgrade for the reason `seen` was: every
+        // "Title Update" batch that already exists was offered once under the old rule or
+        // predates the sorter, and the right-click menus reach it; only batches CREATED from
+        // here on are born pending, so the upgrade opens the sorter on nothing.
+        if (AddColumnIfMissing(connection, transaction, "steam_content_batches", "sort_settled", "INTEGER"))
+        {
+            Execute(connection, transaction,
+                "UPDATE steam_content_batches SET sort_settled = 1 WHERE sort_settled IS NULL;");
+        }
+        if (AddColumnIfMissing(connection, transaction, "xbox_content_batches", "sort_settled", "INTEGER"))
+        {
+            Execute(connection, transaction,
+                "UPDATE xbox_content_batches SET sort_settled = 1 WHERE sort_settled IS NULL;");
+        }
+    }
+
     private static void AddContentBatchSeen(
         SqliteConnection connection,
         SqliteTransaction transaction)
@@ -1081,6 +1109,8 @@ internal static class CacheDatabaseInitializer
             ("steam_achievement_defs_v2", "batch_id"),
             ("steam_content_batches", "seen"),
             ("xbox_content_batches", "seen"),
+            ("steam_content_batches", "sort_settled"),
+            ("xbox_content_batches", "sort_settled"),
         })
         {
             if (!HasColumn(connection, null, table, column))

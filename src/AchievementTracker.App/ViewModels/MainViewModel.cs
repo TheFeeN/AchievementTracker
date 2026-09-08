@@ -781,9 +781,15 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                 }
                 plan = DlcSorter.Plan(rows, withBlurbs, game.Name, scope.WindowStart, scope.WindowEnd);
             }
-            var viewModel = new DlcSortViewModel(game.Name, scope.Intro, plan, rows);
+            var viewModel = new DlcSortViewModel(game.Name, scope.Intro, plan, rows, offersDontAsk: automatic);
             StatusMessage = LoadedSummaryLine();
-            if (!DlcSortPresenter(viewModel)) return;
+            if (!DlcSortPresenter(viewModel))
+            {
+                // 0.54.44: X and Not now postpone; only "Don't ask for this game" settles the offer.
+                if (viewModel.DontAskAgain && await Task.Run(() => _cache.SettleSteamSortOffers(account, game.AppId)))
+                    StatusMessage = $"{game.Name}: the sorter will not open by itself for this game again; the right-click menus still reach it.";
+                return;
+            }
             var groups = viewModel.Plan();
             var applied = await Task.Run(() => _cache.ApplySteamSortPlan(account, game.AppId, groups));
             game.HasUnseenContentBatch = false;
@@ -1165,16 +1171,22 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             // cached paint stamps no freshness and makes no API request.
             // Opening the game acknowledges its content batches: the durable
             // glow clears here, not on the toast (which can be missed).
-            // 0.54.42: an unseen batch also OFFERS the DLC sorter once, after the live
-            // list is in (below) — the owner's answer to "what happens if you miss the
-            // toast?": opening the game brings the same dialog.
-            var offerDlcSort = game.HasUnseenContentBatch;
-            if (game.HasUnseenContentBatch && _cache is { } seenCache &&
-                _settings.SteamId64 is { } seenAccount)
+            // 0.54.42: a fresh batch also OFFERS the DLC sorter, after the live list is in
+            // (below) — the owner's answer to "what happens if you miss the toast?": opening
+            // the game brings the same dialog. 0.54.44: the offer is a durable per-batch state
+            // (schema v18), not the glow — X and "Not now" only postpone it, so the game asks
+            // again on its next open until Confirm, "Don't ask for this game", or a rename.
+            var offerDlcSort = false;
+            if (_cache is { } seenCache && _settings.SteamId64 is { } seenAccount)
             {
-                game.HasUnseenContentBatch = false;
-                await Task.Run(() => seenCache.MarkSteamContentBatchesSeen(seenAccount, game.AppId));
+                offerDlcSort = await Task.Run(() => seenCache.HasPendingSteamSortOffer(seenAccount, game.AppId));
                 if (!operation.IsCurrent) return;
+                if (game.HasUnseenContentBatch)
+                {
+                    game.HasUnseenContentBatch = false;
+                    await Task.Run(() => seenCache.MarkSteamContentBatchesSeen(seenAccount, game.AppId));
+                    if (!operation.IsCurrent) return;
+                }
             }
 
             // DLC separation Phase 4: an offline import attempt on EVERY open

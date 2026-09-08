@@ -32,4 +32,11 @@ public partial class DlcSortWindow : Window
     }
 
     private void OnConfirm(object sender, RoutedEventArgs e) => DialogResult = true;
+
+    /// <summary>"Don't ask for this game": closes like Not now, and tells the caller to settle the offer.</summary>
+    private void OnDontAsk(object sender, RoutedEventArgs e)
+    {
+        ((DlcSortViewModel)DataContext).DontAskAgain = true;
+        DialogResult = false;
+    }
 }
