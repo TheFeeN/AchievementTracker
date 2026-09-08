@@ -29,7 +29,7 @@ internal sealed record CacheDatabaseInitialization(
 /// </summary>
 internal static class CacheDatabaseInitializer
 {
-    internal const int CurrentSchemaVersion = 19;
+    internal const int CurrentSchemaVersion = 20;
     internal const int BusyTimeoutMilliseconds = 5_000;
 
     private static readonly string[] RequiredTables =
@@ -266,6 +266,9 @@ internal static class CacheDatabaseInitializer
                     case 19:
                         AddContentBatchSortRank(connection, transaction);
                         break;
+                    case 20:
+                        AddXboxProgressKind(connection, transaction);
+                        break;
                     default:
                         throw new CacheDatabaseException(
                             $"No cache migration is registered for schema version {targetVersion}.");
@@ -294,6 +297,7 @@ internal static class CacheDatabaseInitializer
                     17 => "PRAGMA user_version = 17;",
                     18 => "PRAGMA user_version = 18;",
                     19 => "PRAGMA user_version = 19;",
+                    20 => "PRAGMA user_version = 20;",
                     _ => throw new CacheDatabaseException(
                         $"No cache version pragma is registered for schema version {targetVersion}."),
                 };
@@ -728,6 +732,18 @@ internal static class CacheDatabaseInitializer
         AddColumnIfMissing(connection, transaction, "xbox_content_batches", "window_start", "INTEGER");
     }
 
+    private static void AddXboxProgressKind(
+        SqliteConnection connection,
+        SqliteTransaction transaction)
+    {
+        // Schema v20 (0.54.50): how to read a row's progress pair — NULL = higher is better
+        // (every row written before this), 'minimum' = lower is better (a par time against
+        // the par, probe-settled on Halo: The Master Chief Collection, 8 September 2026),
+        // 'count' = requirements met of requirements in all. Existing rows keep NULL and read
+        // exactly as they always did until the next fetch rewrites them with the kind.
+        AddColumnIfMissing(connection, transaction, "xbox_player_achievements_v2", "progress_kind", "TEXT");
+    }
+
     private static void AddContentBatchSortRank(
         SqliteConnection connection,
         SqliteTransaction transaction)
@@ -1130,6 +1146,7 @@ internal static class CacheDatabaseInitializer
             ("xbox_content_batches", "sort_settled"),
             ("steam_content_batches", "sort_rank"),
             ("xbox_content_batches", "sort_rank"),
+            ("xbox_player_achievements_v2", "progress_kind"),
         })
         {
             if (!HasColumn(connection, null, table, column))

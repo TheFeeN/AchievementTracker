@@ -443,6 +443,7 @@ internal static partial class Program
             ("A themed dropdown's closed box shows the entry, not its type name", CheckComboBoxClosedBoxShowsDisplayMemberAsync),
             ("The DLC sorter's offer survives X and Not now, and settles on Confirm, Don't ask, or a rename", CheckDlcSortOfferSettlesAsync),
             ("A store that does not answer opens no sorter and is logged, and the session keeps the store's answers", CheckDlcSorterStoreFailureAsync),
+            ("Xbox progress reads the requirement's rule: a par time is lower-is-better and a many-part achievement counts parts met", CheckXboxProgressRuleAsync),
             ("A completion span is bookended honestly, and a platinum ends its own run", CheckUnlockSpanBookendsAsync),
             ("An interrupted session resumes instead of ending", CheckSessionResumeAsync),
             ("A resumed session excludes the time nothing was running", CheckSessionResumeDurationAsync),
@@ -2924,12 +2925,13 @@ internal static partial class Program
             return Task.CompletedTask;
         });
 
-        // Both pickers share the one rule — REST and push can never disagree again.
+        // Both pickers share the one rule — REST and push can never disagree again (0.54.50:
+        // the shared entry point is Pick, which applies IsRealProgress inside).
         var core = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.Core");
         True(File.ReadAllText(Path.Combine(core, "Xbox", "OpenXblClient.cs"))
-            .Contains("XboxProgressRequirements.IsRealProgress", StringComparison.Ordinal));
+            .Contains("XboxProgressRequirements.Pick(rules)", StringComparison.Ordinal));
         True(File.ReadAllText(Path.Combine(core, "XboxLive", "XboxRtaWatcher.cs"))
-            .Contains("XboxProgressRequirements.IsRealProgress", StringComparison.Ordinal));
+            .Contains("XboxProgressRequirements.Pick(rules)", StringComparison.Ordinal));
     }
 
     // Owner request 31 July 2026 (census follow-up): a one-step "0 / 1" counter says
@@ -18959,7 +18961,7 @@ internal static partial class Program
         var psn = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "PsnViewModel.cs"));
         True(xbox.Contains("private void SortDlcGroups(string? groupHeader)", StringComparison.Ordinal));
         True(psn.Contains("private void SortDlcGroups(string? groupHeader)", StringComparison.Ordinal));
-        Equal(19, CacheDb.CurrentSchemaVersion);
+        Equal(20, CacheDb.CurrentSchemaVersion);
         return Task.CompletedTask;
     }
 
@@ -19074,6 +19076,124 @@ internal static partial class Program
             True(shown!.Intro.Contains("lists no DLC", StringComparison.Ordinal));
             Equal(0, shown.Others.Count);
         });
+    }
+
+    // 0.54.50 — owner-found 8 September 2026 on Halo: The Master Chief Collection, probe-settled
+    // with one authorised OpenXBL call. Two shapes the old picker misread: a par-time rule is
+    // operationType MINIMUM (met at or BELOW the target; 3,574,633 ms against 900,000 ms drew a
+    // FULL bar), and "War Hero" carries forty requirements, one per mission, target 2 each —
+    // the picker kept the first with the largest target ("3 / 2") where the game shows parts met
+    // ("1 / 40"). The unlocked set was right throughout. The fixtures are those rows' shapes,
+    // War Hero's forty reduced to three.
+    private static async Task CheckXboxProgressRuleAsync()
+    {
+        // The picker itself.
+        static XboxProgressRequirements.Requirement R(double? current, double target, string op, string? id = null) =>
+            new(id ?? Guid.NewGuid().ToString(), current, target, op);
+        var parTime = XboxProgressRequirements.Pick([R(3574633, 900000, "MINIMUM")]);
+        Equal(XboxProgressRequirements.KindMinimum, parTime.Kind);
+        Equal(3574633d, parTime.Current);
+        Equal(900000d, parTime.Target);
+        var untried = XboxProgressRequirements.Pick([R(0, 900000, "MINIMUM")]);
+        True(untried.Current is null && untried.Target == 900000 && untried.Kind == XboxProgressRequirements.KindMinimum);
+        var parScore = XboxProgressRequirements.Pick([R(3220, 18000, "SUM")]);
+        True(parScore.Kind is null && parScore.Current == 3220 && parScore.Target == 18000);
+        var warHero = XboxProgressRequirements.Pick([R(3, 2, "SUM"), R(1, 2, "SUM"), R(1, 2, "SUM")]);
+        Equal(XboxProgressRequirements.KindCount, warHero.Kind);
+        Equal(1d, warHero.Current);
+        Equal(3d, warHero.Target);
+        // Parts met by each part's own rule: a MINIMUM part is met at or below its target.
+        var mixed = XboxProgressRequirements.Pick([R(5, 10, "SUM"), R(800, 900, "MINIMUM"), R(12, 10, "MAXIMUM"), R(null, 900, "MINIMUM")]);
+        Equal(2d, mixed.Current);
+        Equal(4d, mixed.Target);
+        // A many-part achievement counts parts even when each part is a one-step flag.
+        var flags = XboxProgressRequirements.Pick([R(1, 1, "SUM"), R(0, 1, "SUM")]);
+        True(flags.Kind == XboxProgressRequirements.KindCount && flags.Current == 1 && flags.Target == 2);
+        // The old truth table holds: the pseudo-requirement alone is no bar and positively absent;
+        // a lone one-step rule is no bar either.
+        var pseudo = XboxProgressRequirements.Pick([R(0, 100, "SUM", XboxProgressRequirements.CompletionPseudoRequirementId)]);
+        True(pseudo.Target is null && pseudo.KnownAbsent);
+        var oneStep = XboxProgressRequirements.Pick([R(null, 1, "SUM")]);
+        True(oneStep.Target is null && oneStep.KnownAbsent);
+        True(!XboxProgressRequirements.Pick([]).KnownAbsent);
+
+        // Through the REST parser, from the probe's shapes.
+        const string json = """
+            {"content":{"achievements":[
+              {"id":"4","serviceConfigId":"scid","name":"Would It've Killed You To Take The Lift","progressState":"InProgress","isSecret":false,
+               "progression":{"requirements":[{"id":"19ddcf5d-7919-4668-bd84-99cb5ea00973","current":"3574633","target":"900000","operationType":"MINIMUM","valueType":"Integer"}],"timeUnlocked":"0001-01-01T00:00:00.0000000Z"},
+               "rewards":[{"value":"10","type":"Gamerscore"}]},
+              {"id":"5","serviceConfigId":"scid","name":"War Hero","progressState":"InProgress","isSecret":false,
+               "progression":{"requirements":[
+                 {"id":"1180c1ed-6fc0-4638-8d11-e2fb71737b96","current":"3","target":"2","operationType":"SUM","valueType":"Integer"},
+                 {"id":"e2cd00c4-70df-4092-aafc-384236a83df3","current":"1","target":"2","operationType":"SUM","valueType":"Integer"},
+                 {"id":"fef205fa-c370-49e4-a6be-e071cff4b6fd","current":"1","target":"2","operationType":"SUM","valueType":"Integer"}],"timeUnlocked":"0001-01-01T00:00:00.0000000Z"},
+               "rewards":[{"value":"40","type":"Gamerscore"}]},
+              {"id":"6","serviceConfigId":"scid","name":"Vetro Strike","progressState":"InProgress","isSecret":false,
+               "progression":{"requirements":[{"id":"59f1be84-0181-434f-ab6c-fa14aba3f162","current":"3220","target":"18000","operationType":"SUM","valueType":"Integer"}],"timeUnlocked":"0001-01-01T00:00:00.0000000Z"},
+               "rewards":[{"value":"10","type":"Gamerscore"}]}
+            ]},"code":200}
+            """;
+        var snapshot = await ClientFor(json).GetAchievementsAsync("123", "1144039928");
+        var lift = snapshot.PlayerState["scid:4"];
+        Equal(XboxProgressRequirements.KindMinimum, lift.ProgressKind);
+        Equal(3574633d, lift.ProgressCurrent);
+        var hero = snapshot.PlayerState["scid:5"];
+        Equal(XboxProgressRequirements.KindCount, hero.ProgressKind);
+        Equal(1d, hero.ProgressCurrent);
+        Equal(3d, hero.ProgressTarget);
+        True(snapshot.PlayerState["scid:6"].ProgressKind is null);
+
+        // The cache keeps the kind with the pair (v20), and the push guard flips for a par time.
+        await WithCacheAsync(cache =>
+        {
+            cache.SaveXboxSnapshot("account", snapshot);
+            var loaded = cache.TryLoadXboxSnapshot("account", "1144039928")!;
+            Equal(XboxProgressRequirements.KindMinimum, loaded.PlayerState["scid:4"].ProgressKind);
+            Equal(XboxProgressRequirements.KindCount, loaded.PlayerState["scid:5"].ProgressKind);
+            True(loaded.PlayerState["scid:6"].ProgressKind is null);
+            True(!cache.UpdateXboxAchievementProgress("account", "1144039928", "4", "scid", 3600000, 900000, XboxProgressRequirements.KindMinimum));   // slower: no
+            True(cache.UpdateXboxAchievementProgress("account", "1144039928", "4", "scid", 1200000, 900000, XboxProgressRequirements.KindMinimum));    // faster: yes
+            Equal(1200000d, cache.TryLoadXboxSnapshot("account", "1144039928")!.PlayerState["scid:4"].ProgressCurrent);
+            True(!cache.UpdateXboxAchievementProgress("account", "1144039928", "6", "scid", 3000, 18000));        // lower score: no
+            True(cache.UpdateXboxAchievementProgress("account", "1144039928", "6", "scid", 4000, 18000));         // higher: yes
+            return Task.CompletedTask;
+        });
+
+        // The row: a par time draws an empty bar and reads as a clock; a par score is unchanged;
+        // a many-part achievement reads parts met; a small lower-is-better rule stays a number.
+        var liftRow = new AchievementItemViewModel("4", "Lift", "", hidden: false, "", "", 0.3,
+            unlocked: false, null, 3574633, 900000, gamerscore: 10, isPinnable: true) { ProgressKind = XboxProgressRequirements.KindMinimum };
+        True(liftRow.HasProgress && liftRow.IsLowerBetter && liftRow.ShowsAsTime);
+        Equal(0d, liftRow.ProgressFraction);
+        Equal(0d, liftRow.ProgressPercent);
+        Equal("59:34 / 15:00", liftRow.ProgressText);
+        liftRow.ProgressBaseline = 3574633;
+        liftRow.ProgressCurrent = 2400000;                                    // a better run this session
+        True(liftRow.HasNewProgress);
+        Equal("40:00 / 15:00 (was 59:34)", liftRow.ProgressText);
+        var longRow = new AchievementItemViewModel("7", "Long", "", hidden: false, "", "", 0.3,
+            unlocked: false, null, 4000000, 3600000, gamerscore: 10, isPinnable: true) { ProgressKind = XboxProgressRequirements.KindMinimum };
+        Equal("1:06:40 / 1:00:00", longRow.ProgressText);
+        var deaths = new AchievementItemViewModel("8", "Deaths", "", hidden: false, "", "", 0.3,
+            unlocked: false, null, 7, 5, gamerscore: 10, isPinnable: true) { ProgressKind = XboxProgressRequirements.KindMinimum };
+        True(deaths.IsLowerBetter && !deaths.ShowsAsTime);
+        Equal("7 / 5", deaths.ProgressText);
+        Equal(0d, deaths.ProgressFraction);
+        var score = new AchievementItemViewModel("6", "Vetro", "", hidden: false, "", "", 0.3,
+            unlocked: false, null, 3220, 18000, gamerscore: 10, isPinnable: true);
+        Equal("3,220 / 18,000", score.ProgressText);
+        True(!score.IsLowerBetter && score.ProgressFraction > 0.17 && score.ProgressFraction < 0.18);
+        var heroRow = new AchievementItemViewModel("5", "War Hero", "", hidden: false, "", "", 0.3,
+            unlocked: false, null, 1, 40, gamerscore: 40, isPinnable: true) { ProgressKind = XboxProgressRequirements.KindCount };
+        Equal("1 / 40", heroRow.ProgressText);
+        Equal(0.025d, heroRow.ProgressFraction);
+
+        // The push handler and the REST parser share the picker, by source.
+        var core = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.Core");
+        True(File.ReadAllText(Path.Combine(core, "XboxLive", "XboxRtaWatcher.cs")).Contains("XboxProgressRequirements.Pick(rules)", StringComparison.Ordinal));
+        True(File.ReadAllText(Path.Combine(core, "Xbox", "OpenXblClient.cs")).Contains("XboxProgressRequirements.Pick(rules)", StringComparison.Ordinal));
+        True(File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels", "XboxViewModel.cs")).Contains("ProgressKind = state?.ProgressKind,", StringComparison.Ordinal));
     }
 
     private static void Equal<T>(T expected, T actual)

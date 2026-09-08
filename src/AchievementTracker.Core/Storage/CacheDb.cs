@@ -3144,8 +3144,8 @@ public sealed class CacheDb
         using (var cmd = conn.CreateCommand())
         {
             cmd.CommandText = """
-                INSERT INTO xbox_player_achievements_v2(account_id, title_id, achievement_id, scid, state, unlock_time, progress_current, progress_target)
-                VALUES ($account, $title, $id, $scid, $state, $time, $cur, $target)
+                INSERT INTO xbox_player_achievements_v2(account_id, title_id, achievement_id, scid, state, unlock_time, progress_current, progress_target, progress_kind)
+                VALUES ($account, $title, $id, $scid, $state, $time, $cur, $target, $kind)
                 ON CONFLICT(account_id, title_id, achievement_id, scid) DO UPDATE SET
                     state = CASE
                         WHEN xbox_player_achievements_v2.state = 'achieved' AND excluded.state != 'achieved'
@@ -3159,7 +3159,13 @@ public sealed class CacheDb
                     progress_current = CASE WHEN $clear THEN NULL
                         ELSE COALESCE(excluded.progress_current, xbox_player_achievements_v2.progress_current) END,
                     progress_target = CASE WHEN $clear THEN NULL
-                        ELSE COALESCE(excluded.progress_target, xbox_player_achievements_v2.progress_target) END;
+                        ELSE COALESCE(excluded.progress_target, xbox_player_achievements_v2.progress_target) END,
+                    -- 0.54.50 (v20): the kind travels with the pair it describes. A response that
+                    -- carried the pair sets it (NULL meaning higher-is-better is a real answer, so
+                    -- it is written whenever the pair is); one that carried nothing keeps it.
+                    progress_kind = CASE WHEN $clear THEN NULL
+                        WHEN excluded.progress_target IS NOT NULL THEN excluded.progress_kind
+                        ELSE xbox_player_achievements_v2.progress_kind END;
                 """;
             var pId = cmd.Parameters.Add("$id", SqliteType.Text);
             var pScid = cmd.Parameters.Add("$scid", SqliteType.Text);
@@ -3168,6 +3174,7 @@ public sealed class CacheDb
             var pCur = cmd.Parameters.Add("$cur", SqliteType.Real);
             var pTarget = cmd.Parameters.Add("$target", SqliteType.Real);
             var pClear = cmd.Parameters.Add("$clear", SqliteType.Integer);
+            var pKind = cmd.Parameters.Add("$kind", SqliteType.Text);
             cmd.Parameters.AddWithValue("$title", snapshot.TitleId);
             cmd.Parameters.AddWithValue("$account", accountId);
 
@@ -3180,6 +3187,7 @@ public sealed class CacheDb
                 pCur.Value = (object?)s.ProgressCurrent ?? DBNull.Value;
                 pTarget.Value = (object?)s.ProgressTarget ?? DBNull.Value;
                 pClear.Value = s.ProgressKnownAbsent ? 1 : 0;
+                pKind.Value = (object?)s.ProgressKind ?? DBNull.Value;
                 cmd.ExecuteNonQuery();
             }
         }
@@ -3367,7 +3375,7 @@ public sealed class CacheDb
         using (var cmd = conn.CreateCommand())
         {
             cmd.CommandText = """
-                SELECT achievement_id, scid, state, unlock_time, progress_current, progress_target
+                SELECT achievement_id, scid, state, unlock_time, progress_current, progress_target, progress_kind
                 FROM xbox_player_achievements_v2 WHERE account_id = $account AND title_id = $id
                 """;
             cmd.Parameters.AddWithValue("$account", accountId);
@@ -3379,7 +3387,8 @@ public sealed class CacheDb
                     reader.GetString(0), reader.GetString(1), reader.GetString(2),
                     reader.IsDBNull(3) ? null : DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(3)),
                     reader.IsDBNull(4) ? null : reader.GetDouble(4),
-                    reader.IsDBNull(5) ? null : reader.GetDouble(5));
+                    reader.IsDBNull(5) ? null : reader.GetDouble(5),
+                    ProgressKind: reader.IsDBNull(6) ? null : reader.GetString(6));
                 state[s.Key] = s;
             }
         }
@@ -3646,17 +3655,21 @@ public sealed class CacheDb
     /// the live UI.
     /// </summary>
     public bool UpdateXboxAchievementProgress(string accountId, string titleId,
-        string achievementId, string scid, double current, double target)
+        string achievementId, string scid, double current, double target, string? kind = null)
     {
         using var conn = Open();
         using var cmd = conn.CreateCommand();
+        // 0.54.50: "never backwards" depends on the kind — a lower-is-better value moves
+        // FORWARD by getting smaller (a better par time), so the guard flips for it.
         cmd.CommandText = """
             UPDATE xbox_player_achievements_v2
-            SET progress_current = $current, progress_target = $target
+            SET progress_current = $current, progress_target = $target, progress_kind = $kind
             WHERE account_id = $account AND title_id = $title
               AND achievement_id = $id AND scid = $scid COLLATE NOCASE
               AND LOWER(state) <> 'achieved'
-              AND (progress_current IS NULL OR progress_current < $current);
+              AND (progress_current IS NULL
+                   OR ($kind = 'minimum' AND progress_current > $current)
+                   OR (COALESCE($kind, '') <> 'minimum' AND progress_current < $current));
             """;
         cmd.Parameters.AddWithValue("$account", accountId);
         cmd.Parameters.AddWithValue("$title", titleId);
@@ -3664,6 +3677,7 @@ public sealed class CacheDb
         cmd.Parameters.AddWithValue("$scid", scid);
         cmd.Parameters.AddWithValue("$current", current);
         cmd.Parameters.AddWithValue("$target", target);
+        cmd.Parameters.AddWithValue("$kind", (object?)kind ?? DBNull.Value);
         return cmd.ExecuteNonQuery() > 0;
     }
 

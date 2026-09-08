@@ -579,6 +579,7 @@ public sealed class OpenXblClient : IXboxDataSource
 
                 DateTimeOffset? unlockTime = null;
                 double? progressCurrent = null, progressTarget = null;
+                string? progressKind = null;
                 var sawRequirements = false;
                 if (a.TryGetProperty("progression", out var progression))
                 {
@@ -591,25 +592,23 @@ public sealed class OpenXblClient : IXboxDataSource
                     }
                     if (progression.TryGetProperty("requirements", out var requirements))
                     {
+                        // 0.54.50: every requirement goes to the ONE shared picker, with the
+                        // service's operationType — the zero-GUID pseudo-requirement is dropped
+                        // there (owner-reported, probe-settled), a lone rule keeps its numbers
+                        // (lower-is-better when the service says MINIMUM), several rules become
+                        // met-of-total the way the game itself counts them.
+                        var rules = new List<XboxProgressRequirements.Requirement>();
                         foreach (var req in requirements.EnumerateArray())
                         {
                             sawRequirements = true;
-                            var target = FlexDouble(req, "target");
-                            var current = FlexDouble(req, "current");
-                            // The zero-GUID completion pseudo-requirement is not
-                            // game telemetry — it painted fake "0 / 100" bars on
-                            // binary achievements (owner-reported, probe-settled).
-                            if (!XboxProgressRequirements.IsRealProgress(
-                                    FlexString(req, "id"), current, target))
-                            {
-                                continue;
-                            }
-                            if (target > Math.Max(1, progressTarget ?? 0))
-                            {
-                                progressTarget = target;
-                                progressCurrent = current;
-                            }
+                            rules.Add(new XboxProgressRequirements.Requirement(
+                                FlexString(req, "id"), FlexDouble(req, "current"), FlexDouble(req, "target"),
+                                FlexString(req, "operationType")));
                         }
+                        var picked = XboxProgressRequirements.Pick(rules);
+                        progressCurrent = picked.Current;
+                        progressTarget = picked.Target;
+                        progressKind = picked.Kind;
                     }
                 }
                 // Requirements were present but none real: the response has
@@ -633,7 +632,7 @@ public sealed class OpenXblClient : IXboxDataSource
                         : progressState.Equals("InProgress", StringComparison.OrdinalIgnoreCase) ? "inProgress"
                         : progressState.Equals("NotStarted", StringComparison.OrdinalIgnoreCase) ? "notStarted"
                         : "unknown",
-                    unlockTime, progressCurrent, progressTarget, progressKnownAbsent);
+                    unlockTime, progressCurrent, progressTarget, progressKnownAbsent, progressKind);
             }
         }
         return new XboxSnapshot(titleId, defs, state, DateTimeOffset.UtcNow, dropped == 0);

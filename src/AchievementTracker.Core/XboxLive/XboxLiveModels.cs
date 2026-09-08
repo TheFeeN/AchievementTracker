@@ -24,7 +24,8 @@ public sealed record XboxRtaProgressUpdate(
     string AchievementId,
     string Scid,
     double Current,
-    double Target);
+    double Target,
+    string? Kind = null);
 
 /// <summary>
 /// Failure from the Xbox Live auth chain (MSA device-code/refresh → user token → XSTS),

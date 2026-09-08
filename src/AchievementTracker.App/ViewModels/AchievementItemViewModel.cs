@@ -1,3 +1,4 @@
+using System.Globalization;
 using AchievementTracker.Core.Models;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -269,8 +270,42 @@ public partial class AchievementItemViewModel : ObservableObject
     /// </summary>
     public double ProgressFraction =>
         ProgressTarget is > 1 && ProgressCurrent is not null
-            ? Math.Min(1, ProgressCurrent.Value / ProgressTarget.Value)
+            ? IsLowerBetter
+                ? (ProgressCurrent.Value <= ProgressTarget.Value ? 1 : 0)
+                : Math.Min(1, ProgressCurrent.Value / ProgressTarget.Value)
             : -1;
+
+    /// <summary>
+    /// How to read the pair (0.54.50, Xbox only so far): null = higher is better;
+    /// "minimum" = lower is better, a par time against the par, so the bar stays empty
+    /// until the value is under the target; "count" = requirements met of requirements
+    /// in all, the way the game itself counts a many-part achievement.
+    /// </summary>
+    [ObservableProperty]
+    private string? progressKind;
+
+    partial void OnProgressKindChanged(string? value) => RaiseProgressChanged();
+
+    public bool IsLowerBetter => string.Equals(ProgressKind, "minimum", StringComparison.Ordinal);
+
+    /// <summary>
+    /// A lower-is-better value is shown as a clock ONLY when its target is a whole number of
+    /// seconds of at least a minute (60,000 ms and up): every such rule seen so far is a par
+    /// time in milliseconds, while a "fewer than N" rule with a small target stays a number.
+    /// The owner's caution (8 September 2026): never assume every achievement acts the same.
+    /// </summary>
+    public bool ShowsAsTime => IsLowerBetter && ProgressTarget is { } t && t >= 60_000 && t % 1000 == 0;
+
+    private string FormatProgressValue(double value) =>
+        ShowsAsTime ? FormatClock(value) : value.ToString("#,0.#", CultureInfo.InvariantCulture);
+
+    private static string FormatClock(double milliseconds)
+    {
+        var span = TimeSpan.FromMilliseconds(Math.Max(0, milliseconds));
+        return span.TotalHours >= 1
+            ? $"{(int)span.TotalHours}:{span.Minutes:00}:{span.Seconds:00}"
+            : $"{span.Minutes:00}:{span.Seconds:00}";
+    }
 
     /// <summary>
     /// List ordering group: pinned → locked-with-progress → locked-untracked → unlocked.
@@ -339,12 +374,15 @@ public partial class AchievementItemViewModel : ObservableObject
     public bool HasProgress => !Unlocked && ProgressTarget is > 1 && ProgressCurrent is not null;
 
     public double ProgressPercent => HasProgress
-        ? Math.Min(100, ProgressCurrent!.Value / ProgressTarget!.Value * 100)
+        ? IsLowerBetter
+            ? (ProgressCurrent!.Value <= ProgressTarget!.Value ? 100 : 0)
+            : Math.Min(100, ProgressCurrent!.Value / ProgressTarget!.Value * 100)
         : 0;
 
-    /// <summary>Progress gained past the session baseline (owner request, 26 July 2026).</summary>
+    /// <summary>Progress gained past the session baseline (owner request, 26 July 2026); a lower-is-better value gains by falling.</summary>
     public bool HasNewProgress => HasProgress
-        && ProgressBaseline is { } baseline && ProgressCurrent!.Value > baseline;
+        && ProgressBaseline is { } baseline
+        && (IsLowerBetter ? ProgressCurrent!.Value < baseline : ProgressCurrent!.Value > baseline);
 
     /// <summary>
     /// The normal-shade portion of the bar: up to the baseline while new progress
@@ -352,15 +390,17 @@ public partial class AchievementItemViewModel : ObservableObject
     /// </summary>
     public double BaselineProgressPercent => !HasProgress
         ? 0
-        : HasNewProgress
+        : HasNewProgress && !IsLowerBetter
             ? Math.Min(100, ProgressBaseline!.Value / ProgressTarget!.Value * 100)
             : ProgressPercent;
 
     public string ProgressText => !HasProgress
         ? ""
         : HasNewProgress
-            ? $"{ProgressCurrent:#,0.#} / {ProgressTarget:#,0.#} (+{ProgressCurrent!.Value - ProgressBaseline!.Value:#,0.#})"
-            : $"{ProgressCurrent:#,0.#} / {ProgressTarget:#,0.#}";
+            ? IsLowerBetter
+                ? $"{FormatProgressValue(ProgressCurrent!.Value)} / {FormatProgressValue(ProgressTarget!.Value)} (was {FormatProgressValue(ProgressBaseline!.Value)})"
+                : $"{ProgressCurrent:#,0.#} / {ProgressTarget:#,0.#} (+{ProgressCurrent!.Value - ProgressBaseline!.Value:#,0.#})"
+            : $"{FormatProgressValue(ProgressCurrent!.Value)} / {FormatProgressValue(ProgressTarget!.Value)}";
 
     public string? DisplayIcon
     {

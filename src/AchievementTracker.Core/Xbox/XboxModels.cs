@@ -66,7 +66,11 @@ public sealed record XboxAchievementState(
     // the save then clears any stale fake bar instead of COALESCE-keeping it.
     // False (the default) means "no progress info in this response": partial
     // sources (360 legacy, RTA promotions) keep known progress as before.
-    bool ProgressKnownAbsent = false)
+    bool ProgressKnownAbsent = false,
+    // 0.54.50: null = higher is better (the old assumption everywhere);
+    // XboxProgressRequirements.KindMinimum = lower is better (a par time);
+    // KindCount = requirements met of requirements in all.
+    string? ProgressKind = null)
 {
     public bool Unlocked => State.Equals("achieved", StringComparison.OrdinalIgnoreCase);
 

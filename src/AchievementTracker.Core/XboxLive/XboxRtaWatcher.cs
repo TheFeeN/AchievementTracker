@@ -624,33 +624,27 @@ public sealed class XboxRtaWatcher
             return;
         }
 
+        // 0.54.50: the same picker as the REST parser (shared helper, hunt-B #4), fed every
+        // requirement with the service's operation: the zero-GUID pseudo-requirement is dropped
+        // there, a lone MINIMUM rule is lower-is-better, several rules are met-of-total.
+        var rules = new List<Core.Xbox.XboxProgressRequirements.Requirement>();
         foreach (var requirement in requirements.EnumerateArray())
         {
             if (requirement.ValueKind != JsonValueKind.Object) continue;
-            if (!TryReadNumber(requirement, "current", out var current)
-                || !TryReadNumber(requirement, "target", out var target)
-                || target <= 0)
-            {
-                continue;
-            }
+            if (!TryReadNumber(requirement, "target", out var target) || target <= 0) continue;
+            double? current = TryReadNumber(requirement, "current", out var value) ? value : null;
+            rules.Add(new Core.Xbox.XboxProgressRequirements.Requirement(
+                ReadString(requirement, "id"), current, target, ReadString(requirement, "operationType")));
+        }
+        var picked = Core.Xbox.XboxProgressRequirements.Pick(rules);
+        if (picked.Current is not { } pickedCurrent || picked.Target is not { } pickedTarget) return;
 
-            // Same rule as the REST parser (shared helper, hunt-B #4): the
-            // zero-GUID completion pseudo-requirement is not game telemetry.
-            var requirementId = requirement.TryGetProperty("id", out var idEl)
-                && idEl.ValueKind == JsonValueKind.String
-                    ? idEl.GetString()
-                    : null;
-            if (!Core.Xbox.XboxProgressRequirements.IsRealProgress(requirementId, current, target))
-                continue;
-
-            var scid = FindDef(cached, id, tracked.Scid)?.Scid ?? tracked.Scid;
-            if (_cache.UpdateXboxAchievementProgress(
-                    _xuid, tracked.TitleId, id, scid, current, target))
-            {
-                ProgressUpdated?.Invoke(new XboxRtaProgressUpdate(
-                    tracked.TitleId, id, scid, current, target));
-            }
-            return;
+        var scid = FindDef(cached, id, tracked.Scid)?.Scid ?? tracked.Scid;
+        if (_cache.UpdateXboxAchievementProgress(
+                _xuid, tracked.TitleId, id, scid, pickedCurrent, pickedTarget, picked.Kind))
+        {
+            ProgressUpdated?.Invoke(new XboxRtaProgressUpdate(
+                tracked.TitleId, id, scid, pickedCurrent, pickedTarget, picked.Kind));
         }
     }
 

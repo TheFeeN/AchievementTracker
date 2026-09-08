@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.54.49`, 8 September 2026.**
+**Latest build: `0.54.50`, 8 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -158,6 +158,21 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.54.50`) **Xbox progress bars read the achievement's own rule**
+
+  On Halo: The Master Chief Collection, "beat the par time" achievements drew a full bar
+  once your best time was far over par, because the app took every counter as higher-is-
+  better and capped it at 100%. Xbox marks such a rule as lower-is-better, so the app now
+  keeps the bar empty until the time is under par, and shows both values as a clock
+  (00:59:34 / 00:15:00) when the target is a whole number of seconds of a minute or more;
+  smaller lower-is-better targets stay plain numbers. An achievement made of many parts,
+  such as "complete all campaigns on Heroic" with one part per mission, showed a single
+  part's numbers ("3 / 2"); it now shows parts met of parts in all ("1 / 40"), the way the
+  game itself counts it, with each part judged by its own rule. Which achievements are
+  unlocked was right all along; only the bars were misleading. The cache moves to schema
+  version 20 to remember each row's rule; rows written before it read as they always did
+  until the next check of that game.
 
 - (`0.54.49`) **An Xbox game with fewer listed achievements than its history counts is no longer called an Xbox 360 list**
 

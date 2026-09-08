@@ -769,6 +769,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         var row = Achievements.FirstOrDefault(a =>
             a.StateKey.Equals(stateKey, StringComparison.OrdinalIgnoreCase));
         if (row is null || row.Unlocked) return;
+        if (update.Kind is not null) row.ProgressKind = update.Kind;   // 0.54.50: the pair's rule travels with it
         row.ProgressCurrent = update.Current;
         row.ProgressTarget = update.Target;
         // The baseline stays where the session set it, so the gained slice grows;
@@ -1523,6 +1524,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
             {
                 GameName = gameName,
                 StateKey = stateKey,
+                ProgressKind = state?.ProgressKind,
                 ProgressBaseline = state?.ProgressCurrent is { } progressNow
                     ? _progressBaselines.Observe(snapshot.TitleId, stateKey, progressNow)
                     : null,

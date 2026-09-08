@@ -155,6 +155,18 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.54.50 — Xbox progress reads the requirement's rule (owner-found 8 September 2026 on
+        // Halo: The Master Chief Collection; probe-settled the same day); schema v20.
+        new ReleaseNote(
+            "0.54.50",
+            new DateOnly(2026, 9, 8),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("Xbox progress bars read the achievement's own rule. A \"beat the par time\" achievement drew a full bar once your best time was far over par, because the app took every counter as higher-is-better; it now knows a lower-is-better rule, keeps the bar empty until the time is under par, and shows both as a clock (00:59:34 / 00:15:00) when the target is a whole number of seconds of a minute or more. An achievement made of many parts, like \"complete all campaigns on Heroic\", showed one part's numbers (\"3 / 2\"); it now shows parts met of parts in all (\"1 / 40\"), the way the game itself counts it. Which achievements are unlocked was right all along.", InTesting: true),
+            ],
+            Improvements: []),
+
         // 0.54.49 — an Xbox One title with fewer listed achievements than its history counts was
         // called an Xbox 360 list and cost two calls per open (owner-found 8 September 2026).
         new ReleaseNote(
