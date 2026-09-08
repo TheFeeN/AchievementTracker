@@ -72,7 +72,7 @@ internal static partial class Program
             ("PSN client and authenticator dispose idempotently", CheckPsnDisposalAsync),
             ("Cache v4 separates per-game state freshness from library sync", CheckStateSyncedSeparationAsync),
             ("Cache shutdown checkpoint leaves no WAL sidecar", CheckShutdownWalCheckpointAsync),
-            ("Xbox 360 fallback engages on truncated earned-only lists", CheckX360FallbackAsync),
+            ("Xbox 360 fallback engages on an empty modern list, and a short modern list pays for it once", CheckX360FallbackAsync),
             ("Known Xbox 360 title uses one physical poll request", CheckXbox360PhysicalRequestCostAsync),
             ("Xbox physical scheduler stays below the hourly allowance", CheckXboxHourlyBudgetAsync),
             ("A fat observed OpenXBL balance overrides a drained bucket", CheckXboxBalanceOverridesDrainedBucketAsync),
@@ -892,6 +892,41 @@ internal static partial class Program
             .GetAchievementsAsync("123", "555", expectedTotal: 1);
         Equal(1, snapshot2.Defs.Count);
         Equal(1, trusting.RequestedPaths.Count);
+
+        // 0.54.49 — Gears of War 4's shape: a modern list shorter than title history's count,
+        // whose legacy legs both answer empty. The detour still runs (CR-13 keeps a partial total
+        // arming it), but only ONCE per process: the second open of the title is one request and
+        // the same list, not two more paid calls for the same two empty answers.
+        var legs = 0;
+        using var shorter = new PathRoutedJsonHandler(path =>
+        {
+            if (path.Contains("/title/", StringComparison.OrdinalIgnoreCase) || path.Contains("/x360/", StringComparison.OrdinalIgnoreCase))
+            {
+                legs++;
+                return """{"content":{"achievements":[]},"code":200}""";
+            }
+            return healthyModern;
+        });
+        var gears = new OpenXblClient(new HttpClient(shorter), "not-a-real-key");
+        var snapshot3 = await gears.GetAchievementsAsync("123", "552499398", expectedTotal: 200);
+        Equal(1, snapshot3.Defs.Count);
+        Equal(3, shorter.RequestCount);
+        Equal(2, legs);
+        var snapshot4 = await gears.GetAchievementsAsync("123", "552499398", expectedTotal: 200);
+        Equal(1, snapshot4.Defs.Count);
+        Equal(4, shorter.RequestCount);                                       // one more, the modern list only
+        Equal(2, legs);
+
+        // …and the pane's line for it names the service, not the Xbox 360; the 360 line is
+        // reserved for the legacy route's earned-only list.
+        Equal("Gears of War 4: showing the 165 achievements Xbox still lists for it; your history counts 200, so 35 are no longer listed.",
+            SnapshotStatusText.ShortListLine("Gears of War 4", legacyList: false, shown: 165, unlocked: 78, historyTotal: 200));
+        Equal("Legendary: showing only your 1 earned achievements. The full Xbox 360 list (3 total) isn't available from the data source.",
+            SnapshotStatusText.ShortListLine("Legendary", legacyList: true, shown: 1, unlocked: 1, historyTotal: 3));
+        var xboxVm = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels", "XboxViewModel.cs"));
+        True(xboxVm.Contains("SnapshotStatusText.ShortListLine(game.Name, legacyList, TotalCount, UnlockedCount, game.AchievementTotal)", StringComparison.Ordinal));
+        True(xboxVm.Contains("snapshot.Defs[0].Scid.Equals(\"x360\", StringComparison.OrdinalIgnoreCase)", StringComparison.Ordinal));
+        True(!xboxVm.Contains("The full Xbox 360 list", StringComparison.Ordinal));
     }
 
     private static async Task CheckApiHostnameAsync()

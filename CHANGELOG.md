@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.54.48`, 8 September 2026.**
+**Latest build: `0.54.49`, 8 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -158,6 +158,16 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.54.49`) **An Xbox game with fewer listed achievements than its history counts is no longer called an Xbox 360 list**
+
+  Gears of War 4 lists 165 achievements while the Xbox history counts 200 for it. The line
+  under the list claimed an Xbox 360 list of only your earned achievements, and every opening
+  of the game spent two extra OpenXBL requests looking for a 360 list that does not exist.
+  Only an empty list marks an Xbox 360 title (the service returns nothing for those), so the
+  extra requests are gone, and the line now says how many achievements the service still
+  lists and how many the history counts beyond that. Real Xbox 360 games are unchanged, and
+  the history's total is kept as it is.
 
 - (`0.54.48`) **The DLC sorter decides the order of a game's groups**
 

@@ -30,6 +30,9 @@ public sealed class OpenXblClient : IXboxDataSource
     private readonly ConcurrentDictionary<string, XboxSnapshot> _legacySnapshots =
         new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Titles whose two legacy legs both answered EMPTY this process (0.54.49): no 360 list to find.</summary>
+    private readonly ConcurrentDictionary<string, byte> _legacyEmpty = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>
     /// Per-async-flow body retained only until the public operation finishes;
     /// concurrent requests cannot overwrite one another's diagnostic shape.
@@ -365,6 +368,17 @@ public sealed class OpenXblClient : IXboxDataSource
         if (!looksTruncated)
             return modern;
 
+        // 0.54.49 (owner-found 8 September 2026, Gears of War 4: 165 listed, 200 in title
+        // history): a modern title whose list is shorter than the history's count takes this
+        // detour on EVERY open — two paid OpenXBL calls and an "EmptyDefinitions" error each
+        // time — and both legacy legs answer empty, so it ends in `return modern` regardless.
+        // The detour itself stays (CR-13: a partial total must still arm it, because the title
+        // leg can carry a fuller list for a truly truncated response); what is remembered, per
+        // process, is a title whose BOTH legacy legs ANSWERED with nothing — never a leg that
+        // failed, which must be retried. Such a title has no legacy list to find.
+        if (modern.Defs.Count > 0 && _legacyEmpty.ContainsKey(legacyKey))
+            return modern;
+
         // Xbox 360 titles (verified live against "Legendary"): the modern
         // endpoint returns nothing, the player/title legacy variant returns
         // the FULL definition list but with every entry marked locked, and the
@@ -403,7 +417,12 @@ public sealed class OpenXblClient : IXboxDataSource
 
         if (fullDefs.Defs.Count == 0)
         {
-            DumpDiagnostic("Achievements.Xbox360.EmptyDefinitions");
+            // 0.54.49: both legs answered, both empty — remembered so the next open of this
+            // modern title does not pay for the same two answers. A failed leg is not remembered.
+            if (earnedFailure is null && (earned is null || earned.Defs.Count == 0) && modern.Defs.Count > 0)
+                _legacyEmpty[legacyKey] = 1;
+            else
+                DumpDiagnostic("Achievements.Xbox360.EmptyDefinitions");
             // CR-12: `earned` is the x360 EARNED-records endpoint — partial by the endpoint's
             // own identity (see the comment above), not by any stored-state comparison — yet it
             // carried the default complete flag, so saving it deleted every definition it does

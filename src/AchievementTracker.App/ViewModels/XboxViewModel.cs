@@ -1368,11 +1368,13 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
             // CR-12: the owner's only trace that this response could not be read in full. Paired
             // with the withheld freshness stamp, which makes the cached age keep climbing.
             var partialNote = SnapshotStatusText.PartialNote(snapshot.IsComplete);
+            // 0.54.49: the legacy parser stamps scid "x360"; nothing else does.
+            var legacyList = snapshot.Defs.Count > 0 &&
+                snapshot.Defs[0].Scid.Equals("x360", StringComparison.OrdinalIgnoreCase);
             StatusMessage = snapshot.Defs.Count == 0
                 ? $"{game.Name} has no Xbox achievements."
                 : TotalCount < game.AchievementTotal
-                    ? $"{game.Name}: showing only your {UnlockedCount} earned achievements. " +
-                      $"The full Xbox 360 list ({game.AchievementTotal} total) isn't available from the data source."
+                    ? SnapshotStatusText.ShortListLine(game.Name, legacyList, TotalCount, UnlockedCount, game.AchievementTotal)
                     // The standard line drops the name/counts prefix (owner request,
                     // 8 Aug 2026 — they are on screen three times); only the state note
                     // remains, and a fresh live load may honestly show nothing.

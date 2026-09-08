@@ -49,6 +49,20 @@ public static class SnapshotStatusText
     /// back to the age and the Refresh hint, where that hint is genuinely the useful advice.
     /// Owner-chosen wording (29 July 2026), from three options.
     /// </remarks>
+    /// <summary>
+    /// The pane's line when the list is shorter than the count title history keeps for the game
+    /// (0.54.49; owner-found 8 September 2026 on Gears of War 4, an Xbox One title told it was
+    /// an "Xbox 360 list"). Only the legacy route's list — earned records only, by that
+    /// endpoint's nature — is a 360 list, and only then is the earned count the row count. A
+    /// modern list that is complete by its own paging and still shorter is the achievements
+    /// service listing fewer than the history counts (content removed or unavailable), so the
+    /// line says that, and the history's total stays (the no-shrink rule).
+    /// </summary>
+    public static string ShortListLine(string gameName, bool legacyList, int shown, int unlocked, int historyTotal) =>
+        legacyList
+            ? $"{gameName}: showing only your {unlocked} earned achievements. The full Xbox 360 list ({historyTotal} total) isn't available from the data source."
+            : $"{gameName}: showing the {shown} achievements Xbox still lists for it; your history counts {historyTotal}, so {historyTotal - shown} are no longer listed.";
+
     public static string TrackingNote(bool rtaCovered, int pollSeconds, string? cachedAge)
     {
         if (rtaCovered) return " Tracking unlocks in real time.";

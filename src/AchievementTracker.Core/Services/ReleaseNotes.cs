@@ -155,6 +155,18 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.54.49 — an Xbox One title with fewer listed achievements than its history counts was
+        // called an Xbox 360 list and cost two calls per open (owner-found 8 September 2026).
+        new ReleaseNote(
+            "0.54.49",
+            new DateOnly(2026, 9, 8),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("An Xbox game whose achievements list is shorter than the count in your Xbox history is no longer called an \"Xbox 360 list\". Gears of War 4 lists 165 achievements while the history counts 200; the line used to claim an Xbox 360 list of only your earned achievements, and every opening of the game spent two extra requests looking for a 360 list that does not exist. The line now says how many the service still lists and how many the history counts beyond that, and the extra requests are gone. Real Xbox 360 games are unchanged.", InTesting: true),
+            ],
+            Improvements: []),
+
         // 0.54.48 — the sorter orders the groups (his ask, 8 September 2026: the oldest DLC at the
         // top, the newest at the bottom, done in the popup); schema v19.
         new ReleaseNote(
