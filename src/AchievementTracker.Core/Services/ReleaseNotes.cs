@@ -172,7 +172,7 @@ public static class ReleaseNotes
             Features: [],
             Fixes:
             [
-                new NoteItem("The platform ages at the bottom left no longer say \"Last achievement sync: never\" after a launch; they start from the last time the app actually checked.", InTesting: true),
+                new NoteItem("The platform ages at the bottom left no longer say \"Last achievement sync: never\" after a launch; they start from the last time the app actually checked."),
             ],
             Improvements: []),
 
@@ -184,7 +184,7 @@ public static class ReleaseNotes
             Features: [],
             Fixes:
             [
-                new NoteItem("The \"Last backup\" line in Settings sits under the backup row again instead of below the screenshot folder.", InTesting: true),
+                new NoteItem("The \"Last backup\" line in Settings sits under the backup row again instead of below the screenshot folder."),
             ],
             Improvements: []),
 
@@ -220,7 +220,7 @@ public static class ReleaseNotes
             Features: [],
             Fixes:
             [
-                new NoteItem("Saving app-only settings no longer reloads every platform, so the Settings button is back in a second. Platform changes still reload as before.", InTesting: true),
+                new NoteItem("Saving app-only settings no longer reloads every platform, so the Settings button is back in a second. Platform changes still reload as before."),
             ],
             Improvements: []),
 
@@ -244,7 +244,7 @@ public static class ReleaseNotes
             Features: [],
             Fixes:
             [
-                new NoteItem("Games with hundreds of achievements no longer freeze the app for seconds when opened.", InTesting: true),
+                new NoteItem("Games with hundreds of achievements no longer freeze the app for seconds when opened."),
             ],
             Improvements: []),
 
@@ -268,7 +268,7 @@ public static class ReleaseNotes
             Features: [],
             Fixes:
             [
-                new NoteItem("The recap card's all-time figures shrink to fit instead of running off the card.", InTesting: true),
+                new NoteItem("The recap card's all-time figures shrink to fit instead of running off the card."),
             ],
             Improvements: []),
 
@@ -292,7 +292,7 @@ public static class ReleaseNotes
             Features: [],
             Fixes:
             [
-                new NoteItem("An Xbox One game with fewer listed achievements than its history counts is no longer called an Xbox 360 list, and no longer costs two extra requests.", InTesting: true),
+                new NoteItem("An Xbox One game with fewer listed achievements than its history counts is no longer called an Xbox 360 list, and no longer costs two extra requests."),
             ],
             Improvements: []),
 
@@ -316,11 +316,11 @@ public static class ReleaseNotes
             Features: [],
             Fixes:
             [
-                new NoteItem("Hovering an achievement in the DLC sorter no longer shows an empty tooltip.", InTesting: true),
+                new NoteItem("Hovering an achievement in the DLC sorter no longer shows an empty tooltip."),
             ],
             Improvements:
             [
-                new NoteItem("The DLC sorter's rows are striped, sorted A to Z, and filtered by a Find box.", InTesting: true),
+                new NoteItem("The DLC sorter's rows are striped, sorted A to Z, and filtered by a Find box."),
             ]),
 
         // 0.54.46 — a Steam store that does not answer no longer opens a blank sorter, and the
@@ -382,7 +382,7 @@ public static class ReleaseNotes
             new DateOnly(2026, 9, 7),
             Features:
             [
-                new NoteItem("Sort a Steam game's achievements into DLC groups: new achievements are placed by the store's DLC releases, and nothing changes until you Confirm.", InTesting: true),
+                new NoteItem("Sort a Steam game's achievements into DLC groups: new achievements are placed by the store's DLC releases, and nothing changes until you Confirm."),
             ],
             Fixes: [],
             Improvements: []),
@@ -420,7 +420,7 @@ public static class ReleaseNotes
             Features: [],
             Fixes:
             [
-                new NoteItem("The Game recap button sits after the progress bar, and the play-time figures are back where they were.", InTesting: true),
+                new NoteItem("The Game recap button sits after the progress bar, and the play-time figures are back where they were."),
             ],
             Improvements: []),
 
@@ -432,7 +432,7 @@ public static class ReleaseNotes
             Features: [],
             Fixes:
             [
-                new NoteItem("On the game recap card each label sits above its value, so long dates and large scores no longer overlap.", InTesting: true),
+                new NoteItem("On the game recap card each label sits above its value, so long dates and large scores no longer overlap."),
             ],
             Improvements: []),
 
@@ -443,7 +443,7 @@ public static class ReleaseNotes
             new DateOnly(2026, 9, 7),
             Features:
             [
-                new NoteItem("Game recap: a shareable card for any game, with completion, unlocks, play time and first and last unlock. Copy it or save it as a PNG.", InTesting: true),
+                new NoteItem("Game recap: a shareable card for any game, with completion, unlocks, play time and first and last unlock. Copy it or save it as a PNG."),
             ],
             Fixes: [],
             Improvements: []),
@@ -481,7 +481,7 @@ public static class ReleaseNotes
             Fixes: [],
             Improvements:
             [
-                new NoteItem("Session summary cards follow your theme, light or dark, and redraw when you change a colour.", InTesting: true),
+                new NoteItem("Session summary cards follow your theme, light or dark, and redraw when you change a colour."),
             ]),
 
         // 0.54.33 — the recap heal after every library sync (User Request 5 of 23 August
@@ -493,7 +493,7 @@ public static class ReleaseNotes
             Fixes: [],
             Improvements:
             [
-                new NoteItem("Session summaries refresh after a library Sync, so a card waiting for play time or artwork no longer needs a restart.", InTesting: true),
+                new NoteItem("Session summaries refresh after a library Sync, so a card waiting for play time or artwork no longer needs a restart."),
             ]),
 
         // 0.54.32 — Xbox artwork at discovery (owner direction, 5 September 2026: box art
@@ -517,7 +517,7 @@ public static class ReleaseNotes
             Fixes: [],
             Improvements:
             [
-                new NoteItem("Colour changes in Settings now preview in full as you pick them, text included, with no restart needed.", InTesting: true),
+                new NoteItem("Colour changes in Settings now preview in full as you pick them, text included, with no restart needed."),
             ]),
 
         // 0.54.30 — light mode by the brightness rule (owner decision, 5 September 2026:
@@ -528,7 +528,7 @@ public static class ReleaseNotes
             new DateOnly(2026, 9, 5),
             Features:
             [
-                new NoteItem("Light backgrounds now work: a light colour switches the text and accents to readable dark versions. A Light swatch is there to try.", InTesting: true),
+                new NoteItem("Light backgrounds now work: a light colour switches the text and accents to readable dark versions. A Light swatch is there to try."),
             ],
             Fixes: [],
             Improvements: []),
@@ -543,7 +543,7 @@ public static class ReleaseNotes
             Fixes: [],
             Improvements:
             [
-                new NoteItem("Tooltips and the app's own messages match the theme, and message buttons say what they do, such as Restore or Delete.", InTesting: true),
+                new NoteItem("Tooltips and the app's own messages match the theme, and message buttons say what they do, such as Restore or Delete."),
             ]),
 
         // 0.54.28 — account completion as its own column (owner request, 31 August 2026,
@@ -557,7 +557,7 @@ public static class ReleaseNotes
             Fixes: [],
             Improvements:
             [
-                new NoteItem("The Stats totals table is now Account overview, with a completion column; hover its bar for the unlocks to the next whole percent.", InTesting: true),
+                new NoteItem("The Stats totals table is now Account overview, with a completion column; hover its bar for the unlocks to the next whole percent."),
             ]),
 
         // 0.54.26 — the Microsoft Store on the console (owner report, 4 September 2026:
@@ -718,7 +718,7 @@ public static class ReleaseNotes
             Features: [],
             Fixes:
             [
-                new NoteItem("A game you play for the first time is no longer labelled Xbox 360 on its session summary when it is not one.", InTesting: true),
+                new NoteItem("A game you play for the first time is no longer labelled Xbox 360 on its session summary when it is not one."),
             ],
             Improvements: []),
 
@@ -802,7 +802,7 @@ public static class ReleaseNotes
             Features: [],
             Fixes:
             [
-                new NoteItem("A brief hiccup in PlayStation presence no longer looks like you quit the game.", InTesting: true),
+                new NoteItem("A brief hiccup in PlayStation presence no longer looks like you quit the game."),
             ],
             Improvements: []),
         new ReleaseNote(
@@ -811,7 +811,7 @@ public static class ReleaseNotes
             Features: [],
             Fixes:
             [
-                new NoteItem("A brief hiccup in Xbox presence no longer looks like you quit the game, so a session summary can no longer appear while you are still playing.", InTesting: true),
+                new NoteItem("A brief hiccup in Xbox presence no longer looks like you quit the game, so a session summary can no longer appear while you are still playing."),
             ],
             Improvements: []),
         new ReleaseNote(
@@ -820,7 +820,7 @@ public static class ReleaseNotes
             Features: [],
             Fixes:
             [
-                new NoteItem("The Xbox real-time sign-in offered during first-run setup now actually saves. It never worked, in any build from 0.53.8 onward.", InTesting: true),
+                new NoteItem("The Xbox real-time sign-in offered during first-run setup now actually saves. It never worked, in any build from 0.53.8 onward."),
             ],
             Improvements: []),
         new ReleaseNote(
@@ -829,7 +829,7 @@ public static class ReleaseNotes
             Features: [],
             Fixes:
             [
-                new NoteItem("Steam setup now detects private game details, and links straight to your privacy page instead of reporting a working connection and leaving your library empty.", InTesting: true),
+                new NoteItem("Steam setup now detects private game details, and links straight to your privacy page instead of reporting a working connection and leaving your library empty."),
             ],
             Improvements: []),
 
@@ -872,7 +872,7 @@ public static class ReleaseNotes
             new DateOnly(2026, 8, 14),
             Features:
             [
-                new NoteItem("A sync that finishes with games it could not fetch now says how many failed and how many worked.", InTesting: true),
+                new NoteItem("A sync that finishes with games it could not fetch now says how many failed and how many worked."),
             ],
             Fixes: [],
             Improvements: []),
