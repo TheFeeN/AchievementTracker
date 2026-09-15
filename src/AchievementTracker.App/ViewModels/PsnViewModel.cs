@@ -265,6 +265,14 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
     private readonly SyncActivityTimestamps _syncActivity = new();
     private string? _syncAccountId;
 
+    /// <summary>The status-bar ages start from the cache's stamps (0.54.60); see the Xbox twin.</summary>
+    private void SeedSyncAgesFromCache()
+    {
+        if (_cache is null || _settings.PsnAccountId is null) return;
+        _syncActivity.SeedFrom(_cache.GetSyncStamps(null, null, _settings.PsnAccountId)
+            .FirstOrDefault(stamp => stamp.Platform == "PlayStation"));
+    }
+
     private void MarkAccountRefreshed()
     {
         _syncActivity.MarkAccount(DateTimeOffset.UtcNow);
@@ -380,8 +388,9 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
         if (!string.Equals(_syncAccountId, _settings.PsnAccountId, StringComparison.Ordinal))
         {
             _syncActivity.Reset();
-            UpdateRefreshText();
             _syncAccountId = _settings.PsnAccountId;
+            SeedSyncAgesFromCache();
+            UpdateRefreshText();
         }
         IsAutoSyncPaused = _settings.PsnAutoSyncPaused;
         ConnectionAlert = ""; // a fresh (re)configuration clears the renewal reminder

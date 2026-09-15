@@ -341,6 +341,18 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
     /// </summary>
     private string? _busyStatusBase;
 
+    /// <summary>
+    /// The status-bar ages start from what the cache remembers (0.54.60), the same stamps the
+    /// Health page reads, so a fresh launch says when the achievements were last checked
+    /// instead of "never" until the next check happens to run.
+    /// </summary>
+    private void SeedSyncAgesFromCache()
+    {
+        if (_cache is null || _settings.XboxXuid is null) return;
+        _syncActivity.SeedFrom(_cache.GetSyncStamps(null, _settings.XboxXuid, null)
+            .FirstOrDefault(stamp => stamp.Platform == "Xbox"));
+    }
+
     private void MarkAccountRefreshed()
     {
         _syncActivity.MarkAccount(DateTimeOffset.UtcNow);
@@ -495,8 +507,9 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         if (!string.Equals(_syncAccountId, _settings.XboxXuid, StringComparison.Ordinal))
         {
             _syncActivity.Reset();
-            UpdateRefreshText();
             _syncAccountId = _settings.XboxXuid;
+            SeedSyncAgesFromCache();
+            UpdateRefreshText();
         }
         IsAutoSyncPaused = _settings.XboxAutoSyncPaused;
         ConnectionAlert = ""; // a fresh (re)configuration clears the renew prompt

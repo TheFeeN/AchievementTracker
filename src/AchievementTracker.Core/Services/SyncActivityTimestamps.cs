@@ -17,6 +17,25 @@ public sealed class SyncActivityTimestamps
 
     public void MarkAchievements(DateTimeOffset at) => Achievements = at;
 
+    /// <summary>
+    /// Fills the stamps from what the cache remembers (0.54.60; owner-reported 15 September
+    /// 2026: every launch showed "Last achievement sync: never" in the status-bar tooltip while
+    /// the Health page, reading the cache, knew exactly when it was). A seed never moves a
+    /// stamp backwards: a live mark already newer than the cache's value stays.
+    /// </summary>
+    public void Seed(DateTimeOffset? account, DateTimeOffset? achievements)
+    {
+        if (account is { } a && (Account is null || a > Account)) Account = a;
+        if (achievements is { } b && (Achievements is null || b > Achievements)) Achievements = b;
+    }
+
+    /// <summary>The cache's newest library and per-game stamps for one platform, as a seed.</summary>
+    public void SeedFrom(HealthSyncStamp? stamp)
+    {
+        if (stamp is null) return;
+        Seed(stamp.LibrarySynced, stamp.StateSynced);
+    }
+
     public void Reset()
     {
         Account = null;

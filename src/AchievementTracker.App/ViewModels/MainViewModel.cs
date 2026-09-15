@@ -249,6 +249,14 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     private readonly SyncActivityTimestamps _steamSyncActivity = new();
     private string? _steamSyncAccountId;
 
+    /// <summary>The status-bar ages start from the cache's stamps (0.54.60); see the Xbox twin.</summary>
+    private void SeedSteamSyncAgesFromCache()
+    {
+        if (_cache is null || _settings.SteamId64 is null) return;
+        _steamSyncActivity.SeedFrom(_cache.GetSyncStamps(_settings.SteamId64, null, null)
+            .FirstOrDefault(stamp => stamp.Platform == "Steam"));
+    }
+
     private void MarkSteamAccountRefreshed()
     {
         _steamSyncActivity.MarkAccount(DateTimeOffset.UtcNow);
@@ -578,8 +586,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         if (!string.Equals(_steamSyncAccountId, _settings.SteamId64, StringComparison.Ordinal))
         {
             _steamSyncActivity.Reset();
-            UpdateSteamRefreshText();
             _steamSyncAccountId = _settings.SteamId64;
+            SeedSteamSyncAgesFromCache();
+            UpdateSteamRefreshText();
             _provisionalSteamUnlocks.Clear();
         }
         // Buffered UI state belongs to the previously configured Steam account.

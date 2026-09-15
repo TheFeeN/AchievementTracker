@@ -164,6 +164,18 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.54.60 — the status-bar sync ages start from the cache (owner-reported 15 September 2026:
+        // every launch said "Last achievement sync: never" while the Health page knew).
+        new ReleaseNote(
+            "0.54.60",
+            new DateOnly(2026, 9, 15),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("The platform ages at the bottom left no longer say \"Last achievement sync: never\" after a launch; they start from the last time the app actually checked.", InTesting: true),
+            ],
+            Improvements: []),
+
         // 0.54.59 — the "Last backup" line had drifted below the screenshot folder (owner-reported
         // 15 September 2026, with a screenshot).
         new ReleaseNote(

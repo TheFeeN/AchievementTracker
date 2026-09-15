@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.54.59`, 15 September 2026.**
+**Latest build: `0.54.60`, 15 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -158,6 +158,15 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.54.60`) **The platform sync ages start from the cache**
+
+  Hovering a platform's age at the bottom left showed "Last achievement sync: never" after
+  every launch, and stayed that way until the next check happened to run, while the Health
+  page in Settings could already say when the last check was. The tooltip now starts from
+  the same stamps the Health page reads: the newest library sync and the newest per-game
+  check the cache holds for your account. A check that runs later still updates it as
+  before, and a live check is never overwritten by an older cached stamp.
 
 - (`0.54.59`) **The "Last backup" line is back under the backup row**
 

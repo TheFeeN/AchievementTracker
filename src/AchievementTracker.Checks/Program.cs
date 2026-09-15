@@ -625,7 +625,7 @@ internal static partial class Program
         Equal(1234, account.Gamerscore);
     }
 
-    private static Task CheckSyncActivityTimestampsAsync()
+    private static async Task CheckSyncActivityTimestampsAsync()
     {
         var activity = new SyncActivityTimestamps();
         Equal(null, activity.Latest);
@@ -648,7 +648,80 @@ internal static partial class Program
         Equal(null, activity.Account);
         Equal(null, activity.Achievements);
         Equal(null, activity.Latest);
-        return Task.CompletedTask;
+
+        // 0.54.60 (owner-reported 15 September 2026: every launch said "Last achievement sync:
+        // never" while the Health page knew): the cache's stamps seed the ages. A seed fills a
+        // blank, never moves a newer live mark backwards, and a null seed changes nothing.
+        var cached = DateTimeOffset.UtcNow.AddHours(-3);
+        activity.SeedFrom(new HealthSyncStamp("Xbox", cached, cached.AddMinutes(5)));
+        Equal(cached, activity.Account);
+        Equal(cached.AddMinutes(5), activity.Achievements);
+        activity.MarkAchievements(newerAccount);
+        activity.Seed(cached.AddHours(-1), cached);
+        Equal(cached, activity.Account);              // an older seed leaves the newer stamp
+        Equal(newerAccount, activity.Achievements);  // a live mark outranks the cache
+        activity.SeedFrom(null);
+        activity.Seed(null, null);
+        Equal(cached, activity.Account);
+        Equal(newerAccount, activity.Achievements);
+        // Each platform seeds inside its account-change block, after the reset and before the
+        // first render, from the same GetSyncStamps the Health page reads.
+        var viewModels = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels");
+        foreach (var (file, seedCall, platform) in new[]
+        {
+            ("XboxViewModel.cs", "SeedSyncAgesFromCache();", "\"Xbox\""),
+            ("PsnViewModel.cs", "SeedSyncAgesFromCache();", "\"PlayStation\""),
+            ("MainViewModel.cs", "SeedSteamSyncAgesFromCache();", "\"Steam\""),
+        })
+        {
+            var source = File.ReadAllText(Path.Combine(viewModels, file));
+            var seedAt = source.IndexOf(seedCall, StringComparison.Ordinal);
+            True(seedAt > 0);
+            var resetAt = source.LastIndexOf("yncActivity.Reset();", seedAt, StringComparison.Ordinal);
+            var renderAt = source.IndexOf("RefreshText();", seedAt, StringComparison.Ordinal);
+            True(resetAt > 0 && seedAt - resetAt < 200 && renderAt > seedAt && renderAt - seedAt < 80);
+            True(source.Contains($".FirstOrDefault(stamp => stamp.Platform == {platform})", StringComparison.Ordinal));
+        }
+
+        // Behaviour, on a real Xbox view model (the reported surface): a cache holding a title
+        // synced two hours ago and its achievements checked an hour ago, a paused configure
+        // (no network beyond the fake handler), and the tooltip reads both ages at once rather
+        // than "never" until the next check. The source pins above cannot see a seed that is
+        // called and then does nothing; this can.
+        await RunOnDispatcherAsync(() => WithCacheAsync(async cache =>
+        {
+            const string xuid = "123456";
+            cache.UpsertXboxGames(xuid, [new XboxGame("t1", "Game", null, null, 0, 1, 0, 10)]);
+            var def = new XboxAchievementDef("1", "scid", "One", "", "", false, "", 10, null);
+            cache.SaveXboxSnapshot(xuid, new XboxSnapshot("t1", [def],
+                new Dictionary<string, XboxAchievementState>
+                {
+                    ["scid:1"] = new("1", "scid", "notStarted", null, null, null),
+                },
+                DateTimeOffset.UtcNow));
+            var stamp = cache.GetSyncStamps(null, xuid, null).Single(s => s.Platform == "Xbox");
+            True(stamp.LibrarySynced is not null && stamp.StateSynced is not null);
+
+            var settings = new AppSettings { XboxXuid = xuid, XboxGamertag = "Tester", XboxAutoSyncPaused = true };
+            SettingsStore.SetXboxApiKey(settings, "key");
+            var handler = new PathRoutedJsonHandler(static path =>
+                path.Contains("/rta", StringComparison.OrdinalIgnoreCase)
+                    ? """{"content":{"nonce":"NONCE-1"},"code":200}"""
+                    : """{"content":{"titles":[]},"code":200}""");
+            await using var xbox = new XboxViewModel
+            {
+                ClientFactory = _ => new OpenXblClient(new HttpClient(handler), "key",
+                    new XboxRequestScheduler(burstCapacity: 1000, requestsPerHour: 1_000_000)),
+                PresenceSocketFactory = () => new FakeRtaSocket(),
+                NowPlayingToastPresenter = static (_, _, _, _) => { },
+            };
+            True(xbox.LastRefreshToolTip.Contains("Last achievement sync: never", StringComparison.Ordinal));
+            await xbox.InitializeAsync(settings, cache);
+            True(!xbox.LastRefreshToolTip.Contains("never", StringComparison.Ordinal));
+            True(xbox.LastRefreshToolTip.Contains("Last achievement sync: ", StringComparison.Ordinal));
+            True(xbox.LastRefreshToolTip.Contains("Last account/library sync: ", StringComparison.Ordinal));
+            True(!string.Equals("never", xbox.LastRefreshText, StringComparison.Ordinal));
+        }));
     }
 
     private static Task CheckPlatformTerminologyAsync()
