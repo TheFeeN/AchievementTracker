@@ -993,6 +993,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     private async Task OpenSettings()
     {
         if (SettingsHost is not { } host) return;
+        // Before the panel exists: it edits this very object in place, so a later snapshot
+        // would already carry the Save (0.54.55).
+        var settingsBefore = SettingsChange.Snapshot(_settings);
         var panel = new Views.SettingsPanel(
             _settings, ListUnresolvedSteamGames, SetSteamAchievementSkip,
             healthReport: BuildHealthReport,
@@ -1007,7 +1010,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         if (ThemeManager.Current != paletteBefore) RefreshRecapHistory();
         if (!saved && !panel.HasSaved) return;
 
-        await ReloadAfterSettingsChangeAsync();
+        await ReloadAfterSettingsChangeAsync(settingsBefore);
     }
 
     /// <summary>
@@ -1015,11 +1018,30 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     /// them. Shared by the Settings panel and the first-run wizard: the wizard saves settings
     /// itself, and without this a platform connected during setup would not appear until the app
     /// was restarted.
+    /// <para>
+    /// 0.54.55 (owner design, 15 September 2026): given the snapshot taken before the drawer
+    /// opened, a Save whose every changed field is app-only skips the platform half — no cache
+    /// re-open, no Xbox or PlayStation reconfigure, no Steam reload, no watcher or sync restart —
+    /// because those awaited library syncs were holding the Settings button for the length of an
+    /// Xbox sync. The wizard passes no snapshot and always takes the full path.
+    /// </para>
     /// </summary>
-    private async Task ReloadAfterSettingsChangeAsync()
+    internal async Task ReloadAfterSettingsChangeAsync(string? settingsBefore = null)
     {
+        var reloaded = SettingsStore.Load();
+        if (settingsBefore is not null)
+        {
+            var changed = SettingsChange.ChangedFields(settingsBefore, SettingsChange.Snapshot(reloaded));
+            if (!SettingsChange.NeedsPlatformReconfigure(changed))
+            {
+                AdoptAppOnlySettings(reloaded);
+                DiagnosticLog.Current.WriteNote("Application", "Settings.Reload",
+                    $"app-only change ({changed.Count} field(s)); platforms kept as they were");
+                return;
+            }
+        }
         _foregroundLoad.CancelCurrent();
-        _settings = SettingsStore.Load();
+        _settings = reloaded;
         // Re-open storage so a Steam account validated in this settings session
         // can immediately adopt an unmigrated legacy cache without an app restart.
         _cache = new CacheDb(AppPaths.CacheDbPath, _settings.SteamId64);
@@ -1067,6 +1089,20 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         }
         Configure(apiKey);
         await LoadLibraryAsync();
+    }
+
+    /// <summary>
+    /// The app-only half of a settings reload (0.54.55): the fresh object goes to everyone who
+    /// holds one, the notification and startup preferences apply, and Stats re-points (its
+    /// re-configure repaints the visible tab). Nothing platform-side is touched.
+    /// </summary>
+    private void AdoptAppOnlySettings(AppSettings settings)
+    {
+        _settings = settings;
+        ApplyNotificationPreferences();
+        if (_cache is { } cache) Stats.Configure(_settings, cache);
+        Xbox.AdoptSettings(settings);
+        Psn.AdoptSettings(settings);
     }
 
     private async Task LoadLibraryAsync()

@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.54.54`, 15 September 2026.**
+**Latest build: `0.54.55`, 15 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -158,6 +158,17 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.54.55`) **Saving an app-only setting no longer re-syncs every platform**
+
+  Every Save in Settings used to reload all three platforms, including a full Xbox and
+  PlayStation library sync, and the Settings button stayed greyed until they finished:
+  around fifteen seconds with a large Xbox library. A Save that changed only app settings,
+  such as colours, notifications, recap options, backups or Start with Windows, now applies
+  those and leaves the platforms exactly as they were, so the button is back in well under a
+  second. Any change to a Steam, Xbox or PlayStation setting, including connecting or
+  disconnecting an account, still reloads that platform as before. The diagnostics log
+  records a Settings.Reload line when the platforms were kept.
 
 - (`0.54.54`) **Start with Windows**
 

@@ -2099,8 +2099,12 @@ internal static partial class Program
         // never called again.
         var mainVm = File.ReadAllText(Path.Combine(
             FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
-        var openSettings = mainVm[mainVm.IndexOf("_settings = SettingsStore.Load();", StringComparison.Ordinal)..];
+        // 0.54.55: the reload reads once into `reloaded` and assigns it on the full path; the
+        // app-only path re-points Stats through AdoptAppOnlySettings instead.
+        var openSettings = mainVm[mainVm.IndexOf("_settings = reloaded;", StringComparison.Ordinal)..];
         True(openSettings.IndexOf("Stats.Configure(_settings, _cache);", StringComparison.Ordinal) >= 0);
+        var adopt = mainVm[mainVm.IndexOf("private void AdoptAppOnlySettings(AppSettings settings)", StringComparison.Ordinal)..];
+        True(adopt.IndexOf("Stats.Configure(_settings, cache);", StringComparison.Ordinal) >= 0);
     }
 
     // verify-settings-stats finding 1 (30 July 2026, CONFIRMED medium — 0.48.30): 0.48.21

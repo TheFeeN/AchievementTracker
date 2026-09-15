@@ -441,6 +441,13 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         }
     }
 
+    /// <summary>
+    /// Takes the freshly loaded settings object without reconfiguring (0.54.55): for a Save
+    /// that changed nothing Xbox reads. Every Xbox field this class consults is platform-owned,
+    /// so an app-only Save leaves every value it holds the same; only the reference moves.
+    /// </summary>
+    internal void AdoptSettings(AppSettings settings) => _settings = settings;
+
     public async Task ReconfigureAsync(AppSettings settings)
     {
         _foregroundLoad.CancelCurrent();

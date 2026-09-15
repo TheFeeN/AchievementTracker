@@ -326,6 +326,12 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
         }
     }
 
+    /// <summary>
+    /// Takes the freshly loaded settings object without reconfiguring (0.54.55): for a Save
+    /// that changed nothing PlayStation reads. Only the reference moves; see the Xbox twin.
+    /// </summary>
+    internal void AdoptSettings(AppSettings settings) => _settings = settings;
+
     public async Task ReconfigureAsync(AppSettings settings)
     {
         _foregroundLoad.CancelCurrent();

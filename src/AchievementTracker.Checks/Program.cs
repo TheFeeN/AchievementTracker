@@ -453,6 +453,7 @@ internal static partial class Program
             ("The Xbox sorter opens from a header, the game row and the automatic offer, plans from the twin's store list, applies on Confirm and ranks the list", CheckXboxDlcSorterSurfacesAsync),
             ("The achievement lists virtualise their rows when grouped, recycle containers, share one row menu, and time their paints", CheckAchievementListsVirtualiseWhenGroupedAsync),
             ("Start with Windows is a published build's own path under the user's Run key, healed at launch, removed when off, and untouched by a Debug build", CheckStartWithWindowsAsync),
+            ("A Save that changed only app settings keeps the platforms as they were, and any platform field still reconfigures", CheckAppOnlySettingsSaveKeepsPlatformsAsync),
             ("Xbox progress reads the requirement's rule: a par time is lower-is-better and a many-part achievement counts parts met", CheckXboxProgressRuleAsync),
             ("The recap card's all-time tiles shrink to fit rather than run off the card", CheckRecapCardTilesFitAsync),
             ("A completion span is bookended honestly, and a platinum ends its own run", CheckUnlockSpanBookendsAsync),
@@ -19642,6 +19643,120 @@ internal static partial class Program
         True(settingsCode.Contains("if (WindowsStartup.IsPublishedBuild)\r\n            _settings.StartWithWindows = StartWithWindowsBox.IsChecked == true;", StringComparison.Ordinal)
             || settingsCode.Contains("if (WindowsStartup.IsPublishedBuild)\n            _settings.StartWithWindows = StartWithWindowsBox.IsChecked == true;", StringComparison.Ordinal));
         return Task.CompletedTask;
+    }
+
+    // 0.54.55 — owner report 15 September 2026 on the 0.54.54 publish build: "that save and then
+    // cancel out of the settings took a LONG time to clear, the settings option was greyed out for
+    // i'd say close to 10 seconds." The log: Startup.Register instant, then the standard post-Save
+    // reload awaiting Xbox Library.Sync (12,193 ms), PSN Library.Sync (2,637 ms) and the Steam
+    // reload, with OpenSettings (an async command, disabled while running) holding the button for
+    // all of it. His design: "if nothing has been changed on them, then there is no need to have
+    // them reconfigure." The safe shape is an ALLOWLIST of app-only fields: a forgotten field costs
+    // one needless reconfigure, never a platform on stale settings.
+    private static async Task CheckAppOnlySettingsSaveKeepsPlatformsAsync()
+    {
+        // Every allowlisted name is a real serialised field (a rename would silently drop one).
+        var serialised = JsonDocument.Parse(SettingsChange.Snapshot(new AppSettings()))
+            .RootElement.EnumerateObject().Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
+        foreach (var field in SettingsChange.AppOnlyFields) True(serialised.Contains(field));
+        // And no credential, account, poll, filter or pause field is on it.
+        foreach (var platformField in new[]
+        {
+            nameof(AppSettings.SteamId64), nameof(AppSettings.ApiKeyProtected), nameof(AppSettings.SteamAccountInput),
+            nameof(AppSettings.PollIntervalSeconds), nameof(AppSettings.SteamLocalMode),
+            nameof(AppSettings.SteamShowOnlyAchievementGames), nameof(AppSettings.SteamHideInactiveGames),
+            nameof(AppSettings.SteamShowHiddenNames), nameof(AppSettings.XboxApiKeyProtected),
+            nameof(AppSettings.XboxXuid), nameof(AppSettings.XboxGamertag), nameof(AppSettings.XboxPollIntervalSeconds),
+            nameof(AppSettings.XboxAutoSyncPaused), nameof(AppSettings.XboxShowOnlyAchievementGames),
+            nameof(AppSettings.XboxHideInactiveTitles), nameof(AppSettings.XboxShowHiddenNames),
+            nameof(AppSettings.XboxHidePlayStationPresence), nameof(AppSettings.XboxLiveRefreshTokenProtected),
+            nameof(AppSettings.XboxRtaEnabled), nameof(AppSettings.XboxRtaWasConnected),
+            nameof(AppSettings.PsnNpssoProtected), nameof(AppSettings.PsnAccountId), nameof(AppSettings.PsnOnlineId),
+            nameof(AppSettings.PsnPollIntervalSeconds), nameof(AppSettings.PsnAutoSyncPaused),
+            nameof(AppSettings.PsnShowOnlyTrophyGames), nameof(AppSettings.PsnHideInactiveGames),
+            nameof(AppSettings.PsnShowHiddenNames), nameof(AppSettings.OnboardingSkipped),
+        })
+            True(!SettingsChange.AppOnlyFields.Contains(platformField));
+
+        // The diff: names of the fields whose values differ, nothing else.
+        var baseline = SettingsChange.Snapshot(new AppSettings());
+        Equal(0, SettingsChange.ChangedFields(baseline, baseline).Count);
+        var appOnly = SettingsChange.ChangedFields(baseline, SettingsChange.Snapshot(new AppSettings
+        {
+            StartWithWindows = true, UnlockBannerSeconds = 25, AccentColor = "#66C0F4",
+        }));
+        Equal(3, appOnly.Count);
+        True(appOnly.SequenceEqual(new[] { "AccentColor", "StartWithWindows", "UnlockBannerSeconds" }));
+        True(!SettingsChange.NeedsPlatformReconfigure(appOnly));
+        True(!SettingsChange.NeedsPlatformReconfigure([]));
+        // One platform field among app-only ones is enough.
+        var mixed = SettingsChange.ChangedFields(baseline, SettingsChange.Snapshot(new AppSettings
+        {
+            StartWithWindows = true, XboxPollIntervalSeconds = 90,
+        }));
+        Equal(2, mixed.Count);
+        True(SettingsChange.NeedsPlatformReconfigure(mixed));
+        // A connect changes the derived flags too; they are not app-only, so they reconfigure.
+        var connect = SettingsChange.ChangedFields(baseline, SettingsChange.Snapshot(new AppSettings
+        {
+            XboxXuid = "xuid", XboxApiKeyProtected = "key",
+        }));
+        True(connect.Contains("IsXboxConfigured") && connect.Contains("HasNoPlatformConnected"));
+        True(SettingsChange.NeedsPlatformReconfigure(connect));
+        // A sync writing its own display cache while the drawer is open does not force a reload.
+        True(!SettingsChange.NeedsPlatformReconfigure(SettingsChange.ChangedFields(baseline,
+            SettingsChange.Snapshot(new AppSettings { XboxGamerscore = 343005, PsnBronzeTrophies = 12 }))));
+
+        // Behaviour, on the real reload (the quarantined settings file is the store): an app-only
+        // Save leaves every platform's state as it was and hands out the fresh object; a platform
+        // field takes the full path, which rewrites the platforms' status lines. The wizard's
+        // call (no snapshot) always takes the full path.
+        var initial = new AppSettings { UnlockBannerSeconds = 10 };
+        SettingsStore.Save(initial);
+        await using var vm = new MainViewModel();
+        vm.ConfigureSettingsForChecks(SettingsStore.Load());
+        vm.Xbox.NowPlayingToastPresenter = static (_, _, _, _) => { };
+        vm.Psn.NowPlayingToastPresenter = static (_, _, _, _) => { };
+        var before = SettingsChange.Snapshot(SettingsStore.Load());
+        var edited = SettingsStore.Load();
+        edited.UnlockBannerSeconds = 25;
+        edited.StartWithWindows = true;
+        SettingsStore.Save(edited);
+        vm.StatusMessage = "untouched";
+        vm.Xbox.StatusMessage = "untouched";
+        vm.Psn.StatusMessage = "untouched";
+        await vm.ReloadAfterSettingsChangeAsync(before);
+        Equal("untouched", vm.StatusMessage);
+        Equal("untouched", vm.Xbox.StatusMessage);
+        Equal("untouched", vm.Psn.StatusMessage);
+        // The fresh object WAS adopted: the main view model reads the saved values.
+        Equal(25, vm.SettingsForChecks.UnlockBannerSeconds);
+        True(vm.SettingsForChecks.StartWithWindows);
+
+        before = SettingsChange.Snapshot(SettingsStore.Load());
+        edited = SettingsStore.Load();
+        edited.XboxPollIntervalSeconds = 90;
+        SettingsStore.Save(edited);
+        await vm.ReloadAfterSettingsChangeAsync(before);
+        Equal("Xbox not connected.", vm.Xbox.StatusMessage);
+        Equal("PlayStation not connected.", vm.Psn.StatusMessage);
+        True(vm.StatusMessage.StartsWith("Steam not connected.", StringComparison.Ordinal));
+
+        vm.Xbox.StatusMessage = "untouched";
+        await vm.ReloadAfterSettingsChangeAsync();
+        Equal("Xbox not connected.", vm.Xbox.StatusMessage);
+
+        // The wiring: the snapshot is taken BEFORE the panel exists (it edits the live object in
+        // place) and handed to the reload; the wizard passes nothing.
+        var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var main = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"));
+        var snapshotAt = main.IndexOf("var settingsBefore = SettingsChange.Snapshot(_settings);", StringComparison.Ordinal);
+        var panelAt = main.IndexOf("var panel = new Views.SettingsPanel(", StringComparison.Ordinal);
+        True(snapshotAt > 0 && panelAt > snapshotAt);
+        True(main.Contains("await ReloadAfterSettingsChangeAsync(settingsBefore);", StringComparison.Ordinal));
+        True(main.Contains("await ReloadAfterSettingsChangeAsync();", StringComparison.Ordinal));
+        True(main.Contains("Xbox.AdoptSettings(settings);", StringComparison.Ordinal));
+        True(main.Contains("Psn.AdoptSettings(settings);", StringComparison.Ordinal));
     }
 
     /// <summary>The runner's Run-key store (0.54.54): memory only, counting writes and removes.</summary>
