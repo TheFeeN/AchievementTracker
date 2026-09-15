@@ -155,6 +155,43 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.54.56 — an unchanged credential was re-encrypted on every Save (owner-reported
+        // 15 September 2026 on the 0.54.55 publish build: "Still slow"; the log named the cause).
+        new ReleaseNote(
+            "0.54.56",
+            new DateOnly(2026, 9, 15),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("A credential you did not change is no longer re-encrypted on every Save. Windows produces different encrypted bytes each time, so every Save looked like a change to all three accounts and the platforms reloaded regardless; a saved key or token you left alone now keeps its stored bytes, and the quick Save below really is quick. A changed key or token is applied as before.", InTesting: true),
+            ],
+            Improvements: []),
+
+        // 0.54.55 — a Save of an app-only setting reloaded every platform (owner-reported
+        // 15 September 2026 on the 0.54.54 publish build; his design: nothing changed, nothing
+        // reconfigured).
+        new ReleaseNote(
+            "0.54.55",
+            new DateOnly(2026, 9, 15),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("Saving app-only settings no longer re-syncs every platform. Every Save used to reload Steam, Xbox and PlayStation, including a full library sync, and the Settings button stayed greyed until they finished, around fifteen seconds with a large Xbox library. A Save that changed only app settings, such as colours, notifications, recap options, backups or Start with Windows, now applies those and leaves the platforms as they were. Any change to a Steam, Xbox or PlayStation setting, including connecting or disconnecting an account, still reloads that platform.", InTesting: true),
+            ],
+            Improvements: []),
+
+        // 0.54.54 — Start with Windows (owner request 14 September 2026; his decisions 15 September:
+        // a normal window, and only the published build registers itself).
+        new ReleaseNote(
+            "0.54.54",
+            new DateOnly(2026, 9, 15),
+            Features:
+            [
+                new NoteItem("Start with Windows. A new Startup section on the App Settings tab has one option: with it on, the app opens as a normal window when you sign in to Windows. It is registered for your Windows account only, so no administrator rights are needed, and if you later run a newer copy of the app from a different folder with the option on, the registration follows that copy. Turning it off removes it.", InTesting: true),
+            ],
+            Fixes: [],
+            Improvements: []),
+
         // 0.54.53 — big achievement lists stalled the app (owner-reported 7 September 2026 on
         // Idle Slayer's 651 achievements, and Halo MCC on Xbox; measured 8 September).
         new ReleaseNote(
