@@ -1039,6 +1039,10 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                     $"app-only change ({changed.Count} field(s)); platforms kept as they were");
                 return;
             }
+            // Field NAMES only, never values (0.54.56): the 0.54.55 log could not say which field
+            // had forced the full reload, and it turned out to be three re-encrypted credentials.
+            DiagnosticLog.Current.WriteNote("Application", "Settings.Reload",
+                $"full reload; changed: {string.Join(", ", changed)}");
         }
         _foregroundLoad.CancelCurrent();
         _settings = reloaded;

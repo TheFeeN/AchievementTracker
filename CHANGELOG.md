@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.54.55`, 15 September 2026.**
+**Latest build: `0.54.56`, 15 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -158,6 +158,16 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.54.56`) **An unchanged credential is no longer re-encrypted on every Save**
+
+  Every Save re-encrypted the Steam key, the Xbox key and the PlayStation token even when
+  you had not touched them, and Windows produces different encrypted bytes each time. That
+  made every Save look like a credential change, so the previous build's fast path never
+  ran and the platforms reloaded regardless. A credential you did not change now keeps its
+  stored bytes, so a Save of app-only settings really is quick. A changed key or token is
+  encrypted and applied as before. When the platforms do reload, the diagnostics log now
+  names which settings changed (names only, never values).
 
 - (`0.54.55`) **Saving an app-only setting no longer re-syncs every platform**
 

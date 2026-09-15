@@ -544,28 +544,41 @@ public static class SettingsStore
     }
 
     public static void SetApiKey(AppSettings settings, string apiKey) =>
-        settings.ApiKeyProtected = Protect(apiKey);
+        settings.ApiKeyProtected = ProtectIfChanged(settings.ApiKeyProtected, apiKey);
 
     public static string? TryGetApiKey(AppSettings settings) =>
         Unprotect(settings.ApiKeyProtected);
 
     public static void SetXboxApiKey(AppSettings settings, string apiKey) =>
-        settings.XboxApiKeyProtected = Protect(apiKey);
+        settings.XboxApiKeyProtected = ProtectIfChanged(settings.XboxApiKeyProtected, apiKey);
 
     public static string? TryGetXboxApiKey(AppSettings settings) =>
         Unprotect(settings.XboxApiKeyProtected);
 
     public static void SetXboxLiveRefreshToken(AppSettings settings, string refreshToken) =>
-        settings.XboxLiveRefreshTokenProtected = Protect(refreshToken);
+        settings.XboxLiveRefreshTokenProtected = ProtectIfChanged(settings.XboxLiveRefreshTokenProtected, refreshToken);
 
     public static string? TryGetXboxLiveRefreshToken(AppSettings settings) =>
         Unprotect(settings.XboxLiveRefreshTokenProtected);
 
     public static void SetPsnNpsso(AppSettings settings, string npsso) =>
-        settings.PsnNpssoProtected = Protect(npsso);
+        settings.PsnNpssoProtected = ProtectIfChanged(settings.PsnNpssoProtected, npsso);
 
     public static string? TryGetPsnNpsso(AppSettings settings) =>
         Unprotect(settings.PsnNpssoProtected);
+
+    /// <summary>
+    /// Re-encrypts only when the secret actually changed (0.54.56). DPAPI salts every call, so
+    /// protecting the same secret twice yields two different ciphertexts; the Settings panel
+    /// re-applies every credential box on every Save, and until this guard each Save rewrote
+    /// all three protected fields for nothing. That churn defeated the 0.54.55 app-only fast
+    /// path (the diff saw three changed platform fields every time) and, before it, made every
+    /// saved settings.json differ from the last. An unchanged secret keeps its stored bytes.
+    /// </summary>
+    internal static string ProtectIfChanged(string? existingProtected, string secret) =>
+        existingProtected is not null && string.Equals(Unprotect(existingProtected), secret, StringComparison.Ordinal)
+            ? existingProtected
+            : Protect(secret);
 
     private static string Protect(string secret) =>
         Convert.ToBase64String(ProtectedData.Protect(

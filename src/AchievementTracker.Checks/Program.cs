@@ -454,6 +454,7 @@ internal static partial class Program
             ("The achievement lists virtualise their rows when grouped, recycle containers, share one row menu, and time their paints", CheckAchievementListsVirtualiseWhenGroupedAsync),
             ("Start with Windows is a published build's own path under the user's Run key, healed at launch, removed when off, and untouched by a Debug build", CheckStartWithWindowsAsync),
             ("A Save that changed only app settings keeps the platforms as they were, and any platform field still reconfigures", CheckAppOnlySettingsSaveKeepsPlatformsAsync),
+            ("Re-saving an unchanged credential keeps its stored bytes, so a Save that only re-applies the boxes changes nothing", CheckUnchangedCredentialKeepsItsBytesAsync),
             ("Xbox progress reads the requirement's rule: a par time is lower-is-better and a many-part achievement counts parts met", CheckXboxProgressRuleAsync),
             ("The recap card's all-time tiles shrink to fit rather than run off the card", CheckRecapCardTilesFitAsync),
             ("A completion span is bookended honestly, and a platinum ends its own run", CheckUnlockSpanBookendsAsync),
@@ -19757,6 +19758,68 @@ internal static partial class Program
         True(main.Contains("await ReloadAfterSettingsChangeAsync();", StringComparison.Ordinal));
         True(main.Contains("Xbox.AdoptSettings(settings);", StringComparison.Ordinal));
         True(main.Contains("Psn.AdoptSettings(settings);", StringComparison.Ordinal));
+    }
+
+    // 0.54.56 — owner report 15 September 2026 on the 0.54.55 publish build: "Still slow". The log
+    // showed the full reload on both of his Saves and no "platforms kept" note. The panel's Save
+    // re-applies every credential box through SetApiKey / SetXboxApiKey / SetPsnNpsso whether or
+    // not the box changed, and DPAPI salts every call, so all three protected fields changed on
+    // every Save and the 0.54.55 diff was right to reconfigure. The setters now keep the stored
+    // bytes when the secret is the same; the 0.54.55 check missed this because it drove the reload
+    // directly rather than through the panel's Save.
+    private static Task CheckUnchangedCredentialKeepsItsBytesAsync()
+    {
+        var settings = new AppSettings();
+        SettingsStore.SetApiKey(settings, "steam-key");
+        SettingsStore.SetXboxApiKey(settings, "xbox-key");
+        SettingsStore.SetPsnNpsso(settings, "npsso-token");
+        SettingsStore.SetXboxLiveRefreshToken(settings, "refresh-token");
+        var snapshot = SettingsChange.Snapshot(settings);
+        var steam = settings.ApiKeyProtected;
+        var xbox = settings.XboxApiKeyProtected;
+        var psn = settings.PsnNpssoProtected;
+        var rta = settings.XboxLiveRefreshTokenProtected;
+        True(steam is not null && xbox is not null && psn is not null && rta is not null);
+
+        // The same secret again, exactly what a Save with untouched boxes does: byte-identical,
+        // and the settings diff sees nothing.
+        SettingsStore.SetApiKey(settings, "steam-key");
+        SettingsStore.SetXboxApiKey(settings, "xbox-key");
+        SettingsStore.SetPsnNpsso(settings, "npsso-token");
+        SettingsStore.SetXboxLiveRefreshToken(settings, "refresh-token");
+        Equal(steam, settings.ApiKeyProtected);
+        Equal(xbox, settings.XboxApiKeyProtected);
+        Equal(psn, settings.PsnNpssoProtected);
+        Equal(rta, settings.XboxLiveRefreshTokenProtected);
+        Equal(0, SettingsChange.ChangedFields(snapshot, SettingsChange.Snapshot(settings)).Count);
+        Equal("steam-key", SettingsStore.TryGetApiKey(settings));
+        Equal("xbox-key", SettingsStore.TryGetXboxApiKey(settings));
+        Equal("npsso-token", SettingsStore.TryGetPsnNpsso(settings));
+        Equal("refresh-token", SettingsStore.TryGetXboxLiveRefreshToken(settings));
+
+        // A different secret is re-encrypted and reads back as the new one; the diff names the
+        // field, and it is a platform field, so a Save that changed a key still reconfigures.
+        SettingsStore.SetXboxApiKey(settings, "xbox-key-2");
+        True(!string.Equals(xbox, settings.XboxApiKeyProtected, StringComparison.Ordinal));
+        Equal("xbox-key-2", SettingsStore.TryGetXboxApiKey(settings));
+        var changed = SettingsChange.ChangedFields(snapshot, SettingsChange.Snapshot(settings));
+        True(changed.SequenceEqual(new[] { nameof(AppSettings.XboxApiKeyProtected) }));
+        True(SettingsChange.NeedsPlatformReconfigure(changed));
+        // Protecting into an empty slot, and a stored value that is not valid DPAPI, both protect.
+        True(SettingsStore.ProtectIfChanged(null, "fresh") is { Length: > 0 });
+        var replaced = SettingsStore.ProtectIfChanged("bm90LWRwYXBp", "fresh");
+        True(!string.Equals("bm90LWRwYXBp", replaced, StringComparison.Ordinal));
+
+        // The panel's plain Save still re-applies the boxes (that is the path this protects), and
+        // the full reload now names the fields that forced it.
+        var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var panel = File.ReadAllText(Path.Combine(appRoot, "Views", "SettingsPanel.xaml.cs"));
+        True(panel.Contains("SettingsStore.SetApiKey(_settings, apiKey);", StringComparison.Ordinal));
+        True(panel.Contains("SettingsStore.SetXboxApiKey(_settings, xboxKey);", StringComparison.Ordinal));
+        True(panel.Contains("SettingsStore.SetPsnNpsso(_settings, npsso);", StringComparison.Ordinal));
+        var main = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"));
+        True(main.Contains("$\"full reload; changed: {string.Join(\", \", changed)}\"", StringComparison.Ordinal));
+        return Task.CompletedTask;
     }
 
     /// <summary>The runner's Run-key store (0.54.54): memory only, counting writes and removes.</summary>
