@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.54.58`, 15 September 2026.**
+**Latest build: `0.54.59`, 15 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -158,6 +158,12 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.54.59`) **The "Last backup" line is back under the backup row**
+
+  The line saying when the last backup ran had drifted to the bottom of the group, below
+  the session resume slider and the screenshot folder, as those were added between. It now
+  sits directly under the backup folder and its buttons.
 
 - (`0.54.58`) **What's new entries are one line each**
 

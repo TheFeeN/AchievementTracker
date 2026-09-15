@@ -164,6 +164,18 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.54.59 — the "Last backup" line had drifted below the screenshot folder (owner-reported
+        // 15 September 2026, with a screenshot).
+        new ReleaseNote(
+            "0.54.59",
+            new DateOnly(2026, 9, 15),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("The \"Last backup\" line in Settings sits under the backup row again instead of below the screenshot folder.", InTesting: true),
+            ],
+            Improvements: []),
+
         // 0.54.58 — every entry cut to one line (owner, 15 September 2026, on the 0.54.57 dialog).
         new ReleaseNote(
             "0.54.58",

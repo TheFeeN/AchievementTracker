@@ -16673,6 +16673,12 @@ internal static partial class Program
         var root = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
         var xaml = File.ReadAllText(Path.Combine(root, "Views", "SettingsPanel.xaml"));
         True(xaml.Contains("x:Name=\"LastBackupText\"", StringComparison.Ordinal));
+        // 0.54.59 (owner-reported 15 September 2026): the label sits directly under the backup
+        // row, ABOVE the resume slider and the screenshot folder, not at the foot of the group.
+        var labelAt = xaml.IndexOf("x:Name=\"LastBackupText\"", StringComparison.Ordinal);
+        True(labelAt > xaml.IndexOf("x:Name=\"RestoreBackupButton\"", StringComparison.Ordinal));
+        True(labelAt < xaml.IndexOf("Text=\"Resume an interrupted session for\"", StringComparison.Ordinal));
+        True(labelAt < xaml.IndexOf("Text=\"Session recap screenshots\"", StringComparison.Ordinal));
         var code = File.ReadAllText(Path.Combine(root, "Views", "SettingsPanel.xaml.cs"));
         True(code.Contains("_settings.LastManualBackupAt = DateTimeOffset.Now;", StringComparison.Ordinal));
         True(!code.Contains("LastAutoBackupAt =", StringComparison.Ordinal));

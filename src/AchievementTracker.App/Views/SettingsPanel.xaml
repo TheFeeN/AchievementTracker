@@ -326,6 +326,13 @@
                                     Click="RestoreBackupButton_Click"
                                     ToolTip="Pick a backup zip; settings and cached data restore together when the app next starts" />
                         </Grid>
+                        <!-- Directly under the backup row it describes (owner-reported 15 September
+                             2026: it had drifted below the screenshot-folder row as sections were
+                             added between). The green status line stays at the foot of the group
+                             because both folder pickers write to it. -->
+                        <TextBlock x:Name="LastBackupText" Foreground="{DynamicResource TextMuted}"
+                                   TextWrapping="Wrap" Margin="0,0,0,3"
+                                   ToolTip="The newest backup of either kind; the weekly automatic backup still runs on its own clock" />
                         <!-- Resumable play sessions (owner design, 2 August 2026). A slider
                              rather than a text box, matching the UI-scale precedent, and the
                              readout says "off" at 0 so the disabled state needs no tooltip. -->
@@ -371,9 +378,6 @@
                                     ToolTip="Go back to being asked where to save each card" />
                         </Grid>
 
-                        <TextBlock x:Name="LastBackupText" Foreground="{DynamicResource TextMuted}"
-                                   TextWrapping="Wrap" Margin="0,0,0,3"
-                                   ToolTip="The newest backup of either kind; the weekly automatic backup still runs on its own clock" />
                         <TextBlock x:Name="BackupStatusText" Foreground="{DynamicResource UnlockGreen}"
                                    TextWrapping="Wrap" Margin="0,3,0,12" />
                     </StackPanel>
