@@ -150,11 +150,31 @@ public static class ReleaseNotes
     public const string TestingAsk = "Please report any bugs you find with these.";
 
     /// <summary>
+    /// The longest a note may be (0.54.58). Owner, 15 September 2026, after three paragraph-long
+    /// entries: <i>"it needs to be brief but i just had to scroll a lot just to see it all"</i> and
+    /// <i>"Each release/new feature etc needs to be in the list, but this is way too much"</i>. One
+    /// line says what changed; CHANGELOG.md beside the exe carries the why and the detail. The
+    /// runner refuses a longer entry.
+    /// </summary>
+    public const int MaxItemLength = 160;
+
+    /// <summary>
     /// Every build worth announcing, newest first. Add an entry as part of the build that ships
     /// the work, with its content confirmed by the owner at the publish build.
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.54.58 — every entry cut to one line (owner, 15 September 2026, on the 0.54.57 dialog).
+        new ReleaseNote(
+            "0.54.58",
+            new DateOnly(2026, 9, 15),
+            Features: [],
+            Fixes: [],
+            Improvements:
+            [
+                new NoteItem("What's new entries are now one line each; the full detail is in the CHANGELOG beside the app."),
+            ]),
+
         // 0.54.56 — an unchanged credential was re-encrypted on every Save (owner-reported
         // 15 September 2026 on the 0.54.55 publish build: "Still slow"; the log named the cause).
         new ReleaseNote(
@@ -163,7 +183,7 @@ public static class ReleaseNotes
             Features: [],
             Fixes:
             [
-                new NoteItem("A credential you did not change is no longer re-encrypted on every Save. Windows produces different encrypted bytes each time, so every Save looked like a change to all three accounts and the platforms reloaded regardless; a saved key or token you left alone now keeps its stored bytes, and the quick Save below really is quick. A changed key or token is applied as before.", InTesting: true),
+                new NoteItem("A credential you did not change is no longer re-encrypted on every Save, so the quick Save below really is quick.", InTesting: true),
             ],
             Improvements: []),
 
@@ -176,7 +196,7 @@ public static class ReleaseNotes
             Features: [],
             Fixes:
             [
-                new NoteItem("Saving app-only settings no longer re-syncs every platform. Every Save used to reload Steam, Xbox and PlayStation, including a full library sync, and the Settings button stayed greyed until they finished, around fifteen seconds with a large Xbox library. A Save that changed only app settings, such as colours, notifications, recap options, backups or Start with Windows, now applies those and leaves the platforms as they were. Any change to a Steam, Xbox or PlayStation setting, including connecting or disconnecting an account, still reloads that platform.", InTesting: true),
+                new NoteItem("Saving app-only settings no longer reloads every platform, so the Settings button is back in a second. Platform changes still reload as before.", InTesting: true),
             ],
             Improvements: []),
 
@@ -187,7 +207,7 @@ public static class ReleaseNotes
             new DateOnly(2026, 9, 15),
             Features:
             [
-                new NoteItem("Start with Windows. A new Startup section on the App Settings tab has one option: with it on, the app opens as a normal window when you sign in to Windows. It is registered for your Windows account only, so no administrator rights are needed, and if you later run a newer copy of the app from a different folder with the option on, the registration follows that copy. Turning it off removes it.", InTesting: true),
+                new NoteItem("Start with Windows: a new option in App Settings opens the app as a normal window when you sign in.", InTesting: true),
             ],
             Fixes: [],
             Improvements: []),
@@ -200,7 +220,7 @@ public static class ReleaseNotes
             Features: [],
             Fixes:
             [
-                new NoteItem("Big achievement lists no longer stall the app. A game with hundreds of achievements, such as Idle Slayer or Halo: The Master Chief Collection, took seconds to draw and froze the window while it did, because the list built a row for every achievement instead of only the ones on screen; grouped lists were worst. The lists now build only what is visible, reuse rows while you scroll, and share one right-click menu between rows. The diagnostics log gains an Achievements.Paint line that times each list to the moment it is drawn.", InTesting: true),
+                new NoteItem("Games with hundreds of achievements no longer freeze the app for seconds when opened.", InTesting: true),
             ],
             Improvements: []),
 
@@ -211,7 +231,7 @@ public static class ReleaseNotes
             new DateOnly(2026, 9, 8),
             Features:
             [
-                new NoteItem("Sort an Xbox game's achievements into DLC groups. The sorter Steam gained over the last few builds now works on Xbox: right-click a game or one of its group headers, and a game whose list has just grown offers it by itself the next time you open it. Xbox never says which DLC an achievement belongs to, so the suggested names come from the game's Steam listing, found through your own Steam library first and then the Steam store; when no listing is found the sorter still opens and you can name the groups yourself. The order you leave the groups in is now the order the Xbox list shows them.", InTesting: true),
+                new NoteItem("Sort an Xbox game's achievements into DLC groups, with names suggested from the game's Steam listing.", InTesting: true),
             ],
             Fixes: [],
             Improvements: []),
@@ -224,7 +244,7 @@ public static class ReleaseNotes
             Features: [],
             Fixes:
             [
-                new NoteItem("The recap card's all-time figures no longer run off the card. With a wide Gamerscore figure the play time was cut short (\"82 h 14 mi\"); the three figures now shrink together to fit the card, the way the game recap card already did.", InTesting: true),
+                new NoteItem("The recap card's all-time figures shrink to fit instead of running off the card.", InTesting: true),
             ],
             Improvements: []),
 
@@ -236,7 +256,7 @@ public static class ReleaseNotes
             Features: [],
             Fixes:
             [
-                new NoteItem("Xbox progress bars read the achievement's own rule. A \"beat the par time\" achievement drew a full bar once your best time was far over par, because the app took every counter as higher-is-better; it now knows a lower-is-better rule, keeps the bar empty until the time is under par, and shows both as a clock (00:59:34 / 00:15:00) when the target is a whole number of seconds of a minute or more. An achievement made of many parts, like \"complete all campaigns on Heroic\", showed one part's numbers (\"3 / 2\"); it now shows parts met of parts in all (\"1 / 40\"), the way the game itself counts it. Which achievements are unlocked was right all along.", InTesting: true),
+                new NoteItem("Xbox progress bars follow the achievement's own rule: par times fill only once under par, and many-part achievements count parts met.", InTesting: true),
             ],
             Improvements: []),
 
@@ -248,7 +268,7 @@ public static class ReleaseNotes
             Features: [],
             Fixes:
             [
-                new NoteItem("An Xbox game whose achievements list is shorter than the count in your Xbox history is no longer called an \"Xbox 360 list\". Gears of War 4 lists 165 achievements while the history counts 200; the line used to claim an Xbox 360 list of only your earned achievements, and every opening of the game spent two extra requests looking for a 360 list that does not exist. The line now says how many the service still lists and how many the history counts beyond that, and the extra requests are gone. Real Xbox 360 games are unchanged.", InTesting: true),
+                new NoteItem("An Xbox One game with fewer listed achievements than its history counts is no longer called an Xbox 360 list, and no longer costs two extra requests.", InTesting: true),
             ],
             Improvements: []),
 
@@ -259,7 +279,7 @@ public static class ReleaseNotes
             new DateOnly(2026, 9, 8),
             Features:
             [
-                new NoteItem("The DLC sorter decides the order of a game's groups. Every section has up and down arrows, and the order you leave them in when you press Confirm is the order the achievement list shows the groups, base game first. Opened from a game in the list, the sorter also shows the groups that already have a name, folded to a header with a count, so an older game's order can be fixed, a group renamed, or a row moved out of one; a section added from the store's list slots in by release date, so the oldest DLC sits at the top by default.", InTesting: true),
+                new NoteItem("The DLC sorter's sections have up and down arrows, and the order you confirm is the order the list shows the groups.", InTesting: true),
             ],
             Fixes: [],
             Improvements: []),
@@ -272,11 +292,11 @@ public static class ReleaseNotes
             Features: [],
             Fixes:
             [
-                new NoteItem("Hovering an achievement's name in the DLC sorter no longer pops an empty box. The tooltip shows the achievement's description, and most have none; it now appears only when there is one.", InTesting: true),
+                new NoteItem("Hovering an achievement in the DLC sorter no longer shows an empty tooltip.", InTesting: true),
             ],
             Improvements:
             [
-                new NoteItem("The DLC sorter's rows are easier to tell apart and to find: every other row is lightly tinted so a name and its box line up at a glance, rows sit A to Z inside each section, and a Find box above the sections hides everything that does not match what you type, so one achievement among sixty can be found and moved.", InTesting: true),
+                new NoteItem("The DLC sorter's rows are striped, sorted A to Z, and filtered by a Find box.", InTesting: true),
             ]),
 
         // 0.54.46 — a Steam store that does not answer no longer opens a blank sorter, and the
@@ -287,11 +307,11 @@ public static class ReleaseNotes
             Features: [],
             Fixes:
             [
-                new NoteItem("The DLC sorter no longer opens empty when the Steam store does not answer. A store lookup that failed looked, to the sorter, like a game with no DLC, so it opened with nothing to suggest and nothing to add, and nothing was written to the diagnostics log. Now the status line says the store did not answer, the log records it, and the sorter waits for you to try again.", InTesting: true),
+                new NoteItem("The DLC sorter no longer opens empty when the Steam store does not answer; it says so and logs it.", InTesting: true),
             ],
             Improvements:
             [
-                new NoteItem("The sorter remembers the Steam store's answers for the session, so opening it again for the same game, after closing it with X or after a failed first try, asks the store for nothing and opens at once.", InTesting: true),
+                new NoteItem("The sorter remembers the store's answers for the session, so reopening it for the same game is instant.", InTesting: true),
             ]),
 
         // 0.54.45 — the game-row sorter covers the whole game minus named groups (owner decision,
@@ -302,7 +322,7 @@ public static class ReleaseNotes
             Features: [],
             Fixes:
             [
-                new NoteItem("\"Sort into DLC groups\" on a game in the list now covers every achievement not yet in a named group: a new \"Title Update\" batch and the base game together, with the batch's rows placed by the store's release date and the rest by name. Once a game had a \"Title Update\" batch it used to cover only that batch, so the older achievements vanished from the sorter and it looked as if closing it with X had thrown work away; they had only moved to the Base game header's own sorter. The popup that opens by itself still covers just the new achievements.", InTesting: true),
+                new NoteItem("Sort into DLC groups from a game's right-click now covers every achievement not yet in a named group, not only the newest batch.", InTesting: true),
             ],
             Improvements: []),
 
@@ -314,8 +334,8 @@ public static class ReleaseNotes
             Features: [],
             Fixes:
             [
-                new NoteItem("Sections in the DLC sorter can be removed. A section the sorter suggested, or one you added from the store's list, could not be taken away again, so a wrong guess sat there empty. The \u00d7 on a section's header sends its achievements back to Unsorted and puts a store entry back in the \"Add a section\" list.", InTesting: true),
-                new NoteItem("Closing the DLC sorter with X or \"Not now\" no longer counts as an answer. It used to end the offer for good, leaving only the right-click menus; the sorter now opens again the next time you open the game, until you press Confirm or the new \"Don't ask for this game\" button, which appears only when the sorter opened by itself. Groups that existed before this build do not start asking; only new achievements do.", InTesting: true),
+                new NoteItem("Sections in the DLC sorter can be removed with the \u00d7 on their header.", InTesting: true),
+                new NoteItem("Closing the DLC sorter with X or Not now no longer ends the offer; it returns next time until you Confirm or press Don't ask for this game.", InTesting: true),
             ],
             Improvements: []),
 
@@ -327,7 +347,7 @@ public static class ReleaseNotes
             Features: [],
             Fixes:
             [
-                new NoteItem("Dropdown boxes show their chosen entry again. The DLC sorter's move boxes and its \"Add a section\" box, and the New goal window's game and target boxes, showed a line of internal text (\"AchievementTracker.App.ViewModels...\") in place of the entry you had picked; the list that opened was right, only the closed box was wrong.", InTesting: true),
+                new NoteItem("Dropdown boxes show their chosen entry again instead of a line of internal text.", InTesting: true),
             ],
             Improvements: []),
 
@@ -338,7 +358,7 @@ public static class ReleaseNotes
             new DateOnly(2026, 9, 7),
             Features:
             [
-                new NoteItem("Sort a Steam game's achievements into DLC groups. When new achievements appear, clicking the toast, or opening the game, brings up a sorter that names them after the DLC the store released since the app last checked the game, with the achievements already placed; when several DLCs could apply, each gets its own section and achievements are placed only where a name in the store's text matches, the rest waiting in Unsorted for you to move. Right-click any group header, or a game in the list, to sort a game's older achievements the same way. Nothing changes until you press Confirm.", InTesting: true),
+                new NoteItem("Sort a Steam game's achievements into DLC groups: new achievements are placed by the store's DLC releases, and nothing changes until you Confirm.", InTesting: true),
             ],
             Fixes: [],
             Improvements: []),
@@ -352,7 +372,7 @@ public static class ReleaseNotes
             Features: [],
             Fixes:
             [
-                new NoteItem("Renaming a new \"Title Update\" group on Steam suggests the DLC's name again for games with many DLC packs. The lookup was reading the oldest eight entries in the store's list instead of the newest, so games like Dead by Daylight never got a suggestion.", InTesting: true),
+                new NoteItem("Renaming a new Title Update group suggests the DLC's name again for games with many DLC packs.", InTesting: true),
             ],
             Improvements: []),
 
@@ -365,7 +385,7 @@ public static class ReleaseNotes
             Fixes: [],
             Improvements:
             [
-                new NoteItem("The All, Locked, Unlocked and Pinned filters above an achievement list are now buttons like the rest of the app, with the selected one outlined in your accent colour, instead of round radio dots.", InTesting: true),
+                new NoteItem("The All, Locked, Unlocked and Pinned filters are now buttons, the selected one outlined in your accent colour.", InTesting: true),
             ]),
 
         // 0.54.39 — the Game recap button moves to the game's own line (owner-reported 7 September
@@ -376,7 +396,7 @@ public static class ReleaseNotes
             Features: [],
             Fixes:
             [
-                new NoteItem("The Game recap button now sits after the progress bar under the game's name, and the play-time figures at the top right are back where they were.", InTesting: true),
+                new NoteItem("The Game recap button sits after the progress bar, and the play-time figures are back where they were.", InTesting: true),
             ],
             Improvements: []),
 
@@ -388,7 +408,7 @@ public static class ReleaseNotes
             Features: [],
             Fixes:
             [
-                new NoteItem("On the game recap card, each figure's label now sits above its value instead of beside it, so a long date or a large Gamerscore no longer runs into the label.", InTesting: true),
+                new NoteItem("On the game recap card each label sits above its value, so long dates and large scores no longer overlap.", InTesting: true),
             ],
             Improvements: []),
 
@@ -399,7 +419,7 @@ public static class ReleaseNotes
             new DateOnly(2026, 9, 7),
             Features:
             [
-                new NoteItem("Game recap: a shareable card for any game, made whenever you like. Open a game on any platform and press Game recap, beside the Tags button: a card like the session recap but for the whole game, with your completion, the achievements or trophies you have earned, Gamerscore or the platinum, play time, your first and last unlock, and how long the game took once it is complete. Copy it or save it as a PNG. Nothing is uploaded.", InTesting: true),
+                new NoteItem("Game recap: a shareable card for any game, with completion, unlocks, play time and first and last unlock. Copy it or save it as a PNG.", InTesting: true),
             ],
             Fixes: [],
             Improvements: []),
@@ -411,7 +431,7 @@ public static class ReleaseNotes
             new DateOnly(2026, 9, 5),
             Features:
             [
-                new NoteItem("When Xbox lists two games as active at the same time, the app now asks which one you are playing: a popup with both names, and an \"Also listed as active\" line under the Now playing banner with a button to switch. Your answer holds while both stay listed and clears on its own when either one goes.", InTesting: true),
+                new NoteItem("When Xbox lists two games as active, a popup asks which one you are playing, and the banner offers a switch.", InTesting: true),
             ],
             Fixes: [],
             Improvements: []),
@@ -424,7 +444,7 @@ public static class ReleaseNotes
             Features: [],
             Fixes:
             [
-                new NoteItem("When Xbox presence lists two games at once, the app now follows the game you started most recently, once it has seen it on two checks in a row, instead of whichever the service lists first. A game that flickers back into the list for a single check no longer takes over the banner or splits your session.", InTesting: true),
+                new NoteItem("When Xbox lists two games at once the app follows the one you started most recently; a one-check flicker no longer takes over the banner.", InTesting: true),
             ],
             Improvements: []),
 
@@ -437,7 +457,7 @@ public static class ReleaseNotes
             Fixes: [],
             Improvements:
             [
-                new NoteItem("Session summary cards now follow your theme: a light background gives a light card and a dark background a dark one, artwork panel included. A card already on the Recap tab redraws in the new colours when you close Settings after changing a colour.", InTesting: true),
+                new NoteItem("Session summary cards follow your theme, light or dark, and redraw when you change a colour.", InTesting: true),
             ]),
 
         // 0.54.33 — the recap heal after every library sync (User Request 5 of 23 August
@@ -449,7 +469,7 @@ public static class ReleaseNotes
             Fixes: [],
             Improvements:
             [
-                new NoteItem("Session summaries refresh themselves after a library Sync on any platform, so a card that was waiting for play time or artwork no longer needs a restart.", InTesting: true),
+                new NoteItem("Session summaries refresh after a library Sync, so a card waiting for play time or artwork no longer needs a restart.", InTesting: true),
             ]),
 
         // 0.54.32 — Xbox artwork at discovery (owner direction, 5 September 2026: box art
@@ -460,7 +480,7 @@ public static class ReleaseNotes
             Features: [],
             Fixes:
             [
-                new NoteItem("An Xbox game you play for the first time now gets its artwork straight away, from the store catalogue, instead of waiting for the next Sync. Its session summary picks the picture up as soon as it arrives. Games already in your list with no artwork are filled in once, in the background, after your next Sync."),
+                new NoteItem("An Xbox game you play for the first time gets its artwork straight away; games already missing artwork are filled in after your next Sync."),
             ],
             Improvements: []),
 
@@ -484,7 +504,7 @@ public static class ReleaseNotes
             new DateOnly(2026, 9, 5),
             Features:
             [
-                new NoteItem("Light backgrounds now work. Pick any background colour in Settings, and a light one switches the text, the accent and the status colours to readable dark versions on its own. A Light swatch is there to try it.", InTesting: true),
+                new NoteItem("Light backgrounds now work: a light colour switches the text and accents to readable dark versions. A Light swatch is there to try.", InTesting: true),
             ],
             Fixes: [],
             Improvements: []),
@@ -499,7 +519,7 @@ public static class ReleaseNotes
             Fixes: [],
             Improvements:
             [
-                new NoteItem("Tooltips and the app's own messages now match the theme instead of Windows' white tooltip and grey dialog, and a message that needs an answer says what its buttons do, such as Restore or Delete, rather than Yes and No.", InTesting: true),
+                new NoteItem("Tooltips and the app's own messages match the theme, and message buttons say what they do, such as Restore or Delete.", InTesting: true),
             ]),
 
         // 0.54.28 — account completion as its own column (owner request, 31 August 2026,
@@ -513,7 +533,7 @@ public static class ReleaseNotes
             Fixes: [],
             Improvements:
             [
-                new NoteItem("The Stats tab's totals table is now Account overview, and your account completion has its own column: a bar and the percentage to two decimals beside your unlocked counts. Hover the bar to see how many more unlocks reach the next whole percent. The 100%'d column is now called Completed games.", InTesting: true),
+                new NoteItem("The Stats totals table is now Account overview, with a completion column; hover its bar for the unlocks to the next whole percent.", InTesting: true),
             ]),
 
         // 0.54.26 — the Microsoft Store on the console (owner report, 4 September 2026:
@@ -538,7 +558,7 @@ public static class ReleaseNotes
             Fixes: [],
             Improvements:
             [
-                new NoteItem("The Recap tab is now the session browser itself: your games down the left, that game's sessions beside them, and the card on the right. The strip of recent recaps, the Archive button and Back are gone. Opening the tab shows the newest session, clicking a game shows its latest one, and a dot marks any game or session you have not looked at yet."),
+                new NoteItem("The Recap tab is now the session browser itself: games on the left, that game's sessions beside them, the card on the right."),
             ]),
 
         // 0.54.24 — the recap archive rework (owner pick from three rendered mocks,
@@ -551,7 +571,7 @@ public static class ReleaseNotes
             Fixes: [],
             Improvements:
             [
-                new NoteItem("The recap Archive now lays out as three columns: games, that game's sessions, and the card beside them. Each list scrolls on its own, so the card stays on screen whatever the number of games."),
+                new NoteItem("The recap Archive lays out as three columns, each scrolling on its own, so the card stays on screen."),
             ]),
 
         // 0.54.23 — his same-day correction: 0.54.22 mixed unlocks in with the
@@ -562,7 +582,7 @@ public static class ReleaseNotes
             Features: [],
             Fixes:
             [
-                new NoteItem("Under the All filter, unlocked achievements sit at the bottom again, below the locked ones. Both run from the most common to the rarest, pinned ones first."),
+                new NoteItem("Under the All filter, unlocked achievements sit below the locked ones again, both from most common to rarest."),
             ],
             Improvements: []),
 
@@ -574,7 +594,7 @@ public static class ReleaseNotes
             Features: [],
             Fixes:
             [
-                new NoteItem("The All filter lists achievements from the most common to the rarest, pinned ones first. Progress-first ordering stays with Locked (closest first)."),
+                new NoteItem("The All filter lists achievements from most common to rarest, pinned first; Locked keeps closest-first ordering."),
             ],
             Improvements: []),
 
@@ -601,7 +621,7 @@ public static class ReleaseNotes
             Fixes: [],
             Improvements:
             [
-                new NoteItem("All of the app's own emoji now show in colour: the pin and hidden markers, trophy counts and tiers, the Tags and Unlocks buttons, warning banners, the unlock lists, goal deadlines and toast headlines."),
+                new NoteItem("All of the app's own emoji now show in colour."),
             ]),
 
         // 0.54.19 — colour emoji on the tag surfaces via Emoji.Wpf (his pick from
@@ -637,7 +657,7 @@ public static class ReleaseNotes
             new DateOnly(2026, 8, 31),
             Features:
             [
-                new NoteItem("Tag achievements by how they're earned: right-click one to mark it Campaign, Co-op, Multiplayer, Missable, Glitched or Unobtainable, then use the new Tags button under Refresh to show only the ones you picked. Tags are yours, per achievement, and stay after you unlock it."),
+                new NoteItem("Tag achievements by how they are earned (Campaign, Co-op, Multiplayer, Missable, Glitched, Unobtainable) and filter by tag with the new Tags button."),
             ],
             Fixes: [],
             Improvements: []),
@@ -650,7 +670,7 @@ public static class ReleaseNotes
             new DateOnly(2026, 8, 28),
             Features:
             [
-                new NoteItem("If your Steam profile's game details aren't public, a new option in Settings reads your achievements from the Steam client on this PC instead, so your games and unlocks work without changing your privacy settings.", InTesting: true),
+                new NoteItem("If your Steam game details are not public, a new Settings option reads your achievements from the Steam client on this PC instead.", InTesting: true),
             ],
             Fixes: [],
             Improvements: []),
@@ -858,19 +878,19 @@ public static class ReleaseNotes
             new DateOnly(2026, 8, 15),
             Features:
             [
-                new NoteItem("Setting up for the first time now walks you through the process: pick a platform, follow three short steps with the page you need one click away, and the app checks the connection before saying it worked."),
+                new NoteItem("First-time setup walks you through picking a platform and three short steps, and checks the connection before saying it worked."),
                 new NoteItem("Once a platform is fully set up you are offered to set up the others or skip any that you do not need."),
             ],
             Fixes:
             [
-                new NoteItem("Clicking a game selects it on the first click. Clearing the orange new-achievement highlight moved to a double-click or a right click."),
+                new NoteItem("Clicking a game selects it on the first click; clearing the new-achievement highlight moved to a double-click or right click."),
                 new NoteItem("Hovering a game now visibly responds, so you can see which row you are about to click."),
             ],
             Improvements:
             [
                 new NoteItem("A selected game is highlighted in your accent colour instead of the system blue."),
                 new NoteItem("Settings, Health keeps each platform's rows together, so a platform's key and sign-in sit side by side."),
-                new NoteItem("Bug reports are easier to send: the app points you at the issue tracker and tells you to search your fault code first, since the same problem produces the same code for everyone."),
+                new NoteItem("Bug reports point you at the issue tracker and tell you to search your fault code first."),
             ]),
 
         // 0.53.0 — drafted from the owner's CONFIRMED feature set only and approved by him

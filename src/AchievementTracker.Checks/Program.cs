@@ -9064,6 +9064,9 @@ internal static partial class Program
             {
                 True(!seen.ContainsKey(item.Text));
                 seen[item.Text] = note.Version;
+                // 0.54.58 (owner, 15 September 2026: "it needs to be brief but i just had to scroll a
+                // lot just to see it all"): one line each. The long form lives in CHANGELOG.md.
+                True(item.Text.Length <= ReleaseNotes.MaxItemLength);
             }
         }
     });
