@@ -254,6 +254,24 @@
                                        MinWidth="44" Margin="10,0,0,0" VerticalAlignment="Center" />
                         </StackPanel>
 
+                        <!-- Start with Windows (0.54.54, owner request 14 September 2026; placement C of
+                             three mocks, 15 September). A published build registers its own path under
+                             the user's Run key; a Debug build shows the box disabled with the note. -->
+                        <TextBlock Text="Startup" FontSize="18" FontWeight="Bold"
+                                   Foreground="{DynamicResource TextPrimary}" Margin="0,12,0,16" />
+                        <CheckBox x:Name="StartWithWindowsBox" Margin="0,0,0,4"
+                                  Foreground="{DynamicResource TextPrimary}"
+                                  AutomationProperties.Name="Start with Windows">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Start with Windows" />
+                                <TextBlock Style="{StaticResource HelpGlyph}"
+                                           ToolTip="Opens the app as a normal window when you sign in to Windows. Registered for your Windows account only, with no administrator rights needed. If you later run a newer build with this on, the registration follows it." />
+                            </StackPanel>
+                        </CheckBox>
+                        <TextBlock x:Name="StartWithWindowsNote" Visibility="Collapsed"
+                                   Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,12"
+                                   Text="Only the published build can start with Windows. This is a Debug build, so the option is read-only here." />
+
                         <StackPanel Orientation="Horizontal" Margin="0,12,0,12">
                             <TextBlock Text="Diagnostics &amp; bug reports" FontSize="18" FontWeight="Bold"
                                        Foreground="{DynamicResource TextPrimary}" />

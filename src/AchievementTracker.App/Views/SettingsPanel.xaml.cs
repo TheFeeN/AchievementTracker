@@ -105,6 +105,14 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
         RecapAutoOpenBox.IsChecked = settings.RecapAutoOpen;
         RecapToastBox.IsChecked = settings.ShowRecapToast;
         AutoOpenTrackedGameBox.IsChecked = settings.AutoOpenTrackedGame;
+        // Start with Windows shows the stored state on every build, but only a published build
+        // may change it (owner decision, 15 September 2026); Debug greys it and says why.
+        StartWithWindowsBox.IsChecked = settings.StartWithWindows;
+        if (!WindowsStartup.IsPublishedBuild)
+        {
+            StartWithWindowsBox.IsEnabled = false;
+            StartWithWindowsNote.Visibility = Visibility.Visible;
+        }
         _toastPositionOptions =
         [
             (ToastPosTopLeft, "TopLeft"), (ToastPosTopMiddle, "TopMiddle"),
@@ -833,6 +841,9 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
         _settings.RecapAutoOpen = RecapAutoOpenBox.IsChecked == true;
         _settings.ShowRecapToast = RecapToastBox.IsChecked == true;
         _settings.AutoOpenTrackedGame = AutoOpenTrackedGameBox.IsChecked == true;
+        // A Debug save leaves the published build's choice exactly as it was.
+        if (WindowsStartup.IsPublishedBuild)
+            _settings.StartWithWindows = StartWithWindowsBox.IsChecked == true;
         _settings.ScreenshotFolder = string.IsNullOrWhiteSpace(ScreenshotFolderBox.Text)
             ? null
             : ScreenshotFolderBox.Text.Trim();

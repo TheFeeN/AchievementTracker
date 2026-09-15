@@ -215,6 +215,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         UnlockWindowRaise.SetEnabled(_settings.RaiseWindowOnUnlock);
         Views.NotificationWindow.SetPosition(_settings.UnlockToastPosition);
         Views.NotificationWindow.SetNowPlayingEnabled(_settings.ShowNowPlayingToast);
+        // Start with Windows (0.54.54) rides the same two moments: startup heals the registered
+        // path to this executable, and a Save applies the choice. A Debug build does nothing.
+        WindowsStartup.Apply(_settings.StartWithWindows);
     }
 
     public ObservableCollection<GameItemViewModel> Games { get; } = [];

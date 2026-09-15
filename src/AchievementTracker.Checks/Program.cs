@@ -39,6 +39,11 @@ internal static partial class Program
             Path.GetTempPath(), "AchievementTrackerChecks", "data-" + Guid.NewGuid().ToString("N"));
         AppPaths.RedirectDataDirForProcess(quarantineDir);
         AppDomain.CurrentDomain.ProcessExit += (_, _) => TryDeleteDirectory(quarantineDir);
+        // The same quarantine for the owner's Run key (0.54.54): a real view model applies the
+        // Start with Windows option through production code, and a Release-configured runner
+        // would count as a published build and remove his real registration on a fixture's
+        // default of off. The whole process talks to a memory store instead.
+        AchievementTracker.App.WindowsStartup.Store = new MemoryRunValueStore();
 
         // M-12: every failure-path diagnostic emitted by fixtures is isolated
         // from the owner's real %APPDATA% folder, including pre-existing checks.
@@ -447,6 +452,7 @@ internal static partial class Program
             ("An Xbox title's Steam twin is the unique name match in the library, else in the store's search, and ambiguity finds nothing", CheckSteamSiblingLookupAsync),
             ("The Xbox sorter opens from a header, the game row and the automatic offer, plans from the twin's store list, applies on Confirm and ranks the list", CheckXboxDlcSorterSurfacesAsync),
             ("The achievement lists virtualise their rows when grouped, recycle containers, share one row menu, and time their paints", CheckAchievementListsVirtualiseWhenGroupedAsync),
+            ("Start with Windows is a published build's own path under the user's Run key, healed at launch, removed when off, and untouched by a Debug build", CheckStartWithWindowsAsync),
             ("Xbox progress reads the requirement's rule: a par time is lower-is-better and a many-part achievement counts parts met", CheckXboxProgressRuleAsync),
             ("The recap card's all-time tiles shrink to fit rather than run off the card", CheckRecapCardTilesFitAsync),
             ("A completion span is bookended honestly, and a platinum ends its own run", CheckUnlockSpanBookendsAsync),
@@ -19539,6 +19545,122 @@ internal static partial class Program
         True(firstRow.ContextMenu is not null && ReferenceEquals(firstRow.ContextMenu, secondRow.ContextMenu));
         Equal(7, firstRow.ContextMenu!.Items.Count);
     });
+
+    // 0.54.54 — owner request 14 September 2026: "Add a 'start with windows' option to the app to
+    // allow it to launch when i start my PC." His decisions (15 September): a normal window (no
+    // tray icon exists to hide into), the current user's Run key, and ONLY a published build may
+    // register itself: "I would only want Publish build to auto launch, not debug ones." The
+    // path he runs from changes (a promoted bin build, publish.ps1 output, the staged build),
+    // so a published launch heals the value to its own executable while the option is on. The
+    // decision is pure (Plan); the registry sits behind a store seam the runner replaces at
+    // startup so no check can reach his real key.
+    private static Task CheckStartWithWindowsAsync()
+    {
+        // The setting: default off, survives a round trip.
+        True(JsonSerializer.Deserialize<AppSettings>("{}")?.StartWithWindows == false);
+        True(JsonSerializer.Deserialize<AppSettings>(
+            JsonSerializer.Serialize(new AppSettings { StartWithWindows = true }))?.StartWithWindows == true);
+
+        // The decision. A Debug build never touches the key, whatever the setting or the value.
+        const string exe = @"C:\Games\AchievementTracker\AchievementTracker.App.exe";
+        var quoted = AchievementTracker.App.WindowsStartup.CommandFor(exe);
+        Equal("\"" + exe + "\"", quoted);
+        foreach (var enabled in new[] { true, false })
+        foreach (var current in new[] { null, quoted, "\"D:\\old\\AchievementTracker.App.exe\"" })
+            Equal(AchievementTracker.App.WindowsStartup.Step.None,
+                AchievementTracker.App.WindowsStartup.Plan(enabled, publishedBuild: false, current, exe).Step);
+        // A published build, on: writes when absent or different, leaves an equal value (any
+        // case) alone, and does nothing without a path to register.
+        var write = AchievementTracker.App.WindowsStartup.Plan(true, true, null, exe);
+        Equal(AchievementTracker.App.WindowsStartup.Step.Write, write.Step);
+        Equal(quoted, write.Command);
+        Equal(AchievementTracker.App.WindowsStartup.Step.Write,
+            AchievementTracker.App.WindowsStartup.Plan(true, true, "\"D:\\old\\AchievementTracker.App.exe\"", exe).Step);
+        Equal(AchievementTracker.App.WindowsStartup.Step.None,
+            AchievementTracker.App.WindowsStartup.Plan(true, true, quoted, exe).Step);
+        Equal(AchievementTracker.App.WindowsStartup.Step.None,
+            AchievementTracker.App.WindowsStartup.Plan(true, true, quoted.ToUpperInvariant(), exe).Step);
+        Equal(AchievementTracker.App.WindowsStartup.Step.None,
+            AchievementTracker.App.WindowsStartup.Plan(true, true, null, exePath: null).Step);
+        Equal(AchievementTracker.App.WindowsStartup.Step.None,
+            AchievementTracker.App.WindowsStartup.Plan(true, true, null, exePath: " ").Step);
+        // A published build, off: removes a value that exists, and only then.
+        Equal(AchievementTracker.App.WindowsStartup.Step.Remove,
+            AchievementTracker.App.WindowsStartup.Plan(false, true, quoted, exe).Step);
+        Equal(AchievementTracker.App.WindowsStartup.Step.Remove,
+            AchievementTracker.App.WindowsStartup.Plan(false, true, "\"D:\\old\\AchievementTracker.App.exe\"", exe).Step);
+        Equal(AchievementTracker.App.WindowsStartup.Step.None,
+            AchievementTracker.App.WindowsStartup.Plan(false, true, null, exe).Step);
+
+        // The apply, against a memory store: register, heal to a new path, then remove; and the
+        // runner's own store is the memory kind (the process-wide quarantine of his Run key).
+        True(AchievementTracker.App.WindowsStartup.Store is MemoryRunValueStore);
+        var saved = AchievementTracker.App.WindowsStartup.Store;
+        try
+        {
+            var store = new MemoryRunValueStore();
+            AchievementTracker.App.WindowsStartup.Store = store;
+            AchievementTracker.App.WindowsStartup.Apply(true, publishedBuild: true, exePath: exe);
+            Equal(quoted, store.Read());
+            AchievementTracker.App.WindowsStartup.Apply(true, publishedBuild: true, exePath: exe);
+            Equal(1, store.Writes);
+            const string moved = @"D:\Achievement tracker versions\0.54.54\AchievementTracker.App.exe";
+            AchievementTracker.App.WindowsStartup.Apply(true, publishedBuild: true, exePath: moved);
+            Equal(AchievementTracker.App.WindowsStartup.CommandFor(moved), store.Read());
+            AchievementTracker.App.WindowsStartup.Apply(true, publishedBuild: false, exePath: exe);
+            Equal(AchievementTracker.App.WindowsStartup.CommandFor(moved), store.Read());
+            AchievementTracker.App.WindowsStartup.Apply(false, publishedBuild: false, exePath: exe);
+            Equal(AchievementTracker.App.WindowsStartup.CommandFor(moved), store.Read());
+            AchievementTracker.App.WindowsStartup.Apply(false, publishedBuild: true, exePath: exe);
+            True(store.Read() is null);
+            Equal(1, store.Removes);
+            // A store that throws is a Warning in the log, not a crash.
+            AchievementTracker.App.WindowsStartup.Store = new ThrowingRunValueStore();
+            AchievementTracker.App.WindowsStartup.Apply(true, publishedBuild: true, exePath: exe);
+        }
+        finally
+        {
+            AchievementTracker.App.WindowsStartup.Store = saved;
+        }
+
+        // The wiring: the option is applied where the other preferences are (startup and after
+        // a Save), the Settings tab shows the box and the Debug note, and a Debug save never
+        // rewrites the published build's choice.
+        var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var mainViewModel = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"));
+        True(mainViewModel.Contains("WindowsStartup.Apply(_settings.StartWithWindows);", StringComparison.Ordinal));
+        var settingsXaml = File.ReadAllText(Path.Combine(appRoot, "Views", "SettingsPanel.xaml"));
+        Equal(1, System.Text.RegularExpressions.Regex.Matches(settingsXaml, "x:Name=\"StartWithWindowsBox\"").Count);
+        True(settingsXaml.Contains("x:Name=\"StartWithWindowsNote\" Visibility=\"Collapsed\"", StringComparison.Ordinal));
+        True(settingsXaml.Contains("Only the published build can start with Windows.", StringComparison.Ordinal));
+        True(settingsXaml.IndexOf("Text=\"Startup\"", StringComparison.Ordinal) > settingsXaml.IndexOf("Text=\"Interface\"", StringComparison.Ordinal));
+        True(settingsXaml.IndexOf("Text=\"Startup\"", StringComparison.Ordinal) < settingsXaml.IndexOf("Diagnostics &amp; bug reports", StringComparison.Ordinal));
+        var settingsCode = File.ReadAllText(Path.Combine(appRoot, "Views", "SettingsPanel.xaml.cs"));
+        True(settingsCode.Contains("StartWithWindowsBox.IsChecked = settings.StartWithWindows;", StringComparison.Ordinal));
+        True(settingsCode.Contains("if (!WindowsStartup.IsPublishedBuild)", StringComparison.Ordinal));
+        True(settingsCode.Contains("StartWithWindowsBox.IsEnabled = false;", StringComparison.Ordinal));
+        True(settingsCode.Contains("if (WindowsStartup.IsPublishedBuild)\r\n            _settings.StartWithWindows = StartWithWindowsBox.IsChecked == true;", StringComparison.Ordinal)
+            || settingsCode.Contains("if (WindowsStartup.IsPublishedBuild)\n            _settings.StartWithWindows = StartWithWindowsBox.IsChecked == true;", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
+    /// <summary>The runner's Run-key store (0.54.54): memory only, counting writes and removes.</summary>
+    private sealed class MemoryRunValueStore : AchievementTracker.App.WindowsStartup.IRunValueStore
+    {
+        private string? _value;
+        public int Writes { get; private set; }
+        public int Removes { get; private set; }
+        public string? Read() => _value;
+        public void Write(string command) { _value = command; Writes++; }
+        public void Remove() { _value = null; Removes++; }
+    }
+
+    private sealed class ThrowingRunValueStore : AchievementTracker.App.WindowsStartup.IRunValueStore
+    {
+        public string? Read() => throw new UnauthorizedAccessException("registry refused");
+        public void Write(string command) => throw new UnauthorizedAccessException("registry refused");
+        public void Remove() => throw new UnauthorizedAccessException("registry refused");
+    }
 
     /// <summary>
     /// App.xaml's resource dictionary, loaded outside the application (0.54.53): the file's

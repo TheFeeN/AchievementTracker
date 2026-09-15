@@ -58,6 +58,14 @@ public sealed class AppSettings
     /// <summary>UI scale as a percentage; 100 is the standard size (100–175).</summary>
     public int UiScalePercent { get; set; } = DefaultUiScalePercent;
 
+    /// <summary>
+    /// Open the app when the user signs in to Windows (owner request, 14 September 2026;
+    /// default off). Honoured only by a published build, which registers its own path under
+    /// the current user's Run key and corrects it on every launch; a Debug build shows the
+    /// option disabled and leaves both the value and this setting alone.
+    /// </summary>
+    public bool StartWithWindows { get; set; }
+
     /// <summary>Owner-chosen folder for data backups (settings + cache). Null = not configured.</summary>
     public string? BackupFolder { get; set; }
 

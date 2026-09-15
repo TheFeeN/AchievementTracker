@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.54.53`, 8 September 2026.**
+**Latest build: `0.54.54`, 15 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -158,6 +158,15 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.54.54`) **Start with Windows**
+
+  A new Startup section on the App Settings tab has one option: Start with Windows. With
+  it on, the app opens as a normal window when you sign in. It is registered for your
+  Windows account only, so no administrator rights are needed, and if you later run a
+  newer copy of the app from a different folder with the option on, the registration
+  follows that copy. Turning it off removes the registration. Only the published build
+  does any of this: a Debug build shows the option read-only with a note saying so.
 
 - (`0.54.53`) **Big achievement lists no longer stall the app**
 
