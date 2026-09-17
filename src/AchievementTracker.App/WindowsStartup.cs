@@ -7,8 +7,11 @@ namespace AchievementTracker.App;
 /// The "Start with Windows" option (0.54.54; owner request 14 September 2026: *"Add a 'start
 /// with windows' option to the app to allow it to launch when i start my PC"*). One value under
 /// the current user's <c>Run</c> key, so it needs no administrator rights and follows the
-/// account, not the machine. The app comes up as a normal window (owner decision 15 September
-/// 2026; there is no tray icon to hide into).
+/// account, not the machine. Since 0.55.1 the registered command carries
+/// <see cref="TrayArgument"/>, so a sign-in launch starts hidden in the system tray (owner
+/// decision 17 September 2026, once a tray icon existed; before that the app came up as a
+/// normal window because there was nothing to hide into). A launch without the flag, a
+/// double-click on the exe, still opens the window.
 /// <para>
 /// <b>Only a published build registers itself.</b> Owner decision, 15 September 2026: *"I would
 /// only want Publish build to auto launch, not debug ones."* A Debug build never touches the
@@ -27,6 +30,17 @@ internal static class WindowsStartup
 {
     internal const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
     internal const string ValueName = "AchievementTracker";
+
+    /// <summary>
+    /// The command-line switch a sign-in launch carries (0.55.1). A WPF executable ignores
+    /// arguments it does not know, so an older build started by this value still opens as a
+    /// window rather than failing.
+    /// </summary>
+    internal const string TrayArgument = "--tray";
+
+    /// <summary>Whether this launch was asked to start hidden in the tray.</summary>
+    internal static bool StartsInTray(IEnumerable<string>? args) =>
+        args is not null && args.Any(static a => string.Equals(a, TrayArgument, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>What the option may do to the Run value on this launch.</summary>
     internal enum Step { None, Write, Remove }
@@ -70,8 +84,12 @@ internal static class WindowsStartup
             : (Step.Write, command);
     }
 
-    /// <summary>The Run value's shape: the executable's full path, quoted.</summary>
-    internal static string CommandFor(string exePath) => $"\"{exePath}\"";
+    /// <summary>
+    /// The Run value's shape: the executable's full path, quoted, then the tray switch. A
+    /// value written by a build before 0.55.1 lacks the switch, so the launch-time heal
+    /// rewrites it once.
+    /// </summary>
+    internal static string CommandFor(string exePath) => $"\"{exePath}\" {TrayArgument}";
 
     /// <summary>
     /// Applies the option for this launch: reads the value, plans, and writes or removes only

@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.0`, 15 September 2026.**
+**Latest build: `0.55.1`, 17 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -29,6 +29,18 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.1`) **The app can live in the system tray**
+
+  A tray icon is shown the whole time the app runs. Left-click or double-click it to open
+  the window; right-click it for Open, Sync now (all three platforms) and Exit. A new
+  Settings option, "Keep running in the tray when closed", makes the window's X hide the
+  app to the tray instead of quitting, so tracking and popups carry on; it is off by
+  default, so nothing changes until you turn it on. Start with Windows now starts the app
+  hidden in the tray: the registered command carries a switch that only a sign-in launch
+  uses, so double-clicking the exe yourself still opens the window. The icon talks to
+  Windows directly, so the menu looks like every other tray menu on your PC and no
+  library was added.
 
 - (`0.54.56`) **An unchanged credential is no longer re-encrypted on every Save**
 

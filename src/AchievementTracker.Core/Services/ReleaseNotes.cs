@@ -164,6 +164,21 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.55.1 — the system tray (owner request 17 September 2026: "add the ability for this app
+        // to be in the system tray").
+        new ReleaseNote(
+            "0.55.1",
+            new DateOnly(2026, 9, 17),
+            Features:
+            [
+                new NoteItem("A system tray icon with Open, Sync now and Exit; a new Settings option keeps the app running in the tray when you close the window.", InTesting: true),
+            ],
+            Fixes: [],
+            Improvements:
+            [
+                new NoteItem("Start with Windows now starts the app hidden in the tray instead of opening the window at sign-in.", InTesting: true),
+            ]),
+
         // 0.54.60 — the status-bar sync ages start from the cache (owner-reported 15 September 2026:
         // every launch said "Last achievement sync: never" while the Health page knew).
         new ReleaseNote(

@@ -66,6 +66,13 @@ public sealed class AppSettings
     /// </summary>
     public bool StartWithWindows { get; set; }
 
+    /// <summary>
+    /// Closing the main window hides it to the system tray and keeps the app tracking
+    /// (owner request, 17 September 2026; default off, so closing quits as it always did
+    /// until the option is chosen). Exit is on the tray icon's menu either way.
+    /// </summary>
+    public bool CloseToTray { get; set; }
+
     /// <summary>Owner-chosen folder for data backups (settings + cache). Null = not configured.</summary>
     public string? BackupFolder { get; set; }
 

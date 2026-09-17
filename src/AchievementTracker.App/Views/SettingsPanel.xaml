@@ -265,12 +265,24 @@
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="Start with Windows" />
                                 <TextBlock Style="{StaticResource HelpGlyph}"
-                                           ToolTip="Opens the app as a normal window when you sign in to Windows. Registered for your Windows account only, with no administrator rights needed. If you later run a newer build with this on, the registration follows it." />
+                                           ToolTip="Starts the app hidden in the system tray when you sign in to Windows; click the tray icon to open the window. Registered for your Windows account only, with no administrator rights needed. If you later run a newer build with this on, the registration follows it." />
                             </StackPanel>
                         </CheckBox>
                         <TextBlock x:Name="StartWithWindowsNote" Visibility="Collapsed"
-                                   Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,12"
+                                   Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,4"
                                    Text="Only the published build can start with Windows. This is a Debug build, so the option is read-only here." />
+                        <!-- The system tray (0.55.1, owner request 17 September 2026; placement A of
+                             three mocks). The icon is always shown while the app runs; this decides
+                             what the window's X does. -->
+                        <CheckBox x:Name="CloseToTrayBox" Margin="0,0,0,12"
+                                  Foreground="{DynamicResource TextPrimary}"
+                                  AutomationProperties.Name="Keep running in the tray when closed">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Keep running in the tray when closed" />
+                                <TextBlock Style="{StaticResource HelpGlyph}"
+                                           ToolTip="Closing the window hides it to the system tray and the app keeps tracking; popups still appear. Click the tray icon to bring the window back, or right-click it for Open, Sync now and Exit. When this is off, closing the window quits the app." />
+                            </StackPanel>
+                        </CheckBox>
 
                         <StackPanel Orientation="Horizontal" Margin="0,12,0,12">
                             <TextBlock Text="Diagnostics &amp; bug reports" FontSize="18" FontWeight="Bold"

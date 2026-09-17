@@ -113,6 +113,7 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
             StartWithWindowsBox.IsEnabled = false;
             StartWithWindowsNote.Visibility = Visibility.Visible;
         }
+        CloseToTrayBox.IsChecked = settings.CloseToTray;
         _toastPositionOptions =
         [
             (ToastPosTopLeft, "TopLeft"), (ToastPosTopMiddle, "TopMiddle"),
@@ -844,6 +845,7 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
         // A Debug save leaves the published build's choice exactly as it was.
         if (WindowsStartup.IsPublishedBuild)
             _settings.StartWithWindows = StartWithWindowsBox.IsChecked == true;
+        _settings.CloseToTray = CloseToTrayBox.IsChecked == true;
         _settings.ScreenshotFolder = string.IsNullOrWhiteSpace(ScreenshotFolderBox.Text)
             ? null
             : ScreenshotFolderBox.Text.Trim();

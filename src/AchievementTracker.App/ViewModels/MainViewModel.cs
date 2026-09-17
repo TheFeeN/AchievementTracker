@@ -3024,6 +3024,12 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     internal bool RecapAutoOpen => _settings.RecapAutoOpen;
 
     /// <summary>
+    /// Read at each close request (0.55.1), not captured, so a Save applies to the very next
+    /// click on the X; the drawer edits the live object and an app-only Save re-points it.
+    /// </summary>
+    internal bool CloseToTray => _settings.CloseToTray;
+
+    /// <summary>
     /// Where exported recap cards go, or null to ask each time (0.51.27). Read live so a
     /// folder chosen in Settings applies to the very next export without a restart.
     /// </summary>

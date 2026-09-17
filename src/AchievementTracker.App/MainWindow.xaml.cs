@@ -17,6 +17,9 @@ public partial class MainWindow : Window
     private static readonly TimeSpan CloseTimeout = TimeSpan.FromSeconds(3);
     private bool _cleanupStarted;
     private bool _cleanupFinished;
+    private bool _exitRequested;
+    private bool _initialised;
+    private TrayIcon? _trayIcon;
     private Views.SettingsPanel? _settingsPanel;
     private TaskCompletionSource<bool>? _settingsResult;
 
@@ -596,7 +599,54 @@ public partial class MainWindow : Window
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
-        TaskbarIdentity.DeclareRelaunch(new System.Windows.Interop.WindowInteropHelper(this).Handle);
+        var handle = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+        TaskbarIdentity.DeclareRelaunch(handle);
+        // The tray icon (0.55.1) rides this window's handle from the moment it exists, shown
+        // or hidden, and is present the whole time the app runs (owner decision).
+        if (_trayIcon is null && System.Windows.Interop.HwndSource.FromHwnd(handle) is { } source)
+            _trayIcon = new TrayIcon(source, TaskbarIdentity.DisplayName, ShowFromTray, SyncNowFromTray, RequestExit);
+    }
+
+    /// <summary>
+    /// A sign-in launch (0.55.1): the window gets its handle, so the tray icon and the toast
+    /// placement have one, and the startup runs without the window ever being shown. Anything
+    /// the user must see (a recovered file, the welcome) shows the window first.
+    /// </summary>
+    internal void StartInTray()
+    {
+        new System.Windows.Interop.WindowInteropHelper(this).EnsureHandle();
+        _ = InitializeOnceAsync();
+    }
+
+    /// <summary>Brings the window back from the tray: shown, restored and in front.</summary>
+    internal void ShowFromTray()
+    {
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Show();
+        Activate();
+    }
+
+    /// <summary>The tray menu's Sync now: every configured platform's library refresh.</summary>
+    private void SyncNowFromTray()
+    {
+        if (DataContext is not MainViewModel viewModel) return;
+        foreach (var command in new ICommand[]
+        {
+            viewModel.RefreshLibraryCommand, viewModel.Xbox.RefreshLibraryCommand, viewModel.Psn.RefreshLibraryCommand,
+        })
+        {
+            if (command.CanExecute(null)) command.Execute(null);
+        }
+    }
+
+    /// <summary>
+    /// A real exit (the tray menu, a Windows sign-out, the fatal-error close): the close
+    /// request that follows runs the bounded cleanup rather than hiding to the tray.
+    /// </summary>
+    internal void RequestExit()
+    {
+        _exitRequested = true;
+        Close();
     }
 
     public MainWindow()
@@ -754,27 +804,50 @@ public partial class MainWindow : Window
             // session's card while Export silently has nothing to write.
             RefreshShownRecap();
         };
-        Loaded += async (_, _) =>
+        // A Windows sign-out or shutdown closes the window for real, never to the tray.
+        if (Application.Current is { } app) app.SessionEnding += (_, _) => _exitRequested = true;
+        Closed += (_, _) =>
         {
-            await viewModel.InitializeAsync();
-            // Rare but must be unmissable: without it, a recovered/reset settings
-            // file just looks like every platform silently disconnected (M-04).
-            if (viewModel.SettingsLoadWarning is { } warning)
-                await ShowNoticeAsync("Achievement Tracker - settings recovered", warning);
-            if (viewModel.CacheLoadWarning is { } cacheWarning)
-                await ShowNoticeAsync("Achievement Tracker - cache recovered", cacheWarning);
-            if (App.RestoreNotice is { } restoreNotice)
-                await ShowNoticeAsync("Achievement Tracker - backup restore", restoreNotice);
-            // LAST, deliberately: the three notices above are about something having gone
-            // wrong and must not be buried behind a welcome window. A fresh install raises
-            // none of them, so in the case this exists for it is still the first thing seen.
-            await viewModel.ShowWelcomeIfFirstRunAsync();
+            _trayIcon?.Dispose();
+            _trayIcon = null;
         };
+
+        Loaded += async (_, _) => await InitializeOnceAsync();
 
         // Coordinated shutdown (M-01): the first close request is deferred while
         // watchers/services drain, bounded so a stalled disposal can never keep
         // the window open. Re-entrant close clicks during cleanup are ignored.
         InstallClosingHandler(viewModel);
+    }
+
+    /// <summary>
+    /// The startup, once: from Loaded on an ordinary launch, from <see cref="StartInTray"/> on
+    /// a sign-in launch, whichever comes first (a tray start that is later shown raises Loaded
+    /// too, and must not initialise twice).
+    /// </summary>
+    private async Task InitializeOnceAsync()
+    {
+        if (_initialised || DataContext is not MainViewModel viewModel) return;
+        _initialised = true;
+        await viewModel.InitializeAsync();
+        // A tray start with something the user must see shows the window first (0.55.1):
+        // the notices below are drawn inside this window, and the welcome is the point
+        // of a first run.
+        if (!IsVisible && (viewModel.SettingsLoadWarning is not null || viewModel.CacheLoadWarning is not null
+                || App.RestoreNotice is not null || MainViewModel.ShouldShowWelcome(viewModel.SettingsForChecks)))
+            ShowFromTray();
+        // Rare but must be unmissable: without it, a recovered/reset settings
+        // file just looks like every platform silently disconnected (M-04).
+        if (viewModel.SettingsLoadWarning is { } warning)
+            await ShowNoticeAsync("Achievement Tracker - settings recovered", warning);
+        if (viewModel.CacheLoadWarning is { } cacheWarning)
+            await ShowNoticeAsync("Achievement Tracker - cache recovered", cacheWarning);
+        if (App.RestoreNotice is { } restoreNotice)
+            await ShowNoticeAsync("Achievement Tracker - backup restore", restoreNotice);
+        // LAST, deliberately: the three notices above are about something having gone
+        // wrong and must not be buried behind a welcome window. A fresh install raises
+        // none of them, so in the case this exists for it is still the first thing seen.
+        await viewModel.ShowWelcomeIfFirstRunAsync();
     }
 
     /// <summary>"New goal…" on the Stats tab: the dialog persists the goal, and a
@@ -816,6 +889,13 @@ public partial class MainWindow : Window
             if (_cleanupFinished) return;
             e.Cancel = true;
             if (_cleanupStarted) return;
+            // The X hides to the tray while the option is on and nobody asked to exit
+            // (0.55.1); the app keeps tracking and the tray menu's Exit closes for real.
+            if (TrayIcon.CloseHides(viewModel.CloseToTray, _exitRequested))
+            {
+                Hide();
+                return;
+            }
             _cleanupStarted = true;
             await BoundedShutdown.RunAsync(viewModel.DisposeAsync, CloseTimeout);
             _cleanupFinished = true;

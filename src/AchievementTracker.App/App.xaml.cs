@@ -107,7 +107,10 @@ public partial class App : Application
         MainWindow = window;
         _singleInstance.ActivationRequested += () => Dispatcher.BeginInvoke(ActivateMainWindow);
         _singleInstance.StartListening();
-        window.Show();
+        // A sign-in launch (the Run value carries the switch, 0.55.1) starts hidden in the
+        // tray; every other launch opens the window as before.
+        if (WindowsStartup.StartsInTray(e.Args)) window.StartInTray();
+        else window.Show();
     }
 
     /// <summary>
@@ -179,7 +182,9 @@ public partial class App : Application
         {
             Dispatcher.BeginInvoke(() =>
             {
-                if (MainWindow is { } window) window.Close();
+                // A real exit, never a hide to the tray (0.55.1).
+                if (MainWindow is MainWindow main) main.RequestExit();
+                else if (MainWindow is { } window) window.Close();
                 else Shutdown(-1);
             }, DispatcherPriority.Send);
         }

@@ -453,6 +453,7 @@ internal static partial class Program
             ("The Xbox sorter opens from a header, the game row and the automatic offer, plans from the twin's store list, applies on Confirm and ranks the list", CheckXboxDlcSorterSurfacesAsync),
             ("The achievement lists virtualise their rows when grouped, recycle containers, share one row menu, and time their paints", CheckAchievementListsVirtualiseWhenGroupedAsync),
             ("Start with Windows is a published build's own path under the user's Run key, healed at launch, removed when off, and untouched by a Debug build", CheckStartWithWindowsAsync),
+            ("The tray icon is added on the window's handle, opens on a click and shows Open, Sync now and Exit; the X hides only while the option is on; a sign-in launch starts hidden", CheckSystemTrayAsync),
             ("A Save that changed only app settings keeps the platforms as they were, and any platform field still reconfigures", CheckAppOnlySettingsSaveKeepsPlatformsAsync),
             ("Re-saving an unchanged credential keeps its stored bytes, so a Save that only re-applies the boxes changes nothing", CheckUnchangedCredentialKeepsItsBytesAsync),
             ("Xbox progress reads the requirement's rule: a par time is lower-is-better and a many-part achievement counts parts met", CheckXboxProgressRuleAsync),
@@ -19648,7 +19649,8 @@ internal static partial class Program
         // The decision. A Debug build never touches the key, whatever the setting or the value.
         const string exe = @"C:\Games\AchievementTracker\AchievementTracker.App.exe";
         var quoted = AchievementTracker.App.WindowsStartup.CommandFor(exe);
-        Equal("\"" + exe + "\"", quoted);
+        // Since 0.55.1 the command carries the tray switch, so a sign-in launch starts hidden.
+        Equal("\"" + exe + "\" " + AchievementTracker.App.WindowsStartup.TrayArgument, quoted);
         foreach (var enabled in new[] { true, false })
         foreach (var current in new[] { null, quoted, "\"D:\\old\\AchievementTracker.App.exe\"" })
             Equal(AchievementTracker.App.WindowsStartup.Step.None,
@@ -19726,6 +19728,125 @@ internal static partial class Program
         True(settingsCode.Contains("if (WindowsStartup.IsPublishedBuild)\r\n            _settings.StartWithWindows = StartWithWindowsBox.IsChecked == true;", StringComparison.Ordinal)
             || settingsCode.Contains("if (WindowsStartup.IsPublishedBuild)\n            _settings.StartWithWindows = StartWithWindowsBox.IsChecked == true;", StringComparison.Ordinal));
         return Task.CompletedTask;
+    }
+
+    // 0.55.1 — owner request 17 September 2026: "add the ability for this app to be in the system
+    // tray." His decisions: the X hides to the tray only while a Settings option is on (default
+    // off); a sign-in launch starts hidden via a switch on the Run value; the menu is Open, Sync
+    // now, Exit; a left click or double-click opens; the icon is shown the whole time the app
+    // runs; and the mechanism is Shell_NotifyIcon directly, no package. The behaviour half adds
+    // a REAL icon on a hidden off-screen window's handle, drives the Shell events and the menu
+    // dispatch through the seams, and removes it; the rules are pure and driven both ways.
+    private static async Task CheckSystemTrayAsync()
+    {
+        // The setting: default off, survives a round trip, and is app-only (no platform reload).
+        True(JsonSerializer.Deserialize<AppSettings>("{}")?.CloseToTray == false);
+        True(JsonSerializer.Deserialize<AppSettings>(
+            JsonSerializer.Serialize(new AppSettings { CloseToTray = true }))?.CloseToTray == true);
+        True(SettingsChange.AppOnlyFields.Contains(nameof(AppSettings.CloseToTray)));
+
+        // The close rule: hide only while the option is on AND nobody asked to exit.
+        True(AchievementTracker.App.TrayIcon.CloseHides(closeToTray: true, exitRequested: false));
+        True(!AchievementTracker.App.TrayIcon.CloseHides(closeToTray: true, exitRequested: true));
+        True(!AchievementTracker.App.TrayIcon.CloseHides(closeToTray: false, exitRequested: false));
+        True(!AchievementTracker.App.TrayIcon.CloseHides(closeToTray: false, exitRequested: true));
+
+        // The sign-in switch: any position, any case, never on an empty or absent argument list.
+        Equal("--tray", AchievementTracker.App.WindowsStartup.TrayArgument);
+        True(AchievementTracker.App.WindowsStartup.StartsInTray(["--tray"]));
+        True(AchievementTracker.App.WindowsStartup.StartsInTray(["--other", "--TRAY"]));
+        True(!AchievementTracker.App.WindowsStartup.StartsInTray([]));
+        True(!AchievementTracker.App.WindowsStartup.StartsInTray(null));
+        True(!AchievementTracker.App.WindowsStartup.StartsInTray(["--trayed", "tray"]));
+        True(AchievementTracker.App.WindowsStartup.CommandFor(@"C:\x\a.exe").EndsWith(" --tray", StringComparison.Ordinal));
+
+        // The gesture rule: select (left click, Enter, Space) and double-click open; a context
+        // request shows the menu; hover and balloon events do nothing.
+        Equal(AchievementTracker.App.TrayIcon.Gesture.Open, AchievementTracker.App.TrayIcon.Interpret(0x0400));
+        Equal(AchievementTracker.App.TrayIcon.Gesture.Open, AchievementTracker.App.TrayIcon.Interpret(0x0401));
+        Equal(AchievementTracker.App.TrayIcon.Gesture.Open, AchievementTracker.App.TrayIcon.Interpret(0x0203));
+        Equal(AchievementTracker.App.TrayIcon.Gesture.Menu, AchievementTracker.App.TrayIcon.Interpret(0x007B));
+        Equal(AchievementTracker.App.TrayIcon.Gesture.None, AchievementTracker.App.TrayIcon.Interpret(0x0200));
+        Equal(AchievementTracker.App.TrayIcon.Gesture.None, AchievementTracker.App.TrayIcon.Interpret(0x0402));
+        Equal(AchievementTracker.App.TrayIcon.Gesture.None, AchievementTracker.App.TrayIcon.Interpret(0x0201));
+
+        // The menu, in his order.
+        True(AchievementTracker.App.TrayIcon.MenuItems.Select(m => m.Text).SequenceEqual(["Open", "Sync now", "Exit"]));
+        True(AchievementTracker.App.TrayIcon.MenuItems.Select(m => m.Id).SequenceEqual(
+            [AchievementTracker.App.TrayIcon.MenuOpen, AchievementTracker.App.TrayIcon.MenuSyncNow, AchievementTracker.App.TrayIcon.MenuExit]));
+
+        // The behaviour half: a real icon on a real (hidden, off-screen) window handle. The
+        // Shell holds it, the events and menu ids reach the right callbacks, and Dispose
+        // removes it and stops answering.
+        await RunOnStaAsync(() =>
+        {
+            var window = new System.Windows.Window
+            {
+                WindowStartupLocation = System.Windows.WindowStartupLocation.Manual,
+                Left = -32000,
+                Top = -32000,
+                Width = 1,
+                Height = 1,
+                ShowInTaskbar = false,
+                ShowActivated = false,
+                WindowStyle = System.Windows.WindowStyle.None,
+            };
+            try
+            {
+                var handle = new System.Windows.Interop.WindowInteropHelper(window).EnsureHandle();
+                var source = System.Windows.Interop.HwndSource.FromHwnd(handle);
+                True(source is not null);
+                int opened = 0, synced = 0, exited = 0;
+                using (var tray = new AchievementTracker.App.TrayIcon(
+                    source!, "check", () => opened++, () => synced++, () => exited++))
+                {
+                    True(tray.IsShown);
+                    tray.Handle(0x0400, 0, 0);      // a left click opens
+                    tray.Handle(0x0203, 0, 0);      // so does a double-click
+                    tray.Handle(0x0200, 0, 0);      // a hover does nothing
+                    Equal(2, opened);
+                    tray.Invoke(AchievementTracker.App.TrayIcon.MenuSyncNow);
+                    tray.Invoke(AchievementTracker.App.TrayIcon.MenuExit);
+                    tray.Invoke(99);                // an unknown id does nothing
+                    Equal(1, synced);
+                    Equal(1, exited);
+                    Equal(2, opened);
+                    tray.Dispose();
+                    True(!tray.IsShown);
+                }
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
+        // The wiring: the icon is created on the window's handle with the three callbacks; a
+        // close request consults the rule with the live setting; a sign-in launch takes the
+        // hidden path and an ordinary one shows; the fatal close and a Windows sign-out exit
+        // for real; the Settings box loads and saves the option under Start with Windows.
+        var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var mainWindow = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml.cs"));
+        True(mainWindow.Contains("new TrayIcon(source, TaskbarIdentity.DisplayName, ShowFromTray, SyncNowFromTray, RequestExit)", StringComparison.Ordinal));
+        True(mainWindow.Contains("if (TrayIcon.CloseHides(viewModel.CloseToTray, _exitRequested))", StringComparison.Ordinal));
+        True(mainWindow.Contains("app.SessionEnding += (_, _) => _exitRequested = true;", StringComparison.Ordinal));
+        True(mainWindow.Contains("viewModel.RefreshLibraryCommand, viewModel.Xbox.RefreshLibraryCommand, viewModel.Psn.RefreshLibraryCommand,", StringComparison.Ordinal));
+        True(mainWindow.Contains("Loaded += async (_, _) => await InitializeOnceAsync();", StringComparison.Ordinal));
+        True(mainWindow.Contains("if (_initialised || DataContext is not MainViewModel viewModel) return;", StringComparison.Ordinal));
+        var app = File.ReadAllText(Path.Combine(appRoot, "App.xaml.cs"));
+        True(app.Contains("if (WindowsStartup.StartsInTray(e.Args)) window.StartInTray();", StringComparison.Ordinal));
+        True(app.Contains("else window.Show();", StringComparison.Ordinal));
+        True(app.Contains("if (MainWindow is MainWindow main) main.RequestExit();", StringComparison.Ordinal));
+        var mainViewModel = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"));
+        True(mainViewModel.Contains("internal bool CloseToTray => _settings.CloseToTray;", StringComparison.Ordinal));
+        var settingsXaml = File.ReadAllText(Path.Combine(appRoot, "Views", "SettingsPanel.xaml"));
+        Equal(1, System.Text.RegularExpressions.Regex.Matches(settingsXaml, "x:Name=\"CloseToTrayBox\"").Count);
+        True(settingsXaml.IndexOf("x:Name=\"CloseToTrayBox\"", StringComparison.Ordinal) > settingsXaml.IndexOf("x:Name=\"StartWithWindowsNote\"", StringComparison.Ordinal));
+        True(settingsXaml.IndexOf("x:Name=\"CloseToTrayBox\"", StringComparison.Ordinal) < settingsXaml.IndexOf("Diagnostics &amp; bug reports", StringComparison.Ordinal));
+        True(settingsXaml.Contains("Starts the app hidden in the system tray when you sign in to Windows", StringComparison.Ordinal));
+        var settingsCode = File.ReadAllText(Path.Combine(appRoot, "Views", "SettingsPanel.xaml.cs"));
+        True(settingsCode.Contains("CloseToTrayBox.IsChecked = settings.CloseToTray;", StringComparison.Ordinal));
+        True(settingsCode.Contains("_settings.CloseToTray = CloseToTrayBox.IsChecked == true;", StringComparison.Ordinal));
     }
 
     // 0.54.55 — owner report 15 September 2026 on the 0.54.54 publish build: "that save and then
