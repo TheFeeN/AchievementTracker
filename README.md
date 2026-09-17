@@ -91,6 +91,9 @@ coding assistants; see [How this was built](#how-this-was-built).
   is only ever sent to the service it belongs to.
 - **Back it up.** Settings and cache save to a folder you choose, and restore
   together as one.
+- **Updates from a folder you choose.** Point Settings at the folder you download
+  new builds to and the app offers the update itself, keeping the old exe beside
+  the new one. It only looks in that folder; nothing is fetched.
 - **Nothing phones home.** No telemetry, no crash reporting, no update check. It
   talks to Valve, Microsoft, Sony and OpenXBL, and nothing else. The one
   exception is deliberate and yours: Find guide opens a Google search, which

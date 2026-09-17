@@ -114,6 +114,9 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
             StartWithWindowsNote.Visibility = Visibility.Visible;
         }
         CloseToTrayBox.IsChecked = settings.CloseToTray;
+        UpdateFolderBox.Text = settings.UpdateFolder ?? "";
+        RefreshUpdateFolderStatus();
+        if (!WindowsStartup.IsPublishedBuild) UpdateFolderNote.Visibility = Visibility.Visible;
         _toastPositionOptions =
         [
             (ToastPosTopLeft, "TopLeft"), (ToastPosTopMiddle, "TopMiddle"),
@@ -423,6 +426,42 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
     {
         // The text block does not exist while the XAML is still being constructed.
         if (SessionResumeText is not null) UpdateSessionResumeText();
+    }
+
+    /// <summary>
+    /// The Updates folder (0.55.2). Saved the moment it is chosen or cleared, like the other
+    /// folders, so the next ten-minute look uses it without a Save. The line beneath says
+    /// what the newest build there is right now.
+    /// </summary>
+    private void ChooseUpdateFolderButton_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "Choose the folder you download new builds to" };
+        var current = UpdateFolderBox.Text.Trim();
+        if (current.Length > 0 && Directory.Exists(current))
+            dialog.InitialDirectory = current;
+        if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;
+        UpdateFolderBox.Text = dialog.FolderName;
+        _settings.UpdateFolder = dialog.FolderName;
+        SettingsStore.Save(_settings);
+        RefreshUpdateFolderStatus();
+    }
+
+    private void ClearUpdateFolderButton_Click(object sender, RoutedEventArgs e)
+    {
+        UpdateFolderBox.Text = "";
+        _settings.UpdateFolder = null;
+        SettingsStore.Save(_settings);
+        RefreshUpdateFolderStatus();
+    }
+
+    private void RefreshUpdateFolderStatus()
+    {
+        var folder = string.IsNullOrWhiteSpace(UpdateFolderBox.Text) ? null : UpdateFolderBox.Text.Trim();
+        var running = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString(3);
+        UpdateFolderStatusText.Text = UpdateFolder.Describe(
+            folder,
+            UpdateFolder.Scan(folder, static path => System.Diagnostics.FileVersionInfo.GetVersionInfo(path).FileVersion),
+            running);
     }
 
     private void ClearScreenshotFolderButton_Click(object sender, RoutedEventArgs e)
@@ -846,6 +885,7 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
         if (WindowsStartup.IsPublishedBuild)
             _settings.StartWithWindows = StartWithWindowsBox.IsChecked == true;
         _settings.CloseToTray = CloseToTrayBox.IsChecked == true;
+        _settings.UpdateFolder = string.IsNullOrWhiteSpace(UpdateFolderBox.Text) ? null : UpdateFolderBox.Text.Trim();
         _settings.ScreenshotFolder = string.IsNullOrWhiteSpace(ScreenshotFolderBox.Text)
             ? null
             : ScreenshotFolderBox.Text.Trim();

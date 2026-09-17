@@ -164,6 +164,19 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.55.2 — the Updates folder (owner request 17 September 2026, once the app was public:
+        // "have the user set the folder where they have downloaded it to and the app detects it and
+        // can update for them").
+        new ReleaseNote(
+            "0.55.2",
+            new DateOnly(2026, 9, 17),
+            Features:
+            [
+                new NoteItem("Settings has an Updates folder: point it at where you download new builds and an Update button appears at the top when a newer one is there.", InTesting: true),
+            ],
+            Fixes: [],
+            Improvements: []),
+
         // 0.55.1 — the system tray (owner request 17 September 2026: "add the ability for this app
         // to be in the system tray").
         new ReleaseNote(

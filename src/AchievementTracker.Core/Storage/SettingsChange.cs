@@ -34,6 +34,7 @@ public static class SettingsChange
         nameof(AppSettings.BackgroundColor),
         nameof(AppSettings.StartWithWindows),
         nameof(AppSettings.CloseToTray),
+        nameof(AppSettings.UpdateFolder),
         // Recaps and sessions.
         nameof(AppSettings.RecapAutoOpen),
         nameof(AppSettings.ShowRecapToast),

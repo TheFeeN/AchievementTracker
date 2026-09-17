@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.1`, 17 September 2026.**
+**Latest build: `0.55.2`, 17 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -29,6 +29,18 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.2`) **Update from a folder you choose**
+
+  Settings has a new Updates folder. Point it at wherever you download new builds, either
+  the zip exactly as GitHub provides it or a folder you have already unzipped, and the app
+  looks there when it starts and every ten minutes. When it finds a build newer than the
+  one running, an Update button appears at the top of the window. Applying it unpacks the
+  zip if needed, checks the exe against the SHA256.txt beside it and refuses a download that
+  does not match, keeps a copy of the old exe as `.pre-update`, copies the new files in and
+  restarts the app. Nothing is fetched from the internet; the app only looks in the folder
+  you chose. This is for the published build; the developer's Debug build keeps offering
+  its own staged build as before.
 
 - (`0.55.1`) **The app can live in the system tray**
 

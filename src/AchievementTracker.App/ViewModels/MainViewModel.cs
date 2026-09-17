@@ -118,17 +118,16 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             TickSessions();
             UpdateHeaderPlayLines();
             TickSteamArtHeal();
-#if DEBUG
-            // The button is useless if it only looks once at startup: a build promoted while
-            // he is using the app would not appear until he restarted, which is the very thing
-            // it exists to avoid. Throttled to every fifteenth tick — two version reads and a
-            // directory probe, and only ever in DEBUG.
-            if (++_stagedUpdateTicks >= 15)
+            // The button is useless if it only looks once at startup: a build promoted (or
+            // downloaded, 0.55.2) while the app is open would not appear until a restart, which
+            // is the very thing it exists to avoid. Debug looks at staged-build/ every fifteen
+            // seconds; a published build looks in the Updates folder every ten minutes (owner
+            // choice, 17 September 2026).
+            if (++_stagedUpdateTicks >= UpdateCheckTicks)
             {
                 _stagedUpdateTicks = 0;
                 RefreshStagedUpdate();
             }
-#endif
         };
         _refreshClock.Start();
 
@@ -466,7 +465,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         RemoveCompanionRecaps();
         RestoreSessions();
         RestoreLastRecap();
-        // DEBUG-only, and cheap: one directory probe and two version reads. No-op in Release.
+        // Cheap: Debug probes staged-build/; a published build scans the Updates folder (0.55.2).
         RefreshStagedUpdate();
         // The mirror image: RELEASE-only, because the owner runs numbered candidates all day
         // and does not want his own launches interrupted — "Don't need this in the debug
@@ -1835,18 +1834,40 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     /// Drives the header's update button (owner request, 4 August 2026).
     /// </summary>
     /// <remarks>
-    /// <b>DEBUG ONLY, by owner instruction</b> — *"i would not want this to be a thing in
-    /// release builds or if i do ever share it with others"*. The property is declared
-    /// unconditionally so the header binding always resolves, but **everything that could ever
-    /// set it is inside <c>#if DEBUG</c>**, so in a Release build it stays null forever, the
-    /// button never appears, and no update machinery exists to run.
+    /// Two sources feed it, never both. <b>Debug:</b> the promoted <c>staged-build/</c> beside
+    /// the repository, by owner instruction of 4 August 2026 (*"i would not want this to be a
+    /// thing in release builds or if i do ever share it with others"*). <b>Published (0.55.2):</b>
+    /// the user's own Updates folder, which he asked for on 17 September 2026 once the app was
+    /// public on GitHub, so a downloaded build can be applied from inside the app. A published
+    /// build with no folder chosen stays exactly as it was: null forever, no button.
     /// </remarks>
     [ObservableProperty]
     private string? _stagedUpdateVersion;
 
-#if DEBUG
     private int _stagedUpdateTicks;
+
+    /// <summary>Seconds between looks: fifteen at the staged build, six hundred at the folder.</summary>
+#if DEBUG
+    internal const int UpdateCheckTicks = 15;
+#else
+    internal const int UpdateCheckTicks = 600;
 #endif
+
+    /// <summary>The folder build the button currently offers, when the source is the folder.</summary>
+    private UpdateFolder.Candidate? _folderUpdate;
+
+    /// <summary>Test seam: how an exe's version is read (the file header in the app).</summary>
+    internal Func<string, string?> ExeVersionReader { get; set; } = static path =>
+        System.Diagnostics.FileVersionInfo.GetVersionInfo(path).FileVersion;
+
+    /// <summary>Test seam: the running version the folder scan compares against.</summary>
+    internal string? RunningVersionForUpdates { get; set; }
+
+    /// <summary>Test seam: where the folder update copies to and what it relaunches.</summary>
+    internal (string TargetDir, string ExePath)? UpdateTargetForChecks { get; set; }
+
+    /// <summary>Test seam: where a zip is unpacked before the swap.</summary>
+    internal string? UpdateStagingRootForChecks { get; set; }
 
     /// <summary>
     /// Test seam: shows the confirm and completes with true to go ahead. ASYNC because the
@@ -1868,11 +1889,14 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         IsGameRunning || Xbox.IsGameRunning || Psn.IsGameRunning;
 
     /// <summary>
-    /// Looks for a promoted build newer than this one. No-op in Release.
+    /// Looks for a build newer than this one: the promoted staged build in Debug, the Updates
+    /// folder in a published build.
     /// </summary>
     internal void RefreshStagedUpdate()
     {
-#if DEBUG
+#if !DEBUG
+        RefreshFolderUpdate();
+#else
         try
         {
             var staged = StagedBuildDirectory();
@@ -1891,6 +1915,84 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             StagedUpdateVersion = null;
         }
 #endif
+    }
+
+    /// <summary>
+    /// The Updates folder scan (0.55.2), separated so the runner can drive it in Debug: the
+    /// newest build in the folder that is newer than this one becomes the button's offer.
+    /// Fail-soft, and a cleared folder clears the offer.
+    /// </summary>
+    internal void RefreshFolderUpdate()
+    {
+        try
+        {
+            var candidates = UpdateFolder.Scan(_settings.UpdateFolder, ExeVersionReader);
+            _folderUpdate = UpdateFolder.NewerThan(candidates, RunningVersionForUpdates ?? RunningVersion());
+            StagedUpdateVersion = _folderUpdate?.Version;
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+        {
+            _folderUpdate = null;
+            StagedUpdateVersion = null;
+        }
+    }
+
+    /// <summary>
+    /// Applies the folder build the button offers: confirm, stage (a zip is unpacked), verify
+    /// against its SHA256.txt, then hand off to the helper script that waits for this process
+    /// to exit, copies the exe aside, copies the new files in and relaunches. A verification
+    /// failure is a status-bar message and a log line, never a swap.
+    /// </summary>
+    internal async Task ApplyFolderUpdateAsync()
+    {
+        if (_folderUpdate is not { } candidate) return;
+        if (!await UpdateConfirmPresenter(
+                StagedBuildUpdate.ConfirmMessage(candidate.Version, IsTrackingAGame())).ConfigureAwait(true))
+            return;
+        try
+        {
+            var stagingRoot = UpdateStagingRootForChecks
+                ?? System.IO.Path.Combine(System.IO.Path.GetTempPath(), UpdateFolder.StagingFolderName);
+            var staged = UpdateFolder.Stage(candidate, stagingRoot);
+            if (UpdateFolder.Verify(staged) is { } problem)
+            {
+                StatusMessage = problem;
+                DiagnosticLog.Current.WriteNote("Application", "Update.Verify", problem);
+                return;
+            }
+            var (targetDir, exePath) = UpdateTargetForChecks ?? DefaultUpdateTarget();
+            var script = System.IO.Path.Combine(System.IO.Path.GetTempPath(),
+                $"achievementtracker-update-{Environment.ProcessId}.cmd");
+            System.IO.File.WriteAllText(script, UpdateFolder.RestartScript(
+                Environment.ProcessId, staged, targetDir, exePath));
+            (UpdateRunner ?? DefaultUpdateRunner)(script);
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException
+            or System.IO.InvalidDataException)
+        {
+            StatusMessage = "The update could not be prepared. See diagnostics.";
+            DiagnosticLog.Current.WriteException("Application", "Update.Prepare", ex, severity: "Warning");
+        }
+    }
+
+    private static (string TargetDir, string ExePath) DefaultUpdateTarget()
+    {
+        var exe = Environment.ProcessPath ?? System.IO.Path.Combine(AppContext.BaseDirectory, UpdateFolder.ExeName);
+        var dir = System.IO.Path.GetDirectoryName(exe) ?? AppContext.BaseDirectory;
+        return (dir.TrimEnd(System.IO.Path.DirectorySeparatorChar), exe);
+    }
+
+    private static void DefaultUpdateRunner(string script)
+    {
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = "cmd.exe",
+            Arguments = $"/c \"{script}\"",
+            UseShellExecute = true,
+            CreateNoWindow = true,
+            WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden,
+        });
+        System.Windows.Application.Current?.Shutdown();
     }
 
 #if DEBUG
@@ -2117,26 +2219,10 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         // starting a process or shutting the app down.
         (UpdateRunner ?? DefaultUpdateRunner)(script);
 #else
-        // Release has no update machinery at all; the await keeps this a well-formed async
-        // method so the warnings-as-errors gate stays clean.
-        await Task.CompletedTask.ConfigureAwait(false);
+        // A published build offers the Updates folder's build instead (0.55.2).
+        await ApplyFolderUpdateAsync().ConfigureAwait(true);
 #endif
     }
-
-#if DEBUG
-    private static void DefaultUpdateRunner(string script)
-    {
-        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
-        {
-            FileName = "cmd.exe",
-            Arguments = $"/c \"{script}\"",
-            UseShellExecute = true,
-            CreateNoWindow = true,
-            WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden,
-        });
-        System.Windows.Application.Current?.Shutdown();
-    }
-#endif
 
     /// <summary>
     /// Announces sessions that ended with nothing worth a card (owner request, 3 August

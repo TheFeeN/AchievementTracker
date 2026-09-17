@@ -146,8 +146,17 @@ working. Repeat the four steps to get a fresh one.
 ## Updating to a new version
 
 New builds are published at
-<https://github.com/TheFeeN/AchievementTracker/releases>. Updating is just
-**replacing the file**:
+<https://github.com/TheFeeN/AchievementTracker/releases>.
+
+**The app can do it for you.** In Settings, under **Updates folder**, choose the
+folder you download new builds to. The app looks there when it starts and every
+ten minutes, and when it finds a newer build (the zip as downloaded, or one you
+have unzipped) an **Update** button appears at the top of the window. Click it and
+the app checks the download against its SHA256.txt, keeps a copy of the old
+`.exe` beside it as `.pre-update`, swaps in the new files and restarts itself.
+Nothing is fetched from the internet; it only looks in that one folder.
+
+Otherwise, updating is just **replacing the file**:
 
 1. **Close Achievement Tracker.** Windows won't let anything overwrite a running
    program, so this step isn't optional - the copy simply fails if it's open.

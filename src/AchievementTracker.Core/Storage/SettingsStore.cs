@@ -73,6 +73,13 @@ public sealed class AppSettings
     /// </summary>
     public bool CloseToTray { get; set; }
 
+    /// <summary>
+    /// The folder the app looks in for newer builds (owner request, 17 September 2026): where
+    /// the user downloads release zips to, or unzips them. Null = not looking. Honoured by a
+    /// published build; a Debug build keeps offering its staged build instead.
+    /// </summary>
+    public string? UpdateFolder { get; set; }
+
     /// <summary>Owner-chosen folder for data backups (settings + cache). Null = not configured.</summary>
     public string? BackupFolder { get; set; }
 

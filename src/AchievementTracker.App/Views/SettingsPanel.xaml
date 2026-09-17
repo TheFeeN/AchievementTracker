@@ -284,6 +284,42 @@
                             </StackPanel>
                         </CheckBox>
 
+                        <!-- The Updates folder (0.55.2, owner request 17 September 2026; placement A of
+                             three mocks, heading wording his). A published build looks here at launch
+                             and every ten minutes and offers a newer build from the header button. -->
+                        <StackPanel Orientation="Horizontal" Margin="0,12,0,12">
+                            <TextBlock Text="Updates folder" FontSize="18" FontWeight="Bold"
+                                       Foreground="{DynamicResource TextPrimary}" />
+                            <TextBlock Style="{StaticResource HelpGlyph}"
+                                       ToolTip="The folder you download new builds to, as the zip from GitHub or already unzipped. The app looks there when it starts and every ten minutes, and when it finds a newer build an Update button appears at the top of the window. Applying it keeps a copy of the old exe beside the new one and restarts the app. Nothing is downloaded; it only looks in this folder." />
+                        </StackPanel>
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="UpdateFolderBox" MinWidth="120" IsReadOnly="True"
+                                     AutomationProperties.Name="Updates folder"
+                                     Padding="6,4" VerticalAlignment="Center"
+                                     Background="{DynamicResource BgItem}" Foreground="{DynamicResource TextPrimary}"
+                                     BorderBrush="{DynamicResource BorderMuted}"
+                                     ToolTip="Where the app looks for newer builds" />
+                            <Button Grid.Column="1" Content="Choose folder…" Style="{StaticResource ActionButton}"
+                                    Padding="14,7" Margin="10,0,0,0"
+                                    Click="ChooseUpdateFolderButton_Click"
+                                    ToolTip="Pick the folder new builds are downloaded to (saved immediately)" />
+                            <Button Grid.Column="2" Content="Clear" Style="{StaticResource ActionButton}"
+                                    Padding="14,7" Margin="10,0,0,0"
+                                    Click="ClearUpdateFolderButton_Click"
+                                    ToolTip="Stop looking for new builds" />
+                        </Grid>
+                        <TextBlock x:Name="UpdateFolderStatusText" Foreground="{DynamicResource TextMuted}"
+                                   TextWrapping="Wrap" Margin="0,0,0,4" />
+                        <TextBlock x:Name="UpdateFolderNote" Visibility="Collapsed"
+                                   Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,12"
+                                   Text="Only the published build updates from this folder. This is a Debug build, so the folder is remembered but not used." />
+
                         <StackPanel Orientation="Horizontal" Margin="0,12,0,12">
                             <TextBlock Text="Diagnostics &amp; bug reports" FontSize="18" FontWeight="Bold"
                                        Foreground="{DynamicResource TextPrimary}" />

@@ -454,6 +454,7 @@ internal static partial class Program
             ("The achievement lists virtualise their rows when grouped, recycle containers, share one row menu, and time their paints", CheckAchievementListsVirtualiseWhenGroupedAsync),
             ("Start with Windows is a published build's own path under the user's Run key, healed at launch, removed when off, and untouched by a Debug build", CheckStartWithWindowsAsync),
             ("The tray icon is added on the window's handle, opens on a click and shows Open, Sync now and Exit; the X hides only while the option is on; a sign-in launch starts hidden", CheckSystemTrayAsync),
+            ("The Updates folder offers the newest build there that is newer than this one, from a zip or an unzipped folder, verifies it against SHA256.txt, and hands off to a script that keeps the old exe", CheckUpdateFolderAsync),
             ("A Save that changed only app settings keeps the platforms as they were, and any platform field still reconfigures", CheckAppOnlySettingsSaveKeepsPlatformsAsync),
             ("Re-saving an unchanged credential keeps its stored bytes, so a Save that only re-applies the boxes changes nothing", CheckUnchangedCredentialKeepsItsBytesAsync),
             ("Xbox progress reads the requirement's rule: a par time is lower-is-better and a many-part achievement counts parts met", CheckXboxProgressRuleAsync),
@@ -19847,6 +19848,209 @@ internal static partial class Program
         var settingsCode = File.ReadAllText(Path.Combine(appRoot, "Views", "SettingsPanel.xaml.cs"));
         True(settingsCode.Contains("CloseToTrayBox.IsChecked = settings.CloseToTray;", StringComparison.Ordinal));
         True(settingsCode.Contains("_settings.CloseToTray = CloseToTrayBox.IsChecked == true;", StringComparison.Ordinal));
+    }
+
+    // 0.55.2 — owner request 17 September 2026, once the app was public on GitHub: "have the user
+    // set the folder where they have downloaded it to and the app detects it and can update for
+    // them." His choices: zips as downloaded OR unzipped folders; at launch and every ten minutes;
+    // its own "Updates folder" section in Settings. The pure parts are driven both ways; the
+    // behaviour half builds a real folder with a real zip and a real unzipped build (fake exe
+    // bytes, a real SHA256.txt) and drives the view model's scan and apply through the seams.
+    private static async Task CheckUpdateFolderAsync()
+    {
+        // The setting: default null, survives a round trip, app-only.
+        True(JsonSerializer.Deserialize<AppSettings>("{}")?.UpdateFolder is null);
+        Equal(@"C:\Downloads", JsonSerializer.Deserialize<AppSettings>(
+            JsonSerializer.Serialize(new AppSettings { UpdateFolder = @"C:\Downloads" }))?.UpdateFolder);
+        True(SettingsChange.AppOnlyFields.Contains(nameof(AppSettings.UpdateFolder)));
+
+        // Versions: three parts, from a zip name or an exe header; equal is not newer.
+        Equal("0.56.0", UpdateFolder.ZipVersion("0.56.0.zip"));
+        Equal("0.56.0", UpdateFolder.ZipVersion(@"C:\dl\v0.56.0.ZIP"));
+        True(UpdateFolder.ZipVersion("AchievementTracker.zip") is null);
+        True(UpdateFolder.ZipVersion("0.56.zip") is null);
+        True(UpdateFolder.ZipVersion("0.56.0.txt") is null);
+        Equal("0.55.2", UpdateFolder.Normalise("0.55.2.0"));
+        Equal("0.55.2", UpdateFolder.Normalise("0.55.2"));
+        True(UpdateFolder.Normalise("0.55") is null);
+        True(UpdateFolder.Normalise("") is null);
+        True(UpdateFolder.Normalise("a.b.c") is null);
+        True(UpdateFolder.IsNewer("0.55.2", "0.55.1"));
+        True(UpdateFolder.IsNewer("0.56.0", "0.55.9"));
+        True(!UpdateFolder.IsNewer("0.55.2", "0.55.2"));
+        True(!UpdateFolder.IsNewer("0.55.1", "0.55.2"));
+        var a = new UpdateFolder.Candidate("0.55.3", "a", true);
+        var b = new UpdateFolder.Candidate("0.56.0", "b", false);
+        var c = new UpdateFolder.Candidate("0.55.1", "c", true);
+        Equal("b", UpdateFolder.Newest([a, b, c])!.Path);
+        True(UpdateFolder.Newest([]) is null);
+        Equal("b", UpdateFolder.NewerThan([a, b, c], "0.55.2.0")!.Path);
+        True(UpdateFolder.NewerThan([a, c], "0.55.3") is null);
+        True(UpdateFolder.NewerThan([a, b, c], null) is null);
+
+        // The hash file: the publish script's line, and nothing else.
+        Equal(new string('A', 64), UpdateFolder.ExpectedHash("AchievementTracker.App.exe (v0.55.2)\nSHA-256: " + new string('a', 64) + "\n\nTo verify..."));
+        True(UpdateFolder.ExpectedHash("SHA-256: not-hex") is null);
+        True(UpdateFolder.ExpectedHash("nothing here") is null);
+
+        // The Settings line, in every state.
+        True(UpdateFolder.Describe(null, [], "0.55.2").StartsWith("No folder chosen", StringComparison.Ordinal));
+        True(UpdateFolder.Describe(@"C:\definitely\not\here\" + Guid.NewGuid().ToString("N"), [], "0.55.2").Contains("does not exist", StringComparison.Ordinal));
+        var here = Path.GetTempPath();
+        True(UpdateFolder.Describe(here, [], "0.55.2").StartsWith("No builds found", StringComparison.Ordinal));
+        True(UpdateFolder.Describe(here, [b], "0.55.2").Contains("0.56.0 (newer than this build", StringComparison.Ordinal));
+        True(UpdateFolder.Describe(here, [a], "0.55.3").Contains("0.55.3 (this build)", StringComparison.Ordinal));
+        True(UpdateFolder.Describe(here, [c], "0.55.3").Contains("0.55.1 (older than this build)", StringComparison.Ordinal));
+
+        // The script: waits for THIS process, keeps the exe aside (not the whole folder, which
+        // may be the user's Downloads), copies the staged files in, restores on failure,
+        // relaunches the exe, deletes itself.
+        var script = UpdateFolder.RestartScript(4242, @"C:\stage\0.56.0", @"C:\apps\at", @"C:\apps\at\AchievementTracker.App.exe");
+        True(script.Contains("PID eq 4242", StringComparison.Ordinal));
+        True(script.Contains(@"copy /Y ""C:\apps\at\AchievementTracker.App.exe"" ""C:\apps\at\AchievementTracker.App.exe.pre-update""", StringComparison.Ordinal));
+        True(script.Contains(@"robocopy ""C:\stage\0.56.0"" ""C:\apps\at"" /E", StringComparison.Ordinal));
+        True(!script.Contains("/MIR", StringComparison.Ordinal));
+        True(script.Contains(@"start """" ""C:\apps\at\AchievementTracker.App.exe""", StringComparison.Ordinal));
+        True(script.Contains("del \"%~f0\"", StringComparison.Ordinal));
+
+        // The behaviour half: a real folder holding a zip (0.56.0, with a matching SHA256.txt),
+        // a zip whose name is not a version, a zip without the exe, an unzipped 0.55.9 one level
+        // down, and an unzipped 0.55.1 (older). Exe bytes are fake; the version reader is a
+        // lookup by path.
+        var root = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks", "updates-" + Guid.NewGuid().ToString("N"));
+        var staging = Path.Combine(root, "staging");
+        Directory.CreateDirectory(root);
+        try
+        {
+            var exeBytes = Encoding.ASCII.GetBytes("not really an exe " + Guid.NewGuid());
+            var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(exeBytes));
+            var good = Path.Combine(root, "0.56.0.zip");
+            using (var zip = System.IO.Compression.ZipFile.Open(good, System.IO.Compression.ZipArchiveMode.Create))
+            {
+                using (var entry = zip.CreateEntry(UpdateFolder.ExeName).Open()) entry.Write(exeBytes);
+                using (var entry = new StreamWriter(zip.CreateEntry(UpdateFolder.HashFileName).Open()))
+                    entry.Write("AchievementTracker.App.exe (v0.56.0)\nSHA-256: " + hash + "\n");
+                using (var entry = new StreamWriter(zip.CreateEntry("README.md").Open())) entry.Write("readme");
+            }
+            using (var zip = System.IO.Compression.ZipFile.Open(Path.Combine(root, "0.57.0.zip"), System.IO.Compression.ZipArchiveMode.Create))
+            using (var entry = new StreamWriter(zip.CreateEntry("notes.txt").Open())) entry.Write("no exe here");
+            using (var zip = System.IO.Compression.ZipFile.Open(Path.Combine(root, "backup.zip"), System.IO.Compression.ZipArchiveMode.Create))
+            using (var entry = zip.CreateEntry(UpdateFolder.ExeName).Open()) entry.Write(exeBytes);
+            var unzipped = Path.Combine(root, "0.55.9");
+            Directory.CreateDirectory(unzipped);
+            await File.WriteAllBytesAsync(Path.Combine(unzipped, UpdateFolder.ExeName), exeBytes);
+            var older = Path.Combine(root, "old");
+            Directory.CreateDirectory(older);
+            await File.WriteAllBytesAsync(Path.Combine(older, UpdateFolder.ExeName), exeBytes);
+            string? Reader(string path) => path.StartsWith(unzipped, StringComparison.OrdinalIgnoreCase) ? "0.55.9.0"
+                : path.StartsWith(older, StringComparison.OrdinalIgnoreCase) ? "0.55.1.0" : null;
+
+            var found = UpdateFolder.Scan(root, Reader);
+            True(found.Select(f => f.Version).OrderBy(v => v, StringComparer.Ordinal).SequenceEqual(["0.55.1", "0.55.9", "0.56.0"]));
+            True(found.Single(f => f.Version == "0.56.0").IsZip);
+            True(!found.Single(f => f.Version == "0.55.9").IsZip);
+            Equal(0, UpdateFolder.Scan(Path.Combine(root, "missing"), Reader).Count);
+            Equal(0, UpdateFolder.Scan(null, Reader).Count);
+
+            // The view model: the folder scan sets the button's version; nothing newer clears it.
+            await using var vm = new MainViewModel();
+            vm.ConfigureSettingsForChecks(new AppSettings { UpdateFolder = root });
+            vm.ExeVersionReader = Reader;
+            vm.RunningVersionForUpdates = "0.55.2";
+            vm.UpdateStagingRootForChecks = staging;
+            vm.UpdateTargetForChecks = (@"C:\apps\at", @"C:\apps\at\AchievementTracker.App.exe");
+            vm.RefreshFolderUpdate();
+            Equal("0.56.0", vm.StagedUpdateVersion);
+            vm.RunningVersionForUpdates = "0.56.0";
+            vm.RefreshFolderUpdate();
+            True(vm.StagedUpdateVersion is null);
+            vm.RunningVersionForUpdates = "0.55.2";
+            vm.RefreshFolderUpdate();
+            Equal("0.56.0", vm.StagedUpdateVersion);
+
+            // Declined: nothing is unpacked, nothing runs.
+            var ran = new List<string>();
+            vm.UpdateRunner = path => ran.Add(path);
+            vm.UpdateConfirmPresenter = _ => Task.FromResult(false);
+            await vm.ApplyFolderUpdateAsync();
+            Equal(0, ran.Count);
+            True(!Directory.Exists(Path.Combine(staging, "0.56.0")));
+
+            // Accepted: the zip is unpacked, the hash matches, the script names the staging
+            // folder, the target and the exe.
+            vm.UpdateConfirmPresenter = _ => Task.FromResult(true);
+            await vm.ApplyFolderUpdateAsync();
+            Equal(1, ran.Count);
+            True(File.Exists(Path.Combine(staging, "0.56.0", UpdateFolder.ExeName)));
+            True(File.Exists(Path.Combine(staging, "0.56.0", "README.md")));
+            var written = await File.ReadAllTextAsync(ran[0]);
+            True(written.Contains("PID eq " + Environment.ProcessId, StringComparison.Ordinal));
+            True(written.Contains(Path.Combine(staging, "0.56.0"), StringComparison.Ordinal));
+            True(written.Contains(@"""C:\apps\at\AchievementTracker.App.exe"" ""C:\apps\at\AchievementTracker.App.exe.pre-update""", StringComparison.Ordinal));
+            File.Delete(ran[0]);
+
+            // A corrupted download: the hash no longer matches, so nothing runs and the status
+            // bar says so.
+            File.Delete(good);
+            using (var zip = System.IO.Compression.ZipFile.Open(good, System.IO.Compression.ZipArchiveMode.Create))
+            {
+                using (var entry = zip.CreateEntry(UpdateFolder.ExeName).Open()) entry.Write(Encoding.ASCII.GetBytes("tampered"));
+                using (var entry = new StreamWriter(zip.CreateEntry(UpdateFolder.HashFileName).Open()))
+                    entry.Write("SHA-256: " + hash + "\n");
+            }
+            vm.RefreshFolderUpdate();
+            Equal("0.56.0", vm.StagedUpdateVersion);
+            await vm.ApplyFolderUpdateAsync();
+            Equal(1, ran.Count);
+            True(vm.StatusMessage?.Contains("does not match", StringComparison.Ordinal) == true);
+
+            // An unzipped folder is used in place, no staging copy; with no SHA256.txt beside
+            // it there is nothing to check against and it is offered as it is.
+            File.Delete(good);
+            vm.RefreshFolderUpdate();
+            Equal("0.55.9", vm.StagedUpdateVersion);
+            await vm.ApplyFolderUpdateAsync();
+            Equal(2, ran.Count);
+            written = await File.ReadAllTextAsync(ran[1]);
+            True(written.Contains("robocopy \"" + unzipped + "\"", StringComparison.Ordinal));
+            File.Delete(ran[1]);
+
+            // No folder: no offer, and the command is inert.
+            vm.ConfigureSettingsForChecks(new AppSettings());
+            vm.RefreshFolderUpdate();
+            True(vm.StagedUpdateVersion is null);
+            await vm.ApplyFolderUpdateAsync();
+            Equal(2, ran.Count);
+        }
+        finally
+        {
+            TryDeleteDirectory(root);
+        }
+
+        // The wiring: a published build's refresh and apply take the folder path, the tick
+        // runs on both builds at the documented cadence, and Settings loads, chooses, clears
+        // and saves the folder under its own heading between Startup and Diagnostics.
+        var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var mainViewModel = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"));
+        True(mainViewModel.Contains("#if !DEBUG\r\n        RefreshFolderUpdate();\r\n#else", StringComparison.Ordinal)
+            || mainViewModel.Contains("#if !DEBUG\n        RefreshFolderUpdate();\n#else", StringComparison.Ordinal));
+        True(mainViewModel.Contains("await ApplyFolderUpdateAsync().ConfigureAwait(true);", StringComparison.Ordinal));
+        True(mainViewModel.Contains("if (++_stagedUpdateTicks >= UpdateCheckTicks)", StringComparison.Ordinal));
+        Equal(15, MainViewModel.UpdateCheckTicks);
+        True(mainViewModel.Contains("internal const int UpdateCheckTicks = 600;", StringComparison.Ordinal));
+        var settingsXaml = File.ReadAllText(Path.Combine(appRoot, "Views", "SettingsPanel.xaml"));
+        Equal(1, System.Text.RegularExpressions.Regex.Matches(settingsXaml, "x:Name=\"UpdateFolderBox\"").Count);
+        True(settingsXaml.Contains("Text=\"Updates folder\"", StringComparison.Ordinal));
+        True(settingsXaml.IndexOf("Text=\"Updates folder\"", StringComparison.Ordinal) > settingsXaml.IndexOf("x:Name=\"CloseToTrayBox\"", StringComparison.Ordinal));
+        True(settingsXaml.IndexOf("Text=\"Updates folder\"", StringComparison.Ordinal) < settingsXaml.IndexOf("Diagnostics &amp; bug reports", StringComparison.Ordinal));
+        True(settingsXaml.Contains("Click=\"ChooseUpdateFolderButton_Click\"", StringComparison.Ordinal));
+        True(settingsXaml.Contains("Click=\"ClearUpdateFolderButton_Click\"", StringComparison.Ordinal));
+        True(settingsXaml.Contains("x:Name=\"UpdateFolderStatusText\"", StringComparison.Ordinal));
+        var settingsCode = File.ReadAllText(Path.Combine(appRoot, "Views", "SettingsPanel.xaml.cs"));
+        True(settingsCode.Contains("UpdateFolderBox.Text = settings.UpdateFolder ?? \"\";", StringComparison.Ordinal));
+        True(settingsCode.Contains("_settings.UpdateFolder = dialog.FolderName;", StringComparison.Ordinal));
+        True(settingsCode.Contains("_settings.UpdateFolder = null;", StringComparison.Ordinal));
+        True(settingsCode.Contains("UpdateFolderStatusText.Text = UpdateFolder.Describe(", StringComparison.Ordinal));
     }
 
     // 0.54.55 — owner report 15 September 2026 on the 0.54.54 publish build: "that save and then
