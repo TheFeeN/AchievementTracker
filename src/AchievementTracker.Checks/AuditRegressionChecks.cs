@@ -4255,6 +4255,8 @@ internal static partial class Program
         True(!refused.Connected);
         True(refused.Headline.Contains("no games", StringComparison.OrdinalIgnoreCase));
         True(refused.Detail?.Contains("Game details", StringComparison.OrdinalIgnoreCase) == true);
+        // 0.55.3: the refusal also names the way in for someone keeping it private.
+        True(refused.Detail?.Contains("local mode", StringComparison.OrdinalIgnoreCase) == true);
         // The fix link is the point of the screen: it has to land on the privacy page.
         Equal(PlatformSetup.SteamPrivacyUrl, refused.FixUrl);
         // A refused connection must persist nothing, or the next launch starts half-configured.
@@ -5897,6 +5899,8 @@ internal static partial class Program
                 new SteamWebApiClient(new HttpClient(handler), "key"), cache, account,
                 new LibrarySyncOptions(TimeSpan.Zero, TimeSpan.Zero, 3) { MaxResumeAttempts = 0 });
             sync.Paused += reason => paused = reason;
+            var blocked = false;
+            sync.PrivacyBlocked += () => blocked = true;
             sync.Start([1, 2, 3]);
             await WaitUntilAsync(() => !sync.IsRunning);
 
@@ -5904,6 +5908,8 @@ internal static partial class Program
             Equal(3, handler.PlayerRequestCount);
             // And nothing told the user their profile was private.
             True(paused is null);
+            // Including the 0.55.3 banner: a corroborated refusal must never raise it.
+            True(!blocked);
         });
 
         // ARM 2 — a refusal with NOTHING corroborating it still stops automatic sync.
@@ -5920,13 +5926,63 @@ internal static partial class Program
                 new SteamWebApiClient(new HttpClient(handler), "key"), cache, account,
                 new LibrarySyncOptions(TimeSpan.Zero, TimeSpan.Zero, 3) { MaxResumeAttempts = 0 });
             sync.Paused += reason => paused = reason;
+            var blocked = false;
+            sync.PrivacyBlocked += () => blocked = true;
             sync.Start([2, 1]);
             await WaitUntilAsync(() => !sync.IsRunning);
 
             // The walk stopped on the first game — the second was never asked for.
             Equal(1, handler.PlayerRequestCount);
             True(paused is not null && paused.Contains("not public", StringComparison.OrdinalIgnoreCase));
+            // 0.55.3: and it says so through the event the persistent banner hangs on, because
+            // the Paused line lives in a status bar the next message overwrites.
+            True(blocked);
         });
+    }
+
+    // Task 2 (owner request 28 August 2026, wording approved 18 September 2026). His friend saw
+    // the actionable privacy message for about thirty minutes before the watcher's retry line
+    // buried it under "nothing is cached for this game yet". Two halves: the provider keeps the
+    // privacy wording when nothing is cached, and the view model's banner names BOTH ways out
+    // (Public, or local mode), persists like the sync-failure banner, and is retired by a
+    // clean pass.
+    private static async Task CheckSteamPrivacyRefusalKeepsItsWordingAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            var handler = new SteamFixtureHandler(playerUnlocked: false) { PrivacyFailsForAppId = 2 };
+            var provider = new SteamAchievementProvider(
+                new SteamWebApiClient(new HttpClient(handler), "key"), cache, "76561198000000001");
+            SteamApiException? thrown = null;
+            try { await provider.GetGameAchievementsAsync(2); }
+            catch (SteamApiException ex) { thrown = ex; }
+
+            True(thrown is not null);
+            Equal(ApiFailureKind.Privacy, thrown!.Kind);
+            Equal(SteamAchievementProvider.PrivacyRefusalMessage, thrown.Message);
+            True(thrown.Message.Contains("local mode", StringComparison.OrdinalIgnoreCase));
+            True(!thrown.Message.Contains("nothing is cached", StringComparison.OrdinalIgnoreCase));
+        });
+
+        var vm = new MainViewModel();
+        vm.OnSteamPrivacyBlocked();
+        True(vm.IsSyncProblemVisible);
+        True(vm.SyncProblemHeadline.Contains("game details aren't public", StringComparison.OrdinalIgnoreCase));
+        True(vm.SyncProblemDetail.Contains("Public", StringComparison.Ordinal));
+        True(vm.SyncProblemDetail.Contains("local mode", StringComparison.OrdinalIgnoreCase));
+
+        // Same persistence rule as the sync-failure banner: only a dismissal or a clean pass.
+        vm.DismissSyncProblemCommand.Execute(null);
+        True(!vm.IsSyncProblemVisible);
+        vm.OnSteamPrivacyBlocked();
+        vm.OnSyncFinished(505, 0, 505);
+        True(!vm.IsSyncProblemVisible);
+
+        // The wizard says it up front, and both refusals point at the way in for a private profile.
+        var welcome = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
+            "src", "AchievementTracker.App", "Views", "WelcomeWindow.xaml.cs"));
+        True(welcome.Contains("the most accurate tracking and the best functionality", StringComparison.Ordinal));
+        True(welcome.Contains("local-only mode", StringComparison.Ordinal));
     }
 
     // Lead 6 (audit 2026-07, verify phase; owner decision 12 August 2026 — record the schema's

@@ -616,6 +616,10 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         _syncService.ProgressChanged += (done, queued) => RunOnUi(() => OnSyncProgress(done, queued));
         _syncService.Finished += (succeeded, failed, total) => RunOnUi(() => OnSyncFinished(succeeded, failed, total));
         _syncService.Paused += reason => RunOnUi(() => StatusMessage = reason);
+        _syncService.PrivacyBlocked += () => RunOnUi(OnSteamPrivacyBlocked);
+        // A reconfigure is the user acting on the privacy banner (local mode ticked, or a
+        // retry after fixing the setting): the next walk raises it again if it is still true.
+        if (_syncProblemIsPrivacy) IsSyncProblemVisible = false;
 
         _watcher = new UnlockWatcher(
             _provider, () => _settings.PollIntervalSeconds, _settings.SteamId64!, _provisionalSteamUnlocks);
@@ -3692,6 +3696,30 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     // Internal for checks (the OnStateRefreshed precedent above): the banner's whole contract is
     // in this method's branches, and driving it directly is what lets a check pin the wording,
     // the counts, and the clean-pass retirement without standing up a live sync.
+    // Which of the two the shared banner is showing, so a reconfigure retires only the privacy one.
+    private bool _syncProblemIsPrivacy;
+
+    partial void OnIsSyncProblemVisibleChanged(bool value)
+    {
+        if (!value) _syncProblemIsPrivacy = false;
+    }
+
+    /// <summary>
+    /// The privacy banner (0.55.3, owner-approved wording 18 September 2026; design picked
+    /// 28 August): an uncorroborated privacy refusal ended the walk, and the status-bar line
+    /// that says so is overwritten within seconds. Same banner, same persistence rule, and
+    /// Show me lands on Settings > Steam where BOTH ways out live.
+    /// </summary>
+    internal void OnSteamPrivacyBlocked()
+    {
+        SyncProblemHeadline = "Steam can't read your achievements: your game details aren't public.";
+        SyncProblemDetail =
+            "Set Game details to Public in your Steam privacy settings, or turn on local mode in " +
+            "Settings → Steam. Local mode is limited to what this PC's Steam client knows.";
+        IsSyncProblemVisible = true;
+        _syncProblemIsPrivacy = true;
+    }
+
     internal void OnSyncFinished(int succeeded, int failed, int total)
     {
         if (failed == 0)
@@ -3713,6 +3741,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             "Steam didn't return their data. They'll be retried automatically. " +
             "This isn't a problem with your account or privacy settings.";
         IsSyncProblemVisible = true;
+        _syncProblemIsPrivacy = false;
     }
 
     partial void OnSearchTextChanged(string value) => GamesView.Refresh();

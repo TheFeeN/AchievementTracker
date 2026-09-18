@@ -387,6 +387,7 @@ internal static partial class Program
             ("Cached definitions stop an empty Steam response sealing a real game", CheckSteamSyncCachedDefsBlockEmptySealAsync),
             ("A Steam privacy refusal for one game does not stop the whole library walk", CheckSteamPrivacyFailureIsPerGameWhenCorroboratedAsync),
             ("A finished sync with failures raises a persistent banner naming both counts", CheckSteamSyncProblemBannerAsync),
+            ("A Steam privacy refusal keeps wording the user can act on, and raises the banner", CheckSteamPrivacyRefusalKeepsItsWordingAsync),
             ("One Xbox title failing does not stop the others being watched", CheckXboxTitleFailureIsIsolatedAsync),
             ("The bug-report dialog points at GitHub issues and says to search the fault code", CheckBugReportDialogPointsAtIssuesAsync),
             ("The welcome appears only on a fresh install and never after a skip", CheckWelcomeAppearsOnlyOnAFreshInstallAsync),

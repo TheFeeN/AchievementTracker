@@ -158,7 +158,10 @@ public static class BugReportGenerator
         AppendInvariant(text, $"OS architecture: {RuntimeInformation.OSArchitecture}");
         AppendInvariant(text, $"Culture: {CultureInfo.CurrentCulture.Name}");
         AppendInvariant(text, $"UTC offset: {FormatUtcOffset(TimeZoneInfo.Local.GetUtcOffset(generatedUtc))}");
-        AppendInvariant(text, $"Process uptime: {FormatDuration(TimeSpan.FromMilliseconds(Math.Max(0, Environment.TickCount64)))}");
+        // TickCount64 is the MACHINE's uptime. It was labelled "Process uptime" until 0.55.3, and a
+        // friend's report read 73h for a process about 35 minutes old.
+        AppendInvariant(text, $"System uptime: {FormatDuration(TimeSpan.FromMilliseconds(Math.Max(0, Environment.TickCount64)))}");
+        AppendInvariant(text, $"App running for: {FormatDuration(ProcessAge())}");
         text.AppendLine();
 
         text.AppendLine("Configuration presence (values are not included)");
@@ -638,6 +641,13 @@ public static class BugReportGenerator
 
     private static void AppendInvariant(StringBuilder text, FormattableString value) =>
         text.AppendLine(value.ToString(CultureInfo.InvariantCulture));
+
+    private static TimeSpan ProcessAge()
+    {
+        using var process = System.Diagnostics.Process.GetCurrentProcess();
+        var age = DateTime.Now - process.StartTime;
+        return age < TimeSpan.Zero ? TimeSpan.Zero : age;
+    }
 
     private static string FormatDuration(TimeSpan duration) =>
         $"{(int)duration.TotalHours}h {duration.Minutes}m {duration.Seconds}s";

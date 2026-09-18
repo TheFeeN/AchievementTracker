@@ -161,11 +161,26 @@ public sealed class SteamAchievementProvider : IAchievementProvider
             var cached = Cache.TryLoadSnapshot(_steamId64, appId);
             if (cached is not null)
                 return new ProviderResult<GameAchievementSnapshot>(cached, DataProvenance.CacheFallback, ex);
+            // A privacy refusal keeps wording the user can act on (0.55.3). The generic line
+            // below used to replace it, so a friend saw the useful message for about thirty
+            // minutes before the watcher's retry line buried it under "nothing is cached".
             throw new SteamApiException(
-                "Could not load achievements from Steam and nothing is cached for this game yet.",
+                ex.Kind == ApiFailureKind.Privacy
+                    ? PrivacyRefusalMessage
+                    : "Could not load achievements from Steam and nothing is cached for this game yet.",
                 ex.Kind, ex.RetryAfter, ex);
         }
     }
+
+    /// <summary>
+    /// What the game pane and the watcher say when Steam refuses a game for privacy and nothing
+    /// is cached. It reports Steam's claim rather than asserting it: Steam can answer 403
+    /// "not public" for a single app on a public profile (bug SDHJ9Z), and this layer cannot
+    /// corroborate either way.
+    /// </summary>
+    public const string PrivacyRefusalMessage =
+        "Steam won't share this game's achievements. It says your Game details aren't public. " +
+        "Set them to Public, or turn on local mode in Settings → Steam.";
 
     /// <summary>
     /// Local mode's snapshot (0.54.16): definitions and rarity from the two public per-game

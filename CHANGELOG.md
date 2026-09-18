@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.2`, 17 September 2026.**
+**Latest build: `0.55.3`, 18 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -24,11 +24,38 @@ checks. You should not need to treat these as unproven, although anything can st
 wrong and reports are always welcome. These will be folded into the next milestone.
 Newest first, with the build each one arrived in at the start of the line.
 
+- (`0.55.1`) **The app can live in the system tray**
+
+  A tray icon is shown the whole time the app runs. Left-click or double-click it to open
+  the window; right-click it for Open, Sync now (all three platforms) and Exit. A new
+  Settings option, "Keep running in the tray when closed", makes the window's X hide the
+  app to the tray instead of quitting, so tracking and popups carry on; it is off by
+  default, so nothing changes until you turn it on. Start with Windows now starts the app
+  hidden in the tray: the registered command carries a switch that only a sign-in launch
+  uses, so double-clicking the exe yourself still opens the window. The icon talks to
+  Windows directly, so the menu looks like every other tray menu on your PC and no
+  library was added.
+
 ## In testing
 
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.3`) **Clearer guidance when your Steam game details are private**
+
+  Steam setup now asks up front for Game details to be set to Public, because that gives
+  the most accurate tracking and the best functionality, and it says that a local-only mode
+  exists in Settings for anyone who would rather keep it private, along with what that mode
+  cannot do. When setup is refused for privacy, the message also points at that route. If
+  the library sync is stopped because Steam says your game details are not public, a banner
+  now stays at the top of the Steam tab until you dismiss it or press Show me, naming both
+  ways out: set Game details to Public, or turn on local mode in Settings. Before, that
+  only appeared as a status bar line that the next message replaced. A game that Steam
+  refuses for privacy now keeps that explanation instead of the generic "nothing is cached
+  for this game yet". In a bug report, the line that was labelled "Process uptime" was
+  really how long the PC had been on; it is now "System uptime", with a new "App running
+  for" line beside it.
 
 - (`0.55.2`) **Update from a folder you choose**
 
@@ -41,18 +68,6 @@ Newest first, with the build each one arrived in at the start of the line.
   restarts the app. Nothing is fetched from the internet; the app only looks in the folder
   you chose. This is for the published build; the developer's Debug build keeps offering
   its own staged build as before.
-
-- (`0.55.1`) **The app can live in the system tray**
-
-  A tray icon is shown the whole time the app runs. Left-click or double-click it to open
-  the window; right-click it for Open, Sync now (all three platforms) and Exit. A new
-  Settings option, "Keep running in the tray when closed", makes the window's X hide the
-  app to the tray instead of quitting, so tracking and popups carry on; it is off by
-  default, so nothing changes until you turn it on. Start with Windows now starts the app
-  hidden in the tray: the registered command carries a switch that only a sign-in launch
-  uses, so double-clicking the exe yourself still opens the window. The icon talks to
-  Windows directly, so the menu looks like every other tray menu on your PC and no
-  library was added.
 
 - (`0.54.56`) **An unchanged credential is no longer re-encrypted on every Save**
 

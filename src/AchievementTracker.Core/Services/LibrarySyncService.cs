@@ -89,6 +89,14 @@ public sealed class LibrarySyncService : IAsyncDisposable
     public event Action<string>? Paused;
 
     /// <summary>
+    /// The walk hard-stopped on an UNCORROBORATED privacy refusal (0.55.3): no game in the pass
+    /// had synced, so the profile genuinely looks private. Raised beside <see cref="Paused"/>,
+    /// whose status-bar line the next message overwrites; the consumer raises the persistent
+    /// Steam-tab banner naming both ways out (Game details to Public, or local mode).
+    /// </summary>
+    public event Action? PrivacyBlocked;
+
+    /// <summary>
     /// Raised once when the walk finishes a full pass over its batch: succeeded,
     /// failed, total (of the original library). <c>failed &gt; 0</c> means those games
     /// could not be checked after the retry budget was exhausted. Not raised when a
@@ -399,6 +407,7 @@ public sealed class LibrarySyncService : IAsyncDisposable
                     // did nothing wrong.
                     _cache.MarkSyncAttempt(_steamId64, appId);
                     Paused?.Invoke($"Steam background sync stopped: {ex.Message}");
+                    if (ex.Kind == ApiFailureKind.Privacy) PrivacyBlocked?.Invoke();
                     return new PassResult(PassOutcome.HardStop, retry, lastError, maxRetryAfter);
                 }
 

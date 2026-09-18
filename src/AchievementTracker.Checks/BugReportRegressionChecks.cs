@@ -115,6 +115,12 @@ internal static partial class Program
             True(report.Contains("Faults in this report", StringComparison.Ordinal));
             True(report.Contains("seen 2x", StringComparison.Ordinal));
 
+            // 0.55.3: TickCount64 is the MACHINE's uptime, and it was labelled "Process uptime" (a
+            // friend's report read 73h for a 35-minute process). Both figures, honestly named.
+            True(report.Contains("System uptime: ", StringComparison.Ordinal));
+            True(report.Contains("App running for: ", StringComparison.Ordinal));
+            True(!report.Contains("Process uptime", StringComparison.Ordinal));
+
             // The file name leads with the fault so sorting groups identical crashes, then
             // names the sender, and never collides with the owner's own reports.
             True(fileName.StartsWith($"bug-report-{result.FaultCode}-", StringComparison.Ordinal));

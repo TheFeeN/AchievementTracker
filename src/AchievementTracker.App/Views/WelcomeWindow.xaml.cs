@@ -83,7 +83,10 @@ public partial class WelcomeWindow : Window
                 "Open the key page", "https://steamcommunity.com/dev/apikey",
                 InputLabel: "Paste your key here"),
             new Step("Make your game details public",
-                "In your Steam privacy settings, set Game details to Public. This is separate from your overall profile, and achievements will not load without it.",
+                // Owner wording, approved 18 September 2026 (his 28 August request): ask for Public
+                // first, and say local mode exists and is limited rather than hiding it.
+                "Please make sure Game details is set to Public in your Steam privacy settings. That gives the most accurate tracking and the best functionality in this app. It is separate from your overall profile setting.\n\n" +
+                "Prefer to keep it private? A local-only mode in Settings reads the Steam client on this PC instead, but it is limited: it can't see unlocks earned on another PC or a Steam Deck, and a game shows no progress until you have played it here.",
                 "Open privacy settings", PlatformSetup.SteamPrivacyUrl),
             new Step("Check it works",
                 "Paste your profile link or your 17-digit SteamID64, and the app will try it.",

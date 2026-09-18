@@ -164,6 +164,23 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.55.3 — Steam privacy guidance (owner request 28 August 2026, wording approved
+        // 18 September 2026): the wizard asks for Public and names local mode, a persistent
+        // banner replaces the status-bar line that got overwritten, and the privacy wording
+        // survives "nothing is cached".
+        new ReleaseNote(
+            "0.55.3",
+            new DateOnly(2026, 9, 18),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("A Steam game refused for privacy keeps that explanation instead of \"nothing is cached\", and a bug report's uptime lines are labelled correctly.", InTesting: true),
+            ],
+            Improvements:
+            [
+                new NoteItem("Steam setup explains the Game details setting and local mode up front, and a banner on the Steam tab stays up when a private profile stops the sync.", InTesting: true),
+            ]),
+
         // 0.55.2 — the Updates folder (owner request 17 September 2026, once the app was public:
         // "have the user set the folder where they have downloaded it to and the app detects it and
         // can update for them").
@@ -184,12 +201,12 @@ public static class ReleaseNotes
             new DateOnly(2026, 9, 17),
             Features:
             [
-                new NoteItem("A system tray icon with Open, Sync now and Exit; a new Settings option keeps the app running in the tray when you close the window.", InTesting: true),
+                new NoteItem("A system tray icon with Open, Sync now and Exit; a new Settings option keeps the app running in the tray when you close the window."),
             ],
             Fixes: [],
             Improvements:
             [
-                new NoteItem("Start with Windows now starts the app hidden in the tray instead of opening the window at sign-in.", InTesting: true),
+                new NoteItem("Start with Windows now starts the app hidden in the tray instead of opening the window at sign-in."),
             ]),
 
         // 0.54.60 — the status-bar sync ages start from the cache (owner-reported 15 September 2026:

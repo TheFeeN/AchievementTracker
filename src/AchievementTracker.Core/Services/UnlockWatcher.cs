@@ -473,7 +473,11 @@ public sealed class UnlockWatcher : IAsyncDisposable
             {
                 _diagnostics.WriteException(
                     "Steam", "UnlockWatcher.Poll", ex, severity: "Warning");
-                StatusChanged?.Invoke($"Unlock watcher: {ex.Message} (retrying)");
+                // A privacy refusal is shown as written: wrapping it in the retry line is what
+                // buried the one message the user could act on (0.55.3).
+                StatusChanged?.Invoke(ex is SteamApiException { Kind: ApiFailureKind.Privacy }
+                    ? ex.Message
+                    : $"Unlock watcher: {ex.Message} (retrying)");
                 backoff = backoff == TimeSpan.Zero
                     ? TimeSpan.FromTicks(Math.Min(
                         TimeSpan.FromSeconds(10).Ticks, _options.MaxBackoff.Ticks))

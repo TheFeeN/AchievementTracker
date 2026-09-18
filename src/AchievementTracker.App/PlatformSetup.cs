@@ -65,7 +65,8 @@ internal static class PlatformSetup
                 // generalising, the fourth instance of that lesson.
                 return new SetupResult(false,
                     "Your key works, but Steam returned no games.",
-                    "That is what a private Game details setting looks like. Set it to Public, then try again.",
+                    "That is what a private Game details setting looks like. Set it to Public, then try again. " +
+                    "If you would rather keep it private, skip Steam for now, connect it in Settings and turn on local mode there. Local mode is limited.",
                     SteamPrivacyUrl);
             }
 
@@ -81,7 +82,8 @@ internal static class PlatformSetup
             // catches the case above, and treating it as such is what shipped a dead screen.
             return new SetupResult(false,
                 "Your key works, but your game details are private.",
-                "Achievements cannot load until that is public. Change it, then try again.",
+                "Achievements cannot load until that is public. Change it, then try again, " +
+                "or connect in Settings and use local mode, which is limited.",
                 SteamPrivacyUrl);
         }
         catch (Exception ex)
