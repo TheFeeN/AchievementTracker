@@ -63,6 +63,9 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
     /// </summary>
     private readonly Action? _updateFolderChanged;
 
+    /// <summary>The host's manual update check (0.55.5); null in the checks.</summary>
+    private readonly Action? _checkForUpdates;
+
     /// <summary>
     /// The host's themed dialog (0.54.29). MainWindow sets it when it hosts the drawer; null
     /// in the checks and anywhere the panel has no window, where a question answers "no"
@@ -86,7 +89,8 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
         Func<IReadOnlyList<HealthLine>>? healthReport = null,
         Func<string>? cacheIntegrityCheck = null,
         Action? showWhatsNew = null,
-        Action? updateFolderChanged = null)
+        Action? updateFolderChanged = null,
+        Action? checkForUpdates = null)
     {
         _listUnresolvedSteamGames = listUnresolvedSteamGames;
         _setSteamAchievementSkip = setSteamAchievementSkip;
@@ -94,6 +98,7 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
         _cacheIntegrityCheck = cacheIntegrityCheck;
         _showWhatsNew = showWhatsNew;
         _updateFolderChanged = updateFolderChanged;
+        _checkForUpdates = checkForUpdates;
         InitializeComponent();
         // WPF's Slider starts with Maximum=10. Set the shared maximum before
         // raising Minimum to 100, otherwise RangeBase rejects the range while
@@ -464,6 +469,16 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
         SettingsStore.Save(_settings);
         RefreshUpdateFolderStatus();
         _updateFolderChanged?.Invoke();
+    }
+
+    /// <summary>
+    /// Check now (0.55.5): the same two looks a folder change runs, on demand. The line beneath
+    /// the folder says what is there; the host decides whether the header's button shows.
+    /// </summary>
+    private void CheckUpdateFolderButton_Click(object sender, RoutedEventArgs e)
+    {
+        RefreshUpdateFolderStatus();
+        _checkForUpdates?.Invoke();
     }
 
     private void RefreshUpdateFolderStatus()

@@ -457,6 +457,7 @@ internal static partial class Program
             ("The tray icon is added on the window's handle, opens on a click and shows Open, Sync now and Exit; the X hides only while the option is on; a sign-in launch starts hidden", CheckSystemTrayAsync),
             ("The Updates folder offers the newest build there that is newer than this one, from a zip or an unzipped folder, verifies it against SHA256.txt, and hands off to a script that keeps the old exe", CheckUpdateFolderAsync),
             ("Choosing or clearing the Updates folder looks for the Update button at once", CheckUpdateFolderChangeRefreshesOfferAsync),
+            ("Check for updates now, from the tray or Settings, says what it found and opens the window only for a newer build", CheckManualUpdateCheckAsync),
             ("A Save that changed only app settings keeps the platforms as they were, and any platform field still reconfigures", CheckAppOnlySettingsSaveKeepsPlatformsAsync),
             ("Re-saving an unchanged credential keeps its stored bytes, so a Save that only re-applies the boxes changes nothing", CheckUnchangedCredentialKeepsItsBytesAsync),
             ("Xbox progress reads the requirement's rule: a par time is lower-is-better and a many-part achievement counts parts met", CheckXboxProgressRuleAsync),
@@ -19774,9 +19775,10 @@ internal static partial class Program
         Equal(AchievementTracker.App.TrayIcon.Gesture.None, AchievementTracker.App.TrayIcon.Interpret(0x0201));
 
         // The menu, in his order.
-        True(AchievementTracker.App.TrayIcon.MenuItems.Select(m => m.Text).SequenceEqual(["Open", "Sync now", "Exit"]));
+        True(AchievementTracker.App.TrayIcon.MenuItems.Select(m => m.Text).SequenceEqual(["Open", "Sync now", "Check for updates", "Exit"]));
         True(AchievementTracker.App.TrayIcon.MenuItems.Select(m => m.Id).SequenceEqual(
-            [AchievementTracker.App.TrayIcon.MenuOpen, AchievementTracker.App.TrayIcon.MenuSyncNow, AchievementTracker.App.TrayIcon.MenuExit]));
+            [AchievementTracker.App.TrayIcon.MenuOpen, AchievementTracker.App.TrayIcon.MenuSyncNow,
+             AchievementTracker.App.TrayIcon.MenuCheckUpdates, AchievementTracker.App.TrayIcon.MenuExit]));
 
         // The behaviour half: a real icon on a real (hidden, off-screen) window handle. The
         // Shell holds it, the events and menu ids reach the right callbacks, and Dispose
@@ -19799,9 +19801,9 @@ internal static partial class Program
                 var handle = new System.Windows.Interop.WindowInteropHelper(window).EnsureHandle();
                 var source = System.Windows.Interop.HwndSource.FromHwnd(handle);
                 True(source is not null);
-                int opened = 0, synced = 0, exited = 0;
+                int opened = 0, synced = 0, checkedUpdates = 0, exited = 0;
                 using (var tray = new AchievementTracker.App.TrayIcon(
-                    source!, "check", () => opened++, () => synced++, () => exited++))
+                    source!, "check", () => opened++, () => synced++, () => checkedUpdates++, () => exited++))
                 {
                     True(tray.IsShown);
                     tray.Handle(0x0400, 0, 0);      // a left click opens
@@ -19809,9 +19811,11 @@ internal static partial class Program
                     tray.Handle(0x0200, 0, 0);      // a hover does nothing
                     Equal(2, opened);
                     tray.Invoke(AchievementTracker.App.TrayIcon.MenuSyncNow);
+                    tray.Invoke(AchievementTracker.App.TrayIcon.MenuCheckUpdates);
                     tray.Invoke(AchievementTracker.App.TrayIcon.MenuExit);
                     tray.Invoke(99);                // an unknown id does nothing
                     Equal(1, synced);
+                    Equal(1, checkedUpdates);
                     Equal(1, exited);
                     Equal(2, opened);
                     tray.Dispose();
@@ -19830,7 +19834,7 @@ internal static partial class Program
         // for real; the Settings box loads and saves the option under Start with Windows.
         var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
         var mainWindow = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml.cs"));
-        True(mainWindow.Contains("new TrayIcon(source, TaskbarIdentity.DisplayName, ShowFromTray, SyncNowFromTray, RequestExit)", StringComparison.Ordinal));
+        True(mainWindow.Contains("new TrayIcon(source, TaskbarIdentity.DisplayName, ShowFromTray, SyncNowFromTray, CheckUpdatesFromTray, RequestExit)", StringComparison.Ordinal));
         True(mainWindow.Contains("if (TrayIcon.CloseHides(viewModel.CloseToTray, _exitRequested))", StringComparison.Ordinal));
         True(mainWindow.Contains("app.SessionEnding += (_, _) => _exitRequested = true;", StringComparison.Ordinal));
         True(mainWindow.Contains("viewModel.RefreshLibraryCommand, viewModel.Xbox.RefreshLibraryCommand, viewModel.Psn.RefreshLibraryCommand,", StringComparison.Ordinal));
@@ -20078,7 +20082,7 @@ internal static partial class Program
 
         // The host hands over the per-build refresh, not the folder scan directly.
         var mainViewModel = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"));
-        True(mainViewModel.Contains("updateFolderChanged: RefreshStagedUpdate);", StringComparison.Ordinal));
+        True(mainViewModel.Contains("updateFolderChanged: RefreshStagedUpdate,", StringComparison.Ordinal));
 
         // And that refresh really does pick a newly chosen folder up with no restart: the view
         // model and the panel share one settings object, so the scan reads what was just chosen.
@@ -20105,6 +20109,55 @@ internal static partial class Program
         {
             TryDeleteDirectory(root);
         }
+    }
+
+    // 0.55.5 — owner request 18 September 2026: "can we also add a 'check now' update button,
+    // whether that be in settings or in the system tray menu". His picks: BOTH places, and a tray
+    // check that finds a newer build opens the window (finding nothing leaves it hidden).
+    private static async Task CheckManualUpdateCheckAsync()
+    {
+        // The wording, all three answers. A Debug build never nags about the folder.
+        True(MainViewModel.UpdateCheckMessage("0.56.0", @"C:\dl", publishedBuild: true).Contains("0.56.0", StringComparison.Ordinal));
+        True(MainViewModel.UpdateCheckMessage(null, null, publishedBuild: true).Contains("Updates folder", StringComparison.Ordinal));
+        True(MainViewModel.UpdateCheckMessage(null, @"C:\dl", publishedBuild: true).Contains("up to date", StringComparison.Ordinal));
+        True(MainViewModel.UpdateCheckMessage(null, null, publishedBuild: false).Contains("up to date", StringComparison.Ordinal));
+
+        // The behaviour: the answer is whether something newer is on offer, and the status bar
+        // says which, both ways round.
+        var root = Path.Combine(Path.GetTempPath(), $"AchievementTracker-checknow-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(Path.Combine(root, "9.9.9"));
+        try
+        {
+            File.WriteAllText(Path.Combine(root, "9.9.9", UpdateFolder.ExeName), "stub");
+            var settings = new AppSettings { UpdateFolder = root };
+            await using var vm = new MainViewModel();
+            vm.ConfigureSettingsForChecks(settings);
+            vm.ExeVersionReader = _ => "9.9.9.0";
+            vm.RunningVersionForUpdates = "0.55.4";
+            True(vm.CheckForUpdatesNow(vm.RefreshFolderUpdate));
+            True(vm.StatusMessage.Contains("9.9.9", StringComparison.Ordinal));
+            vm.RunningVersionForUpdates = "9.9.9";
+            True(!vm.CheckForUpdatesNow(vm.RefreshFolderUpdate));
+            True(vm.StatusMessage.Contains("up to date", StringComparison.Ordinal));
+        }
+        finally
+        {
+            TryDeleteDirectory(root);
+        }
+
+        // The wiring: the tray opens the window only on a find; Settings re-reads its own line
+        // and asks the host; the host's production path is the per-build refresh.
+        var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var mainWindow = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml.cs")).Replace("\r\n", "\n", StringComparison.Ordinal);
+        True(mainWindow.Contains("viewModel.CheckForUpdatesNow())\n            ShowFromTray();", StringComparison.Ordinal));
+        var mainViewModel = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"));
+        True(mainViewModel.Contains("internal bool CheckForUpdatesNow() => CheckForUpdatesNow(RefreshStagedUpdate);", StringComparison.Ordinal));
+        True(mainViewModel.Contains("checkForUpdates: () => CheckForUpdatesNow());", StringComparison.Ordinal));
+        var settingsXaml = File.ReadAllText(Path.Combine(appRoot, "Views", "SettingsPanel.xaml"));
+        True(settingsXaml.Contains("Content=\"Check now\"", StringComparison.Ordinal));
+        True(settingsXaml.Contains("Click=\"CheckUpdateFolderButton_Click\"", StringComparison.Ordinal));
+        var settingsCode = File.ReadAllText(Path.Combine(appRoot, "Views", "SettingsPanel.xaml.cs")).Replace("\r\n", "\n", StringComparison.Ordinal);
+        True(settingsCode.Contains("        RefreshUpdateFolderStatus();\n        _checkForUpdates?.Invoke();", StringComparison.Ordinal));
     }
 
     // 0.54.55 — owner report 15 September 2026 on the 0.54.54 publish build: "that save and then

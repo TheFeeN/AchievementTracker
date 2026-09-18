@@ -604,7 +604,7 @@ public partial class MainWindow : Window
         // The tray icon (0.55.1) rides this window's handle from the moment it exists, shown
         // or hidden, and is present the whole time the app runs (owner decision).
         if (_trayIcon is null && System.Windows.Interop.HwndSource.FromHwnd(handle) is { } source)
-            _trayIcon = new TrayIcon(source, TaskbarIdentity.DisplayName, ShowFromTray, SyncNowFromTray, RequestExit);
+            _trayIcon = new TrayIcon(source, TaskbarIdentity.DisplayName, ShowFromTray, SyncNowFromTray, CheckUpdatesFromTray, RequestExit);
     }
 
     /// <summary>
@@ -637,6 +637,17 @@ public partial class MainWindow : Window
         {
             if (command.CanExecute(null)) command.Execute(null);
         }
+    }
+
+    /// <summary>
+    /// The tray menu's Check for updates (0.55.5, owner request 18 September 2026). His pick:
+    /// a newer build opens the window, where the Update button now shows; finding nothing
+    /// leaves a hidden window hidden and only sets the status bar line.
+    /// </summary>
+    private void CheckUpdatesFromTray()
+    {
+        if (DataContext is MainViewModel viewModel && viewModel.CheckForUpdatesNow())
+            ShowFromTray();
     }
 
     /// <summary>

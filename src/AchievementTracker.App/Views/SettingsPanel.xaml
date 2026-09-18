@@ -291,7 +291,7 @@
                             <TextBlock Text="Updates folder" FontSize="18" FontWeight="Bold"
                                        Foreground="{DynamicResource TextPrimary}" />
                             <TextBlock Style="{StaticResource HelpGlyph}"
-                                       ToolTip="The folder you download new builds to, as the zip from GitHub or already unzipped. The app looks there when it starts and every ten minutes, and when it finds a newer build an Update button appears at the top of the window. Applying it keeps a copy of the old exe beside the new one and restarts the app. Nothing is downloaded; it only looks in this folder." />
+                                       ToolTip="The folder you download new builds to, as the zip from GitHub or already unzipped. The app looks there when it starts, every ten minutes, and when you press Check now or the tray menu's Check for updates, and when it finds a newer build an Update button appears at the top of the window. Applying it keeps a copy of the old exe beside the new one and restarts the app. Nothing is downloaded; it only looks in this folder." />
                         </StackPanel>
                         <Grid Margin="0,0,0,6">
                             <Grid.ColumnDefinitions>
@@ -314,8 +314,20 @@
                                     Click="ClearUpdateFolderButton_Click"
                                     ToolTip="Stop looking for new builds" />
                         </Grid>
-                        <TextBlock x:Name="UpdateFolderStatusText" Foreground="{DynamicResource TextMuted}"
-                                   TextWrapping="Wrap" Margin="0,0,0,4" />
+                        <!-- Check now (0.55.5, owner request 18 September 2026; his pick of four
+                             mocks: on the status line, and a tray menu item beside it). -->
+                        <Grid Margin="0,0,0,4">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="UpdateFolderStatusText" Foreground="{DynamicResource TextMuted}"
+                                       TextWrapping="Wrap" VerticalAlignment="Center" />
+                            <Button Grid.Column="1" Content="Check now" Style="{StaticResource ActionButton}"
+                                    Padding="14,7" Margin="10,0,0,0" VerticalAlignment="Center"
+                                    Click="CheckUpdateFolderButton_Click"
+                                    ToolTip="Look in the folder for a newer build right now" />
+                        </Grid>
                         <TextBlock x:Name="UpdateFolderNote" Visibility="Collapsed"
                                    Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,12"
                                    Text="Only the published build updates from this folder. This is a Debug build, so the folder is remembered but not used." />

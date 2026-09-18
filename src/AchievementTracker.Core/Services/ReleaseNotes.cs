@@ -164,6 +164,19 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.55.5 — check for updates now (owner request 18 September 2026: "can we also add a
+        // 'check now' update button, whether that be in settings or in the system tray menu";
+        // his picks: both, and a tray find opens the window).
+        new ReleaseNote(
+            "0.55.5",
+            new DateOnly(2026, 9, 18),
+            Features:
+            [
+                new NoteItem("Check for updates whenever you like: \"Check for updates\" on the tray icon's menu, or \"Check now\" under Updates folder in Settings.", InTesting: true),
+            ],
+            Fixes: [],
+            Improvements: []),
+
         // 0.55.4 — the Update button is looked for the moment the Updates folder is chosen or
         // cleared (owner report 18 September 2026, his first live test: it only showed after a
         // restart).

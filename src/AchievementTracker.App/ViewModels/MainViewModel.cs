@@ -1013,7 +1013,8 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             healthReport: BuildHealthReport,
             cacheIntegrityCheck: () => _cache?.RunIntegrityCheck() ?? "no cache open",
             showWhatsNew: ShowWhatsNewAgain,
-            updateFolderChanged: RefreshStagedUpdate);
+            updateFolderChanged: RefreshStagedUpdate,
+            checkForUpdates: () => CheckForUpdatesNow());
         var paletteBefore = ThemeManager.Current;
         var saved = await host(panel);
         // 0.54.34: the recap card is a bitmap painted under the palette of the moment, so a
@@ -1921,6 +1922,28 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         }
 #endif
     }
+
+    /// <summary>
+    /// Check for updates now (0.55.5, owner request 18 September 2026): the tray menu's item.
+    /// Runs the same per-build look the tick runs, says what it found in the status bar, and
+    /// answers whether a newer build is on offer so the tray can open the window for it.
+    /// </summary>
+    internal bool CheckForUpdatesNow() => CheckForUpdatesNow(RefreshStagedUpdate);
+
+    // The refresh is a parameter so the runner, a Debug build, can drive the folder route.
+    internal bool CheckForUpdatesNow(Action refresh)
+    {
+        refresh();
+        StatusMessage = UpdateCheckMessage(StagedUpdateVersion, _settings.UpdateFolder, WindowsStartup.IsPublishedBuild);
+        return StagedUpdateVersion is not null;
+    }
+
+    /// <summary>What a manual check says, kept pure for the runner.</summary>
+    internal static string UpdateCheckMessage(string? found, string? folder, bool publishedBuild) =>
+        found is not null ? $"Update to {found} is ready: use the Update button at the top."
+        : publishedBuild && string.IsNullOrWhiteSpace(folder)
+            ? "No Updates folder is set. Choose one in Settings to check for new builds."
+        : "No newer build found. You're up to date.";
 
     /// <summary>
     /// The Updates folder scan (0.55.2), separated so the runner can drive it in Debug: the

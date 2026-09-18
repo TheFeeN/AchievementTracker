@@ -13,7 +13,7 @@ namespace AchievementTracker.App;
 /// three mechanisms, after a plain-English explanation).
 /// <para>
 /// <b>His decisions:</b> the icon is shown the whole time the app runs, like Steam's; a left
-/// click or double-click opens the window; the menu is Open, Sync now and Exit; closing the
+/// click or double-click opens the window; the menu is Open, Sync now, Check for updates (0.55.5) and Exit; closing the
 /// window hides it here only when the Settings option is on (<see cref="CloseHides"/>); and a
 /// sign-in launch starts hidden (<see cref="WindowsStartup.TrayArgument"/>).
 /// </para>
@@ -33,12 +33,15 @@ internal sealed class TrayIcon : IDisposable
     internal const int MenuOpen = 1;
     internal const int MenuSyncNow = 2;
     internal const int MenuExit = 3;
+    // 0.55.5. Ids are dispatch keys, not positions, so the newcomer takes the next free one.
+    internal const int MenuCheckUpdates = 4;
 
     /// <summary>The menu, in order; a separator precedes Exit.</summary>
     internal static readonly IReadOnlyList<(int Id, string Text)> MenuItems =
     [
         (MenuOpen, "Open"),
         (MenuSyncNow, "Sync now"),
+        (MenuCheckUpdates, "Check for updates"),
         (MenuExit, "Exit"),
     ];
 
@@ -75,6 +78,7 @@ internal sealed class TrayIcon : IDisposable
     private readonly string _tip;
     private readonly Action _open;
     private readonly Action _syncNow;
+    private readonly Action _checkUpdates;
     private readonly Action _exit;
     private readonly uint _taskbarCreated;
     private IntPtr _icon;
@@ -84,12 +88,13 @@ internal sealed class TrayIcon : IDisposable
     /// <summary>True while the Shell holds the icon.</summary>
     internal bool IsShown => _shown;
 
-    internal TrayIcon(HwndSource source, string tip, Action open, Action syncNow, Action exit)
+    internal TrayIcon(HwndSource source, string tip, Action open, Action syncNow, Action checkUpdates, Action exit)
     {
         _source = source;
         _tip = tip;
         _open = open;
         _syncNow = syncNow;
+        _checkUpdates = checkUpdates;
         _exit = exit;
         _taskbarCreated = RegisterWindowMessageW("TaskbarCreated");
         _source.AddHook(WndProc);
@@ -103,6 +108,7 @@ internal sealed class TrayIcon : IDisposable
         {
             case MenuOpen: _open(); break;
             case MenuSyncNow: _syncNow(); break;
+            case MenuCheckUpdates: _checkUpdates(); break;
             case MenuExit: _exit(); break;
         }
     }

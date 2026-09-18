@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.4`, 18 September 2026.**
+**Latest build: `0.55.5`, 18 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -41,6 +41,16 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.5`) **Check for updates whenever you like**
+
+  The Updates folder was only looked at when the app started and every ten minutes. There
+  are now two ways to look on demand. The tray icon's menu has **Check for updates**: if a
+  newer build is in your folder the window opens with the Update button showing, and if
+  not, a hidden window stays hidden and the status bar says you are up to date. In
+  Settings, under Updates folder, a **Check now** button refreshes the line that says what
+  is in the folder and the Update button along with it. If no folder is set yet, the check
+  says so.
 
 - (`0.55.4`) **The Update button appears as soon as you choose the Updates folder**
 
