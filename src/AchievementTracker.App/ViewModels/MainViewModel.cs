@@ -160,8 +160,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         // either polled platform re-renders the recap cards from the fresh rows, so a card that
         // waited for play time or artwork stops needing a restart. Steam's sync heals in place
         // inside LoadLibraryAsync. Presence, pushes and achievement polls never trigger this.
-        Xbox.LibrarySynced = RefreshRecapHistory;
-        Psn.LibrarySynced = RefreshRecapHistory;
+        // 0.55.7: fresh rows are also when a recap filed under a presence id can find its row.
+        Xbox.LibrarySynced = MigrateThenHealRecaps;
+        Psn.LibrarySynced = MigrateThenHealRecaps;
         // 0.54.37: the "Game recap" button on the Xbox and PlayStation panes; the card is
         // built here because only this view model holds every platform's rows and the cache.
         Xbox.GameRecapRequested = (key, name) => ShowGameCard("Xbox", key, name);
@@ -411,6 +412,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     /// </summary>
     internal void ConfigureSettingsForChecks(AppSettings settings) => _settings = settings;
 
+    /// <summary>A cache alone, for checks that drive stored recaps with no platform configured (0.55.7).</summary>
+    internal void ConfigureCacheForChecks(CacheDb cache) => _cache = cache;
+
     internal void ConfigureSteamForChecks(AppSettings settings, CacheDb cache, SteamWebApiClient client)
     {
         _settings = settings;
@@ -508,6 +512,12 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     private async Task InitThenHealRecapsAsync(string platform, Func<Task> initializer)
     {
         await TimedInitAsync(platform, initializer);
+        MigrateThenHealRecaps();
+    }
+
+    private void MigrateThenHealRecaps()
+    {
+        MigrateRecapKeys();
         RefreshRecapHistory();
     }
 
@@ -2814,6 +2824,48 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         }
     }
 
+    /// <summary>
+    /// The recap key migration (0.55.7, User Request 6's second half): a stored recap filed
+    /// under a presence id moves to its library row's key where exactly one row carries its
+    /// name. The rule and its refusals live in <see cref="RecapKeyMigration"/>.
+    /// </summary>
+    /// <remarks>
+    /// A MUTATION site, so it is never called from a render (the 0.52.4 doctrine): it runs
+    /// when a platform's rows have just arrived, immediately before the heal that re-renders
+    /// the cards. Steam is absent on purpose: a Steam session is always recorded under the app
+    /// id, which is the library key. Each move is logged old to new, which is also what makes
+    /// one reversible by hand; after the first pass the plan is empty and this costs one read.
+    /// </remarks>
+    [SuppressMessage("Design", "CA1031", Justification =
+        "A failed migration must not block startup or a sync; the recaps simply keep their old keys.")]
+    internal int MigrateRecapKeys()
+    {
+        if (_cache is not { } cache) return 0;
+        try
+        {
+            var library = new Dictionary<string, IReadOnlyList<RecapLibraryRow>>(StringComparer.Ordinal)
+            {
+                ["Xbox"] = [.. Xbox.Games.Select(g => new RecapLibraryRow(g.TitleId, g.Name))],
+                ["PlayStation"] = [.. Psn.Games.Select(g => new RecapLibraryRow(g.NpCommunicationId, g.Name))],
+            };
+            var plan = RecapKeyMigration.Plan(cache.LoadRecaps(), library);
+            if (plan.Count == 0) return 0;
+            var moved = cache.RekeyRecaps(plan);
+            foreach (var step in plan)
+            {
+                DiagnosticLog.Current.WriteNote(step.Platform, "Recap.Rekey",
+                    $"{step.GameName}: stored recap moved from key {step.OldKey} to its library row {step.NewKey}");
+            }
+            return moved;
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLog.Current.WriteException(
+                "Application", "Recap.Rekey", ex, severity: "Warning");
+            return 0;
+        }
+    }
+
     [SuppressMessage("Design", "CA1031", Justification =
         "A failed restore must not block startup; the session is simply lost, as it was before.")]
     private void RestoreSessions()
@@ -2835,7 +2887,11 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                     continue;
                 var dormantSince = session.DormantSince ?? session.ActiveSince ?? session.StartedAt;
                 var alreadyReported = reported.Any(stored =>
-                    string.Equals(stored.Recap.GameKey, session.GameKey, StringComparison.Ordinal)
+                    // 0.55.7: the card may since have moved to its library key while this
+                    // session still carries the presence id, so the same game by name counts.
+                    (string.Equals(stored.Recap.GameKey, session.GameKey, StringComparison.Ordinal)
+                        || (string.Equals(stored.Recap.Platform, platform, StringComparison.Ordinal)
+                            && string.Equals(stored.Recap.GameName, session.GameName, StringComparison.OrdinalIgnoreCase)))
                     // Both stamps round-trip through SQLite, so compare with a second's
                     // tolerance rather than trusting exact equality of two stored instants.
                     && (stored.Recap.EndedAt - dormantSince).Duration() < TimeSpan.FromSeconds(1));

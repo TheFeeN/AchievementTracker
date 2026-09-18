@@ -458,6 +458,7 @@ internal static partial class Program
             ("The Updates folder offers the newest build there that is newer than this one, from a zip or an unzipped folder, verifies it against SHA256.txt, and hands off to a script that keeps the old exe", CheckUpdateFolderAsync),
             ("Choosing or clearing the Updates folder looks for the Update button at once", CheckUpdateFolderChangeRefreshesOfferAsync),
             ("Check for updates now, from the tray or Settings, says what it found and opens the window only for a newer build", CheckManualUpdateCheckAsync),
+            ("A stored recap filed under a presence id moves to its library key only where exactly one row carries its name", CheckRecapKeyMigrationAsync),
             ("A Save that changed only app settings keeps the platforms as they were, and any platform field still reconfigures", CheckAppOnlySettingsSaveKeepsPlatformsAsync),
             ("Re-saving an unchanged credential keeps its stored bytes, so a Save that only re-applies the boxes changes nothing", CheckUnchangedCredentialKeepsItsBytesAsync),
             ("Xbox progress reads the requirement's rule: a par time is lower-is-better and a many-part achievement counts parts met", CheckXboxProgressRuleAsync),
@@ -16256,8 +16257,9 @@ internal static partial class Program
         Equal(1, psnCode.Split("LibrarySynced?.Invoke();").Length - 1);
 
         var main = File.ReadAllText(Path.Combine(app, "MainViewModel.cs"));
-        True(main.Contains("Xbox.LibrarySynced = RefreshRecapHistory;", StringComparison.Ordinal));
-        True(main.Contains("Psn.LibrarySynced = RefreshRecapHistory;", StringComparison.Ordinal));
+        // 0.55.7: the hook migrates stored recap keys first, then runs the same heal.
+        True(main.Contains("Xbox.LibrarySynced = MigrateThenHealRecaps;", StringComparison.Ordinal));
+        True(main.Contains("Psn.LibrarySynced = MigrateThenHealRecaps;", StringComparison.Ordinal));
         var steamSync = main.IndexOf("private async Task LoadLibraryAsync()", StringComparison.Ordinal);
         var steamRunning = main.IndexOf("OnRunningGameChanged(_runningAppId);", steamSync, StringComparison.Ordinal);
         var steamHeal = main.IndexOf("RefreshRecapHistory();", steamRunning, StringComparison.Ordinal);
@@ -20158,6 +20160,101 @@ internal static partial class Program
         True(settingsXaml.Contains("Click=\"CheckUpdateFolderButton_Click\"", StringComparison.Ordinal));
         var settingsCode = File.ReadAllText(Path.Combine(appRoot, "Views", "SettingsPanel.xaml.cs")).Replace("\r\n", "\n", StringComparison.Ordinal);
         True(settingsCode.Contains("        RefreshUpdateFolderStatus();\n        _checkForUpdates?.Invoke();", StringComparison.Ordinal));
+    }
+
+    // 0.55.7 — User Request 6's second half (queued 23 August 2026; started on his "let's do
+    // task 6", 18 September 2026). A recap saved while its game was known only by a presence id
+    // kept that key for good: 0.54.15 heals the CARD by name and deliberately never rewrote the
+    // key, so the archive filed the session apart from the same game's later ones. His rule:
+    // re-key "where exactly one row matches by name (two or none: leave it)".
+    //
+    // Deliberate breaks (both run, both bit here alone): accept an ambiguous name; drop the
+    // identity-collision refusal. An empty library needs no guard to be safe (no row, no name
+    // match), so that arm is pinned as behaviour and has no break of its own.
+    private static async Task CheckRecapKeyMigrationAsync()
+    {
+        static SessionRecap Recap(string platform, string? key, string name, long started) => new(platform, name,
+            DateTimeOffset.FromUnixTimeSeconds(started), DateTimeOffset.FromUnixTimeSeconds(started + 1500),
+            UnlocksEarned: 1, ScoreEarned: null, CompletionBefore: 0, CompletionAfter: 10)
+        { GameKey = key };
+        static StoredRecap Stored(SessionRecap recap) => new(recap, Seen: true);
+        static RecapLibraryRow Row(string key, string name) => new(key, name);
+        static IReadOnlyDictionary<string, IReadOnlyList<RecapLibraryRow>> Library(
+            string platform, params RecapLibraryRow[] rows) =>
+            new Dictionary<string, IReadOnlyList<RecapLibraryRow>> { [platform] = rows };
+
+        var zuma = Recap("Xbox", "x360-zuma", "Zuma", 1_787_490_816);
+
+        // Exactly one row carries the name: the recap moves, and the identity follows the key.
+        var plan = RecapKeyMigration.Plan([Stored(zuma)], Library("Xbox", Row("lib-zuma", " zuma "), Row("lib-halo", "Halo")));
+        Equal(1, plan.Count);
+        Equal("x360-zuma", plan[0].OldKey);
+        Equal("lib-zuma", plan[0].NewKey);
+        Equal("Xbox|x360-zuma|1787490816", plan[0].OldIdentity);
+        Equal("Xbox|lib-zuma|1787490816", plan[0].NewIdentity);
+
+        // Two rows, or none: left alone.
+        Equal(0, RecapKeyMigration.Plan([Stored(zuma)], Library("Xbox", Row("lib-a", "Zuma"), Row("lib-b", "Zuma"))).Count);
+        Equal(0, RecapKeyMigration.Plan([Stored(zuma)], Library("Xbox", Row("lib-halo", "Halo"))).Count);
+        // A key the library already uses is right as it is (case-insensitively), whatever the name says.
+        Equal(0, RecapKeyMigration.Plan([Stored(zuma)], Library("Xbox", Row("X360-ZUMA", "Zuma Deluxe"), Row("lib-zuma", "Zuma"))).Count);
+        // An unloaded platform plans nothing: an empty library is not "no row uses this key".
+        Equal(0, RecapKeyMigration.Plan([Stored(zuma)], Library("Xbox")).Count);
+        Equal(0, RecapKeyMigration.Plan([Stored(zuma)], Library("PlayStation", Row("NPWR1", "Zuma"))).Count);
+        // A recap with no key at all has nothing to move.
+        Equal(0, RecapKeyMigration.Plan([Stored(Recap("Xbox", null, "Zuma", 5))], Library("Xbox", Row("lib-zuma", "Zuma"))).Count);
+        // The move would land on a recap that already exists: skipped, never merged. And two
+        // presence-keyed recaps of one game from the same second cannot both move.
+        Equal(0, RecapKeyMigration.Plan(
+            [Stored(zuma), Stored(Recap("Xbox", "lib-zuma", "Zuma", 1_787_490_816))],
+            Library("Xbox", Row("lib-zuma", "Zuma"))).Count);
+        Equal(1, RecapKeyMigration.Plan(
+            [Stored(zuma), Stored(Recap("Xbox", "other-presence", "Zuma", 1_787_490_816))],
+            Library("Xbox", Row("lib-zuma", "Zuma"))).Count);
+
+        // The real thing: a cache, a view model whose Xbox library holds Zuma, three stored recaps.
+        await WithCacheAsync(cache => RunOnStaAsync(() =>
+        {
+            var vm = new MainViewModel();
+            vm.NowPlayingToastPresenter = static (_, _, _, _) => { };
+            vm.Xbox.NowPlayingToastPresenter = static (_, _, _, _) => { };
+            vm.ConfigureCacheForChecks(cache);
+
+            cache.SaveRecap(zuma);
+            cache.MarkRecapSeen(RecapIdentity.For(zuma));
+            cache.SaveRecap(Recap("Xbox", "x360-gone", "Dead Island Retro Revenge", 1_787_000_000));
+            cache.SaveRecap(Recap("Steam", "620", "Zuma", 1_787_100_000));
+
+            // Before the library has rows, nothing moves.
+            Equal(0, vm.MigrateRecapKeys());
+
+            vm.Xbox.OnPresenceChanged(new XboxPresence(true, [new XboxActiveTitle("lib-zuma", "Zuma", "Xbox360")]));
+            vm.Xbox.OnStateRefreshed(UnlistedSnapshot("lib-zuma", unlocked: 1));
+            Equal(1, vm.MigrateRecapKeys());
+
+            var after = cache.LoadRecaps();
+            Equal(3, after.Count);
+            var moved = after.Single(r => r.Recap.GameName == "Zuma" && r.Recap.Platform == "Xbox");
+            Equal("lib-zuma", moved.Recap.GameKey!);
+            True(moved.Seen);                       // the row moved; it was not re-created
+            Equal(1, moved.Recap.UnlocksEarned);
+            Equal("x360-gone", after.Single(r => r.Recap.GameName.StartsWith("Dead", StringComparison.Ordinal)).Recap.GameKey!);
+            Equal("620", after.Single(r => r.Recap.Platform == "Steam").Recap.GameKey!);
+
+            // Idempotent: the second pass finds nothing to do.
+            Equal(0, vm.MigrateRecapKeys());
+        }));
+
+        // The wiring: a mutation site, run before the heal where rows have just arrived, and
+        // never from the render itself.
+        var mainViewModel = File.ReadAllText(Path.Combine(
+            FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels", "MainViewModel.cs"))
+            .Replace("\r\n", "\n", StringComparison.Ordinal);
+        True(mainViewModel.Contains("        MigrateRecapKeys();\n        RefreshRecapHistory();\n", StringComparison.Ordinal));
+        True(mainViewModel.Contains("Xbox.LibrarySynced = MigrateThenHealRecaps;", StringComparison.Ordinal));
+        True(mainViewModel.Contains("Psn.LibrarySynced = MigrateThenHealRecaps;", StringComparison.Ordinal));
+        True(mainViewModel.Contains("        await TimedInitAsync(platform, initializer);\n        MigrateThenHealRecaps();\n", StringComparison.Ordinal));
+        Equal(2, System.Text.RegularExpressions.Regex.Matches(mainViewModel, @"MigrateRecapKeys\(\)").Count);
     }
 
     // 0.54.55 — owner report 15 September 2026 on the 0.54.54 publish build: "that save and then

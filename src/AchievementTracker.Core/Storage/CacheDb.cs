@@ -1815,6 +1815,37 @@ public sealed class CacheDb
         cmd.ExecuteNonQuery();
     }
 
+    /// <summary>
+    /// Applies a recap key migration plan (0.55.7): each row moves to its library key and the
+    /// identity that follows from it. One transaction, so a failure part-way leaves every row
+    /// where it was. A row that has gone, or whose new identity is somehow taken, is left
+    /// alone rather than failing the rest. Returns how many rows actually moved.
+    /// </summary>
+    public int RekeyRecaps(IReadOnlyList<Services.RecapRekey> plan)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        if (plan.Count == 0) return 0;
+        using var conn = Open();
+        using var tx = conn.BeginTransaction();
+        var moved = 0;
+        foreach (var step in plan)
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                UPDATE OR IGNORE session_recaps
+                SET identity = $new, game_key = $key
+                WHERE identity = $old
+                """;
+            cmd.Parameters.AddWithValue("$new", step.NewIdentity);
+            cmd.Parameters.AddWithValue("$key", step.NewKey);
+            cmd.Parameters.AddWithValue("$old", step.OldIdentity);
+            moved += cmd.ExecuteNonQuery();
+        }
+        tx.Commit();
+        return moved;
+    }
+
     /// <summary>Every stored recap, newest first.</summary>
     public IReadOnlyList<Services.StoredRecap> LoadRecaps()
     {

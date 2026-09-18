@@ -164,6 +164,18 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.55.7 — the recap key migration (User Request 6's second half, queued 23 August 2026,
+        // started on the owner's word 18 September 2026).
+        new ReleaseNote(
+            "0.55.7",
+            new DateOnly(2026, 9, 18),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("An older recap saved under a temporary \"now playing\" id is filed with its game in the Recap tab, when exactly one game in your library has that name.", InTesting: true),
+            ],
+            Improvements: []),
+
         // 0.55.5 — check for updates now (owner request 18 September 2026: "can we also add a
         // 'check now' update button, whether that be in settings or in the system tray menu";
         // his picks: both, and a tray find opens the window).

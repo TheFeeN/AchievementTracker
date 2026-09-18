@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.6`, 18 September 2026.**
+**Latest build: `0.55.7`, 18 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -66,6 +66,18 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.7`) **Older recaps are filed with their game**
+
+  A play session that started while Xbox or PlayStation only knew the game by a temporary
+  "now playing" id was saved under that id. The recap card itself was already repaired by
+  name, but the Recap tab still filed that session apart from the same game's later ones,
+  under an id nothing in your library uses. When a platform's library loads or syncs, such
+  a recap now moves to its game, but only when exactly one game in the library has that
+  name. Two games with the name, or none, and it is left exactly as it was. A move that
+  would collide with a recap already stored for that game and start time is skipped rather
+  than merged. Each move is written to the diagnostics log with the old and new id. Steam
+  is not affected; its sessions were always saved under the right id.
 
 - (`0.55.5`) **Check for updates whenever you like**
 
