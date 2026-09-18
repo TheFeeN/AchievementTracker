@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.5`, 18 September 2026.**
+**Latest build: `0.55.6`, 18 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -23,6 +23,31 @@ Present in the latest build and confirmed working in real use, not just by the a
 checks. You should not need to treat these as unproven, although anything can still go
 wrong and reports are always welcome. These will be folded into the next milestone.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.6`) **Housekeeping, no change in behaviour**
+
+  The Updates folder (`0.55.2`) and its follow-up fix (`0.55.4`) were confirmed working in
+  real use, so their entries moved up to this section and the in-app what's new no longer
+  marks them as still being tested. Nothing else changed in this build.
+
+- (`0.55.4`) **The Update button appears as soon as you choose the Updates folder**
+
+  Choosing the Updates folder in Settings only refreshed the line beneath it. The Update
+  button at the top of the window was looked for when the app started and every ten minutes,
+  and nowhere else, so a newer build already sitting in the folder stayed unannounced until
+  a restart. Choosing or clearing the folder now looks straight away.
+
+- (`0.55.2`) **Update from a folder you choose**
+
+  Settings has a new Updates folder. Point it at wherever you download new builds, either
+  the zip exactly as GitHub provides it or a folder you have already unzipped, and the app
+  looks there when it starts and every ten minutes. When it finds a build newer than the
+  one running, an Update button appears at the top of the window. Applying it unpacks the
+  zip if needed, checks the exe against the SHA256.txt beside it and refuses a download that
+  does not match, keeps a copy of the old exe as `.pre-update`, copies the new files in and
+  restarts the app. Nothing is fetched from the internet; the app only looks in the folder
+  you chose. This is for the published build; the developer's Debug build keeps offering
+  its own staged build as before.
 
 - (`0.55.1`) **The app can live in the system tray**
 
@@ -52,13 +77,6 @@ Newest first, with the build each one arrived in at the start of the line.
   is in the folder and the Update button along with it. If no folder is set yet, the check
   says so.
 
-- (`0.55.4`) **The Update button appears as soon as you choose the Updates folder**
-
-  Choosing the Updates folder in Settings only refreshed the line beneath it. The Update
-  button at the top of the window was looked for when the app started and every ten minutes,
-  and nowhere else, so a newer build already sitting in the folder stayed unannounced until
-  a restart. Choosing or clearing the folder now looks straight away.
-
 - (`0.55.3`) **Clearer guidance when your Steam game details are private**
 
   Steam setup now asks up front for Game details to be set to Public, because that gives
@@ -73,18 +91,6 @@ Newest first, with the build each one arrived in at the start of the line.
   for this game yet". In a bug report, the line that was labelled "Process uptime" was
   really how long the PC had been on; it is now "System uptime", with a new "App running
   for" line beside it.
-
-- (`0.55.2`) **Update from a folder you choose**
-
-  Settings has a new Updates folder. Point it at wherever you download new builds, either
-  the zip exactly as GitHub provides it or a folder you have already unzipped, and the app
-  looks there when it starts and every ten minutes. When it finds a build newer than the
-  one running, an Update button appears at the top of the window. Applying it unpacks the
-  zip if needed, checks the exe against the SHA256.txt beside it and refuses a download that
-  does not match, keeps a copy of the old exe as `.pre-update`, copies the new files in and
-  restarts the app. Nothing is fetched from the internet; the app only looks in the folder
-  you chose. This is for the published build; the developer's Debug build keeps offering
-  its own staged build as before.
 
 - (`0.54.56`) **An unchanged credential is no longer re-encrypted on every Save**
 

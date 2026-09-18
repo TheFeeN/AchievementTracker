@@ -186,7 +186,7 @@ public static class ReleaseNotes
             Features: [],
             Fixes:
             [
-                new NoteItem("Choosing the Updates folder shows the Update button straight away instead of after a restart or a ten-minute wait.", InTesting: true),
+                new NoteItem("Choosing the Updates folder shows the Update button straight away instead of after a restart or a ten-minute wait."),
             ],
             Improvements: []),
 
@@ -215,7 +215,7 @@ public static class ReleaseNotes
             new DateOnly(2026, 9, 17),
             Features:
             [
-                new NoteItem("Settings has an Updates folder: point it at where you download new builds and an Update button appears at the top when a newer one is there.", InTesting: true),
+                new NoteItem("Settings has an Updates folder: point it at where you download new builds and an Update button appears at the top when a newer one is there."),
             ],
             Fixes: [],
             Improvements: []),
