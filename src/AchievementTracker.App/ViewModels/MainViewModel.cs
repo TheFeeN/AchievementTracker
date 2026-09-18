@@ -1012,7 +1012,8 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             _settings, ListUnresolvedSteamGames, SetSteamAchievementSkip,
             healthReport: BuildHealthReport,
             cacheIntegrityCheck: () => _cache?.RunIntegrityCheck() ?? "no cache open",
-            showWhatsNew: ShowWhatsNewAgain);
+            showWhatsNew: ShowWhatsNewAgain,
+            updateFolderChanged: RefreshStagedUpdate);
         var paletteBefore = ThemeManager.Current;
         var saved = await host(panel);
         // 0.54.34: the recap card is a bitmap painted under the palette of the moment, so a

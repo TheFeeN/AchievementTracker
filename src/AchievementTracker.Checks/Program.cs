@@ -456,6 +456,7 @@ internal static partial class Program
             ("Start with Windows is a published build's own path under the user's Run key, healed at launch, removed when off, and untouched by a Debug build", CheckStartWithWindowsAsync),
             ("The tray icon is added on the window's handle, opens on a click and shows Open, Sync now and Exit; the X hides only while the option is on; a sign-in launch starts hidden", CheckSystemTrayAsync),
             ("The Updates folder offers the newest build there that is newer than this one, from a zip or an unzipped folder, verifies it against SHA256.txt, and hands off to a script that keeps the old exe", CheckUpdateFolderAsync),
+            ("Choosing or clearing the Updates folder looks for the Update button at once", CheckUpdateFolderChangeRefreshesOfferAsync),
             ("A Save that changed only app settings keeps the platforms as they were, and any platform field still reconfigures", CheckAppOnlySettingsSaveKeepsPlatformsAsync),
             ("Re-saving an unchanged credential keeps its stored bytes, so a Save that only re-applies the boxes changes nothing", CheckUnchangedCredentialKeepsItsBytesAsync),
             ("Xbox progress reads the requirement's rule: a par time is lower-is-better and a many-part achievement counts parts met", CheckXboxProgressRuleAsync),
@@ -20052,6 +20053,58 @@ internal static partial class Program
         True(settingsCode.Contains("_settings.UpdateFolder = dialog.FolderName;", StringComparison.Ordinal));
         True(settingsCode.Contains("_settings.UpdateFolder = null;", StringComparison.Ordinal));
         True(settingsCode.Contains("UpdateFolderStatusText.Text = UpdateFolder.Describe(", StringComparison.Ordinal));
+    }
+
+    // 0.55.4 — owner report 18 September 2026, his first live test of the Updates folder on the
+    // 0.55.2 publish build: "i did not get the update pop up after i assigned the folder, i had to
+    // close out and reopen 0.55.2 to get the update to then show". Choosing the folder refreshed
+    // only the Settings status line; the header button was looked for at launch and on the
+    // ten-minute tick and nowhere else. The panel now tells its host, and the host's answer is
+    // the same per-build refresh the tick uses, so Debug still never offers from the folder.
+    private static async Task CheckUpdateFolderChangeRefreshesOfferAsync()
+    {
+        var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var settingsCode = File.ReadAllText(Path.Combine(appRoot, "Views", "SettingsPanel.xaml.cs"))
+            .Replace("\r\n", "\n", StringComparison.Ordinal);
+
+        // Both handlers, and AFTER the save and the status line: the host reads the saved folder.
+        const string tail =
+            "        SettingsStore.Save(_settings);\n" +
+            "        RefreshUpdateFolderStatus();\n" +
+            "        _updateFolderChanged?.Invoke();\n";
+        True(settingsCode.Contains("        _settings.UpdateFolder = dialog.FolderName;\n" + tail, StringComparison.Ordinal));
+        True(settingsCode.Contains("        _settings.UpdateFolder = null;\n" + tail, StringComparison.Ordinal));
+        Equal(2, System.Text.RegularExpressions.Regex.Matches(settingsCode, @"_updateFolderChanged\?\.Invoke\(\);").Count);
+
+        // The host hands over the per-build refresh, not the folder scan directly.
+        var mainViewModel = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"));
+        True(mainViewModel.Contains("updateFolderChanged: RefreshStagedUpdate);", StringComparison.Ordinal));
+
+        // And that refresh really does pick a newly chosen folder up with no restart: the view
+        // model and the panel share one settings object, so the scan reads what was just chosen.
+        var root = Path.Combine(Path.GetTempPath(), $"AchievementTracker-folderpick-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(Path.Combine(root, "9.9.9"));
+        try
+        {
+            File.WriteAllText(Path.Combine(root, "9.9.9", UpdateFolder.ExeName), "stub");
+            var settings = new AppSettings();
+            await using var vm = new MainViewModel();
+            vm.ConfigureSettingsForChecks(settings);
+            vm.ExeVersionReader = _ => "9.9.9.0";
+            vm.RunningVersionForUpdates = "0.55.3";
+            vm.RefreshFolderUpdate();
+            True(vm.StagedUpdateVersion is null);
+            settings.UpdateFolder = root;
+            vm.RefreshFolderUpdate();
+            Equal("9.9.9", vm.StagedUpdateVersion!);
+            settings.UpdateFolder = null;
+            vm.RefreshFolderUpdate();
+            True(vm.StagedUpdateVersion is null);
+        }
+        finally
+        {
+            TryDeleteDirectory(root);
+        }
     }
 
     // 0.54.55 — owner report 15 September 2026 on the 0.54.54 publish build: "that save and then

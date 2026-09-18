@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.3`, 18 September 2026.**
+**Latest build: `0.55.4`, 18 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -41,6 +41,13 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.4`) **The Update button appears as soon as you choose the Updates folder**
+
+  Choosing the Updates folder in Settings only refreshed the line beneath it. The Update
+  button at the top of the window was looked for when the app started and every ten minutes,
+  and nowhere else, so a newer build already sitting in the folder stayed unannounced until
+  a restart. Choosing or clearing the folder now looks straight away.
 
 - (`0.55.3`) **Clearer guidance when your Steam game details are private**
 

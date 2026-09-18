@@ -164,6 +164,19 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.55.4 — the Update button is looked for the moment the Updates folder is chosen or
+        // cleared (owner report 18 September 2026, his first live test: it only showed after a
+        // restart).
+        new ReleaseNote(
+            "0.55.4",
+            new DateOnly(2026, 9, 18),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("Choosing the Updates folder shows the Update button straight away instead of after a restart or a ten-minute wait.", InTesting: true),
+            ],
+            Improvements: []),
+
         // 0.55.3 — Steam privacy guidance (owner request 28 August 2026, wording approved
         // 18 September 2026): the wizard asks for Public and names local mode, a persistent
         // banner replaces the status-bar line that got overwritten, and the privacy wording

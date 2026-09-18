@@ -56,6 +56,14 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
     private readonly Action? _showWhatsNew;
 
     /// <summary>
+    /// Tells the host the Updates folder was chosen or cleared (0.55.4), so the header's Update
+    /// button is looked for at once. Owner-reported 18 September 2026 on his first live test:
+    /// the offer only appeared after a restart, because nothing but launch and the ten-minute
+    /// tick ever looked. Null in the checks, like the other host callbacks.
+    /// </summary>
+    private readonly Action? _updateFolderChanged;
+
+    /// <summary>
     /// The host's themed dialog (0.54.29). MainWindow sets it when it hosts the drawer; null
     /// in the checks and anywhere the panel has no window, where a question answers "no"
     /// and a notice is simply not shown, rather than either throwing or falling back to the
@@ -77,13 +85,15 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
         Action<uint, bool>? setSteamAchievementSkip = null,
         Func<IReadOnlyList<HealthLine>>? healthReport = null,
         Func<string>? cacheIntegrityCheck = null,
-        Action? showWhatsNew = null)
+        Action? showWhatsNew = null,
+        Action? updateFolderChanged = null)
     {
         _listUnresolvedSteamGames = listUnresolvedSteamGames;
         _setSteamAchievementSkip = setSteamAchievementSkip;
         _healthReport = healthReport;
         _cacheIntegrityCheck = cacheIntegrityCheck;
         _showWhatsNew = showWhatsNew;
+        _updateFolderChanged = updateFolderChanged;
         InitializeComponent();
         // WPF's Slider starts with Maximum=10. Set the shared maximum before
         // raising Minimum to 100, otherwise RangeBase rejects the range while
@@ -430,7 +440,7 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
 
     /// <summary>
     /// The Updates folder (0.55.2). Saved the moment it is chosen or cleared, like the other
-    /// folders, so the next ten-minute look uses it without a Save. The line beneath says
+    /// folders, so the header's Update button is looked for at once (0.55.4), without a Save. The line beneath says
     /// what the newest build there is right now.
     /// </summary>
     private void ChooseUpdateFolderButton_Click(object sender, RoutedEventArgs e)
@@ -444,6 +454,7 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
         _settings.UpdateFolder = dialog.FolderName;
         SettingsStore.Save(_settings);
         RefreshUpdateFolderStatus();
+        _updateFolderChanged?.Invoke();
     }
 
     private void ClearUpdateFolderButton_Click(object sender, RoutedEventArgs e)
@@ -452,6 +463,7 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
         _settings.UpdateFolder = null;
         SettingsStore.Save(_settings);
         RefreshUpdateFolderStatus();
+        _updateFolderChanged?.Invoke();
     }
 
     private void RefreshUpdateFolderStatus()
