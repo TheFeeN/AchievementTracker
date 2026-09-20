@@ -164,6 +164,18 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.55.9 — per-stage timing inside the Xbox library sync (owner request queued
+        // 14 August 2026, started on his "Let's do 1 and 2", 20 September 2026).
+        new ReleaseNote(
+            "0.55.9",
+            new DateOnly(2026, 9, 20),
+            Features: [],
+            Fixes: [],
+            Improvements:
+            [
+                new NoteItem("The diagnostics log now says how long each part of an Xbox library sync took, so a slow sync can be traced to the part that was slow.", InTesting: true),
+            ]),
+
         // 0.55.8 — Steam play time follows a game that ran (owner report 20 September 2026:
         // "9.6 h total" beside Steam's 11.8 after a day's play, the app open in the tray).
         new ReleaseNote(

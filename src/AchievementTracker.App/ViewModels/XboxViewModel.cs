@@ -1238,9 +1238,16 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         _busyStatusBase = "Syncing Xbox title history…";
         StatusMessage = _busyStatusBase;
         var perf = System.Diagnostics.Stopwatch.StartNew();
+        // 0.55.9 (owner request queued 14 August 2026): the span above is timed as a whole, so
+        // a slow sync could only be blamed on the history walk by elimination. One Info entry
+        // now names each stage. Written from the finally, so a sync that FAILS slowly still
+        // says where the time went.
+        var stages = new StageTimings();
+        var finished = false;
         try
         {
             var live = await _client.GetTitleHistoryAsync(operation.Token);
+            stages.Mark($"history [{live.Count} titles]");
             if (!operation.IsCurrent) return;
             // Batch persistence runs off the dispatcher (M-09); awaiting the hop preserves
             // the write -> re-read ordering below.
@@ -1251,13 +1258,18 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
                 // continuation token, so this is the complete title history (M-11).
                 _cache.MarkXboxLibraryMembership(accountId, live.Select(g => g.TitleId));
             });
+            stages.Mark("persist");
             if (!operation.IsCurrent) return;
             await FetchPlaytimesAsync(accountId, live, operation.Token);
+            stages.Mark("playtimes");
             if (!operation.IsCurrent) return;
             ReplaceGames(_cache.GetXboxGames(accountId));
             _ = BackfillMissingArtAsync();   // once per install, after the rows exist (0.54.32)
             LibrarySynced?.Invoke();         // the recap cards re-render from these rows (0.54.33)
+            stages.Mark("rows");
             await RefreshAccountSummaryAsync(operation.Token);
+            stages.Mark("account");
+            finished = true;
             if (!operation.IsCurrent) return;
             MarkAccountRefreshed();
             StatusMessage = LoadedSummaryLine();
@@ -1275,6 +1287,10 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         }
         finally
         {
+            // The stage that was running when the sync failed, was cancelled or was superseded:
+            // without this a history walk that times out after 30 s would log no stage at all.
+            if (!finished) stages.Mark("then stopped after");
+            DiagnosticLog.Current.WritePerf("Xbox", "Library.Sync.Stages", perf.Elapsed, stages.Detail);
             if (operation.IsCurrent)
             {
                 IsBusy = false;

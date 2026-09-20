@@ -532,6 +532,7 @@ internal static partial class Program
             ("Every themed brush is a live reference, so a colour change previews in full", CheckThemedBrushesAreLiveAsync),
             ("A first-ever Xbox title gets its artwork from the store catalogue, once, and the card heals", CheckXboxTitleArtAtDiscoveryAsync),
             ("A library sync heals the recap cards, on every platform, without a restart", CheckLibrarySyncHealsRecapsAsync),
+            ("An Xbox library sync logs how long each stage took, even when it fails", CheckXboxSyncStageTimingsAsync),
             ("The recap card follows the palette, light or dark, and redraws after a colour change", CheckRecapCardFollowsPaletteAsync),
             ("Among several active Xbox titles the newest confirmed arrival is primary, and a one-read flap never flips it", CheckXboxPrimaryTitleRuleAsync),
             ("A second confirmed Xbox title offers the choice once, and the owner's pick pins the primary while both are listed", CheckXboxWhichGameChoiceAsync),
@@ -16286,6 +16287,71 @@ internal static partial class Program
     //
     // Deliberate breaks: drop the Xbox invoke; move it before the rows are replaced; unwire
     // a platform in MainViewModel; raise it from the presence path.
+    // 0.55.9 — owner request queued 14 August 2026 ("Queue the per-stage timing for later"): three
+    // launches took 30–35 s against an 8.6–16.2 s baseline and the log could only say the whole
+    // span was slow. One Info entry now names each stage of the Xbox library sync, and a sync that
+    // fails still says which stage it died in — a history walk that times out is the very case the
+    // request exists for. Info, because the failure list must stay failures.
+    //
+    // Deliberate breaks, one at a time: write the entry only on success (leg c finds none); drop
+    // the stopped mark (leg c's text); log at Warning (leg b's severity); measure every stage from
+    // the start instead of from the previous mark (leg a's second figure).
+    private static Task CheckXboxSyncStageTimingsAsync() => RunOnDispatcherAsync(async () =>
+    {
+        // (a) The splitter: each mark closes the stage since the previous one, in order.
+        var ticks = new Queue<TimeSpan>([TimeSpan.FromMilliseconds(1500), TimeSpan.FromMilliseconds(1720)]);
+        var split = new StageTimings(() => ticks.Dequeue());
+        split.Mark("history [2 titles]");
+        split.Mark("persist");
+        Equal("history [2 titles] 1500 ms, persist 220 ms", split.Detail);
+
+        var events = Path.Combine(DiagnosticLog.Current.DirectoryPath, "events.ndjson");
+        string[] StageLinesSince(int before) => File.ReadAllLines(events).Skip(before)
+            .Where(l => l.Contains("Library.Sync.Stages", StringComparison.Ordinal)).ToArray();
+
+        async Task SyncAsync(CacheDb cache, Func<string, string> bodyForPath)
+        {
+            var settings = new AppSettings { XboxXuid = "446655", XboxAutoSyncPaused = true, XboxArtBackfillCompletedAt = DateTimeOffset.UnixEpoch };
+            SettingsStore.SetXboxApiKey(settings, "key");
+            await using var xbox = new XboxViewModel
+            {
+                ClientFactory = _ => new OpenXblClient(new HttpClient(new PathRoutedJsonHandler(bodyForPath)), "key",
+                    new XboxRequestScheduler(burstCapacity: 1000, requestsPerHour: 1_000_000)),
+                NowPlayingToastPresenter = static (_, _, _, _) => { },
+            };
+            await xbox.InitializeAsync(settings, cache);
+            await xbox.RefreshLibraryCommand.ExecuteAsync(null);
+        }
+
+        // (b) A good sync: one Info entry, all five stages in order, the title count on the walk.
+        await WithCacheAsync(async cache =>
+        {
+            var before = File.Exists(events) ? File.ReadAllLines(events).Length : 0;
+            await SyncAsync(cache, path => path.Contains("titleHistory", StringComparison.OrdinalIgnoreCase)
+                ? """{"content":{"titles":[{"titleId":"t1","name":"Synced Game","type":"Game"}]},"code":200}"""
+                : """{"content":{},"code":200}""");
+            var lines = StageLinesSince(before);
+            Equal(1, lines.Length);
+            True(lines[0].Contains("\"Info\"", StringComparison.Ordinal));
+            var order = new[] { "history [1 titles] ", ", persist ", ", playtimes ", ", rows ", ", account " }
+                .Select(s => lines[0].IndexOf(s, StringComparison.Ordinal)).ToArray();
+            True(order.All(i => i >= 0) && order.SequenceEqual(order.Order()));
+            True(!lines[0].Contains("then stopped after", StringComparison.Ordinal));
+        });
+
+        // (c) A walk that fails: the entry is still written and says it stopped, with no stage
+        // claimed that never ran.
+        await WithCacheAsync(async cache =>
+        {
+            var before = File.Exists(events) ? File.ReadAllLines(events).Length : 0;
+            await SyncAsync(cache, _ => "not json");
+            var lines = StageLinesSince(before);
+            Equal(1, lines.Length);
+            True(lines[0].Contains("(then stopped after ", StringComparison.Ordinal));
+            True(!lines[0].Contains("persist", StringComparison.Ordinal));
+        });
+    });
+
     private static Task CheckLibrarySyncHealsRecapsAsync() => RunOnDispatcherAsync(async () =>
     {
         await WithCacheAsync(async cache =>

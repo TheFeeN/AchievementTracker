@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.8`, 20 September 2026.**
+**Latest build: `0.55.9`, 20 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,17 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.9`) **The log says which part of an Xbox sync was slow**
+
+  An Xbox library sync was timed as a whole, so when one took thirty seconds instead of ten
+  the diagnostics log could not say why. Each sync now writes one extra line naming its
+  parts and how long each took: reading your title history from the service (with the
+  number of titles), saving it, fetching play time, rebuilding the list, and refreshing
+  your Gamertag and Gamerscore. If a sync fails or is cancelled part-way, the line is still
+  written and says how long it had been in the part where it stopped. It is an
+  information line, not a warning, so it never appears among failures. Nothing about how
+  the sync behaves has changed.
 
 - (`0.55.8`) **A Steam game's hours keep up with what you played**
 
