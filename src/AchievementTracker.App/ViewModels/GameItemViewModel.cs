@@ -11,13 +11,7 @@ public partial class GameItemViewModel : ObservableObject
         Name = game.Name;
         IconUrl = game.IconUrl;
         lastPlayedUnix = game.LastPlayedUnix;
-        PlaytimeMinutes = game.PlaytimeMinutes;
-        PlaytimeText = game.PlaytimeMinutes switch
-        {
-            0 => "Never played",
-            < 60 => $"{game.PlaytimeMinutes} min played",
-            _ => $"{game.PlaytimeMinutes / 60.0:0.#} h played",
-        };
+        playtimeMinutes = game.PlaytimeMinutes;
     }
 
     public uint AppId { get; }
@@ -25,9 +19,19 @@ public partial class GameItemViewModel : ObservableObject
     public string? IconUrl { get; }
 
     /// <summary>Raw minutes behind <see cref="PlaytimeText"/>. The recap card needs the
-    /// number rather than the sentence, and formats it its own way (0.51.11).</summary>
-    public int PlaytimeMinutes { get; }
-    public string PlaytimeText { get; }
+    /// number rather than the sentence, and formats it its own way (0.51.11).
+    /// Observable since 0.55.8 (owner-reported, 20 September 2026): the row used to keep
+    /// the minutes of the library load that built it, so an app left open in the tray
+    /// showed hours from before the day's play.</summary>
+    [ObservableProperty]
+    private int playtimeMinutes;
+
+    public string PlaytimeText => PlaytimeMinutes switch
+    {
+        0 => "Never played",
+        < 60 => $"{PlaytimeMinutes} min played",
+        _ => $"{PlaytimeMinutes / 60.0:0.#} h played",
+    };
 
     /// <summary>Unix time the game was last played (0 = unknown). Drives list order;
     /// observable so a running-game advance can re-sort the list in-session.</summary>
@@ -141,6 +145,12 @@ public partial class GameItemViewModel : ObservableObject
     public void ClearUnreadUnlocks() => UnreadUnlockCount = 0;
 
     partial void OnLastPlayedUnixChanged(long value) => OnPropertyChanged(nameof(ToolTipText));
+
+    partial void OnPlaytimeMinutesChanged(int value)
+    {
+        OnPropertyChanged(nameof(PlaytimeText));
+        OnPropertyChanged(nameof(ToolTipText));
+    }
 
     partial void OnIsInactiveChanged(bool value) => OnPropertyChanged(nameof(ToolTipText));
 

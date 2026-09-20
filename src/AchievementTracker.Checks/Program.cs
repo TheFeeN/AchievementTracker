@@ -476,6 +476,7 @@ internal static partial class Program
             ("Only a session's first recap announces itself", CheckRecapToastAsync),
             ("A session with nothing to show still says it ended", CheckQuietEndingToastAsync),
             ("A Steam game the library APIs don't list is named from the store", CheckUnknownSteamGameNamingAsync),
+            ("Steam play time follows a game that ran, without a library reload", CheckSteamPlaytimeFollowsPlayAsync),
             ("A provisional Steam unlock advances the library row", CheckProvisionalUnlockAdvancesRowAsync),
             ("A recap adopts its game's real name late", CheckRecapAdoptsRealNameLateAsync),
             ("A newly tracked game opens once, without stealing the window", CheckAutoOpenTrackedGameAsync),
@@ -6413,6 +6414,90 @@ internal static partial class Program
         Equal("X", insecure?.Name);
         True(insecure?.HeaderImageUrl is null);
     });
+
+    // Owner-reported 20 Sept 2026: WARDOGS read "9.6 h total" in the app beside Steam's own
+    // 11.8 hours after a day's play. A Steam row's minutes came from the library load that
+    // built it and nothing re-read them; with the app living in the tray (0.55.1) that load
+    // can be days old. The fix re-reads after a game closes (30 s, then one retry at 2 min,
+    // because Steam posts a session's minutes late) and on the per-game Refresh, applying the
+    // answer in place. Owner's scoping: no timer, and only games that ran while the app was
+    // open — so a game that never ran keeps its row even though the same answer names it.
+    //
+    // Deliberate breaks, one at a time: drop the exit trigger (leg a never moves); stop after
+    // the first look (leg a stays at 576 — Steam's late post); apply every game in the answer
+    // (leg a's bystander moves); treat the library-load re-announcement as an exit (leg b's
+    // request count); apply a cache fallback (leg d).
+    private static async Task CheckSteamPlaytimeFollowsPlayAsync()
+    {
+        const string account = "76561190000000000";
+        static string Owned(int wardogs, int bystander) =>
+            "{\"response\":{\"game_count\":2,\"games\":[" +
+            $"{{\"appid\":440,\"name\":\"WARDOGS\",\"playtime_forever\":{wardogs},\"rtime_last_played\":1790000000}}," +
+            $"{{\"appid\":570,\"name\":\"Bystander\",\"playtime_forever\":{bystander}}}]}}}}";
+
+        await WithCacheAsync(async cache =>
+        {
+            // (a) The first look after the exit still carries the old minutes; the retry has
+            // the new ones. Both waits are the declared ones, in order.
+            var handler = new SequencedJsonHandler(Owned(576, 200), Owned(708, 200));
+            var main = new MainViewModel();
+            main.NowPlayingToastPresenter = static (_, _, _, _) => { };
+            main.ConfigureSteamForChecks(new AppSettings { SteamId64 = account }, cache,
+                new Core.Steam.SteamWebApiClient(new HttpClient(handler), "key"));
+            var delays = new List<TimeSpan>();
+            main.PlaytimeRefreshDelay = delay => { lock (delays) delays.Add(delay); return Task.CompletedTask; };
+            var played = new GameItemViewModel(new OwnedGame(440, "WARDOGS", 576, null));
+            var bystander = new GameItemViewModel(new OwnedGame(570, "Bystander", 100, null));
+            main.Games.Add(played);
+            main.Games.Add(bystander);
+            Equal("9.6 h total", HeaderPlaytime.TotalLine(played.PlaytimeMinutes));
+
+            var raised = new List<string?>();
+            played.PropertyChanged += (_, e) => { lock (raised) raised.Add(e.PropertyName); };
+            main.OnRunningGameChanged(440);
+            Equal(0, handler.RequestedPaths.Count); // a game STARTING reads nothing
+            main.OnRunningGameChanged(null);
+            await WaitUntilAsync(() => played.PlaytimeMinutes == 708);
+            Equal("11.8 h total", HeaderPlaytime.TotalLine(played.PlaytimeMinutes));
+            Equal("11.8 h played", played.PlaytimeText);
+            Equal(1790000000L, played.LastPlayedUnix);
+            lock (raised)
+            {
+                True(raised.Contains(nameof(GameItemViewModel.PlaytimeText)));
+                True(raised.Contains(nameof(GameItemViewModel.ToolTipText)));
+            }
+            lock (delays) True(delays.SequenceEqual(MainViewModel.PlaytimeExitDelays));
+            Equal(2, handler.RequestedPaths.Count);
+            Equal(100, bystander.PlaytimeMinutes); // never ran: not applied
+            Equal(708, cache.GetOwnedGame(account, 440)!.PlaytimeMinutes);
+
+            // (b) The library-load re-announcement passes the same id: not an exit, no read.
+            main.OnRunningGameChanged(440);
+            main.OnRunningGameChanged(440);
+            Equal(2, handler.RequestedPaths.Count);
+
+            // (c) The per-game Refresh names a game that never ran: one read, no wait.
+            await main.RefreshSteamPlaytimeAsync(570, afterExit: false);
+            Equal(200, bystander.PlaytimeMinutes);
+            Equal(3, handler.RequestedPaths.Count);
+            lock (delays) Equal(2, delays.Count);
+        });
+
+        // (d) A refused request answers from the cache, which is the stale number itself:
+        // nothing is applied, and the row is not dragged to whatever the cache holds.
+        await WithCacheAsync(async cache =>
+        {
+            cache.UpsertOwnedGames(account, [new OwnedGame(440, "WARDOGS", 1, null)]);
+            var main = new MainViewModel();
+            main.ConfigureSteamForChecks(new AppSettings { SteamId64 = account }, cache,
+                new Core.Steam.SteamWebApiClient(
+                    new HttpClient(new StatusJsonHandler(HttpStatusCode.Unauthorized, "{}")), "key"));
+            var row = new GameItemViewModel(new OwnedGame(440, "WARDOGS", 576, null));
+            main.Games.Add(row);
+            await main.RefreshSteamPlaytimeAsync(440, afterExit: false);
+            Equal(576, row.PlaytimeMinutes);
+        });
+    }
 
     // Owner-reported 6 Aug 2026, minutes after 0.52.2 went live: unlocking "Chinatown
     // Rescue" put the pane at 1/33 and the "1 new" badge on the row while the row's count

@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.7`, 18 September 2026.**
+**Latest build: `0.55.8`, 20 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -29,6 +29,16 @@ Newest first, with the build each one arrived in at the start of the line.
   The Updates folder (`0.55.2`) and its follow-up fix (`0.55.4`) were confirmed working in
   real use, so their entries moved up to this section and the in-app what's new no longer
   marks them as still being tested. Nothing else changed in this build.
+
+- (`0.55.5`) **Check for updates whenever you like**
+
+  The Updates folder was only looked at when the app started and every ten minutes. There
+  are now two ways to look on demand. The tray icon's menu has **Check for updates**: if a
+  newer build is in your folder the window opens with the Update button showing, and if
+  not, a hidden window stays hidden and the status bar says you are up to date. In
+  Settings, under Updates folder, a **Check now** button refreshes the line that says what
+  is in the folder and the Update button along with it. If no folder is set yet, the check
+  says so.
 
 - (`0.55.4`) **The Update button appears as soon as you choose the Updates folder**
 
@@ -67,6 +77,20 @@ Present in the latest build and working as far as automated checks can tell, but
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
 
+- (`0.55.8`) **A Steam game's hours keep up with what you played**
+
+  The hours shown for a Steam game were read when the library loaded and never again, so
+  they only moved on a restart or Refresh library. With the app left running in the tray
+  that load can be days old, and a game could show hours from before the day's play while
+  Steam itself showed the new total. The app now reads Steam's hours again about thirty
+  seconds after a Steam game closes, and once more two minutes after that if Steam had not
+  posted the session yet. The Refresh button on a game re-reads that game's hours too. The
+  numbers change in place: the list is not rebuilt and the open game stays open. Only games
+  that have run while the app was open, and the one you press Refresh on, are updated this
+  way; there is no timer. Xbox and PlayStation were not affected, because their hours
+  arrive with every sync. This build also marks Check for updates (`0.55.5`) as confirmed
+  working.
+
 - (`0.55.7`) **Older recaps are filed with their game**
 
   A play session that started while Xbox or PlayStation only knew the game by a temporary
@@ -78,16 +102,6 @@ Newest first, with the build each one arrived in at the start of the line.
   would collide with a recap already stored for that game and start time is skipped rather
   than merged. Each move is written to the diagnostics log with the old and new id. Steam
   is not affected; its sessions were always saved under the right id.
-
-- (`0.55.5`) **Check for updates whenever you like**
-
-  The Updates folder was only looked at when the app started and every ten minutes. There
-  are now two ways to look on demand. The tray icon's menu has **Check for updates**: if a
-  newer build is in your folder the window opens with the Update button showing, and if
-  not, a hidden window stays hidden and the status bar says you are up to date. In
-  Settings, under Updates folder, a **Check now** button refreshes the line that says what
-  is in the folder and the Update button along with it. If no folder is set yet, the check
-  says so.
 
 - (`0.55.3`) **Clearer guidance when your Steam game details are private**
 

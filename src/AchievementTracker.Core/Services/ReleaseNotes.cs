@@ -164,6 +164,18 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.55.8 — Steam play time follows a game that ran (owner report 20 September 2026:
+        // "9.6 h total" beside Steam's 11.8 after a day's play, the app open in the tray).
+        new ReleaseNote(
+            "0.55.8",
+            new DateOnly(2026, 9, 20),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("A Steam game's hours now update shortly after you close it, and on its Refresh button, instead of waiting for a restart or Refresh library.", InTesting: true),
+            ],
+            Improvements: []),
+
         // 0.55.7 — the recap key migration (User Request 6's second half, queued 23 August 2026,
         // started on the owner's word 18 September 2026).
         new ReleaseNote(
@@ -184,7 +196,7 @@ public static class ReleaseNotes
             new DateOnly(2026, 9, 18),
             Features:
             [
-                new NoteItem("Check for updates whenever you like: \"Check for updates\" on the tray icon's menu, or \"Check now\" under Updates folder in Settings.", InTesting: true),
+                new NoteItem("Check for updates whenever you like: \"Check for updates\" on the tray icon's menu, or \"Check now\" under Updates folder in Settings."),
             ],
             Fixes: [],
             Improvements: []),

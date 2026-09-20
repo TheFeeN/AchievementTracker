@@ -660,6 +660,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         {
             _progressBaselines.ResetGame(game.AppId.ToString(CultureInfo.InvariantCulture));
             RestampProgressBaselines();
+            // 0.55.8: the per-game Refresh re-reads that game's hours too; it used to
+            // refresh everything in the pane except the number in its header.
+            _ = RefreshSteamPlaytimeAsync(game.AppId, afterExit: false);
         }
         return LoadAchievementsAsync(SelectedGame);
     }
@@ -2307,9 +2310,75 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     internal Func<uint, Task<(string Name, string? HeaderImageUrl)?>> UnknownGameLookup { get; set; }
         = appId => new SteamStoreCatalog(App.Http).LookupAppAsync(appId);
 
+    // Play time follows the games that ran (0.55.8, owner-reported 20 September 2026): the
+    // header read "9.6 h total" beside Steam's 11.8 because a Steam row's minutes came from
+    // the library load that built it and nothing re-read them — invisible while the app was
+    // restarted daily, obvious once it lived in the tray (0.55.1). Owner's scoping: no
+    // timer, and only games that have run while the app is open (plus the one a manual
+    // Refresh names). Steam answers all games in the one request either way; the scope
+    // limits what is APPLIED, so nothing moves on screen that he did not play or ask about.
+    private readonly HashSet<uint> _steamRanThisRun = [];
+
+    /// <summary>Waits before each re-read after a game closes: Steam posts a session's
+    /// minutes a little after the process exits, so the first look can still be the old
+    /// number; the second is the one retry.</summary>
+    internal static readonly TimeSpan[] PlaytimeExitDelays =
+        [TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(2)];
+
+    /// <summary>Test seam: the wait between a game closing and the re-read.</summary>
+    internal Func<TimeSpan, Task> PlaytimeRefreshDelay { get; set; } = Task.Delay;
+
+    /// <summary>
+    /// Re-reads Steam's play time and applies it in place to <paramref name="appId"/> and
+    /// every game that ran this run. Rows are updated, never rebuilt, so the selection and
+    /// the open achievement list are untouched. Only a LIVE answer is applied: the cache
+    /// fallback is the very number being corrected.
+    /// </summary>
+    internal async Task RefreshSteamPlaytimeAsync(uint appId, bool afterExit)
+    {
+        try
+        {
+            foreach (var delay in afterExit ? PlaytimeExitDelays : [TimeSpan.Zero])
+            {
+                if (delay > TimeSpan.Zero) await PlaytimeRefreshDelay(delay);
+                if (_disposed || _provider is not { } provider) return;
+                var result = await provider.GetOwnedGamesAsync();
+                // A reconfigure while the request was out: the answer belongs to the
+                // previous account, and that account's rows are gone.
+                if (_disposed || !ReferenceEquals(provider, _provider)) return;
+                if (!result.IsLive) continue;
+                var moved = false;
+                RunOnUi(() =>
+                {
+                    foreach (var game in result.Value)
+                    {
+                        if (game.AppId != appId && !_steamRanThisRun.Contains(game.AppId)) continue;
+                        if (Games.FirstOrDefault(g => g.AppId == game.AppId) is not { } row) continue;
+                        if (game.AppId == appId && game.PlaytimeMinutes != row.PlaytimeMinutes)
+                            moved = true;
+                        row.PlaytimeMinutes = game.PlaytimeMinutes;
+                        row.AdvanceActivity(game.LastPlayedUnix);
+                    }
+                });
+                if (moved) return;
+            }
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLog.Current.WriteException(
+                "Steam", "Playtime.Refresh", ex, severity: "Warning");
+        }
+    }
+
     internal void OnRunningGameChanged(uint? appId)
     {
+        var previous = _runningAppId;
         _runningAppId = appId;
+        if (appId is { } started) _steamRanThisRun.Add(started);
+        // A game closed (or gave way to another): its minutes are about to change on Steam.
+        // The library-load re-announcement passes the SAME id and is correctly not an exit.
+        if (previous is { } ended && ended != appId)
+            _ = RefreshSteamPlaytimeAsync(ended, afterExit: true);
         IsGameRunning = appId.HasValue;
         // The name the session recorder is told, resolved once below through the same
         // three rungs as the banner (0.51.5 — it used to recompute its own from Games
