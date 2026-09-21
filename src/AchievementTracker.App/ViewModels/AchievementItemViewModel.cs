@@ -63,6 +63,13 @@ public partial class AchievementItemViewModel : ObservableObject
     /// </summary>
     public string ContentGroupName { get; init; } = "";
     public int ContentGroupRank { get; init; }
+
+    /// <summary>
+    /// The row's place in its game's OWN list (0.55.14, RPCS3 only; 0 everywhere else, where
+    /// it is never a sort key). PS3 trophies have no rarity and no progress, so nothing else
+    /// separates two locked rows, and the owner's pick (21 September 2026) was the game's order.
+    /// </summary>
+    public int DefinitionOrder { get; init; }
     public string DisplayName { get; }
     public string Description { get; }
     public bool Hidden { get; }

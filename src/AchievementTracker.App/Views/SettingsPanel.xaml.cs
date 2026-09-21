@@ -186,6 +186,13 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
         PsnOnlyTrophiesBox.IsChecked = settings.PsnShowOnlyTrophyGames;
         PsnHideInactiveBox.IsChecked = settings.PsnHideInactiveGames;
         PsnShowHiddenNamesBox.IsChecked = settings.PsnShowHiddenNames;
+
+        Rpcs3FolderBox.Text = settings.Rpcs3Folder ?? "";
+        Rpcs3UnlockPopupsBox.IsChecked = settings.Rpcs3UnlockPopups;
+        Rpcs3RecordSessionsBox.IsChecked = settings.Rpcs3RecordSessions;
+        Rpcs3OnlyTrophiesBox.IsChecked = settings.Rpcs3ShowOnlyTrophyGames;
+        Rpcs3ShowHiddenNamesBox.IsChecked = settings.Rpcs3ShowHiddenNames;
+        RefreshRpcs3Folder(settings.Rpcs3Profile);
         if (SettingsStore.TryGetPsnNpsso(settings) is { } existingNpsso)
             PsnNpssoBox.Password = existingNpsso;
         PsnStatusText.Text = settings.IsPsnConfigured
@@ -449,6 +456,42 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
     /// folders, so the header's Update button is looked for at once (0.55.4), without a Save. The line beneath says
     /// what the newest build there is right now.
     /// </summary>
+    // RPCS3 (0.55.14). Unlike the Updates folder, nothing here saves on the spot: the folder
+    // is a platform field, so it takes effect with Save like every other platform's connection.
+    private void ChooseRpcs3FolderButton_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "Choose the folder that holds rpcs3.exe" };
+        var current = Rpcs3FolderBox.Text.Trim();
+        if (current.Length > 0 && System.IO.Directory.Exists(current)) dialog.InitialDirectory = current;
+        if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;
+        Rpcs3FolderBox.Text = dialog.FolderName;
+        RefreshRpcs3Folder(Rpcs3ProfileBox.SelectedItem as string);
+    }
+
+    private void ClearRpcs3FolderButton_Click(object sender, RoutedEventArgs e)
+    {
+        Rpcs3FolderBox.Text = "";
+        RefreshRpcs3Folder(Rpcs3ProfileBox.SelectedItem as string);
+    }
+
+    /// <summary>
+    /// The status line under the folder and the profile list, from what is on disk right now.
+    /// Read-only: it counts folders and never opens a trophy file.
+    /// </summary>
+    private void RefreshRpcs3Folder(string? preferredProfile)
+    {
+        var folder = Rpcs3FolderBox.Text.Trim();
+        var profiles = folder.Length > 0 && Core.Rpcs3.Rpcs3Install.IsInstallFolder(folder)
+            ? Core.Rpcs3.Rpcs3Install.Profiles(folder)
+            : [];
+        var wanted = preferredProfile ?? Core.Rpcs3.Rpcs3Install.DefaultProfile;
+        // The saved profile stays selectable even when the folder is not readable right now.
+        var listed = profiles.Contains(wanted) ? profiles : [.. profiles, wanted];
+        Rpcs3ProfileBox.ItemsSource = listed;
+        Rpcs3ProfileBox.SelectedItem = wanted;
+        Rpcs3FolderStatusText.Text = Core.Rpcs3.Rpcs3Install.Describe(folder, wanted);
+    }
+
     private void ChooseUpdateFolderButton_Click(object sender, RoutedEventArgs e)
     {
         var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "Choose the folder you download new builds to" };
@@ -942,6 +985,13 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
         _settings.PsnShowOnlyTrophyGames = PsnOnlyTrophiesBox.IsChecked == true;
         _settings.PsnHideInactiveGames = PsnHideInactiveBox.IsChecked == true;
         _settings.PsnShowHiddenNames = PsnShowHiddenNamesBox.IsChecked == true;
+
+        _settings.Rpcs3Folder = string.IsNullOrWhiteSpace(Rpcs3FolderBox.Text) ? null : Rpcs3FolderBox.Text.Trim();
+        if (Rpcs3ProfileBox.SelectedItem is string rpcs3Profile) _settings.Rpcs3Profile = rpcs3Profile;
+        _settings.Rpcs3UnlockPopups = Rpcs3UnlockPopupsBox.IsChecked == true;
+        _settings.Rpcs3RecordSessions = Rpcs3RecordSessionsBox.IsChecked == true;
+        _settings.Rpcs3ShowOnlyTrophyGames = Rpcs3OnlyTrophiesBox.IsChecked == true;
+        _settings.Rpcs3ShowHiddenNames = Rpcs3ShowHiddenNamesBox.IsChecked == true;
         _settings.AccentColor = AccentBox.Text.Trim();
         _settings.BackgroundColor = BackgroundBox.Text.Trim();
         _settings.UiScalePercent = AppSettings.ClampUiScalePercent((int)Math.Round(UiScaleSlider.Value));

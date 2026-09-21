@@ -16,7 +16,7 @@ namespace AchievementTracker.Core.Services;
 /// </summary>
 public static class PlatformTabVisibility
 {
-    public const string Steam = "Steam", Xbox = "Xbox", PlayStation = "PlayStation";
+    public const string Steam = "Steam", Xbox = "Xbox", PlayStation = "PlayStation", Rpcs3 = "RPCS3";
 
     /// <summary>The tabs that are not platforms. They follow the platform tabs, in this order.</summary>
     public const string Stats = "Stats", Recap = "Recap", GetStarted = "GetStarted";

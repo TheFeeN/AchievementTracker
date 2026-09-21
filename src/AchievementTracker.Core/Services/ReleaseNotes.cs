@@ -164,6 +164,18 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.55.14 — the RPCS3 tab (owner request 21 September 2026; rung 3b of 7). The first
+        // RPCS3 build with anything to see, so the first with a line.
+        new ReleaseNote(
+            "0.55.14",
+            new DateOnly(2026, 9, 21),
+            Features:
+            [
+                new NoteItem("New RPCS3 tab: choose your RPCS3 folder in Settings to see the trophies you earn in the PS3 emulator. Popups, play time and recaps are still to come.", InTesting: true),
+            ],
+            Fixes: [],
+            Improvements: []),
+
         // 0.55.10 — "Hide platforms that are not set up" (owner request 21 September 2026, built
         // on his "Yes, build it" the same day), and the Steam connect overlay moved into its tab.
         new ReleaseNote(

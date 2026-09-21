@@ -1047,11 +1047,11 @@ internal static partial class Program
     {
         var mainWindow = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
             "src", "AchievementTracker.App", "MainWindow.xaml"));
-        Equal(3, CountOf(mainWindow,
+        Equal(4, CountOf(mainWindow,
             "Command=\"{Binding DataContext.MarkGameReadCommand, RelativeSource={RelativeSource AncestorType=Window}}\""));
-        Equal(3, CountOf(mainWindow, "CommandParameter=\"{Binding SelectedGame}\""));
-        Equal(3, CountOf(mainWindow, "SelectedItem=\"{Binding SelectedAchievement}\""));
-        Equal(3, CountOf(mainWindow,
+        Equal(4, CountOf(mainWindow, "CommandParameter=\"{Binding SelectedGame}\""));
+        Equal(4, CountOf(mainWindow, "SelectedItem=\"{Binding SelectedAchievement}\""));
+        Equal(4, CountOf(mainWindow,
             "<KeyBinding Key=\"Enter\" Command=\"{Binding SelectedAchievement.RevealCommand}\" />"));
 
         foreach (var vm in new[] { typeof(MainViewModel), typeof(XboxViewModel), typeof(PsnViewModel) })
@@ -1135,7 +1135,7 @@ internal static partial class Program
             True(mainXaml.Contains($"x:Name=\"{status}\"", StringComparison.Ordinal));
             True(mainCode.Contains($"HookStatusAnnouncement({status})", StringComparison.Ordinal));
         }
-        Equal(3, CountOf(mainXaml, "AutomationProperties.LiveSetting=\"Polite\""));
+        Equal(4, CountOf(mainXaml, "AutomationProperties.LiveSetting=\"Polite\""));
         True(mainCode.Contains("status.IsVisible", StringComparison.Ordinal));
 
         // The mechanism the announcements rely on: WPF surfaces the attached LiveSetting
@@ -2804,7 +2804,7 @@ internal static partial class Program
         // that the tab dots did not match the banner dots, which had reused the reward green.
         var playingFills = mainWindow.Split(
             @"Fill=""{DynamicResource PlayingGreen}""", StringSplitOptions.None).Length - 1;
-        Equal(6, playingFills);
+        Equal(8, playingFills);
         // No presence dot may fall back to the reward colour again.
         True(!mainWindow.Contains(
             @"<Ellipse Width=""9"" Height=""9"" Fill=""{DynamicResource UnlockGreen}""",
@@ -2876,8 +2876,8 @@ internal static partial class Program
             .Select(tab => tab.Attribute("AutomationProperties.Name")?.Value)
             .Where(name => name is not null)
             .ToArray();
-        Equal(6, names.Length);
-        True(names.SequenceEqual(new[] { "Steam", "Xbox", "PlayStation", "Stats", "Recap", "Get started" }));
+        Equal(7, names.Length);   // seven since 0.55.14: RPCS3, after PlayStation
+        True(names.SequenceEqual(new[] { "Steam", "Xbox", "PlayStation", "RPCS3", "Stats", "Recap", "Get started" }));
 
         await RunOnStaAsync(() =>
         {
@@ -4868,9 +4868,9 @@ internal static partial class Program
         var xaml = await File.ReadAllTextAsync(Path.Combine(
             root, "src", "AchievementTracker.App", "MainWindow.xaml"));
         const string modeBox = "Content=\"Closest to 100%\" IsChecked=\"{Binding SortByCompletion}\"";
-        Equal(3, (xaml.Length - xaml.Replace(modeBox, "", StringComparison.Ordinal).Length) / modeBox.Length);
+        Equal(4, (xaml.Length - xaml.Replace(modeBox, "", StringComparison.Ordinal).Length) / modeBox.Length);
         const string percentBox = "IsChecked=\"{Binding CompletionSortByPercent}\"";
-        Equal(3, (xaml.Length - xaml.Replace(percentBox, "", StringComparison.Ordinal).Length) / percentBox.Length);
+        Equal(4, (xaml.Length - xaml.Replace(percentBox, "", StringComparison.Ordinal).Length) / percentBox.Length);
         True(xaml.Contains("fewest trophies remaining", StringComparison.Ordinal)); // PSN terminology
 
         foreach (var file in new[] { "MainViewModel.cs", "XboxViewModel.cs", "PsnViewModel.cs" })
@@ -5477,7 +5477,7 @@ internal static partial class Program
             "src", "AchievementTracker.App", "ThemeManager.cs"));
 
         // All three game lists use it, or one platform keeps the system blue.
-        Equal(3, CountOf(main, "ItemContainerStyle=\"{StaticResource GameListItem}\""));
+        Equal(4, CountOf(main, "ItemContainerStyle=\"{StaticResource GameListItem}\""));
 
         // Selection paints the accent, and DynamicResource so a retheme reaches it.
         True(app.Contains("Value=\"{DynamicResource AccentSelection}\"", StringComparison.Ordinal));

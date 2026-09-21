@@ -115,6 +115,12 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             OnPropertyChanged(nameof(IsPsnTabVisible));
             AnnouncePlatformTabsChanged();
         };
+        Rpcs3.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName != nameof(Rpcs3ViewModel.IsConfigured)) return;
+            OnPropertyChanged(nameof(IsRpcs3TabVisible));
+            AnnouncePlatformTabsChanged();
+        };
 
         // Keeps the "last refresh" ages in the status bar honest as time passes.
         // One-second ticks so the sub-minute seconds display counts truthfully
@@ -130,6 +136,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             UpdateSteamRefreshText();
             Xbox.UpdateRefreshText();
             Psn.UpdateRefreshText();
+            Rpcs3.UpdateRefreshText();
             TickSessions();
             UpdateHeaderPlayLines();
             TickSteamArtHeal();
@@ -248,6 +255,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
 
     /// <summary>Drives the PlayStation tab; same isolation as the Xbox view model.</summary>
     public PsnViewModel Psn { get; } = new();
+
+    /// <summary>Drives the RPCS3 tab (0.55.14): its own platform, never part of PlayStation's.</summary>
+    public Rpcs3ViewModel Rpcs3 { get; } = new();
 
     /// <summary>Drives the Stats tab: cache-only aggregates, recomputed on tab selection.</summary>
     public StatsViewModel Stats { get; } = new();
@@ -502,7 +512,10 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         var startup = ConcurrentStartup.RunAsync(
             () => InitThenHealRecapsAsync("PlayStation", () => Psn.InitializeAsync(_settings, _cache)),
             () => InitThenHealRecapsAsync("Xbox", () => Xbox.InitializeAsync(_settings, _cache)),
-            () => InitThenHealRecapsAsync("Steam", InitializeSteamAsync));
+            () => InitThenHealRecapsAsync("Steam", InitializeSteamAsync),
+            // Through the same wrapper as the other three (0.55.14): it has no recaps to heal
+            // until the session rung, and then it must not be the one platform that waits.
+            () => InitThenHealRecapsAsync("RPCS3", () => Rpcs3.InitializeAsync(_settings, _cache)));
         // Every initializer sets its IsConfigured before its first await, so all three have
         // answered by the time RunAsync returns its task; the tabs can settle now (0.55.10).
         SettlePlatformTabs();
@@ -977,12 +990,13 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     /// data. The rule itself is <see cref="PlatformTabVisibility"/>.
     /// </summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsSteamTabVisible), nameof(IsXboxTabVisible), nameof(IsPsnTabVisible))]
+    [NotifyPropertyChangedFor(nameof(IsSteamTabVisible), nameof(IsXboxTabVisible), nameof(IsPsnTabVisible), nameof(IsRpcs3TabVisible))]
     private bool hideUnconfiguredPlatforms;
 
     public bool IsSteamTabVisible => PlatformTabVisibility.ShowTab(HideUnconfiguredPlatforms, IsConfigured);
     public bool IsXboxTabVisible => PlatformTabVisibility.ShowTab(HideUnconfiguredPlatforms, Xbox.IsConfigured);
     public bool IsPsnTabVisible => PlatformTabVisibility.ShowTab(HideUnconfiguredPlatforms, Psn.IsConfigured);
+    public bool IsRpcs3TabVisible => PlatformTabVisibility.ShowTab(HideUnconfiguredPlatforms, Rpcs3.IsConfigured);
 
     /// <summary>The Get started tab: shown only while the option has hidden all three platform tabs.</summary>
     public bool IsGetStartedTabVisible => PlatformTabVisibility.ShowGetStarted(
@@ -998,6 +1012,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         (PlatformTabVisibility.Steam, IsConfigured),
         (PlatformTabVisibility.Xbox, Xbox.IsConfigured),
         (PlatformTabVisibility.PlayStation, Psn.IsConfigured),
+        (PlatformTabVisibility.Rpcs3, Rpcs3.IsConfigured),
     ];
 
     /// <summary>
@@ -1173,6 +1188,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         Stats.Configure(_settings, _cache);
         await Xbox.ReconfigureAsync(_settings);
         await Psn.ReconfigureAsync(_settings);
+        await Rpcs3.ReconfigureAsync(_settings, _cache);
 
         if (_watcher is not null)
         {
@@ -1217,6 +1233,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         if (_cache is { } cache) Stats.Configure(_settings, cache);
         Xbox.AdoptSettings(settings);
         Psn.AdoptSettings(settings);
+        Rpcs3.AdoptSettings(settings);
     }
 
     private async Task LoadLibraryAsync()
@@ -1805,6 +1822,12 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             Psn.TogglePin(item);
             return;
         }
+        // Before the Xbox fall-through below, which takes ANY other non-empty key.
+        if (item.StateKey.StartsWith(Rpcs3ViewModel.StateKeyPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            Rpcs3.TogglePin(item);
+            return;
+        }
         if (item.StateKey.Length > 0)
         {
             Xbox.TogglePin(item);
@@ -1852,6 +1875,11 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         if (item.StateKey.StartsWith("psn:", StringComparison.OrdinalIgnoreCase))
         {
             Psn.ToggleFlag(item, flag);
+            return;
+        }
+        if (item.StateKey.StartsWith(Rpcs3ViewModel.StateKeyPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            Rpcs3.ToggleFlag(item, flag);
             return;
         }
         if (item.StateKey.Length > 0)
@@ -3684,6 +3712,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                 break;
             case PsnGameItemViewModel psn:
                 psn.ClearUnreadUnlocks();
+                break;
+            case Rpcs3GameItemViewModel rpcs3:
+                rpcs3.ClearUnreadUnlocks();
                 break;
         }
     }

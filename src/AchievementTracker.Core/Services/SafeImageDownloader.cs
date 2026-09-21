@@ -67,6 +67,13 @@ public sealed class SafeImageDownloader : IDisposable
         "This string overload is the validation boundary for untrusted service-supplied image locations; converting to Uri first would bypass IconUrlPolicy.")]
     public async Task<byte[]?> DownloadAsync(string? url, CancellationToken cancellationToken = default)
     {
+        // RPCS3's icons are files on this PC (0.55.14). Its own scheme, checked before the URL
+        // policy and never after it, so nothing here can be reached by a redirect; the narrow
+        // rule about WHICH file may be read lives with the scheme, in Rpcs3IconSource.
+        if (Rpcs3.Rpcs3IconSource.IsLocal(url))
+            return await Task.Run(() => Rpcs3.Rpcs3IconSource.TryRead(url, _options.MaxResponseBytes), cancellationToken)
+                .ConfigureAwait(false);
+
         var current = IconUrlPolicy.TryCreateDisplayUri(url);
         if (current is null) return null;
 

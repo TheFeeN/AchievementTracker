@@ -365,6 +365,28 @@ public sealed partial class CacheDb
         return Freeze(flags);
     }
 
+    /// <summary>Per-set count of LOCKED trophies flagged unobtainable, for the game row's courtesy suffix.</summary>
+    public IReadOnlyDictionary<string, int> GetRpcs3UnobtainableLockedCounts(string accountId)
+    {
+        var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT f.np_comm_id, COUNT(*) FROM rpcs3_trophy_flags f
+            LEFT JOIN rpcs3_player_trophies p
+              ON p.account_id = f.account_id AND p.np_comm_id = f.np_comm_id
+             AND p.trophy_id = f.trophy_id
+            WHERE f.account_id = $account AND f.flag = $flag
+              AND COALESCE(p.earned, 0) = 0
+            GROUP BY f.np_comm_id;
+            """;
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$flag", Models.AchievementFlags.Unobtainable);
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read()) counts[reader.GetString(0)] = reader.GetInt32(1);
+        return counts;
+    }
+
     /// <summary>
     /// A complete scan's set ids: a set whose folder has gone is marked inactive, never deleted,
     /// and comes back if the folder does. An empty scan is refused, as on every platform: a

@@ -1016,6 +1016,250 @@
                 </Grid>
             </TabItem>
 
+            <!-- RPCS3 (0.55.14; owner request 21 September 2026): its own platform, after
+                 PlayStation and never part of it. The PlayStation pane's layout (his pick,
+                 "Good as drawn") minus what a local emulator cannot supply: no rarity, no
+                 connection alert, no service behind "Rescan". His other picks: the shared trophy
+                 row unchanged (its % line is simply empty), plain "Locked" in the game's own
+                 order, and an unlinked set as a quiet row. "Game recap" arrives with the
+                 session rung; the presence banner is here already and lights with the watcher. -->
+            <TabItem x:Name="Rpcs3Tab" AutomationProperties.Name="RPCS3"
+                     Visibility="{Binding IsRpcs3TabVisible, Converter={StaticResource BoolToVis}}">
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="RPCS3" FontSize="14" FontWeight="Bold" VerticalAlignment="Center" />
+                        <Ellipse Width="8" Height="8" Margin="7,1,0,0" VerticalAlignment="Center"
+                                 Fill="{DynamicResource PlayingGreen}"
+                                 ToolTip="{Binding Rpcs3.CurrentlyPlayingText}"
+                                 Visibility="{Binding Rpcs3.IsGameRunning, Converter={StaticResource BoolToVis}}" />
+                    </StackPanel>
+                </TabItem.Header>
+                <Grid DataContext="{Binding Rpcs3}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="320" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <!-- RPCS3 presence banner -->
+                    <Border Grid.Row="0" Grid.ColumnSpan="2" Background="{DynamicResource BgPanel}"
+                            CornerRadius="8" Margin="10,10,10,0" Padding="12,6"
+                            Visibility="{Binding IsGameRunning, Converter={StaticResource BoolToVis}}">
+                        <StackPanel Orientation="Horizontal">
+                            <Ellipse Width="9" Height="9" Fill="{DynamicResource PlayingGreen}" Margin="0,1,8,0"
+                                     VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding CurrentlyPlayingText}" Foreground="{DynamicResource Accent}"
+                                       FontWeight="SemiBold" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- RPCS3 library -->
+                    <Border Grid.Row="1" Grid.Column="0" Background="{DynamicResource BgPanel}" Margin="10,10,5,10"
+                            CornerRadius="8" Padding="10">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <DockPanel Grid.Row="0" Margin="2,0,2,6">
+                                <Button DockPanel.Dock="Right" Content="Rescan" Style="{StaticResource ActionButton}"
+                                        Padding="8,2" Command="{Binding RefreshLibraryCommand}"
+                                        ToolTip="Read your RPCS3 trophy folder again. Nothing is fetched from the internet" />
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <CheckBox Content="Closest to 100%" IsChecked="{Binding SortByCompletion}"
+                                              Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center"
+                                              ToolTip="Sort games by how close they are to completion instead of recently played; completed games gather at the bottom" />
+                                    <CheckBox Content="by %" Margin="10,0,0,0" IsChecked="{Binding CompletionSortByPercent}"
+                                              Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center"
+                                              Visibility="{Binding SortByCompletion, Converter={StaticResource BoolToVis}}"
+                                              ToolTip="Rank by completion percentage instead of fewest trophies remaining" />
+                                </StackPanel>
+                            </DockPanel>
+                            <Grid Grid.Row="1" Margin="0,0,0,8">
+                                <TextBox Padding="6,4,24,4"
+                                         Background="{DynamicResource BgItem}" Foreground="{DynamicResource TextPrimary}"
+                                         BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{DynamicResource TextPrimary}"
+                                         ToolTip="Type to filter your games"
+                                         Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}">
+                                    <TextBox.InputBindings>
+                                        <KeyBinding Key="Escape" Command="{Binding ClearLibrarySearchCommand}" />
+                                    </TextBox.InputBindings>
+                                </TextBox>
+                                <Button Style="{StaticResource LibrarySearchClearButtonStyle}"
+                                        Command="{Binding ClearLibrarySearchCommand}" />
+                            </Grid>
+                            <ListBox Grid.Row="2" Background="Transparent" BorderThickness="0"
+                                     ItemsSource="{Binding GamesView}"
+                                     SelectedItem="{Binding SelectedGame}"
+                                     ItemTemplate="{StaticResource GameRowTemplate}"
+                                     ItemContainerStyle="{StaticResource GameListItem}"
+                                     HorizontalContentAlignment="Stretch"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                     VirtualizingPanel.ScrollUnit="Pixel">
+                                <ListBox.InputBindings>
+                                    <KeyBinding Key="Enter"
+                                                Command="{Binding DataContext.MarkGameReadCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                CommandParameter="{Binding SelectedGame}" />
+                                </ListBox.InputBindings>
+                            </ListBox>
+                        </Grid>
+                    </Border>
+
+                    <!-- RPCS3 trophies -->
+                    <Border Grid.Row="1" Grid.Column="1" Background="{DynamicResource BgPanel}" Margin="5,10,10,10"
+                            CornerRadius="8" Padding="14">
+                        <Grid>
+                            <TextBlock Text="Select a game on the left to see its trophies."
+                                       Foreground="{DynamicResource TextMuted}" FontSize="14"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       Visibility="{Binding SelectedGame, Converter={StaticResource NullToVis}}" />
+
+                            <Grid Visibility="{Binding SelectedGame, Converter={StaticResource NotNullToVis}}">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                </Grid.RowDefinitions>
+
+                                <DockPanel Grid.Row="0" Margin="0,0,0,10">
+                                    <StackPanel DockPanel.Dock="Right" VerticalAlignment="Top">
+                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                            <Button Content="Refresh" Style="{StaticResource ActionButton}"
+                                                    Command="{Binding RefreshGameCommand}" />
+                                            <Button Content="✕" Style="{StaticResource ActionButton}" Margin="8,0,0,0"
+                                                    Command="{Binding ClearSelectedGameCommand}"
+                                                    AutomationProperties.Name="Deselect game"
+                                                    ToolTip="Close this game's trophy list" />
+                                        </StackPanel>
+                                        <Popup x:Name="Rpcs3TagPopup" Placement="Bottom" StaysOpen="False"
+                                               AllowsTransparency="True"
+                                               PlacementTarget="{Binding ElementName=Rpcs3TagButton}">
+                                            <ContentControl Content="{Binding TagFilter}"
+                                                            ContentTemplate="{StaticResource TagFilterPopupTemplate}" />
+                                        </Popup>
+                                        <Button x:Name="Rpcs3TagButton" HorizontalAlignment="Right" Margin="0,5,0,0"
+                                                Style="{StaticResource ActionButton}" Padding="8,1" FontSize="11"
+                                                Tag="{x:Reference Rpcs3TagPopup}" Click="OnOpenTagFilter"
+                                                AutomationProperties.Name="Tag filter"
+                                                ToolTip="Show only trophies with the tags you pick. Right-click any trophy to tag it">
+                                            <emoji:TextBlock Text="{Binding TagFilter.ButtonText}" />
+                                        </Button>
+                                    </StackPanel>
+                                    <StackPanel DockPanel.Dock="Right" Margin="0,2,10,0" VerticalAlignment="Top">
+                                        <TextBlock Text="{Binding SelectedGameHoursLine}" FontSize="13" TextAlignment="Right"
+                                                   Foreground="{DynamicResource TextPrimary}"
+                                                   ToolTip="Total play time as RPCS3 records it, saved when the game stops"
+                                                   Visibility="{Binding SelectedGameHoursLine, Converter={StaticResource NotNullToVis}}" />
+                                        <TextBlock Text="{Binding SelectedGameSessionLine}" FontSize="12" Margin="0,2,0,0" TextAlignment="Right"
+                                                   Foreground="{DynamicResource TextMuted}"
+                                                   ToolTip="Live play time this session, as tracked by the app"
+                                                   Visibility="{Binding SelectedGameSessionLine, Converter={StaticResource NotNullToVis}}" />
+                                    </StackPanel>
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding SelectedGame.Name}" FontSize="20" FontWeight="Bold"
+                                                   Foreground="{DynamicResource TextPrimary}" TextTrimming="CharacterEllipsis" />
+                                        <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                                            <TextBlock Foreground="{DynamicResource TextMuted}" VerticalAlignment="Center">
+                                                <Run Text="{Binding UnlockedCount, Mode=OneWay}" />
+                                                <Run Text="/" />
+                                                <Run Text="{Binding TotalCount, Mode=OneWay}" />
+                                                <Run Text="earned" />
+                                            </TextBlock>
+                                            <ProgressBar Width="220" Height="8" Margin="12,0,0,0" VerticalAlignment="Center"
+                                                         Minimum="0" Maximum="100" Value="{Binding CompletionPercent, Mode=OneWay}"
+                                                         Background="{DynamicResource BgItem}" Foreground="{DynamicResource UnlockGreen}"
+                                                         BorderThickness="0" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </DockPanel>
+
+                                <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,8">
+                                    <RadioButton Content="All" GroupName="Rpcs3Filter" IsChecked="True"
+                                                 Style="{StaticResource FilterRadio}"
+                                                 Command="{Binding SetFilterCommand}" CommandParameter="All" />
+                                    <RadioButton Content="Locked" GroupName="Rpcs3Filter"
+                                                 Style="{StaticResource FilterRadio}"
+                                                 ToolTip="In the game's own order"
+                                                 Command="{Binding SetFilterCommand}" CommandParameter="Locked" />
+                                    <RadioButton Content="Earned" GroupName="Rpcs3Filter"
+                                                 Style="{StaticResource FilterRadio}"
+                                                 Command="{Binding SetFilterCommand}" CommandParameter="Unlocked" />
+                                    <RadioButton GroupName="Rpcs3Filter"
+                                                 Style="{StaticResource FilterRadio}"
+                                                 Command="{Binding SetFilterCommand}" CommandParameter="Pinned"
+                                                 AutomationProperties.Name="Pinned"
+                                                 ToolTip="Only the trophies you've pinned">
+                                        <emoji:TextBlock Text="📌 Pinned" />
+                                    </RadioButton>
+                                </StackPanel>
+
+                                <Grid Grid.Row="2" Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Search trophies:" Foreground="{DynamicResource TextMuted}"
+                                               Margin="0,0,8,0" VerticalAlignment="Center" />
+                                    <TextBox Grid.Column="1" Padding="6,4,24,4"
+                                             Background="{DynamicResource BgItem}" Foreground="{DynamicResource TextPrimary}"
+                                             BorderBrush="{DynamicResource BorderMuted}" CaretBrush="{DynamicResource TextPrimary}"
+                                             AutomationProperties.Name="Search RPCS3 trophies"
+                                             ToolTip="Filter this game's trophies by name or description"
+                                             Text="{Binding AchievementSearchText, UpdateSourceTrigger=PropertyChanged}">
+                                        <TextBox.InputBindings>
+                                            <KeyBinding Key="Escape" Command="{Binding ClearAchievementSearchCommand}" />
+                                        </TextBox.InputBindings>
+                                    </TextBox>
+                                    <Button Style="{StaticResource SearchClearButtonStyle}"
+                                            Command="{Binding ClearAchievementSearchCommand}" />
+                                </Grid>
+
+                                <ListBox Grid.Row="3" Background="Transparent" BorderThickness="0"
+                                         ItemsSource="{Binding AchievementsView}"
+                                         SelectedItem="{Binding SelectedAchievement}"
+                                         ItemTemplate="{StaticResource AchievementRowTemplate}"
+                                         ItemContainerStyle="{StaticResource PlainListItem}"
+                                         HorizontalContentAlignment="Stretch"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                         VirtualizingPanel.ScrollUnit="Pixel"
+                                         VirtualizingPanel.IsVirtualizingWhenGrouping="True"
+                                         VirtualizingPanel.VirtualizationMode="Recycling">
+                                    <ListBox.GroupStyle>
+                                        <StaticResource ResourceKey="ContentGroupStyle" />
+                                    </ListBox.GroupStyle>
+                                    <ListBox.InputBindings>
+                                        <KeyBinding Key="Enter" Command="{Binding SelectedAchievement.RevealCommand}" />
+                                    </ListBox.InputBindings>
+                                </ListBox>
+                            </Grid>
+                        </Grid>
+                    </Border>
+
+                    <!-- RPCS3 set-up overlay: the toggle-off face of "Hide platforms that are not
+                         set up" (his decision 5 of 21 September 2026). -->
+                    <Border Grid.RowSpan="2" Grid.ColumnSpan="2" Background="{DynamicResource Scrim}"
+                            Visibility="{Binding IsConfigured, Converter={StaticResource InvBoolToVis}}">
+                        <Border Background="{DynamicResource BgPanel}" CornerRadius="10" Padding="30"
+                                HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="560">
+                            <StackPanel>
+                                <TextBlock Text="Choose your RPCS3 folder" FontSize="20" FontWeight="Bold"
+                                           Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,10" />
+                                <TextBlock Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,14"
+                                           Text="RPCS3 is the PlayStation 3 emulator. Point this app at the folder that holds rpcs3.exe and it reads the trophies you earn there, straight from the files on this PC. There is no account and nothing is sent anywhere. It is separate from the PlayStation tab and does not count towards your PlayStation totals." />
+                                <Button Content="Open Settings" Style="{StaticResource ActionButton}" FontSize="14"
+                                        Padding="16,8" HorizontalAlignment="Left"
+                                        Command="{Binding DataContext.OpenSettingsCommand, RelativeSource={RelativeSource AncestorType=Window}}" />
+                            </StackPanel>
+                        </Border>
+                    </Border>
+                </Grid>
+            </TabItem>
+
             <!-- Stats tab: cache-only aggregates recomputed on selection (see
                  PlatformTabs_SelectionChanged). A plain string header deliberately —
                  no presence dot, and string headers keep template fonts and an
@@ -1942,6 +2186,23 @@
                             </Style>
                         </ProgressBar.Style>
                     </ProgressBar>
+                    <ProgressBar IsIndeterminate="True" BorderThickness="0"
+                                 Background="{DynamicResource BgItem}" Foreground="{DynamicResource Accent}">
+                        <ProgressBar.Style>
+                            <Style TargetType="ProgressBar">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <MultiDataTrigger>
+                                        <MultiDataTrigger.Conditions>
+                                            <Condition Binding="{Binding IsSelected, ElementName=Rpcs3Tab}" Value="True" />
+                                            <Condition Binding="{Binding Rpcs3.IsBusy}" Value="True" />
+                                        </MultiDataTrigger.Conditions>
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </MultiDataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </ProgressBar.Style>
+                    </ProgressBar>
                 </Grid>
                 <Grid>
                     <TextBlock x:Name="SteamStatusBarText" Text="{Binding StatusMessage}"
@@ -1970,6 +2231,22 @@
                                 <Setter Property="Visibility" Value="Collapsed" />
                                 <Style.Triggers>
                                     <DataTrigger Binding="{Binding IsSelected, ElementName=XboxTab}" Value="True">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                    <TextBlock x:Name="Rpcs3StatusBarText" Text="{Binding Rpcs3.StatusMessage}"
+                               Foreground="{DynamicResource TextMuted}"
+                               AutomationProperties.Name="RPCS3 status"
+                               AutomationProperties.LiveSetting="Polite"
+                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsSelected, ElementName=Rpcs3Tab}" Value="True">
                                         <Setter Property="Visibility" Value="Visible" />
                                     </DataTrigger>
                                 </Style.Triggers>

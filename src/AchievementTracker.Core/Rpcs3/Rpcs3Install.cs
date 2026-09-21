@@ -67,4 +67,39 @@ public static class Rpcs3Install
 
     public static string TrophyRoot(string installFolder, string profile) =>
         Path.Combine(DevHdd0(installFolder), "home", profile, "trophy");
+
+    /// <summary>
+    /// The line under the folder box in Settings: what is there right now, in words. Counts
+    /// folders and the games list; never opens a trophy file, and never throws.
+    /// </summary>
+    public static string Describe(string? installFolder, string profile)
+    {
+        if (string.IsNullOrWhiteSpace(installFolder)) return "No folder chosen, so RPCS3 tracking is off.";
+        try
+        {
+            if (!IsInstallFolder(installFolder)) return "rpcs3.exe is not in that folder.";
+            var root = TrophyRoot(installFolder, profile);
+            if (!Directory.Exists(root))
+                return $"Found RPCS3, but profile {profile} has no trophies yet. A game's trophy list appears once the game has installed it.";
+            var sets = Directory.EnumerateDirectories(root).Count(d => !Path.GetFileName(d).StartsWith('_'));
+            var games = CountGames(installFolder);
+            var setsText = sets == 1 ? "1 trophy set" : $"{sets} trophy sets";
+            return games is { } n
+                ? $"Found {setsText}, {(n == 1 ? "1 game" : $"{n} games")}."
+                : $"Found {setsText}.";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return "That folder could not be read just now.";
+        }
+    }
+
+    /// <summary>Entries in <c>config\games.yml</c> ("SERIAL: path" lines); null when there is no such file.</summary>
+    private static int? CountGames(string installFolder)
+    {
+        var games = Path.Combine(installFolder, "config", "games.yml");
+        if (!File.Exists(games)) return null;
+        return File.ReadLines(games).Count(line =>
+            line.Length > 0 && !char.IsWhiteSpace(line[0]) && line[0] != '#' && line.Contains(": ", StringComparison.Ordinal));
+    }
 }

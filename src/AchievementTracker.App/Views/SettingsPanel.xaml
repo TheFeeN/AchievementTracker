@@ -810,6 +810,89 @@
                 </ScrollViewer>
             </TabItem>
 
+            <!-- RPCS3 (0.55.14, owner request 21 September 2026; the tab "as mocked", between
+                 PlayStation and Health). No credential and no service: the whole connection
+                 is a folder, and an empty folder means off. No poll interval and no pause box,
+                 because nothing is polled: the files are watched. -->
+            <TabItem Header="RPCS3">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="20">
+                        <TextBlock Text="RPCS3 folder" FontSize="18" FontWeight="Bold"
+                                   Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,12" />
+                        <TextBlock Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,10"
+                                   Text="RPCS3 is the PlayStation 3 emulator. Choose the folder that holds rpcs3.exe and the app reads the trophies you earn there from the files on this PC. Nothing is sent anywhere, and RPCS3's files are only ever read. It is separate from PlayStation and does not count towards your PlayStation totals." />
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="Rpcs3FolderBox" MinWidth="120" IsReadOnly="True"
+                                     AutomationProperties.Name="RPCS3 folder"
+                                     Padding="6,4" VerticalAlignment="Center"
+                                     Background="{DynamicResource BgItem}" Foreground="{DynamicResource TextPrimary}"
+                                     BorderBrush="{DynamicResource BorderMuted}"
+                                     ToolTip="The folder that holds rpcs3.exe. Empty means RPCS3 tracking is off" />
+                            <Button Grid.Column="1" Content="Choose folder…" Style="{StaticResource ActionButton}"
+                                    Padding="14,7" Margin="10,0,0,0"
+                                    Click="ChooseRpcs3FolderButton_Click"
+                                    ToolTip="Pick the folder that holds rpcs3.exe. Applies when settings are saved" />
+                            <Button Grid.Column="2" Content="Clear" Style="{StaticResource ActionButton}"
+                                    Padding="14,7" Margin="10,0,0,0"
+                                    Click="ClearRpcs3FolderButton_Click"
+                                    ToolTip="Turn RPCS3 tracking off. Nothing saved is deleted" />
+                        </Grid>
+                        <TextBlock x:Name="Rpcs3FolderStatusText" Foreground="{DynamicResource TextMuted}"
+                                   TextWrapping="Wrap" Margin="0,0,0,14"
+                                   AutomationProperties.Name="RPCS3 folder status" />
+
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
+                            <TextBlock Text="Profile" Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center" />
+                            <ComboBox x:Name="Rpcs3ProfileBox" MinWidth="130" Margin="10,0,0,0"
+                                      AutomationProperties.Name="RPCS3 profile" />
+                            <TextBlock Style="{StaticResource HelpGlyph}"
+                                       ToolTip="RPCS3 keeps trophies per user profile. Most people only have the first one, 00000001." />
+                        </StackPanel>
+
+                        <CheckBox x:Name="Rpcs3UnlockPopupsBox" Margin="0,0,0,14"
+                                  Foreground="{DynamicResource TextPrimary}"
+                                  AutomationProperties.Name="Show a popup when a trophy is earned in RPCS3">
+                            <TextBlock Text="Show a popup when a trophy is earned" />
+                        </CheckBox>
+
+                        <CheckBox x:Name="Rpcs3RecordSessionsBox" Margin="0,0,0,14"
+                                  Foreground="{DynamicResource TextPrimary}"
+                                  AutomationProperties.Name="Record RPCS3 play sessions">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Record play sessions" />
+                                <TextBlock Style="{StaticResource HelpGlyph}"
+                                           ToolTip="Sessions are what the Recap tab is made from." />
+                            </StackPanel>
+                        </CheckBox>
+
+                        <CheckBox x:Name="Rpcs3OnlyTrophiesBox" Margin="0,0,0,14"
+                                  Foreground="{DynamicResource TextPrimary}"
+                                  AutomationProperties.Name="Only show RPCS3 games with trophies">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Only show games with trophies" />
+                                <TextBlock Style="{StaticResource HelpGlyph}"
+                                           ToolTip="A game appears once RPCS3 has installed its trophy list, which happens the first time the game gets far enough to use it." />
+                            </StackPanel>
+                        </CheckBox>
+
+                        <CheckBox x:Name="Rpcs3ShowHiddenNamesBox" Margin="0,0,0,14"
+                                  Foreground="{DynamicResource TextPrimary}"
+                                  AutomationProperties.Name="Show hidden RPCS3 trophies' names">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Show hidden trophies' names" />
+                                <TextBlock Style="{StaticResource HelpGlyph}"
+                                           ToolTip="Hidden trophies show their real name in the list. Their details stay hidden until you click the row to reveal them." />
+                            </StackPanel>
+                        </CheckBox>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
             <TabItem Header="Health">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="20">

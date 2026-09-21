@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.13`, 21 September 2026.**
+**Latest build: `0.55.14`, 21 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,28 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.14`) **An RPCS3 tab**
+
+  RPCS3 is the PlayStation 3 emulator, and the app can now show the trophies you earn in
+  it. In Settings there is a new RPCS3 tab: choose the folder that holds `rpcs3.exe`, pick
+  the profile if you have more than one, and save. A new RPCS3 tab then appears after
+  PlayStation with your games on the left and a game's trophies on the right, with the same
+  filters, search, pins, tags and "Closest to 100%" sorting as the other tabs. **Rescan**
+  reads the folder again; nothing is fetched from the internet, there is no account, and
+  RPCS3's files are only ever read. It is its own platform: it is separate from the
+  PlayStation tab and does not count towards your PlayStation totals.
+
+  Three things differ from PlayStation because a local emulator cannot supply them. There
+  is no "% of players" line on a trophy, so locked trophies are listed in the game's own
+  order. A trophy list does not say which game it belongs to, so until that is learned a
+  game appears under the name its trophy list gives itself (for example "Wolverine
+  Trophies") and says it will link itself on next play; learning it arrives in a later
+  build. And play time, the now-playing banner, unlock popups, sessions, recaps and Stats
+  for RPCS3 are still to come, so for now a new trophy shows up when you press Rescan.
+
+  The tab follows "Hide platforms that are not set up": with that option on and no folder
+  chosen, the RPCS3 tab is hidden; with it off, the tab shows a prompt to choose the folder.
 
 - (`0.55.13`) **Groundwork for RPCS3: saving what was read, no change in behaviour**
 

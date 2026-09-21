@@ -776,6 +776,7 @@ public partial class MainWindow : Window
         HookStatusAnnouncement(SteamStatusBarText);
         HookStatusAnnouncement(XboxStatusBarText);
         HookStatusAnnouncement(PsnStatusBarText);
+        HookStatusAnnouncement(Rpcs3StatusBarText);
 
         // Hunting goals (the v12 pair): deleting a goal is irreversible, so the
         // view model's confirm seam gets a real dialog here.
@@ -809,6 +810,7 @@ public partial class MainWindow : Window
             [PlatformTabVisibility.Steam] = SteamTab,
             [PlatformTabVisibility.Xbox] = XboxTab,
             [PlatformTabVisibility.PlayStation] = PsnTab,
+            [PlatformTabVisibility.Rpcs3] = Rpcs3Tab,
             [PlatformTabVisibility.Stats] = StatsTab,
             [PlatformTabVisibility.Recap] = RecapTab,
             [PlatformTabVisibility.GetStarted] = GetStartedTab,

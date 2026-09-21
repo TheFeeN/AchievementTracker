@@ -540,6 +540,7 @@ internal static partial class Program
             ("Hide platforms that are not set up hides only unconfigured main tabs, is off by default, and the Steam prompt stays in its tab", CheckHideUnconfiguredPlatformsAsync),
             ("RPCS3 trophy files read to the verified layout, dates included, and schema v21 adds its own tables beside PlayStation's", CheckRpcs3ReaderAndSchemaAsync),
             ("An RPCS3 rescan imports quietly, reports a new unlock once, follows a reset, keeps the game link, and never touches PlayStation", CheckRpcs3StorageAndSyncAsync),
+            ("The RPCS3 tab matches the others: game order, quiet unlinked rows, local icons by a narrow rule, and its place among the tabs", CheckRpcs3TabAsync),
         };
 
         foreach (var check in checks)
@@ -1206,11 +1207,11 @@ internal static partial class Program
         // counted exact-binding pins, the outage-dot idiom, never a loose Contains.
         var mainWindow = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
             "src", "AchievementTracker.App", "MainWindow.xaml"));
-        Equal(3, CountOf(mainWindow, "Text=\"{Binding SelectedGameHoursLine}\""));
-        Equal(3, CountOf(mainWindow, "Text=\"{Binding SelectedGameSessionLine}\""));
-        Equal(3, CountOf(mainWindow,
+        Equal(4, CountOf(mainWindow, "Text=\"{Binding SelectedGameHoursLine}\""));
+        Equal(4, CountOf(mainWindow, "Text=\"{Binding SelectedGameSessionLine}\""));
+        Equal(4, CountOf(mainWindow,
             "Visibility=\"{Binding SelectedGameHoursLine, Converter={StaticResource NotNullToVis}}\""));
-        Equal(3, CountOf(mainWindow,
+        Equal(4, CountOf(mainWindow,
             "Visibility=\"{Binding SelectedGameSessionLine, Converter={StaticResource NotNullToVis}}\""));
         // The 1 s clock recomposes all three panes: the tick calls the recompose once,
         // which fans out to both platform view models with their platform's session.
@@ -2156,7 +2157,7 @@ internal static partial class Program
         True(xaml.Contains("AutomationProperties.Name=\"Search Xbox achievements\"", StringComparison.Ordinal));
         True(xaml.Contains("AutomationProperties.Name=\"Search PlayStation trophies\"", StringComparison.Ordinal));
         const string binding = "Text=\"{Binding AchievementSearchText, UpdateSourceTrigger=PropertyChanged}\"";
-        Equal(3, (xaml.Length - xaml.Replace(binding, "", StringComparison.Ordinal).Length) / binding.Length);
+        Equal(4, (xaml.Length - xaml.Replace(binding, "", StringComparison.Ordinal).Length) / binding.Length);
 
         // Owner QoL request (20 July 2026): every search box carries a clear ("✕") button that
         // is visible only while text is present, plus Esc-to-clear while the box has focus.
@@ -2176,11 +2177,11 @@ internal static partial class Program
         True(appXaml.Contains(
             "Binding=\"{Binding AchievementSearchText}\" Value=\"\"", StringComparison.Ordinal));
         const string clearCommand = "Command=\"{Binding ClearAchievementSearchCommand}\"";
-        Equal(6, (xaml.Length - xaml.Replace(clearCommand, "", StringComparison.Ordinal).Length)
+        Equal(8, (xaml.Length - xaml.Replace(clearCommand, "", StringComparison.Ordinal).Length)
             / clearCommand.Length);
         const string escBinding =
             "<KeyBinding Key=\"Escape\" Command=\"{Binding ClearAchievementSearchCommand}\" />";
-        Equal(3, (xaml.Length - xaml.Replace(escBinding, "", StringComparison.Ordinal).Length)
+        Equal(4, (xaml.Length - xaml.Replace(escBinding, "", StringComparison.Ordinal).Length)
             / escBinding.Length);
 
         // Owner extension (20 July 2026): the platform game-library search boxes clear the same
@@ -2195,11 +2196,11 @@ internal static partial class Program
         True(appXaml.Contains(
             "Binding=\"{Binding SearchText}\" Value=\"\"", StringComparison.Ordinal));
         const string libraryClearCommand = "Command=\"{Binding ClearLibrarySearchCommand}\"";
-        Equal(6, (xaml.Length - xaml.Replace(libraryClearCommand, "", StringComparison.Ordinal).Length)
+        Equal(8, (xaml.Length - xaml.Replace(libraryClearCommand, "", StringComparison.Ordinal).Length)
             / libraryClearCommand.Length);
         const string libraryEscBinding =
             "<KeyBinding Key=\"Escape\" Command=\"{Binding ClearLibrarySearchCommand}\" />";
-        Equal(3, (xaml.Length - xaml.Replace(libraryEscBinding, "", StringComparison.Ordinal).Length)
+        Equal(4, (xaml.Length - xaml.Replace(libraryEscBinding, "", StringComparison.Ordinal).Length)
             / libraryEscBinding.Length);
     }
 
@@ -13895,7 +13896,7 @@ internal static partial class Program
         var psnTabStart = mainXaml.IndexOf(
             "<TabItem x:Name=\"PsnTab\"", StringComparison.Ordinal);
         var psnTabEnd = mainXaml.IndexOf(
-            "<TabItem x:Name=\"StatsTab\"", StringComparison.Ordinal);
+            "<TabItem x:Name=\"Rpcs3Tab\"", StringComparison.Ordinal);
         True(psnTabStart >= 0 && psnTabEnd > psnTabStart);
         True(mainXaml[psnTabStart..psnTabEnd].Contains(
             "<StaticResource ResourceKey=\"ContentGroupStyle\" />", StringComparison.Ordinal));
@@ -13946,7 +13947,7 @@ internal static partial class Program
         var mainXaml = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml"));
         // All three platform lists apply the shared style (PSN in Phase 1,
         // Xbox in Phase 2, Steam in Phase 3).
-        Equal(3, mainXaml.Split("ContentGroupStyle").Length - 1);
+        Equal(4, mainXaml.Split("ContentGroupStyle").Length - 1);
         return Task.CompletedTask;
     }
 
@@ -15356,9 +15357,9 @@ internal static partial class Program
 
         // One button + one overlay popup per platform pane, sharing the handler.
         var window = File.ReadAllText(Path.Combine(root, "MainWindow.xaml"));
-        Equal(3, window.Split("{StaticResource TagFilterPopupTemplate}").Length - 1);
-        Equal(3, window.Split("OnOpenTagFilter").Length - 1);
-        Equal(3, window.Split("TagFilter.ButtonText").Length - 1);
+        Equal(4, window.Split("{StaticResource TagFilterPopupTemplate}").Length - 1);
+        Equal(4, window.Split("OnOpenTagFilter").Length - 1);
+        Equal(4, window.Split("TagFilter.ButtonText").Length - 1);
         var windowCode = File.ReadAllText(Path.Combine(root, "MainWindow.xaml.cs"));
         True(windowCode.Contains("popup.IsOpen = true", StringComparison.Ordinal));
         return Task.CompletedTask;
@@ -15799,7 +15800,7 @@ internal static partial class Program
         // button, which borrows exactly that look (owner's pick, 7 September 2026).
         Equal(3, appXaml.Split("{DynamicResource AccentHover}").Length - 1);
         var mainXaml = File.ReadAllText(Path.Combine(app, "MainWindow.xaml"));
-        Equal(3, mainXaml.Split("{DynamicResource Scrim}").Length - 1);
+        Equal(4, mainXaml.Split("{DynamicResource Scrim}").Length - 1);
 
         var theme = File.ReadAllText(Path.Combine(app, "ThemeManager.cs"));
         True(theme.Contains("AccentHover: Alpha(accent, HoverAlpha)", StringComparison.Ordinal));
@@ -16477,7 +16478,7 @@ internal static partial class Program
         foreach (var (file, expected) in new[]
                  {
                      ("App.xaml", 15),
-                     ("MainWindow.xaml", 16),
+                     ("MainWindow.xaml", 18),   // 16 + the RPCS3 pane's tag button and Pinned filter (0.55.14)
                      (Path.Combine("Views", "NotificationWindow.xaml"), 2),
                      (Path.Combine("Views", "GoalWindow.xaml"), 1),
                  })
@@ -17034,7 +17035,7 @@ internal static partial class Program
             "liveAch.LiveFilteringProperties.Add(nameof(AchievementItemViewModel.IsPinned));",
             StringComparison.Ordinal));
         var xaml = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml"));
-        Equal(3, xaml.Split("CommandParameter=\"Pinned\"").Length - 1);
+        Equal(4, xaml.Split("CommandParameter=\"Pinned\"").Length - 1);
         return;
 
         static void DrainDispatcherQueue()
@@ -17144,7 +17145,7 @@ internal static partial class Program
                 StringComparison.Ordinal));
         }
         var xaml = File.ReadAllText(Path.Combine(root, "MainWindow.xaml"));
-        Equal(3, xaml.Split("ClearSelectedGameCommand").Length - 1);
+        Equal(4, xaml.Split("ClearSelectedGameCommand").Length - 1);
     }
 
     // FeatureRequests #3 (owner-designed 8 August 2026): the outage dot's aggregator.
@@ -18612,7 +18613,7 @@ internal static partial class Program
             }
             return count;
         }
-        Equal(12, Count(mainXaml, "Style=\"{StaticResource FilterRadio}\""));
+        Equal(16, Count(mainXaml, "Style=\"{StaticResource FilterRadio}\""));
         Equal(4, Count(mainXaml, "GroupName=\"Filter\""));
         Equal(4, Count(mainXaml, "GroupName=\"XboxFilter\""));
         Equal(4, Count(mainXaml, "GroupName=\"PsnFilter\""));
@@ -19749,7 +19750,7 @@ internal static partial class Program
         var mainXaml = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml"));
         var achievementLists = System.Text.RegularExpressions.Regex.Matches(
             mainXaml, "<ListBox[^>]*ItemsSource=\"\\{Binding AchievementsView\\}\"[^>]*>");
-        Equal(3, achievementLists.Count);
+        Equal(4, achievementLists.Count);
         foreach (System.Text.RegularExpressions.Match list in achievementLists)
         {
             True(list.Value.Contains("VirtualizingPanel.IsVirtualizingWhenGrouping=\"True\"", StringComparison.Ordinal));
@@ -19759,7 +19760,7 @@ internal static partial class Program
         // The game lists have no GroupStyle and need nothing.
         var gameLists = System.Text.RegularExpressions.Regex.Matches(
             mainXaml, "<ListBox[^>]*ItemsSource=\"\\{Binding GamesView\\}\"[^>]*>");
-        Equal(3, gameLists.Count);
+        Equal(4, gameLists.Count);
         True(gameLists.All(list => !list.Value.Contains("IsVirtualizingWhenGrouping", StringComparison.Ordinal)));
         var appXaml = File.ReadAllText(Path.Combine(appRoot, "App.xaml"));
         True(appXaml.Contains("<ContextMenu x:Key=\"AchievementRowMenu\">", StringComparison.Ordinal));
@@ -20137,15 +20138,18 @@ internal static partial class Program
         var steamTab = At("<TabItem x:Name=\"SteamTab\"");
         var xboxTab = At("<TabItem x:Name=\"XboxTab\"");
         var psnTab = At("<TabItem x:Name=\"PsnTab\"");
+        var rpcs3Tab = At("<TabItem x:Name=\"Rpcs3Tab\"");
         var statsTab = At("<TabItem x:Name=\"StatsTab\"");
         var recapTab = At("<TabItem x:Name=\"RecapTab\"");
         var getStartedTab = At("<TabItem x:Name=\"GetStartedTab\"");
-        True(steamTab >= 0 && steamTab < xboxTab && xboxTab < psnTab && psnTab < statsTab
+        // 0.55.14: RPCS3 went in after PlayStation, which is exactly what 0.55.11 was for.
+        True(steamTab >= 0 && steamTab < xboxTab && xboxTab < psnTab && psnTab < rpcs3Tab && rpcs3Tab < statsTab
             && statsTab < recapTab && recapTab < getStartedTab && getStartedTab < At("</TabControl>"));
-        Equal(6, System.Text.RegularExpressions.Regex.Matches(xaml[steamTab..At("</TabControl>")], "<TabItem[ >]").Count);
+        Equal(7, System.Text.RegularExpressions.Regex.Matches(xaml[steamTab..At("</TabControl>")], "<TabItem[ >]").Count);
         True(xaml[steamTab..xboxTab].Contains("Visibility=\"{Binding IsSteamTabVisible, Converter={StaticResource BoolToVis}}\">", StringComparison.Ordinal));
         True(xaml[xboxTab..psnTab].Contains("Visibility=\"{Binding IsXboxTabVisible, Converter={StaticResource BoolToVis}}\">", StringComparison.Ordinal));
-        True(xaml[psnTab..statsTab].Contains("Visibility=\"{Binding IsPsnTabVisible, Converter={StaticResource BoolToVis}}\">", StringComparison.Ordinal));
+        True(xaml[psnTab..rpcs3Tab].Contains("Visibility=\"{Binding IsPsnTabVisible, Converter={StaticResource BoolToVis}}\">", StringComparison.Ordinal));
+        True(xaml[rpcs3Tab..statsTab].Contains("Visibility=\"{Binding IsRpcs3TabVisible, Converter={StaticResource BoolToVis}}\">", StringComparison.Ordinal));
         var getStarted = xaml[getStartedTab..At("</TabControl>")];
         True(getStarted.Contains("Visibility=\"{Binding IsGetStartedTabVisible, Converter={StaticResource BoolToVis}}\">", StringComparison.Ordinal));
         True(getStarted.Contains("Text=\"Set up your first platform\"", StringComparison.Ordinal));
@@ -20171,7 +20175,7 @@ internal static partial class Program
         True(window.Contains("var resolved = tabsByKey[viewModel.ResolveSelectedTab(selected)];", StringComparison.Ordinal));
         True(window.Contains("if (!ReferenceEquals(resolved, PlatformTabs.SelectedItem)) PlatformTabs.SelectedItem = resolved;", StringComparison.Ordinal));
         // Every key the rule can return has a tab behind it, and no position is used anywhere.
-        foreach (var key in (string[])["Steam", "Xbox", "PlayStation", "Stats", "Recap", "GetStarted"])
+        foreach (var key in (string[])["Steam", "Xbox", "PlayStation", "Rpcs3", "Stats", "Recap", "GetStarted"])
             True(window.Contains($"[PlatformTabVisibility.{key}] = ", StringComparison.Ordinal));
         True(!window.Contains("PlatformTabs.SelectedIndex", StringComparison.Ordinal));
         True(!xaml.Contains("SelectedIndex, ElementName=PlatformTabs", StringComparison.Ordinal));
@@ -20241,6 +20245,211 @@ internal static partial class Program
             Rpcs3U64(data, state + 24, trophies[i].Second);
         }
         return data;
+    }
+
+    // 0.55.14 — RPCS3 rung 3b: the tab. Owner's bar: "I want it to match the other tabs", and his
+    // picks from the body mock: the PlayStation layout, the shared trophy row unchanged (its %
+    // line simply empty), plain "Locked" in the GAME'S OWN ORDER, "Rescan", an unlinked set as a
+    // quiet row, and visibility following "Hide platforms that are not set up". The view model
+    // is driven against a real folder tree and a real cache; the icon rule is driven both ways
+    // because it is the one place a local file path goes through the image loader.
+    private static async Task CheckRpcs3TabAsync()
+    {
+        const ulong tick = 63925529818909904;
+        const string xml = """
+            <trophyconf><title-name>Wolverine Trophies</title-name><trophyset-version>01.00</trophyset-version>
+              <trophy id="000" hidden="no" ttype="P"><name>Platinum</name><detail>All.</detail></trophy>
+              <trophy id="003" hidden="no" ttype="G"><name>Listed second</name><detail>g</detail></trophy>
+              <trophy id="001" hidden="yes" ttype="B"><name>Listed third</name><detail>secret</detail></trophy>
+              <trophy id="002" hidden="no" ttype="S"><name>Listed fourth</name><detail>s</detail></trophy>
+            </trophyconf>
+            """;
+        var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var install = Path.Combine(dir, "rpcs3");
+            var root = Path.Combine(install, "dev_hdd0", "home", "00000001", "trophy");
+            var setFolder = Path.Combine(root, "NPWR00501_00");
+            Directory.CreateDirectory(setFolder);
+            Directory.CreateDirectory(Path.Combine(install, "config"));
+            File.WriteAllBytes(Path.Combine(install, "rpcs3.exe"), []);
+            File.WriteAllText(Path.Combine(install, "config", "games.yml"), "BLES00150: C:/iso/wolverine.iso\nBLUS30000: C:/iso/other.iso\n");
+            File.WriteAllBytes(Path.Combine(setFolder, "TROPCONF.SFM"), Rpcs3ConfBytes(xml));
+            File.WriteAllBytes(Path.Combine(setFolder, "TROPUSR.DAT"),
+                Rpcs3UserBytes([(0, false, 0, 0), (1, false, 0, 0), (2, true, tick, tick), (3, false, 0, 0)]));
+            File.WriteAllBytes(Path.Combine(setFolder, "ICON0.PNG"), [1, 2, 3]);
+            File.WriteAllBytes(Path.Combine(setFolder, "TROP002.PNG"), [4, 5, 6]);
+
+            // The Settings status line, in words, from what is on disk.
+            Equal("No folder chosen, so RPCS3 tracking is off.", Rpcs3Install.Describe("", "00000001"));
+            Equal("rpcs3.exe is not in that folder.", Rpcs3Install.Describe(dir, "00000001"));
+            Equal("Found 1 trophy set, 2 games.", Rpcs3Install.Describe(install, "00000001"));
+            True(Rpcs3Install.Describe(install, "00000009").StartsWith("Found RPCS3, but profile 00000009 has no trophies yet.", StringComparison.Ordinal));
+
+            // The icon rule: its own scheme, and ONLY a trophy icon inside a trophy set's folder.
+            var trophyIcon = Rpcs3IconSource.ToUrl(Path.Combine(setFolder, "TROP002.PNG"))!;
+            True(trophyIcon.StartsWith("rpcs3-icon:", StringComparison.Ordinal));
+            True(Rpcs3IconSource.ToUrl(null) is null && Rpcs3IconSource.ToUrl(" ") is null);
+            True(Rpcs3IconSource.TryRead(trophyIcon, 1024)!.SequenceEqual(new byte[] { 4, 5, 6 }));
+            True(Rpcs3IconSource.TryRead(Rpcs3IconSource.ToUrl(Path.Combine(setFolder, "ICON0.PNG")), 1024) is not null);
+            True(Rpcs3IconSource.TryRead(trophyIcon, 2) is null);                                                  // over the size bound
+            True(Rpcs3IconSource.TryRead(Path.Combine(setFolder, "TROP002.PNG"), 1024) is null);                   // no scheme
+            True(Rpcs3IconSource.TryRead(Rpcs3IconSource.ToUrl(Path.Combine(setFolder, "TROPCONF.SFM")), 1024) is null);   // not an icon
+            True(Rpcs3IconSource.TryRead(Rpcs3IconSource.ToUrl(Path.Combine(install, "rpcs3.exe")), 1024) is null);
+            True(Rpcs3IconSource.TryRead(Rpcs3IconSource.ToUrl(Path.Combine(setFolder, "..", "NPWR00501_00", "TROP002.PNG")), 1024) is null); // no ".."
+            True(Rpcs3IconSource.TryRead("rpcs3-icon:TROP002.PNG", 1024) is null);                                 // not a full path
+            var stray = Path.Combine(dir, "NPWR00501_00");
+            Directory.CreateDirectory(stray);
+            File.WriteAllBytes(Path.Combine(stray, "TROP002.PNG"), [9]);
+            True(Rpcs3IconSource.TryRead(Rpcs3IconSource.ToUrl(Path.Combine(stray, "TROP002.PNG")), 1024) is null);   // right names, but not under "trophy"
+            // ...and the image loader takes that route without ever touching the network.
+            using (var downloader = new SafeImageDownloader(new HttpClient(
+                       new ThrowingHandler(() => new InvalidOperationException("RPCS3 icons must never reach the network.")))))
+                True((await downloader.DownloadAsync(trophyIcon))!.SequenceEqual(new byte[] { 4, 5, 6 }));
+
+            await RunOnDispatcherAsync(async () =>
+            {
+                var cache = new CacheDb(Path.Combine(dir, "cache.db"));
+                var vm = new Rpcs3ViewModel();
+
+                // Not set up: the overlay's flag is off and nothing is read.
+                await vm.InitializeAsync(new AppSettings(), cache);
+                True(!vm.IsConfigured && vm.Games.Count == 0);
+                True(vm.StatusMessage.StartsWith("RPCS3 not set up", StringComparison.Ordinal));
+
+                await vm.ReconfigureAsync(new AppSettings { Rpcs3Folder = install }, cache);
+                True(vm.IsConfigured && !vm.IsBusy);
+                var game = vm.Games.Single();
+                Equal("Wolverine Trophies", game.Name);                         // the quiet row: the set's own title...
+                True(!game.IsLinked);
+                True(game.AchievementText.Contains("links itself on next play", StringComparison.Ordinal));
+                True(game.AchievementText.Contains("1 / 4", StringComparison.Ordinal));
+                True(game.IconUrl!.EndsWith("ICON0.PNG", StringComparison.Ordinal) && Rpcs3IconSource.IsLocal(game.IconUrl));
+                Equal("1 RPCS3 game with trophies.", vm.StatusMessage);
+                True(vm.LastRefreshText != "never");
+
+                vm.SelectedGame = game;
+                Equal(4, vm.TotalCount);
+                Equal(1, vm.UnlockedCount);
+                string[] Shown() => [.. vm.AchievementsView.Cast<AchievementItemViewModel>().Select(a => a.DisplayName)];
+                // All: locked rows in the GAME'S OWN order (no rarity exists to rank by), earned last.
+                True(Shown().SequenceEqual(["Platinum", "Listed second", "Listed third", "Listed fourth"]));
+                vm.SetFilterCommand.Execute("Locked");
+                True(Shown().SequenceEqual(["Platinum", "Listed second", "Listed third"]));
+                vm.SetFilterCommand.Execute("Unlocked");
+                True(Shown().SequenceEqual(["Listed fourth"]));
+                vm.SetFilterCommand.Execute("All");
+                var rows = vm.Achievements.ToDictionary(a => a.ApiName);
+                Equal("rpcs3:2", rows["2"].StateKey);
+                Equal("silver", rows["2"].TrophyTier);
+                True(rows["2"].Unlocked && rows["2"].GlobalPercent is null && rows["2"].GlobalPercentText.Length == 0);   // the % line is simply empty
+                True(!rows["2"].IsRare && rows["0"].Gamerscore is null);
+                True(rows["1"].Hidden && rows["1"].IsMasked);
+                True(Rpcs3IconSource.IsLocal(rows["2"].IconUrl));
+                // A pinned row leads; pin and tag persist through the cache and a rescan.
+                vm.TogglePin(rows["3"]);
+                // WPF's live re-sort runs on the next dispatcher pass, not inside the setter.
+                var frame = new System.Windows.Threading.DispatcherFrame();
+                _ = System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(
+                    System.Windows.Threading.DispatcherPriority.ContextIdle, new Action(() => frame.Continue = false));
+                System.Windows.Threading.Dispatcher.PushFrame(frame);
+                True(Shown()[0] == "Listed second");
+                vm.ToggleFlag(rows["3"], AchievementFlags.Missable);
+                vm.ToggleFlag(rows["0"], AchievementFlags.Unobtainable);
+                Equal(1, game.UnobtainableLockedCount);
+                True(cache.GetRpcs3Pins("00000001", "NPWR00501_00").SetEquals([3]));
+
+                // The link arrives (the watcher rung's job): the SAME row takes the game's name.
+                cache.LinkRpcs3Game("00000001", "NPWR00501_00", "BLES00150", "X-Men Origins: Wolverine");
+                File.WriteAllBytes(Path.Combine(setFolder, "TROPUSR.DAT"),
+                    Rpcs3UserBytes([(0, false, 0, 0), (1, true, tick, tick), (2, true, tick, tick), (3, false, 0, 0)]));
+                await vm.RefreshLibraryCommand.ExecuteAsync(null);
+                True(ReferenceEquals(game, vm.Games.Single()) && ReferenceEquals(game, vm.SelectedGame));   // in place: selection survives
+                Equal("X-Men Origins: Wolverine", game.Name);
+                True(game.IsLinked && !game.AchievementText.Contains("links itself", StringComparison.Ordinal));
+                Equal(2, vm.UnlockedCount);
+                True(vm.Achievements.Single(a => a.ApiName == "3").IsPinned);
+                True(vm.Achievements.Single(a => a.ApiName == "3").HasFlag(AchievementFlags.Missable));
+                Equal(1, game.UnobtainableLockedCount);
+                // Search matches the game's name OR the set's own title.
+                vm.SearchText = "wolverine trophies";
+                Equal(1, vm.GamesView.Cast<object>().Count());
+                vm.SearchText = "nothing like it";
+                Equal(0, vm.GamesView.Cast<object>().Count());
+                vm.SearchText = "";
+
+                // A drive that is not there right now: the saved library stays, and it says so.
+                await vm.ReconfigureAsync(new AppSettings { Rpcs3Folder = Path.Combine(dir, "unplugged") }, cache);
+                True(vm.IsConfigured && vm.Games.Count == 1);
+                Equal("Your RPCS3 folder could not be read just now. Showing what was saved.", vm.StatusMessage);
+                // Cleared in Settings: off, and the tab empties.
+                await vm.ReconfigureAsync(new AppSettings(), cache);
+                True(!vm.IsConfigured && vm.Games.Count == 0 && vm.SelectedGame is null);
+
+                // The main view model: RPCS3 is a platform tab like the others, and the right-click
+                // commands route to it BEFORE the Xbox fall-through that takes any other key.
+                await using var main = new MainViewModel();
+                main.HideUnconfiguredPlatforms = true;
+                main.SettlePlatformTabs();
+                True(!main.IsRpcs3TabVisible && main.IsGetStartedTabVisible);
+                main.Rpcs3.IsConfigured = true;
+                True(main.IsRpcs3TabVisible && !main.IsGetStartedTabVisible);
+                Equal(PlatformTabVisibility.Rpcs3, main.ResolveSelectedTab(PlatformTabVisibility.GetStarted));
+                Equal(PlatformTabVisibility.Rpcs3, main.ResolveSelectedTab(PlatformTabVisibility.PlayStation));
+            });
+
+            var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+            var mainVm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"));
+            var rpcs3Route = mainVm.IndexOf("Rpcs3.TogglePin(item);", StringComparison.Ordinal);
+            True(rpcs3Route >= 0 && rpcs3Route < mainVm.IndexOf("Xbox.TogglePin(item);", StringComparison.Ordinal));
+            var rpcs3Flag = mainVm.IndexOf("Rpcs3.ToggleFlag(item, flag);", StringComparison.Ordinal);
+            True(rpcs3Flag >= 0 && rpcs3Flag < mainVm.IndexOf("Xbox.ToggleFlag(item, flag);", StringComparison.Ordinal));
+            True(mainVm.Contains("(PlatformTabVisibility.Rpcs3, Rpcs3.IsConfigured),", StringComparison.Ordinal));
+            True(mainVm.Contains("await Rpcs3.ReconfigureAsync(_settings, _cache);", StringComparison.Ordinal));
+            True(mainVm.Contains("Rpcs3.AdoptSettings(settings);", StringComparison.Ordinal));
+            True(mainVm.Contains("() => InitThenHealRecapsAsync(\"RPCS3\", () => Rpcs3.InitializeAsync(_settings, _cache))", StringComparison.Ordinal));
+
+            // The tab: his picks, pinned. No rarity wording, no alert banner, "Rescan", plain "Locked".
+            var xaml = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml"));
+            var start = xaml.IndexOf("<TabItem x:Name=\"Rpcs3Tab\"", StringComparison.Ordinal);
+            var tab = xaml[start..xaml.IndexOf("<TabItem x:Name=\"StatsTab\"", StringComparison.Ordinal)];
+            True(tab.Contains("AutomationProperties.Name=\"RPCS3\"", StringComparison.Ordinal));
+            True(tab.Contains("<Grid DataContext=\"{Binding Rpcs3}\">", StringComparison.Ordinal));
+            True(tab.Contains("Content=\"Rescan\"", StringComparison.Ordinal) && !tab.Contains("Content=\"Sync\"", StringComparison.Ordinal));
+            True(tab.Contains("<RadioButton Content=\"Locked\" GroupName=\"Rpcs3Filter\"", StringComparison.Ordinal));
+            True(!tab.Contains("closest first", StringComparison.Ordinal) && !tab.Contains("ConnectionAlert", StringComparison.Ordinal));
+            True(tab.Contains("ItemTemplate=\"{StaticResource AchievementRowTemplate}\"", StringComparison.Ordinal));   // the SHARED row, unchanged
+            True(tab.Contains("ItemTemplate=\"{StaticResource GameRowTemplate}\"", StringComparison.Ordinal));
+            True(tab.Contains("Text=\"Choose your RPCS3 folder\"", StringComparison.Ordinal));
+            True(tab.Contains("Visibility=\"{Binding IsConfigured, Converter={StaticResource InvBoolToVis}}\"", StringComparison.Ordinal));
+            True(tab.Contains("Tag=\"{x:Reference Rpcs3TagPopup}\" Click=\"OnOpenTagFilter\"", StringComparison.Ordinal));
+            Equal(2, System.Text.RegularExpressions.Regex.Matches(xaml, "Binding IsSelected, ElementName=Rpcs3Tab").Count);   // status text + busy bar
+            True(xaml.Contains("x:Name=\"Rpcs3StatusBarText\" Text=\"{Binding Rpcs3.StatusMessage}\"", StringComparison.Ordinal));
+
+            // Settings: its own tab between PlayStation and Health, as mocked; nothing saved on the
+            // spot, no poll interval, no pause box.
+            var settingsXaml = File.ReadAllText(Path.Combine(appRoot, "Views", "SettingsPanel.xaml"));
+            var settingsTab = settingsXaml.IndexOf("<TabItem Header=\"RPCS3\">", StringComparison.Ordinal);
+            True(settingsTab > settingsXaml.IndexOf("<TabItem Header=\"PlayStation\">", StringComparison.Ordinal));
+            True(settingsTab < settingsXaml.IndexOf("<TabItem Header=\"Health\">", StringComparison.Ordinal));
+            var settingsSlice = settingsXaml[settingsTab..settingsXaml.IndexOf("<TabItem Header=\"Health\">", StringComparison.Ordinal)];
+            foreach (var name in (string[])["Rpcs3FolderBox", "Rpcs3FolderStatusText", "Rpcs3ProfileBox", "Rpcs3UnlockPopupsBox",
+                         "Rpcs3RecordSessionsBox", "Rpcs3OnlyTrophiesBox", "Rpcs3ShowHiddenNamesBox"])
+                Equal(1, System.Text.RegularExpressions.Regex.Matches(settingsSlice, $"x:Name=\"{name}\"").Count);
+            True(!settingsSlice.Contains("seconds", StringComparison.Ordinal) && !settingsSlice.Contains("Pause", StringComparison.Ordinal));
+            var settingsCode = File.ReadAllText(Path.Combine(appRoot, "Views", "SettingsPanel.xaml.cs"));
+            True(settingsCode.Contains("Rpcs3FolderBox.Text = settings.Rpcs3Folder ?? \"\";", StringComparison.Ordinal));
+            True(settingsCode.Contains("_settings.Rpcs3Folder = string.IsNullOrWhiteSpace(Rpcs3FolderBox.Text) ? null : Rpcs3FolderBox.Text.Trim();", StringComparison.Ordinal));
+            True(settingsCode.Contains("if (Rpcs3ProfileBox.SelectedItem is string rpcs3Profile) _settings.Rpcs3Profile = rpcs3Profile;", StringComparison.Ordinal));
+            foreach (var pair in (string[])["Rpcs3UnlockPopups = Rpcs3UnlockPopupsBox", "Rpcs3RecordSessions = Rpcs3RecordSessionsBox",
+                         "Rpcs3ShowOnlyTrophyGames = Rpcs3OnlyTrophiesBox", "Rpcs3ShowHiddenNames = Rpcs3ShowHiddenNamesBox"])
+                True(settingsCode.Contains($"_settings.{pair}.IsChecked == true;", StringComparison.Ordinal));
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            try { Directory.Delete(dir, recursive: true); } catch (IOException) { }
+        }
     }
 
     // 0.55.13 — RPCS3 rung 3a: the storage layer, the settings and the "Rescan" service. Still
@@ -21438,9 +21647,11 @@ internal static partial class Program
             throw new InvalidOperationException($"Expected '{expected}', got '{actual}'.");
     }
 
-    private static void True(bool value)
+    // The line is the caller's (0.55.14): a long check with forty conditions used to fail with
+    // the same sentence whichever one it was.
+    private static void True(bool value, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)
     {
-        if (!value) throw new InvalidOperationException("Expected condition to be true.");
+        if (!value) throw new InvalidOperationException($"Expected condition to be true (line {line}).");
     }
 }
 
