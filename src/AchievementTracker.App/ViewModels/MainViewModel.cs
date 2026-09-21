@@ -986,7 +986,19 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
 
     /// <summary>The Get started tab: shown only while the option has hidden all three platform tabs.</summary>
     public bool IsGetStartedTabVisible => PlatformTabVisibility.ShowGetStarted(
-        HideUnconfiguredPlatforms, IsConfigured, Xbox.IsConfigured, Psn.IsConfigured);
+        HideUnconfiguredPlatforms, PlatformTabStates());
+
+    /// <summary>
+    /// Every platform tab with whether its platform is set up, IN TAB ORDER (0.55.11). This
+    /// list is the one place the rule learns which platforms exist: a new platform adds a line
+    /// here, a TabItem, and its entry in the window's key map.
+    /// </summary>
+    private (string Key, bool Configured)[] PlatformTabStates() =>
+    [
+        (PlatformTabVisibility.Steam, IsConfigured),
+        (PlatformTabVisibility.Xbox, Xbox.IsConfigured),
+        (PlatformTabVisibility.PlayStation, Psn.IsConfigured),
+    ];
 
     /// <summary>
     /// Raised when a platform tab may have appeared or gone, so the window can move the
@@ -998,8 +1010,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
 
     private bool _platformTabsSettled;
 
-    internal int ResolveSelectedTab(int selected) => PlatformTabVisibility.ResolveSelection(
-        selected, HideUnconfiguredPlatforms, IsConfigured, Xbox.IsConfigured, Psn.IsConfigured);
+    /// <summary>Takes and returns a <see cref="PlatformTabVisibility"/> key, never a position.</summary>
+    internal string ResolveSelectedTab(string selected) => PlatformTabVisibility.ResolveSelection(
+        selected, HideUnconfiguredPlatforms, PlatformTabStates());
 
     partial void OnHideUnconfiguredPlatformsChanged(bool value) => AnnouncePlatformTabsChanged();
 

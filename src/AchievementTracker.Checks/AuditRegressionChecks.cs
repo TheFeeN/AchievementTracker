@@ -2598,7 +2598,7 @@ internal static partial class Program
             "Activate();", openRunning, StringComparison.Ordinal);
         True(openActivate >= 0 && openActivate - openRunning < 500);
         var openTabSelect = mainWindow.IndexOf(
-            "PlatformTabs.SelectedIndex = platformTabIndex;", openRunning, StringComparison.Ordinal);
+            "PlatformTabs.SelectedItem = platformTab;", openRunning, StringComparison.Ordinal);
         True(openTabSelect >= 0 && openTabSelect - openRunning < 500);
         var settingsView = File.ReadAllText(Path.Combine(root, "Views", "SettingsPanel.xaml.cs"));
         True(settingsView.Contains("_settings.ShowNowPlayingToast = NowPlayingToastBox.IsChecked == true;", StringComparison.Ordinal));
@@ -8668,9 +8668,9 @@ internal static partial class Program
         // subject — left the pin satisfied by the Xbox or PlayStation copy. Slice the
         // Steam TabItem (the first tab; it ends where the Xbox tab begins).
         var steamTabStart = mainWindow.IndexOf(
-            "<TabItem AutomationProperties.Name=\"Steam\"", StringComparison.Ordinal);
+            "<TabItem x:Name=\"SteamTab\"", StringComparison.Ordinal);
         var steamTabEnd = mainWindow.IndexOf(
-            "<TabItem AutomationProperties.Name=\"Xbox\"", StringComparison.Ordinal);
+            "<TabItem x:Name=\"XboxTab\"", StringComparison.Ordinal);
         True(steamTabStart >= 0 && steamTabEnd > steamTabStart);
         True(mainWindow[steamTabStart..steamTabEnd].Contains(
             "Command=\"{Binding RefreshGameCommand}\"", StringComparison.Ordinal));
@@ -8958,9 +8958,9 @@ internal static partial class Program
         // unique automation name, because the Xbox slice alone still holds the
         // connect-overlay CTA's copy of the same Command.
         var xboxTabStart = mainWindow.IndexOf(
-            "<TabItem AutomationProperties.Name=\"Xbox\"", StringComparison.Ordinal);
+            "<TabItem x:Name=\"XboxTab\"", StringComparison.Ordinal);
         var xboxTabEnd = mainWindow.IndexOf(
-            "<TabItem AutomationProperties.Name=\"PlayStation\"", StringComparison.Ordinal);
+            "<TabItem x:Name=\"PsnTab\"", StringComparison.Ordinal);
         True(xboxTabStart >= 0 && xboxTabEnd > xboxTabStart);
         var xboxTab = mainWindow[xboxTabStart..xboxTabEnd];
         True(xboxTab.Contains("Visibility=\"{Binding HasConnectionAlert", StringComparison.Ordinal));

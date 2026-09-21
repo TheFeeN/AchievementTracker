@@ -6213,7 +6213,7 @@ internal static partial class Program
         True(!handler.Contains("WindowState", StringComparison.Ordinal));
         // …and it does switch tabs, which was the owner's explicit choice over selecting
         // the row alone.
-        True(handler.Contains("PlatformTabs.SelectedIndex", StringComparison.Ordinal));
+        True(handler.Contains("PlatformTabs.SelectedItem = tab;", StringComparison.Ordinal));
     });
 
     // Owner request 3 Aug 2026: a toast when a game is no longer tracked — but ONLY when no
@@ -13890,7 +13890,7 @@ internal static partial class Program
         // the Phase 2 launch-boundary check — a correction to the sweep record, which
         // said nothing guarded the collective.)
         var psnTabStart = mainXaml.IndexOf(
-            "<TabItem AutomationProperties.Name=\"PlayStation\"", StringComparison.Ordinal);
+            "<TabItem x:Name=\"PsnTab\"", StringComparison.Ordinal);
         var psnTabEnd = mainXaml.IndexOf(
             "<TabItem x:Name=\"StatsTab\"", StringComparison.Ordinal);
         True(psnTabStart >= 0 && psnTabEnd > psnTabStart);
@@ -20032,37 +20032,52 @@ internal static partial class Program
         True(SettingsChange.AppOnlyFields.Contains(nameof(AppSettings.HideUnconfiguredPlatforms)));
 
         // Off: every tab shows, no Get started, and no selection ever moves, whatever is configured.
+        const string steamKey = PlatformTabVisibility.Steam, xboxKey = PlatformTabVisibility.Xbox,
+            psnKey = PlatformTabVisibility.PlayStation, statsKey = PlatformTabVisibility.Stats,
+            recapKey = PlatformTabVisibility.Recap, getStartedKey = PlatformTabVisibility.GetStarted;
+        static (string, bool)[] Tabs(bool steam, bool xbox, bool psn) =>
+            [(steamKey, steam), (xboxKey, xbox), (psnKey, psn)];
         foreach (var steam in (bool[])[false, true])
         foreach (var xbox in (bool[])[false, true])
         foreach (var psn in (bool[])[false, true])
         {
             True(PlatformTabVisibility.ShowTab(false, steam));
-            True(!PlatformTabVisibility.ShowGetStarted(false, steam, xbox, psn));
-            for (var selected = 0; selected <= PlatformTabVisibility.RecapIndex; selected++)
-                Equal(selected, PlatformTabVisibility.ResolveSelection(selected, false, steam, xbox, psn));
+            True(!PlatformTabVisibility.ShowGetStarted(false, Tabs(steam, xbox, psn)));
+            foreach (var selected in (string[])[steamKey, xboxKey, psnKey, statsKey, recapKey])
+                Equal(selected, PlatformTabVisibility.ResolveSelection(selected, false, Tabs(steam, xbox, psn)));
             // Get started cannot be shown while off, so a selection left there goes home.
-            Equal(PlatformTabVisibility.SteamIndex,
-                PlatformTabVisibility.ResolveSelection(PlatformTabVisibility.GetStartedIndex, false, steam, xbox, psn));
+            Equal(steamKey, PlatformTabVisibility.ResolveSelection(getStartedKey, false, Tabs(steam, xbox, psn)));
         }
 
         // On: a tab shows exactly when its platform is configured; Get started only when none is.
         True(PlatformTabVisibility.ShowTab(true, true));
         True(!PlatformTabVisibility.ShowTab(true, false));
-        True(PlatformTabVisibility.ShowGetStarted(true, false, false, false));
-        True(!PlatformTabVisibility.ShowGetStarted(true, true, false, false));
-        True(!PlatformTabVisibility.ShowGetStarted(true, false, true, false));
-        True(!PlatformTabVisibility.ShowGetStarted(true, false, false, true));
+        True(PlatformTabVisibility.ShowGetStarted(true, Tabs(false, false, false)));
+        True(!PlatformTabVisibility.ShowGetStarted(true, Tabs(true, false, false)));
+        True(!PlatformTabVisibility.ShowGetStarted(true, Tabs(false, true, false)));
+        True(!PlatformTabVisibility.ShowGetStarted(true, Tabs(false, false, true)));
         // A hidden selection moves to the first platform still shown, in tab order...
-        Equal(1, PlatformTabVisibility.ResolveSelection(0, true, false, true, true));
-        Equal(2, PlatformTabVisibility.ResolveSelection(0, true, false, false, true));
-        Equal(0, PlatformTabVisibility.ResolveSelection(2, true, true, true, false));
+        Equal(xboxKey, PlatformTabVisibility.ResolveSelection(steamKey, true, Tabs(false, true, true)));
+        Equal(psnKey, PlatformTabVisibility.ResolveSelection(steamKey, true, Tabs(false, false, true)));
+        Equal(steamKey, PlatformTabVisibility.ResolveSelection(psnKey, true, Tabs(true, true, false)));
         // ...a shown one stays put, Stats and Recap always do...
-        Equal(1, PlatformTabVisibility.ResolveSelection(1, true, false, true, true));
-        Equal(3, PlatformTabVisibility.ResolveSelection(3, true, false, false, false));
-        Equal(4, PlatformTabVisibility.ResolveSelection(4, true, false, false, false));
+        Equal(xboxKey, PlatformTabVisibility.ResolveSelection(xboxKey, true, Tabs(false, true, true)));
+        Equal(statsKey, PlatformTabVisibility.ResolveSelection(statsKey, true, Tabs(false, false, false)));
+        Equal(recapKey, PlatformTabVisibility.ResolveSelection(recapKey, true, Tabs(false, false, false)));
         // ...nothing configured lands on Get started, and Get started retiring lands on the platform.
-        Equal(5, PlatformTabVisibility.ResolveSelection(0, true, false, false, false));
-        Equal(1, PlatformTabVisibility.ResolveSelection(5, true, false, true, false));
+        Equal(getStartedKey, PlatformTabVisibility.ResolveSelection(steamKey, true, Tabs(false, false, false)));
+        Equal(xboxKey, PlatformTabVisibility.ResolveSelection(getStartedKey, true, Tabs(false, true, false)));
+        // 0.55.11: the rule knows platforms only through the list it is handed, so a FOURTH
+        // platform needs nothing here. It hides, shows, receives the selection in tab order and
+        // keeps Get started away, exactly like the first three.
+        (string, bool)[] four = [(steamKey, false), (xboxKey, false), (psnKey, false), ("Fourth", true)];
+        True(!PlatformTabVisibility.ShowGetStarted(true, four));
+        Equal("Fourth", PlatformTabVisibility.ResolveSelection(steamKey, true, four));
+        Equal("Fourth", PlatformTabVisibility.ResolveSelection(getStartedKey, true, four));
+        four[3] = ("Fourth", false);
+        True(PlatformTabVisibility.ShowGetStarted(true, four));
+        Equal(getStartedKey, PlatformTabVisibility.ResolveSelection("Fourth", true, four));
+        Equal("Fourth", PlatformTabVisibility.ResolveSelection("Fourth", false, four));
 
         await RunOnDispatcherAsync(async () =>
         {
@@ -20083,7 +20098,7 @@ internal static partial class Program
             Equal(0, raised);
             vm.SettlePlatformTabs();
             Equal(1, raised);
-            Equal(0, vm.ResolveSelectedTab(0));
+            Equal(steamKey, vm.ResolveSelectedTab(steamKey));
             True(vm.IsSteamTabVisible && !vm.IsXboxTabVisible && vm.IsPsnTabVisible && !vm.IsGetStartedTabVisible);
             True(changed.Contains(nameof(MainViewModel.IsSteamTabVisible)));
             True(changed.Contains(nameof(MainViewModel.IsPsnTabVisible)));
@@ -20098,26 +20113,27 @@ internal static partial class Program
             // ...Steam disconnecting while selected moves the selection to Xbox...
             vm.IsConfigured = false;
             Equal(3, raised);
-            Equal(1, vm.ResolveSelectedTab(0));
+            Equal(xboxKey, vm.ResolveSelectedTab(steamKey));
             // ...and the last platform going leaves Get started.
             vm.Xbox.IsConfigured = false;
             vm.Psn.IsConfigured = false;
             True(vm.IsGetStartedTabVisible);
-            Equal(5, vm.ResolveSelectedTab(2));
+            Equal(getStartedKey, vm.ResolveSelectedTab(psnKey));
             // Switching the option off brings all three back and retires Get started.
             vm.HideUnconfiguredPlatforms = false;
             True(vm.IsSteamTabVisible && vm.IsXboxTabVisible && vm.IsPsnTabVisible && !vm.IsGetStartedTabVisible);
-            Equal(0, vm.ResolveSelectedTab(5));
+            Equal(steamKey, vm.ResolveSelectedTab(getStartedKey));
         });
 
-        // The wiring. Tabs are collapsed, never removed, and Get started is LAST, so the
-        // SelectedIndex 0/1/2 the status bar and the toasts use still mean the same tabs.
+        // The wiring. Tabs are collapsed, never removed; platforms first, then Stats, Recap and
+        // Get started at the end. Since 0.55.11 NOTHING selects or tests a tab by position, in
+        // the XAML or the code-behind, so a platform can be inserted after PlayStation.
         var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
         var xaml = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml"));
         int At(string needle) => xaml.IndexOf(needle, StringComparison.Ordinal);
-        var steamTab = At("<TabItem AutomationProperties.Name=\"Steam\"");
-        var xboxTab = At("<TabItem AutomationProperties.Name=\"Xbox\"");
-        var psnTab = At("<TabItem AutomationProperties.Name=\"PlayStation\"");
+        var steamTab = At("<TabItem x:Name=\"SteamTab\"");
+        var xboxTab = At("<TabItem x:Name=\"XboxTab\"");
+        var psnTab = At("<TabItem x:Name=\"PsnTab\"");
         var statsTab = At("<TabItem x:Name=\"StatsTab\"");
         var recapTab = At("<TabItem x:Name=\"RecapTab\"");
         var getStartedTab = At("<TabItem x:Name=\"GetStartedTab\"");
@@ -20149,8 +20165,17 @@ internal static partial class Program
         // The window moves the selection only through the rule, and only when it differs.
         var window = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml.cs"));
         True(window.Contains("viewModel.PlatformTabsChanged += () =>", StringComparison.Ordinal));
-        True(window.Contains("var resolved = viewModel.ResolveSelectedTab(PlatformTabs.SelectedIndex);", StringComparison.Ordinal));
-        True(window.Contains("if (resolved != PlatformTabs.SelectedIndex) PlatformTabs.SelectedIndex = resolved;", StringComparison.Ordinal));
+        True(window.Contains("var resolved = tabsByKey[viewModel.ResolveSelectedTab(selected)];", StringComparison.Ordinal));
+        True(window.Contains("if (!ReferenceEquals(resolved, PlatformTabs.SelectedItem)) PlatformTabs.SelectedItem = resolved;", StringComparison.Ordinal));
+        // Every key the rule can return has a tab behind it, and no position is used anywhere.
+        foreach (var key in (string[])["Steam", "Xbox", "PlayStation", "Stats", "Recap", "GetStarted"])
+            True(window.Contains($"[PlatformTabVisibility.{key}] = ", StringComparison.Ordinal));
+        True(!window.Contains("PlatformTabs.SelectedIndex", StringComparison.Ordinal));
+        True(!xaml.Contains("SelectedIndex, ElementName=PlatformTabs", StringComparison.Ordinal));
+        // The status bar: Steam's busy bar and status text; Xbox and PlayStation add "auto-sync paused".
+        Equal(2, System.Text.RegularExpressions.Regex.Matches(xaml, "Binding IsSelected, ElementName=SteamTab").Count);
+        Equal(3, System.Text.RegularExpressions.Regex.Matches(xaml, "Binding IsSelected, ElementName=XboxTab").Count);
+        Equal(3, System.Text.RegularExpressions.Regex.Matches(xaml, "Binding IsSelected, ElementName=PsnTab").Count);
         // The three moments the option is read: startup, a full reload, an app-only Save.
         var mainViewModel = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"));
         True(mainViewModel.Contains("HideUnconfiguredPlatforms = _settings.HideUnconfiguredPlatforms;", StringComparison.Ordinal));

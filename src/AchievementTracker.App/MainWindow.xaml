@@ -131,9 +131,10 @@
                  only: every binding reuses presence state the platform already maintains for
                  its Now playing banner, so no extra API traffic is introduced. -->
             <!-- Each platform tab's Visibility follows "Hide platforms that are not set up"
-                 (0.55.10). A hidden tab is COLLAPSED, never removed, so every SelectedIndex
-                 below and in the code-behind keeps meaning the same tab. -->
-            <TabItem AutomationProperties.Name="Steam"
+                 (0.55.10). A hidden tab is COLLAPSED, never removed. Every tab is NAMED and
+                 nothing selects or tests one by position (0.55.11), so a new platform goes in
+                 after PlayStation and Stats, Recap and Get started simply stay at the end. -->
+            <TabItem x:Name="SteamTab" AutomationProperties.Name="Steam"
                      Visibility="{Binding IsSteamTabVisible, Converter={StaticResource BoolToVis}}">
                 <TabItem.Header>
                     <!-- Composed header content inherits fonts from the TabItem's logical tree,
@@ -445,7 +446,7 @@
                 </Grid>
             </TabItem>
 
-            <TabItem AutomationProperties.Name="Xbox"
+            <TabItem x:Name="XboxTab" AutomationProperties.Name="Xbox"
                      Visibility="{Binding IsXboxTabVisible, Converter={StaticResource BoolToVis}}">
                 <TabItem.Header>
                     <StackPanel Orientation="Horizontal">
@@ -738,7 +739,7 @@
                 </Grid>
             </TabItem>
 
-            <TabItem AutomationProperties.Name="PlayStation"
+            <TabItem x:Name="PsnTab" AutomationProperties.Name="PlayStation"
                      Visibility="{Binding IsPsnTabVisible, Converter={StaticResource BoolToVis}}">
                 <TabItem.Header>
                     <StackPanel Orientation="Horizontal">
@@ -1862,7 +1863,7 @@
                             <Style.Triggers>
                                 <MultiDataTrigger>
                                     <MultiDataTrigger.Conditions>
-                                        <Condition Binding="{Binding SelectedIndex, ElementName=PlatformTabs}" Value="1" />
+                                        <Condition Binding="{Binding IsSelected, ElementName=XboxTab}" Value="True" />
                                         <Condition Binding="{Binding Xbox.IsAutoSyncPaused}" Value="True" />
                                     </MultiDataTrigger.Conditions>
                                     <Setter Property="Visibility" Value="Visible" />
@@ -1879,7 +1880,7 @@
                             <Style.Triggers>
                                 <MultiDataTrigger>
                                     <MultiDataTrigger.Conditions>
-                                        <Condition Binding="{Binding SelectedIndex, ElementName=PlatformTabs}" Value="2" />
+                                        <Condition Binding="{Binding IsSelected, ElementName=PsnTab}" Value="True" />
                                         <Condition Binding="{Binding Psn.IsAutoSyncPaused}" Value="True" />
                                     </MultiDataTrigger.Conditions>
                                     <Setter Property="Visibility" Value="Visible" />
@@ -1898,7 +1899,7 @@
                                 <Style.Triggers>
                                     <MultiDataTrigger>
                                         <MultiDataTrigger.Conditions>
-                                            <Condition Binding="{Binding SelectedIndex, ElementName=PlatformTabs}" Value="0" />
+                                            <Condition Binding="{Binding IsSelected, ElementName=SteamTab}" Value="True" />
                                             <Condition Binding="{Binding IsBusy}" Value="True" />
                                         </MultiDataTrigger.Conditions>
                                         <Setter Property="Visibility" Value="Visible" />
@@ -1915,7 +1916,7 @@
                                 <Style.Triggers>
                                     <MultiDataTrigger>
                                         <MultiDataTrigger.Conditions>
-                                            <Condition Binding="{Binding SelectedIndex, ElementName=PlatformTabs}" Value="1" />
+                                            <Condition Binding="{Binding IsSelected, ElementName=XboxTab}" Value="True" />
                                             <Condition Binding="{Binding Xbox.IsBusy}" Value="True" />
                                         </MultiDataTrigger.Conditions>
                                         <Setter Property="Visibility" Value="Visible" />
@@ -1932,7 +1933,7 @@
                                 <Style.Triggers>
                                     <MultiDataTrigger>
                                         <MultiDataTrigger.Conditions>
-                                            <Condition Binding="{Binding SelectedIndex, ElementName=PlatformTabs}" Value="2" />
+                                            <Condition Binding="{Binding IsSelected, ElementName=PsnTab}" Value="True" />
                                             <Condition Binding="{Binding Psn.IsBusy}" Value="True" />
                                         </MultiDataTrigger.Conditions>
                                         <Setter Property="Visibility" Value="Visible" />
@@ -1952,7 +1953,7 @@
                             <Style TargetType="TextBlock">
                                 <Setter Property="Visibility" Value="Collapsed" />
                                 <Style.Triggers>
-                                    <DataTrigger Binding="{Binding SelectedIndex, ElementName=PlatformTabs}" Value="0">
+                                    <DataTrigger Binding="{Binding IsSelected, ElementName=SteamTab}" Value="True">
                                         <Setter Property="Visibility" Value="Visible" />
                                     </DataTrigger>
                                 </Style.Triggers>
@@ -1968,7 +1969,7 @@
                             <Style TargetType="TextBlock">
                                 <Setter Property="Visibility" Value="Collapsed" />
                                 <Style.Triggers>
-                                    <DataTrigger Binding="{Binding SelectedIndex, ElementName=PlatformTabs}" Value="1">
+                                    <DataTrigger Binding="{Binding IsSelected, ElementName=XboxTab}" Value="True">
                                         <Setter Property="Visibility" Value="Visible" />
                                     </DataTrigger>
                                 </Style.Triggers>
@@ -1984,7 +1985,7 @@
                             <Style TargetType="TextBlock">
                                 <Setter Property="Visibility" Value="Collapsed" />
                                 <Style.Triggers>
-                                    <DataTrigger Binding="{Binding SelectedIndex, ElementName=PlatformTabs}" Value="2">
+                                    <DataTrigger Binding="{Binding IsSelected, ElementName=PsnTab}" Value="True">
                                         <Setter Property="Visibility" Value="Visible" />
                                     </DataTrigger>
                                 </Style.Triggers>

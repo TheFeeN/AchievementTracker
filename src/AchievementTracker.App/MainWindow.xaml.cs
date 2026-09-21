@@ -711,11 +711,11 @@ public partial class MainWindow : Window
         // request, 25 July 2026). The click is user-initiated, so activating and
         // taking focus here is correct — unlike the never-activating unlock raise.
         viewModel.NowPlayingViewRequested += () =>
-            OpenRunningGame(0, viewModel.ViewRunningGameCommand);
+            OpenRunningGame(SteamTab, viewModel.ViewRunningGameCommand);
         viewModel.Xbox.NowPlayingViewRequested += () =>
-            OpenRunningGame(1, viewModel.Xbox.ViewRunningGameCommand);
+            OpenRunningGame(XboxTab, viewModel.Xbox.ViewRunningGameCommand);
         viewModel.Psn.NowPlayingViewRequested += () =>
-            OpenRunningGame(2, viewModel.Psn.ViewRunningGameCommand);
+            OpenRunningGame(PsnTab, viewModel.Psn.ViewRunningGameCommand);
 
         // A newly tracked game is selected so the app is already showing it when he arrives
         // (owner request, 3 August 2026). Deliberately NOT a raise — his words: "doesn't need
@@ -725,14 +725,14 @@ public partial class MainWindow : Window
             // Skipped while he is actually using the app (his choice): the view must never
             // move out from under him. The toast still lets him jump there on purpose.
             if (IsActive) return;
-            var index = platform switch { "Xbox" => 1, "PlayStation" => 2, _ => 0 };
+            var tab = platform switch { "Xbox" => XboxTab, "PlayStation" => PsnTab, _ => SteamTab };
             var command = platform switch
             {
                 "Xbox" => viewModel.Xbox.ViewRunningGameCommand,
                 "PlayStation" => viewModel.Psn.ViewRunningGameCommand,
                 _ => viewModel.ViewRunningGameCommand,
             };
-            PlatformTabs.SelectedIndex = index;
+            PlatformTabs.SelectedItem = tab;
             if (command.CanExecute(null)) command.Execute(null);
         };
 
@@ -760,12 +760,12 @@ public partial class MainWindow : Window
             Activate();
             if (platform == "xbox")
             {
-                PlatformTabs.SelectedIndex = 1;
+                PlatformTabs.SelectedItem = XboxTab;
                 viewModel.Xbox.ShowGameByTitleId(titleKey);
             }
             else if (uint.TryParse(titleKey, out var appId))
             {
-                PlatformTabs.SelectedIndex = 0;
+                PlatformTabs.SelectedItem = SteamTab;
                 viewModel.ShowGameByAppId(appId);
             }
         };
@@ -802,10 +802,23 @@ public partial class MainWindow : Window
         // "Hide platforms that are not set up" (0.55.10): a collapsed TabItem stays selected in
         // WPF, showing its content under a strip with nothing lit, so the selection is moved
         // off a tab the moment it is hidden. With the option off this never moves anything.
+        // Tabs are chosen by KEY, never by position (0.55.11), so a platform can be added
+        // between PlayStation and Stats without anything here or in the XAML moving.
+        var tabsByKey = new Dictionary<string, TabItem>(StringComparer.Ordinal)
+        {
+            [PlatformTabVisibility.Steam] = SteamTab,
+            [PlatformTabVisibility.Xbox] = XboxTab,
+            [PlatformTabVisibility.PlayStation] = PsnTab,
+            [PlatformTabVisibility.Stats] = StatsTab,
+            [PlatformTabVisibility.Recap] = RecapTab,
+            [PlatformTabVisibility.GetStarted] = GetStartedTab,
+        };
         viewModel.PlatformTabsChanged += () =>
         {
-            var resolved = viewModel.ResolveSelectedTab(PlatformTabs.SelectedIndex);
-            if (resolved != PlatformTabs.SelectedIndex) PlatformTabs.SelectedIndex = resolved;
+            var selected = tabsByKey.FirstOrDefault(pair => ReferenceEquals(pair.Value, PlatformTabs.SelectedItem)).Key;
+            if (selected is null) return;
+            var resolved = tabsByKey[viewModel.ResolveSelectedTab(selected)];
+            if (!ReferenceEquals(resolved, PlatformTabs.SelectedItem)) PlatformTabs.SelectedItem = resolved;
         };
 
         // A new card always replaces whatever the tab was showing — including a temporary
@@ -893,12 +906,12 @@ public partial class MainWindow : Window
 
     /// <summary>Now-playing toast click: restore from minimized, front and focus the
     /// window, select the platform's tab, and show its running game.</summary>
-    private void OpenRunningGame(int platformTabIndex, System.Windows.Input.ICommand viewRunningGame)
+    private void OpenRunningGame(TabItem platformTab, System.Windows.Input.ICommand viewRunningGame)
     {
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         Show();
         Activate();
-        PlatformTabs.SelectedIndex = platformTabIndex;
+        PlatformTabs.SelectedItem = platformTab;
         if (viewRunningGame.CanExecute(null)) viewRunningGame.Execute(null);
     }
 
