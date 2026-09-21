@@ -121,7 +121,14 @@ public partial class Rpcs3GameItemViewModel : ObservableObject
         DefinedTotal = game.Defined.Total;
         HasPlatinum = game.Earned.Platinum > 0;
         PlaytimeMinutes = game.PlaytimeMinutes;
-        LastPlayedUnix = Activity(game);
+        // The one forward-only value: a running game's in-session bump is not in the cache.
+        AdvanceActivity(Activity(game));
+    }
+
+    /// <summary>Forward only: a running game moves its row up the list, nothing moves it back.</summary>
+    public void AdvanceActivity(long unix)
+    {
+        if (unix > LastPlayedUnix) LastPlayedUnix = unix;
     }
 
     public void AddUnreadUnlock() => UnreadUnlockCount++;

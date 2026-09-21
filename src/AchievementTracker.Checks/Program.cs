@@ -541,6 +541,7 @@ internal static partial class Program
             ("RPCS3 trophy files read to the verified layout, dates included, and schema v21 adds its own tables beside PlayStation's", CheckRpcs3ReaderAndSchemaAsync),
             ("An RPCS3 rescan imports quietly, reports a new unlock once, follows a reset, keeps the game link, and never touches PlayStation", CheckRpcs3StorageAndSyncAsync),
             ("The RPCS3 tab matches the others: game order, quiet unlinked rows, local icons by a narrow rule, and its place among the tabs", CheckRpcs3TabAsync),
+            ("RPCS3 notices a new trophy once, names a game from the log in order, and follows the window title", CheckRpcs3WatcherAndLinksAsync),
         };
 
         foreach (var check in checks)
@@ -20247,6 +20248,238 @@ internal static partial class Program
         return data;
     }
 
+    // 0.55.16 — RPCS3 rung 4 (+ the naming half of rung 5, pulled forward on the owner's report
+    // the same evening: "i have launched wolverine as well as a new game but the name for
+    // wolverine still has not updated"). Three things: a trophy earned in RPCS3 is noticed once,
+    // a moment after the file settles; a trophy set learns its game from RPCS3's log, read IN
+    // ORDER because one log holds several games (his held Killzone 2 then Wolverine); and the
+    // now-playing banner follows RPCS3's window title. The log lines are HIS, verbatim. The
+    // watcher is driven through its seams: no real clock, no real process, and the file system
+    // only where the file system is the point.
+    private static async Task CheckRpcs3WatcherAndLinksAsync()
+    {
+        // His log, 21 September 2026: two games in one RPCS3 run, the second booted 13 minutes in.
+        string[] hisLog =
+        [
+            "·! 0:00:25.174286 SYS: Title: Killzone®2",
+            "·! 0:00:25.174288 SYS: Serial: BCES00081",
+            "·! 0:00:25.969158 ppu_loader: **** sceNpTrophy import: [sceNpTrophyCreateContext] (0xe3bf9a28) -> 0xbcd384",
+            "·S 0:00:26.346181 GUI: Boot successful.",
+            "·W 0:00:40.294722 {PPU[0x1000015] Thread (Trophy System Init Thread) [HLE:0x01220bc4, LR:0x00bcd3ac]} sceNpTrophy: sceNpTrophyCreateContext(context=*0x302f66cc, commId=*0xed90b4, commSign=*0xed90c0, options=0x0)",
+            "·W 0:00:40.295141 {PPU[0x1000015] Thread (Trophy System Init Thread) [HLE:0x01220bc4, LR:0x00bcd3ac]} sceNpTrophy: sceNpTrophyCreateContext(): commId = { data='NPWR00153', term='' (0x0), num=0, dummy=0 }",
+            "·! 0:13:01.375223 SYS: Stopping emulator...",
+            "·! 0:13:07.578774 SYS: Title: X-Men Origins: Wolverine",
+            "·! 0:13:07.578784 SYS: Serial: BLES00150",
+            "·W 0:13:28.169382 {PPU[0x1000000] Thread (main_thread) [HLE:0x023b0bc4, LR:0x01a94dbc]} sceNpTrophy: sceNpTrophyCreateContext(): commId = { data='NPWR00501', term='' (0x0), num=0, dummy=0 }",
+        ];
+        var parser = new Rpcs3LogLinkParser();
+        var links = hisLog.Select(parser.Feed).OfType<Rpcs3GameLink>().ToList();
+        Equal(2, links.Count);
+        Equal(new Rpcs3GameLink("NPWR00153_00", "BCES00081", "Killzone®2"), links[0]);
+        Equal(new Rpcs3GameLink("NPWR00501_00", "BLES00150", "X-Men Origins: Wolverine"), links[1]);   // NOT Killzone's serial
+        // A trophy line with no game above it links nothing; a restart forgets the game in progress;
+        // the set number is two digits.
+        True(new Rpcs3LogLinkParser().Feed(hisLog[5]) is null);
+        parser.Reset();
+        True(parser.Feed(hisLog[9]) is null);
+        parser.Feed(hisLog[7]);
+        parser.Feed(hisLog[8]);
+        Equal("NPWR00501_03", parser.Feed(hisLog[9].Replace("num=0", "num=3", StringComparison.Ordinal))!.NpCommId);
+
+        // The window title: only its tail is trusted, because the format is the user's to edit.
+        Equal(new Rpcs3Presence("X-Men Origins: Wolverine", "BLES00150"),
+            Rpcs3LogLinkParser.ParseWindowTitle("FPS: 26.70 | Vulkan | 0.0.42-20028 | X-Men Origins: Wolverine [BLES00150]"));
+        Equal(new Rpcs3Presence("Killzone®2", "BCES00081"), Rpcs3LogLinkParser.ParseWindowTitle("Killzone®2 [BCES00081]"));
+        True(Rpcs3LogLinkParser.ParseWindowTitle("RPCS3 0.0.42-20028 Alpha | master") is null);   // idle
+        True(Rpcs3LogLinkParser.ParseWindowTitle("FPS: 30 | Some Game") is null);
+        True(Rpcs3LogLinkParser.ParseWindowTitle(null) is null && Rpcs3LogLinkParser.ParseWindowTitle("  ") is null);
+
+        const ulong tick = 63925529818909904;
+        const string xml = """
+            <trophyconf><title-name>Wolverine Trophies</title-name>
+              <trophy id="000" hidden="no" ttype="B"><name>First</name><detail>one</detail></trophy>
+              <trophy id="001" hidden="no" ttype="G"><name>Second</name><detail>two</detail></trophy>
+            </trophyconf>
+            """;
+        var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var install = Path.Combine(dir, "rpcs3");
+            var root = Path.Combine(install, "dev_hdd0", "home", "00000001", "trophy");
+            var setFolder = Path.Combine(root, "NPWR00501_00");
+            var logPath = Path.Combine(install, "log", "RPCS3.log");
+            Directory.CreateDirectory(setFolder);
+            Directory.CreateDirectory(Path.GetDirectoryName(logPath)!);
+            File.WriteAllBytes(Path.Combine(install, "rpcs3.exe"), []);
+            File.WriteAllBytes(Path.Combine(setFolder, "TROPCONF.SFM"), Rpcs3ConfBytes(xml));
+            void Earned(string folder, params (int Id, bool Earned, ulong First, ulong Second)[] trophies) =>
+                File.WriteAllBytes(Path.Combine(folder, "TROPUSR.DAT"), Rpcs3UserBytes(trophies));
+            Earned(setFolder, (0, true, tick, tick), (1, false, 0, 0));
+
+            // The follower: whole lines only, from where it stopped, and from the top after a restart.
+            var follower = new Rpcs3LogFollower(install);
+            Equal(0, follower.ReadNewLinks().Count);                                   // no log yet
+            File.WriteAllText(logPath, string.Join("\n", hisLog[..5]) + "\n" + hisLog[5][..60]);   // the trophy line HALF written
+            Equal(0, follower.ReadNewLinks().Count);
+            File.AppendAllText(logPath, hisLog[5][60..] + "\r\n");
+            Equal("NPWR00153_00", follower.ReadNewLinks().Single().NpCommId);
+            Equal(0, follower.ReadNewLinks().Count);                                   // nothing appended: nothing re-read
+            File.WriteAllText(logPath, string.Join("\n", hisLog[7..]) + "\n");          // RPCS3 restarted: a SHORTER log
+            Equal("NPWR00501_00", follower.ReadNewLinks().Single().NpCommId);
+
+            var cache = new CacheDb(Path.Combine(dir, "cache.db"));
+            const string profile = "00000001";
+            Rpcs3LibrarySync.Run(cache, install, profile);   // what the tab does before it starts the watcher
+
+            // The watcher, through its seams: the settle wait is instant, the loops never tick on their own.
+            string? title = null;
+            Task Delay(TimeSpan span, CancellationToken ct) =>
+                span == Rpcs3Watcher.Settle ? Task.CompletedTask : Task.Delay(Timeout.Infinite, ct);
+            File.WriteAllText(logPath, "");
+            await using (var watcher = new Rpcs3Watcher(cache, install, profile, Delay, () => title))
+            {
+                var earned = new ConcurrentQueue<Rpcs3NewUnlock>();
+                var stored = new ConcurrentQueue<string>();
+                var linked = new ConcurrentQueue<Rpcs3GameLink>();
+                var presences = new ConcurrentQueue<Rpcs3Presence?>();
+                watcher.TrophiesEarned += batch => { foreach (var u in batch) earned.Enqueue(u); };
+                watcher.SetStored += stored.Enqueue;
+                watcher.GameLinked += linked.Enqueue;
+                watcher.PresenceChanged += presences.Enqueue;
+                watcher.Start();
+
+                // What was already on disk is the baseline: nothing is announced for it.
+                watcher.SweepOnce();
+                await Task.Delay(150);
+                Equal(0, earned.Count);
+                Equal(0, stored.Count);
+
+                // A new unlock, noticed by the sweep alone (no file event needed): once.
+                Earned(setFolder, (0, true, tick, tick), (1, true, tick, tick));
+                File.SetLastWriteTimeUtc(Path.Combine(setFolder, "TROPUSR.DAT"), DateTime.UtcNow.AddSeconds(5));
+                watcher.SweepOnce();
+                await WaitUntilAsync(() => earned.Count == 1);
+                True(earned.TryPeek(out var first) && first!.Trophy.Name == "Second" && first.Set.NpCommId == "NPWR00501_00");
+                watcher.SweepOnce();
+                watcher.Schedule(setFolder);
+                await WaitUntilAsync(() => stored.Count >= 2);
+                Equal(1, earned.Count);                                                  // never twice
+                // Folders that are not sets are never read.
+                watcher.Schedule(Path.Combine(root, "_TROPSYS_"));
+
+                // A link whose set is not stored YET is kept, and lands when the set does.
+                File.WriteAllText(logPath, string.Join("\n", hisLog) + "\n");
+                watcher.PollPresenceOnce();
+                Equal("NPWR00501_00", linked.Single().NpCommId);                           // Wolverine: stored, so linked at once
+                Equal("X-Men Origins: Wolverine", cache.GetRpcs3Games(profile).Single().DisplayName);
+                var killzone = Path.Combine(root, "NPWR00153_00");
+                Directory.CreateDirectory(killzone);
+                File.WriteAllBytes(Path.Combine(killzone, "TROPCONF.SFM"), Rpcs3ConfBytes(xml.Replace("Wolverine Trophies", "Killzone 2 Trophies", StringComparison.Ordinal)));
+                Earned(killzone, (0, false, 0, 0), (1, false, 0, 0));
+                watcher.SweepOnce();
+                await WaitUntilAsync(() => linked.Count == 2);
+                var rows = cache.GetRpcs3Games(profile).ToDictionary(g => g.NpCommId);
+                Equal("Killzone®2", rows["NPWR00153_00"].DisplayName);
+                Equal("BCES00081", rows["NPWR00153_00"].Serial);
+                Equal(1, earned.Count);                                                  // a first-seen set announces nothing
+                watcher.PollPresenceOnce();
+                Equal(2, linked.Count);                                                  // already linked: not re-announced
+
+                // Presence: only a change is reported, and idle RPCS3 is nobody playing.
+                title = "FPS: 26.70 | Vulkan | 0.0.42-20028 | X-Men Origins: Wolverine [BLES00150]";
+                watcher.PollPresenceOnce();
+                watcher.PollPresenceOnce();
+                title = "RPCS3 0.0.42-20028 Alpha | master";
+                watcher.PollPresenceOnce();
+                // The Start loop's own first look reported nothing, because null is where it began.
+                True(presences.SequenceEqual([new Rpcs3Presence("X-Men Origins: Wolverine", "BLES00150"), null]));
+            }
+
+            // The tab: a pop-up and the feed for a live unlock, the row and the open list repainted
+            // in place, the banner from the window title; with pop-ups off, everything but the pop-up.
+            await RunOnDispatcherAsync(async () =>
+            {
+                Rpcs3Watcher? made = null;
+                string? windowTitle = null;
+                var toasts = new List<(UnlockedAchievement Unlock, string Celebration)>();
+                var feed = new List<InAppUnlockInfo>();
+                var vm = new Rpcs3ViewModel
+                {
+                    WatcherFactory = (c, folder, p) => made = new Rpcs3Watcher(c, folder, p, Delay, () => windowTitle),
+                    UnlockToastPresenter = (unlock, celebration) => toasts.Add((unlock, celebration)),
+                };
+                vm.InAppAchievementUnlocked += feed.Add;
+                Earned(setFolder, (0, true, tick, tick), (1, false, 0, 0));   // back to one earned (the files are the truth)
+                await vm.InitializeAsync(new AppSettings { Rpcs3Folder = install }, cache);
+                True(made is not null);
+                var game = vm.Games.Single(g => g.NpCommId == "NPWR00501_00");
+                Equal("X-Men Origins: Wolverine", game.Name);                               // named from the stored link
+                vm.SelectedGame = game;
+                Equal(1, vm.UnlockedCount);
+
+                Earned(setFolder, (0, true, tick, tick), (1, true, 0, 0));    // the gold one, undated, completes the set
+                made!.Schedule(setFolder);
+                await WaitUntilAsync(() => toasts.Count == 1);
+                Equal(2, vm.UnlockedCount);                                                 // the open list repainted
+                Equal(2, game.EarnedTotal);
+                True(ReferenceEquals(game, vm.SelectedGame));
+                var info = feed.Single();
+                Equal("RPCS3", info.Platform);
+                Equal("NPWR00501_00", info.GameKey);
+                Equal("X-Men Origins: Wolverine", info.GameName);
+                Equal("🥇 Second", info.AchievementName);
+                True(info.RarityPercent is null && info.Gamerscore == 0);
+                var toast = toasts.Single();
+                Equal("Second", toast.Unlock.Def.DisplayName);
+                True(toast.Unlock.Def.Description.Contains("Gold trophy", StringComparison.Ordinal));
+                Equal("🏆 100% COMPLETED!", toast.Celebration);                            // the row already counted it
+                Equal("Trophy earned: Second!", vm.StatusMessage);
+                vm.AddUnreadUnlock("NPWR00501_00");
+                Equal(1, game.UnreadUnlockCount);
+
+                windowTitle = "FPS: 30 | Vulkan | x | X-Men Origins: Wolverine [BLES00150]";
+                made.PollPresenceOnce();
+                True(vm.IsGameRunning);
+                Equal("Now playing: X-Men Origins: Wolverine", vm.CurrentlyPlayingText);
+                windowTitle = null;
+                made.PollPresenceOnce();
+                True(!vm.IsGameRunning && vm.CurrentlyPlayingText.Length == 0);
+
+                // Pop-ups off: the feed and the rows still know; only the interruption is withheld.
+                var quiet = new List<InAppUnlockInfo>();
+                vm.InAppAchievementUnlocked += quiet.Add;
+                Earned(setFolder, (0, true, tick, tick), (1, false, 0, 0));
+                await vm.ReconfigureAsync(new AppSettings { Rpcs3Folder = install, Rpcs3UnlockPopups = false }, cache);
+                Earned(setFolder, (0, true, tick, tick), (1, true, tick, tick));
+                made!.Schedule(setFolder);
+                await WaitUntilAsync(() => quiet.Count == 1);
+                Equal(1, toasts.Count);
+                // Turning RPCS3 off stops the watcher: a later write is nobody's business.
+                await vm.ReconfigureAsync(new AppSettings(), cache);
+                True(!vm.IsGameRunning);
+                await vm.DisposeAsync();
+            });
+
+            // Wiring: the feed, the badge and the dispose; the quiet row's promise is now kept by code.
+            var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+            var mainVm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"));
+            True(mainVm.Contains("Rpcs3.InAppAchievementUnlocked += info => RunOnUi(() => RecordInAppUnlock(info));", StringComparison.Ordinal));
+            True(mainVm.Contains("Rpcs3.AddUnreadUnlock(info.GameKey);", StringComparison.Ordinal));
+            True(mainVm.Contains("await Rpcs3.DisposeAsync();", StringComparison.Ordinal));
+            var rpcs3Vm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "Rpcs3ViewModel.cs"));
+            True(rpcs3Vm.IndexOf("await RescanAsync();\n        StartWatcher();", StringComparison.Ordinal) > 0
+                || rpcs3Vm.IndexOf("await RescanAsync();\r\n        StartWatcher();", StringComparison.Ordinal) > 0);   // baseline AFTER the rescan
+            // No logo rather than Steam's for an RPCS3 row in the unlock feed.
+            True(File.ReadAllText(Path.Combine(appRoot, "ViewModels", "RecentUnlockViewModels.cs"))
+                .Contains("\"RPCS3\" => null,", StringComparison.Ordinal));
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            try { Directory.Delete(dir, recursive: true); } catch (IOException) { }
+        }
+    }
+
     // 0.55.14 — RPCS3 rung 3b: the tab. Owner's bar: "I want it to match the other tabs", and his
     // picks from the body mock: the PlayStation layout, the shared trophy row unchanged (its %
     // line simply empty), plain "Locked" in the GAME'S OWN ORDER, "Rescan", an unlinked set as a
@@ -20310,7 +20543,13 @@ internal static partial class Program
             await RunOnDispatcherAsync(async () =>
             {
                 var cache = new CacheDb(Path.Combine(dir, "cache.db"));
-                var vm = new Rpcs3ViewModel();
+                // The watcher (0.55.16) must not look at the REAL rpcs3 process from inside a check:
+                // the owner may well be playing while the runner runs.
+                var vm = new Rpcs3ViewModel
+                {
+                    WatcherFactory = static (c, folder, p) => new Rpcs3Watcher(c, folder, p, windowTitle: static () => null),
+                    UnlockToastPresenter = static (_, _) => { },
+                };
 
                 // Not set up: the overlay's flag is off and nothing is read.
                 await vm.InitializeAsync(new AppSettings(), cache);

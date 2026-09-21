@@ -165,6 +165,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         };
         Xbox.InAppAchievementUnlocked += info => RunOnUi(() => RecordInAppUnlock(info));
         Psn.InAppAchievementUnlocked += info => RunOnUi(() => RecordInAppUnlock(info));
+        Rpcs3.InAppAchievementUnlocked += info => RunOnUi(() => RecordInAppUnlock(info));
         // The session recorder (0.50.8): both handlers already arrive on the UI
         // thread through the VMs' own RunOnUi presence wrapping.
         // 0.54.52: one store lookup for both panes, so a game's DLC list is fetched once.
@@ -606,6 +607,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         }
         await Xbox.DisposeAsync();
         await Psn.DisposeAsync();
+        await Rpcs3.DisposeAsync();
         // Every cache user above is drained; checkpoint the WAL into the main
         // database file so no recent writes are stranded in the sidecar.
         CacheDb.CloseAllConnections();
@@ -3551,6 +3553,8 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             Xbox.AddUnreadUnlock(info.GameKey);
         else if (info.Platform.Equals("PlayStation", StringComparison.OrdinalIgnoreCase))
             Psn.AddUnreadUnlock(info.GameKey);
+        else if (info.Platform.Equals("RPCS3", StringComparison.OrdinalIgnoreCase))
+            Rpcs3.AddUnreadUnlock(info.GameKey);
 
         // Everything above is RECORD-KEEPING and always runs — the feed, the unread count and
         // the per-game badge are all still true of an unlock earned while the app was closed.

@@ -20,13 +20,25 @@ namespace AchievementTracker.App.ViewModels;
 /// and no service behind "Rescan", which only re-reads the folder chosen in Settings.
 /// The profile folder ("00000001") is this platform's account id.
 /// </summary>
-public partial class Rpcs3ViewModel : ObservableObject, IContentGroupSummarySource
+public partial class Rpcs3ViewModel : ObservableObject, IContentGroupSummarySource, IAsyncDisposable
 {
     public const string StateKeyPrefix = "rpcs3:";
 
     private AppSettings _settings = new();
     private CacheDb? _cache;
     private int _loadGeneration;
+    private Rpcs3Watcher? _watcher;
+
+    /// <summary>A trophy was just earned: the main view model's feed, badge and banner hang off this.</summary>
+    public event Action<InAppUnlockInfo>? InAppAchievementUnlocked;
+
+    /// <summary>Test seam: builds the watcher. Production watches the real folder and the real rpcs3 process.</summary>
+    internal Func<CacheDb, string, string, Rpcs3Watcher> WatcherFactory { get; set; } =
+        static (cache, folder, profile) => new Rpcs3Watcher(cache, folder, profile);
+
+    /// <summary>Test seam: shows the unlock pop-up. Production uses the app's notification window.</summary>
+    internal Action<UnlockedAchievement, string> UnlockToastPresenter { get; set; } =
+        static (unlock, celebration) => Views.NotificationWindow.ShowUnlock(unlock, celebration: celebration);
 
     public Rpcs3ViewModel()
     {
@@ -178,6 +190,7 @@ public partial class Rpcs3ViewModel : ObservableObject, IContentGroupSummarySour
         // Set before the first await, like every platform's initializer: startup settles the
         // tabs as soon as all four have answered (see MainViewModel.SettlePlatformTabs).
         IsConfigured = settings.IsRpcs3Configured;
+        await StopWatcherAsync();
         if (!IsConfigured)
         {
             Games.Clear();
@@ -187,7 +200,132 @@ public partial class Rpcs3ViewModel : ObservableObject, IContentGroupSummarySour
             return;
         }
         await RescanAsync();
+        StartWatcher();
     }
+
+    /// <summary>
+    /// After the rescan, never before: the watcher's baseline is what is on disk when it starts,
+    /// and the rescan has just stored exactly that, so nothing already earned is announced.
+    /// </summary>
+    private void StartWatcher()
+    {
+        if (_cache is not { } cache || _settings.Rpcs3Folder is not { Length: > 0 } folder) return;
+        if (!Rpcs3Install.IsInstallFolder(folder)) return;
+        var watcher = WatcherFactory(cache, folder, Profile);
+        // Every callback is dropped once this watcher has been replaced or stopped: a posted
+        // action can still be in the queue when RPCS3 is switched off or the folder changes.
+        void WhileCurrent(Action action) => RunOnUi(() =>
+        {
+            if (ReferenceEquals(_watcher, watcher)) action();
+        });
+        watcher.SetStored += name => WhileCurrent(() => OnSetStored(name));
+        watcher.GameLinked += _ => WhileCurrent(RefreshRowsFromCache);
+        watcher.TrophiesEarned += unlocks => WhileCurrent(() => OnTrophiesEarned(unlocks));
+        watcher.PresenceChanged += presence => WhileCurrent(() => OnPresenceChanged(presence));
+        _watcher = watcher;
+        watcher.Start();
+    }
+
+    private async Task StopWatcherAsync()
+    {
+        if (_watcher is not { } watcher) return;
+        _watcher = null;
+        await watcher.DisposeAsync();
+        IsGameRunning = false;
+        CurrentlyPlayingText = "";
+    }
+
+    public ValueTask DisposeAsync() => new(StopWatcherAsync());
+
+    /// <summary>Repaints the rows from the cache, in place. No file is read: the watcher already stored it.</summary>
+    private void RefreshRowsFromCache()
+    {
+        if (_cache is not { } cache || !IsConfigured) return;
+        var profile = Profile;
+        var root = _settings.Rpcs3Folder is { Length: > 0 } folder ? Rpcs3Install.TrophyRoot(folder, profile) : null;
+        ReplaceGames(cache.GetRpcs3Games(profile), cache.GetInactiveRpcs3Ids(profile), root);
+        OnPresenceChanged(_presence);
+    }
+
+    private void OnSetStored(string npCommId)
+    {
+        RefreshRowsFromCache();
+        if (SelectedGame is { } selected && selected.NpCommId.Equals(npCommId, StringComparison.OrdinalIgnoreCase))
+            LoadTrophies(selected, keepUnread: true);
+    }
+
+    private Rpcs3Presence? _presence;
+
+    /// <summary>
+    /// The banner and the header dot. The name is RPCS3's own from its window title, so it is
+    /// right even for a set that has not been linked yet.
+    /// </summary>
+    private void OnPresenceChanged(Rpcs3Presence? presence)
+    {
+        _presence = presence;
+        IsGameRunning = presence is not null;
+        CurrentlyPlayingText = presence is null ? "" : $"Now playing: {presence.GameName}";
+        if (presence is null) return;
+        var row = Games.FirstOrDefault(g => string.Equals(g.Serial, presence.Serial, StringComparison.OrdinalIgnoreCase));
+        row?.AdvanceActivity(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+    }
+
+    private void OnTrophiesEarned(IReadOnlyList<Rpcs3NewUnlock> unlocks)
+    {
+        foreach (var unlock in unlocks)
+        {
+            var row = Games.FirstOrDefault(g => g.NpCommId.Equals(unlock.Set.NpCommId, StringComparison.OrdinalIgnoreCase));
+            var gameName = row?.Name ?? unlock.Set.TitleName;
+            var earnedAt = unlock.State.EarnedAt ?? DateTimeOffset.Now;
+            StatusMessage = $"Trophy earned: {unlock.Trophy.Name}!";
+            InAppAchievementUnlocked?.Invoke(new InAppUnlockInfo(
+                "RPCS3", unlock.Set.NpCommId, gameName,
+                $"{PsnViewModel.TierEmoji(unlock.Trophy.Type)} {unlock.Trophy.Name}",
+                null, 0, earnedAt));
+            if (!_settings.Rpcs3UnlockPopups) continue;
+            try
+            {
+                // OnSetStored ran first (the watcher raises it before this), so the row's counts
+                // already include this trophy and "completed" is true of the right one.
+                var celebration = UnlockCelebrations.Label(
+                    UnlockCelebrations.Decide(row?.IsCompleted == true, unlock.Trophy.Type, null), null);
+                var type = unlock.Trophy.Type;
+                var tier = type.Length > 0
+                    ? $"{PsnViewModel.TierEmoji(type)} {char.ToUpperInvariant(type[0])}{type[1..]} trophy"
+                    : "";
+                var description = tier.Length > 0 ? $"{unlock.Trophy.Detail}  ({tier})" : unlock.Trophy.Detail;
+                var icon = Rpcs3IconSource.ToUrl(unlock.Set.TrophyIconPath(unlock.Trophy.TrophyId)) ?? "";
+                UnlockToastPresenter(new UnlockedAchievement(
+                    0, new AchievementDef(
+                        unlock.Trophy.TrophyId.ToString(CultureInfo.InvariantCulture),
+                        unlock.Trophy.Name, description, unlock.Trophy.Hidden, icon, icon),
+                    earnedAt), celebration);
+            }
+            catch (Exception ex)
+            {
+                // A pop-up that fails must never break the watcher chain.
+                DiagnosticLog.Current.WriteException("Application", "Notification.RPCS3", ex, severity: "Warning");
+            }
+        }
+    }
+
+    public void AddUnreadUnlock(string npCommId) =>
+        Games.FirstOrDefault(g => g.NpCommId.Equals(npCommId, StringComparison.OrdinalIgnoreCase))?.AddUnreadUnlock();
+
+    /// <summary>
+    /// The watcher calls back on worker threads and everything it touches here is bound to the
+    /// window, so the work is POSTED to the thread this view model was made on. Posted, never
+    /// waited for: a worker parked inside Invoke while shutdown waits for that same worker is
+    /// how a close hangs. Posting keeps the watcher's order (stored, then earned).
+    /// </summary>
+    private void RunOnUi(Action action)
+    {
+        if (_dispatcher.CheckAccess()) action();
+        else _ = _dispatcher.BeginInvoke(action);
+    }
+
+    private readonly System.Windows.Threading.Dispatcher _dispatcher =
+        System.Windows.Threading.Dispatcher.CurrentDispatcher;
 
     [RelayCommand]
     private Task RefreshLibrary() => RescanAsync();
@@ -298,7 +436,7 @@ public partial class Rpcs3ViewModel : ObservableObject, IContentGroupSummarySour
     }
 
     /// <summary>The selected game's trophies, from the cache: a rescan has just stored the files.</summary>
-    private void LoadTrophies(Rpcs3GameItemViewModel? game)
+    private void LoadTrophies(Rpcs3GameItemViewModel? game, bool keepUnread = false)
     {
         Achievements.Clear();
         if (game is null || _cache is not { } cache)
@@ -307,7 +445,8 @@ public partial class Rpcs3ViewModel : ObservableObject, IContentGroupSummarySour
             RecalculateCounts();
             return;
         }
-        game.ClearUnreadUnlocks();
+        // A repaint the watcher asked for is not the user opening the game: the badge stays.
+        if (!keepUnread) game.ClearUnreadUnlocks();
         var stored = cache.TryLoadRpcs3Set(Profile, game.NpCommId);
         if (stored is null)
         {

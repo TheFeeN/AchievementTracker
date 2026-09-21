@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.15`, 21 September 2026.**
+**Latest build: `0.55.16`, 21 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,31 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.16`) **RPCS3: unlock popups, real game names, and a now-playing banner**
+
+  Three things, all from watching RPCS3's own folder on your PC. Nothing is sent anywhere,
+  nothing in RPCS3's folder is ever changed, and RPCS3 is never started, closed or touched.
+
+  A trophy you earn in RPCS3 now pops up within a couple of seconds, with the app's usual
+  sound and "100% completed" or platinum banner, appears in the unlock history and lights
+  the game's "new" badge, and the open trophy list updates by itself. There is a Settings
+  option to turn the popup off; the history and the badge still record it. Importing a game
+  for the first time never announces trophies you already had.
+
+  Games now get their real names. A trophy list does not say which game it belongs to, so a
+  game used to appear as, for example, "Wolverine Trophies". RPCS3's log does say, in
+  passing, while a game starts up, so the app reads it and remembers: the row becomes
+  "X-Men Origins: Wolverine" within a few seconds of the game starting its trophies, and
+  stays that way. It reads the log in order, because one RPCS3 session can run several
+  games, and it works for a game you played before opening the app as long as RPCS3 has
+  not been restarted since (RPCS3 empties its log each time it starts).
+
+  While a game is running in RPCS3 the tab shows a "Now playing" banner and a green dot on
+  the tab, taken from RPCS3's window title, and that game moves to the top of the list.
+
+  Still to come for RPCS3: play time, sessions and recaps, Stats, and its own logo in the
+  unlock history (rows there show no logo for now rather than the wrong one).
 
 - (`0.55.15`) **First-run setup offers RPCS3**
 

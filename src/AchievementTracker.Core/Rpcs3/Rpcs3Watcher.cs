@@ -1,0 +1,324 @@
+using AchievementTracker.Core.Services;
+using AchievementTracker.Core.Storage;
+
+namespace AchievementTracker.Core.Rpcs3;
+
+/// <summary>
+/// Notices a trophy earned in RPCS3 (0.55.16). Nothing is polled against a service and nothing
+/// is budgeted: this watches one folder on this PC.
+/// <para>
+/// What the owner's install showed on 21 September 2026, and why this is shaped as it is:
+/// <b>only TROPUSR.DAT means an unlock.</b> RPCS3 rewrote the set's PNGs and TROPCONF.SFM five
+/// minutes AFTER an unlock, and booting a game touches none of them, so every other file in the
+/// folder is noise. A write arrives as a burst of change events while RPCS3 still holds the
+/// file, so a set is re-read once, a moment after its last event (<see cref="Settle"/>), and a
+/// read that fails is simply tried again on the next event or sweep.
+/// </para>
+/// <para>
+/// File-system events can be missed (a full buffer, a network or removable drive), so a slow
+/// sweep compares each set's TROPUSR.DAT write time with the last one seen. That is a directory
+/// listing every <see cref="SweepInterval"/>, not a read of any trophy file.
+/// </para>
+/// </summary>
+public sealed class Rpcs3Watcher : IAsyncDisposable
+{
+    public static readonly TimeSpan Settle = TimeSpan.FromSeconds(2);
+    public static readonly TimeSpan SweepInterval = TimeSpan.FromSeconds(60);
+
+    private readonly CacheDb _cache;
+    private readonly string _profile;
+    private readonly string _trophyRoot;
+    private readonly Func<TimeSpan, CancellationToken, Task> _delay;
+    private readonly CancellationTokenSource _stop = new();
+    private readonly object _gate = new();
+    private readonly Dictionary<string, DateTime> _seenWriteTimes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, int> _pendingGeneration = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Rpcs3LogFollower _log;
+    private readonly Func<string?> _windowTitle;
+    private readonly Dictionary<string, Rpcs3GameLink> _pendingLinks = new(StringComparer.OrdinalIgnoreCase);
+    private Rpcs3Presence? _presence;
+    private FileSystemWatcher? _files;
+    private Task? _sweep;
+    private Task? _presenceLoop;
+
+    /// <summary>How often RPCS3's window title and the tail of its log are looked at. Local and cheap.</summary>
+    public static readonly TimeSpan PresenceInterval = TimeSpan.FromSeconds(5);
+
+    /// <summary>Newly earned trophies in one set. Raised on a worker thread.</summary>
+    public event Action<IReadOnlyList<Rpcs3NewUnlock>>? TrophiesEarned;
+
+    /// <summary>A set was re-read and stored (its folder name), whether or not anything was new.</summary>
+    public event Action<string>? SetStored;
+
+    /// <summary>A trophy set was tied to its game and the cache now says so.</summary>
+    public event Action<Rpcs3GameLink>? GameLinked;
+
+    /// <summary>The running game changed; null = RPCS3 is closed or idle.</summary>
+    public event Action<Rpcs3Presence?>? PresenceChanged;
+
+    /// <param name="delay">Seam for checks; production waits for real.</param>
+    /// <param name="windowTitle">Seam for checks; production reads the rpcs3 process's main window title.</param>
+    public Rpcs3Watcher(
+        CacheDb cache, string installFolder, string profile,
+        Func<TimeSpan, CancellationToken, Task>? delay = null,
+        Func<string?>? windowTitle = null)
+    {
+        _cache = cache ?? throw new ArgumentNullException(nameof(cache));
+        _profile = profile;
+        _trophyRoot = Rpcs3Install.TrophyRoot(installFolder, profile);
+        _delay = delay ?? Task.Delay;
+        _log = new Rpcs3LogFollower(installFolder);
+        _windowTitle = windowTitle ?? ReadRpcs3WindowTitle;
+    }
+
+    /// <summary>
+    /// The rpcs3 process's main window title, or null when it is not running. Reads a title and
+    /// nothing else: no handle is kept, nothing is injected, and RPCS3 is never started or closed.
+    /// </summary>
+    private static string? ReadRpcs3WindowTitle()
+    {
+        try
+        {
+            foreach (var process in System.Diagnostics.Process.GetProcessesByName("rpcs3"))
+            {
+                using (process)
+                {
+                    if (!string.IsNullOrWhiteSpace(process.MainWindowTitle)) return process.MainWindowTitle;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// One look at RPCS3: who is playing, and any game links its log has completed since the last
+    /// look. A link for a set the cache has not stored yet is KEPT and retried, because the log
+    /// line is only ever read once and the set's folder can appear a moment after it.
+    /// </summary>
+    internal void PollPresenceOnce()
+    {
+        if (_stop.IsCancellationRequested) return;
+        try
+        {
+            foreach (var link in _log.ReadNewLinks())
+                lock (_gate) _pendingLinks[link.NpCommId] = link;
+            ApplyPendingLinks();
+
+            var presence = Rpcs3LogLinkParser.ParseWindowTitle(_windowTitle());
+            bool changed;
+            lock (_gate)
+            {
+                changed = presence != _presence;
+                _presence = presence;
+            }
+            if (changed) PresenceChanged?.Invoke(presence);
+        }
+        catch (Exception ex) when (ex is IOException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            DiagnosticLog.Current.WriteException("RPCS3", "Watcher.Presence", ex, severity: "Warning");
+        }
+    }
+
+    private void ApplyPendingLinks()
+    {
+        List<Rpcs3GameLink> pending;
+        lock (_gate) pending = [.. _pendingLinks.Values];
+        if (pending.Count == 0) return;
+        var known = _cache.GetRpcs3Games(_profile).ToDictionary(g => g.NpCommId, StringComparer.OrdinalIgnoreCase);
+        foreach (var link in pending)
+        {
+            if (!known.TryGetValue(link.NpCommId, out var game)) continue; // not stored yet: keep it
+            lock (_gate) _pendingLinks.Remove(link.NpCommId);
+            if (game.Serial == link.Serial && game.GameName == link.GameName) continue;
+            if (_cache.LinkRpcs3Game(_profile, link.NpCommId, link.Serial, link.GameName))
+                GameLinked?.Invoke(link);
+        }
+    }
+
+    private async Task PresenceLoopAsync()
+    {
+        try
+        {
+            while (!_stop.IsCancellationRequested)
+            {
+                PollPresenceOnce();
+                await _delay(PresenceInterval, _stop.Token).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    /// <summary>
+    /// Starts watching. The write times present NOW are the baseline: whatever is already on
+    /// disk was stored by the rescan that runs before this, and must not be announced.
+    /// A trophy root that does not exist yet (a fresh RPCS3) is watched for by the sweep.
+    /// </summary>
+    public void Start()
+    {
+        foreach (var (folder, written) in SnapshotWriteTimes()) _seenWriteTimes[folder] = written;
+        TryAttachFileWatcher();
+        _sweep = Task.Run(SweepLoopAsync);
+        // Looks first, then waits: the log may already hold links from a game played before the
+        // app started, and they are worth having at once.
+        _presenceLoop = Task.Run(PresenceLoopAsync);
+    }
+
+    private void TryAttachFileWatcher()
+    {
+        if (_files is not null || !Directory.Exists(_trophyRoot)) return;
+        try
+        {
+            var files = new FileSystemWatcher(_trophyRoot, Rpcs3TrophyReader.UserFileName)
+            {
+                IncludeSubdirectories = true,
+                NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size,
+            };
+            files.Changed += (_, e) => OnUserFileEvent(e.FullPath);
+            files.Created += (_, e) => OnUserFileEvent(e.FullPath);
+            files.Renamed += (_, e) => OnUserFileEvent(e.FullPath);
+            files.Error += (_, e) => DiagnosticLog.Current.WriteException(
+                "RPCS3", "Watcher.FileEvents", e.GetException(), severity: "Warning");
+            files.EnableRaisingEvents = true;
+            _files = files;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            // The sweep still covers everything; events are only the fast path.
+            DiagnosticLog.Current.WriteException("RPCS3", "Watcher.Attach", ex, severity: "Warning");
+        }
+    }
+
+    private void OnUserFileEvent(string userFilePath)
+    {
+        if (Path.GetDirectoryName(userFilePath) is { } setFolder) Schedule(setFolder);
+    }
+
+    /// <summary>
+    /// One settled re-read per burst: every event restarts the set's wait, and only the last
+    /// one's wait reads. Internal so a check can stand in for the file system.
+    /// </summary>
+    internal void Schedule(string setFolder)
+    {
+        var name = Path.GetFileName(setFolder);
+        if (name.Length == 0 || name.StartsWith('_')) return;
+        int generation;
+        lock (_gate)
+        {
+            _pendingGeneration.TryGetValue(name, out var current);
+            generation = current + 1;
+            _pendingGeneration[name] = generation;
+        }
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await _delay(Settle, _stop.Token).ConfigureAwait(false);
+                lock (_gate)
+                {
+                    if (_pendingGeneration.GetValueOrDefault(name) != generation) return;
+                    _pendingGeneration.Remove(name);
+                }
+                ReadSet(setFolder);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+        });
+    }
+
+    private void ReadSet(string setFolder)
+    {
+        if (_stop.IsCancellationRequested) return;
+        try
+        {
+            var name = Path.GetFileName(setFolder);
+            var userFile = Path.Combine(setFolder, Rpcs3TrophyReader.UserFileName);
+            var written = File.Exists(userFile) ? File.GetLastWriteTimeUtc(userFile) : DateTime.MinValue;
+            var unlocks = Rpcs3LibrarySync.RunOne(_cache, _profile, setFolder);
+            // Null = not readable right now (RPCS3 midway through a write). The write time is
+            // deliberately NOT recorded, so the next event or the next sweep tries again.
+            if (unlocks is null) return;
+            lock (_gate) _seenWriteTimes[name] = written;
+            // A link that was waiting for this very set can land now.
+            ApplyPendingLinks();
+            SetStored?.Invoke(name);
+            if (unlocks.Count > 0) TrophiesEarned?.Invoke(unlocks);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+            or Microsoft.Data.Sqlite.SqliteException)
+        {
+            DiagnosticLog.Current.WriteException("RPCS3", "Watcher.ReadSet", ex, severity: "Warning");
+        }
+    }
+
+    private async Task SweepLoopAsync()
+    {
+        try
+        {
+            while (!_stop.IsCancellationRequested)
+            {
+                await _delay(SweepInterval, _stop.Token).ConfigureAwait(false);
+                SweepOnce();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    /// <summary>The safety net, once: any set whose TROPUSR.DAT moved since it was last seen is scheduled.</summary>
+    internal void SweepOnce()
+    {
+        TryAttachFileWatcher();
+        foreach (var (folder, written) in SnapshotWriteTimes())
+        {
+            bool changed;
+            lock (_gate) changed = !_seenWriteTimes.TryGetValue(folder, out var seen) || seen != written;
+            if (changed) Schedule(Path.Combine(_trophyRoot, folder));
+        }
+    }
+
+    private List<(string Folder, DateTime Written)> SnapshotWriteTimes()
+    {
+        var found = new List<(string, DateTime)>();
+        try
+        {
+            if (!Directory.Exists(_trophyRoot)) return found;
+            foreach (var setFolder in Directory.EnumerateDirectories(_trophyRoot))
+            {
+                var name = Path.GetFileName(setFolder);
+                if (name.StartsWith('_')) continue;
+                var userFile = Path.Combine(setFolder, Rpcs3TrophyReader.UserFileName);
+                if (File.Exists(userFile)) found.Add((name, File.GetLastWriteTimeUtc(userFile)));
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // An unplugged drive: nothing to report, and nothing is retired by not looking.
+        }
+        return found;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _stop.Cancel();
+        if (_files is { } files)
+        {
+            files.EnableRaisingEvents = false;
+            files.Dispose();
+            _files = null;
+        }
+        foreach (var loop in (Task?[])[_sweep, _presenceLoop])
+        {
+            if (loop is null) continue;
+            try { await loop.ConfigureAwait(false); }
+            catch (OperationCanceledException) { }
+        }
+        _stop.Dispose();
+    }
+}

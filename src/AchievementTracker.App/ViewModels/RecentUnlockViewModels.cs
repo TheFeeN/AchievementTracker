@@ -31,10 +31,13 @@ public sealed class UnlockFeedItemViewModel(UnlockHistoryEntry entry)
     public DateTimeOffset UnlockedAt { get; } = entry.UnlockedAt;
 
     /// <summary>The owner-provided platform logo (0.45.14) shown at the row's left edge.</summary>
-    public string LogoSource { get; } = entry.Platform switch
+    public string? LogoSource { get; } = entry.Platform switch
     {
         "Xbox" => "/Assets/platform-xbox.png",
         "PlayStation" => "/Assets/platform-psn.png",
+        // No logo rather than the wrong one (0.55.16): the logos are owner-provided and there is
+        // no RPCS3 asset yet, and falling through to Steam's would mislabel the row.
+        "RPCS3" => null,
         _ => "/Assets/platform-steam.png",
     };
 

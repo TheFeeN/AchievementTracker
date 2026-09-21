@@ -164,6 +164,21 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.55.16 — RPCS3 rung 4 plus the naming half of rung 5, pulled forward on the owner's
+        // report the same evening that Wolverine still read "Wolverine Trophies".
+        new ReleaseNote(
+            "0.55.16",
+            new DateOnly(2026, 9, 21),
+            Features:
+            [
+                new NoteItem("RPCS3 trophies now pop up as you earn them, and the tab shows a Now playing banner while a game runs.", InTesting: true),
+            ],
+            Fixes: [],
+            Improvements:
+            [
+                new NoteItem("RPCS3 games get their real names (\"X-Men Origins: Wolverine\", not \"Wolverine Trophies\") a few seconds after the game starts.", InTesting: true),
+            ]),
+
         // 0.55.15 — the first-run wizard offers RPCS3 (rung 3c; his pick A of two layout mocks).
         new ReleaseNote(
             "0.55.15",
