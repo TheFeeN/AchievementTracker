@@ -130,6 +130,27 @@ internal static class PlatformSetup
         }
     }
 
+    /// <summary>
+    /// RPCS3 has no credential and no service (0.55.15): "connecting" is checking the folder
+    /// holds <c>rpcs3.exe</c> and saving it. A folder whose profile has no trophies yet is still
+    /// accepted, and told so, because that is every fresh RPCS3 install.
+    /// </summary>
+    /// <param name="save">The same test seam as <see cref="ConnectSteamAsync"/>.</param>
+    internal static SetupResult ConnectRpcs3(AppSettings settings, string folderInput, Action<AppSettings>? save = null)
+    {
+        var folder = folderInput.Trim().Trim('"');
+        if (folder.Length == 0) return new SetupResult(false, "Choose your RPCS3 folder to continue.");
+        if (!System.IO.Directory.Exists(folder))
+            return new SetupResult(false, "That folder does not exist.", "Use Browse… to pick it, or paste the full path.");
+        if (!Core.Rpcs3.Rpcs3Install.IsInstallFolder(folder))
+            return new SetupResult(false, "rpcs3.exe is not in that folder.",
+                "Pick the folder that holds rpcs3.exe itself, not one above or inside it.");
+
+        settings.Rpcs3Folder = folder;
+        (save ?? SettingsStore.Save)(settings);
+        return new SetupResult(true, Core.Rpcs3.Rpcs3Install.Describe(folder, settings.Rpcs3Profile));
+    }
+
     // The apply halves, shared with SettingsPanel. Validation has already succeeded by the time
     // any of these run, so they only handle the accepted case; the Settings panel keeps its own
     // clearing and untested branches, which exist for edits it allows and the wizard does not.

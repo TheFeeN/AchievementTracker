@@ -14,7 +14,10 @@
             <TextBlock x:Name="ChooseSubtitle" Foreground="{DynamicResource TextMuted}" FontSize="13"
                        TextWrapping="Wrap" TextAlignment="Center" Margin="0,6,0,18"
                        Text="Which platform would you like to connect first? You can add the others straight after." />
-            <UniformGrid Columns="3" Margin="0,0,0,16">
+            <!-- Four across since 0.55.15 (owner pick A of two mocks, 21 September 2026): RPCS3
+                 joined the row, the window kept its height, and PlayStation's sub-label shortened
+                 to fit the narrower button. -->
+            <UniformGrid Columns="4" Margin="0,0,0,16">
                 <Button x:Name="SteamButton" Style="{StaticResource ActionButton}" Margin="0,0,4,0"
                         Padding="8,12" Click="SteamButton_Click" AutomationProperties.Name="Connect Steam">
                     <StackPanel>
@@ -33,12 +36,22 @@
                                    FontSize="11" HorizontalAlignment="Center" Margin="0,3,0,0" />
                     </StackPanel>
                 </Button>
-                <Button x:Name="PsnButton" Style="{StaticResource ActionButton}" Margin="4,0,0,0"
+                <Button x:Name="PsnButton" Style="{StaticResource ActionButton}" Margin="4,0"
                         Padding="8,12" Click="PsnButton_Click" AutomationProperties.Name="Connect PlayStation">
                     <StackPanel>
                         <TextBlock Text="PlayStation" Foreground="{DynamicResource TextPrimary}" FontSize="13"
                                    HorizontalAlignment="Center" />
-                        <TextBlock Text="a token from your browser" Foreground="{DynamicResource TextMuted}"
+                        <TextBlock Text="a browser token" Foreground="{DynamicResource TextMuted}"
+                                   FontSize="11" HorizontalAlignment="Center" Margin="0,3,0,0"
+                                   TextWrapping="Wrap" TextAlignment="Center" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="Rpcs3Button" Style="{StaticResource ActionButton}" Margin="4,0,0,0"
+                        Padding="8,12" Click="Rpcs3Button_Click" AutomationProperties.Name="Connect RPCS3">
+                    <StackPanel>
+                        <TextBlock Text="RPCS3" Foreground="{DynamicResource TextPrimary}" FontSize="13"
+                                   HorizontalAlignment="Center" />
+                        <TextBlock Text="a folder on this PC" Foreground="{DynamicResource TextMuted}"
                                    FontSize="11" HorizontalAlignment="Center" Margin="0,3,0,0"
                                    TextWrapping="Wrap" TextAlignment="Center" />
                     </StackPanel>
@@ -70,10 +83,17 @@
 
             <TextBlock x:Name="InputLabel" Foreground="{DynamicResource TextMuted}" FontSize="11"
                        Margin="0,0,0,3" Visibility="Collapsed" />
-            <TextBox x:Name="InputBox" Margin="0,0,0,12" Padding="7,5" Visibility="Collapsed"
-                     Background="{DynamicResource BgItem}" Foreground="{DynamicResource TextPrimary}"
-                     BorderBrush="{DynamicResource BorderMuted}" BorderThickness="1"
-                     KeyDown="InputBox_KeyDown" />
+            <!-- Browse… shows only on a step that asks for a folder (RPCS3, 0.55.15); typing or
+                 pasting a path into the box works as well. -->
+            <DockPanel Margin="0,0,0,12">
+                <Button x:Name="BrowseButton" DockPanel.Dock="Right" Style="{StaticResource ActionButton}"
+                        Padding="10,3" Margin="7,0,0,0" Visibility="Collapsed" Content="Browse…"
+                        Click="BrowseButton_Click" AutomationProperties.Name="Browse for the folder" />
+                <TextBox x:Name="InputBox" Padding="7,5" Visibility="Collapsed"
+                         Background="{DynamicResource BgItem}" Foreground="{DynamicResource TextPrimary}"
+                         BorderBrush="{DynamicResource BorderMuted}" BorderThickness="1"
+                         KeyDown="InputBox_KeyDown" />
+            </DockPanel>
 
             <Border x:Name="MessageBox_" Padding="10,8" Margin="0,0,0,12" Visibility="Collapsed"
                     Background="{DynamicResource BgItem}" BorderThickness="3,0,0,0"
@@ -110,10 +130,14 @@
                        TextWrapping="Wrap" TextAlignment="Center" Margin="0,4,0,16" />
             <TextBlock x:Name="AddAnotherLabel" Foreground="{DynamicResource TextMuted}" FontSize="12.5"
                        TextAlignment="Center" Margin="0,0,0,10" Text="Add another platform?" />
-            <UniformGrid x:Name="AddAnotherGrid" Columns="2" Margin="0,0,0,16">
+            <!-- Up to three since 0.55.15: with four platforms, three can remain after the first.
+                 Rows="1" so however many are showing share the width. -->
+            <UniformGrid x:Name="AddAnotherGrid" Rows="1" Margin="0,0,0,16">
                 <Button x:Name="AddFirstButton" Style="{StaticResource ActionButton}" Margin="0,0,4,0"
                         Padding="8,10" Click="AddAnotherButton_Click" />
-                <Button x:Name="AddSecondButton" Style="{StaticResource ActionButton}" Margin="4,0,0,0"
+                <Button x:Name="AddSecondButton" Style="{StaticResource ActionButton}" Margin="4,0"
+                        Padding="8,10" Click="AddAnotherButton_Click" />
+                <Button x:Name="AddThirdButton" Style="{StaticResource ActionButton}" Margin="4,0,0,0"
                         Padding="8,10" Click="AddAnotherButton_Click" />
             </UniformGrid>
             <Button x:Name="FinishButton" Style="{StaticResource ActionButton}" Padding="16,4"

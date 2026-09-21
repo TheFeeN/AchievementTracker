@@ -164,6 +164,17 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.55.15 — the first-run wizard offers RPCS3 (rung 3c; his pick A of two layout mocks).
+        new ReleaseNote(
+            "0.55.15",
+            new DateOnly(2026, 9, 21),
+            Features: [],
+            Fixes: [],
+            Improvements:
+            [
+                new NoteItem("First-run setup now offers RPCS3 beside Steam, Xbox and PlayStation: pick the folder that holds rpcs3.exe.", InTesting: true),
+            ]),
+
         // 0.55.14 — the RPCS3 tab (owner request 21 September 2026; rung 3b of 7). The first
         // RPCS3 build with anything to see, so the first with a line.
         new ReleaseNote(

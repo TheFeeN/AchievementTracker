@@ -1109,6 +1109,8 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             PlatformSetup.ConnectXboxAsync(_settings, App.Http, App.XboxRequests, secondInput),
         Views.WelcomeChoice.PlayStation =>
             PlatformSetup.ConnectPsnAsync(_settings, App.Http, secondInput),
+        Views.WelcomeChoice.Rpcs3 =>
+            Task.FromResult(PlatformSetup.ConnectRpcs3(_settings, secondInput)),
         _ => Task.FromResult(new SetupResult(false, "Nothing to connect.")),
     };
 

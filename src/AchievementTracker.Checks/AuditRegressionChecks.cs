@@ -5571,27 +5571,31 @@ internal static partial class Program
     // list right is what stops the screen lying.
     private static Task CheckWelcomeOffersEachRemainingPlatformOnceAsync()
     {
+        // Four platforms since 0.55.15: RPCS3 is offered too, last, and counts as set up once a
+        // folder is chosen.
         var none = new AppSettings();
-        Equal(3, App.Views.WelcomeWindow.RemainingPlatforms(none).Count);
+        Equal(4, App.Views.WelcomeWindow.RemainingPlatforms(none).Count);
+        Equal(App.Views.WelcomeChoice.Rpcs3, App.Views.WelcomeWindow.RemainingPlatforms(none)[3]);
 
         var steam = new AppSettings { SteamId64 = "76561198000000001", ApiKeyProtected = "x" };
         var afterSteam = App.Views.WelcomeWindow.RemainingPlatforms(steam);
-        Equal(2, afterSteam.Count);
+        Equal(3, afterSteam.Count);
         True(!afterSteam.Contains(App.Views.WelcomeChoice.Steam));
 
-        // The reported case: Steam and Xbox done, so exactly ONE offer remains.
+        // The reported case, as it was: Steam, Xbox (and now RPCS3) done, so exactly ONE offer remains.
         var steamAndXbox = new AppSettings
         {
             SteamId64 = "76561198000000001",
             ApiKeyProtected = "x",
             XboxXuid = "2500000000000000",
             XboxApiKeyProtected = "x",
+            Rpcs3Folder = @"F:\rpcs3",
         };
         var afterBoth = App.Views.WelcomeWindow.RemainingPlatforms(steamAndXbox);
         Equal(1, afterBoth.Count);
         Equal(App.Views.WelcomeChoice.PlayStation, afterBoth[0]);
 
-        // All three connected offers nothing, and never Skipped.
+        // All four connected offers nothing, and never Skipped.
         var all = new AppSettings
         {
             SteamId64 = "76561198000000001",
@@ -5600,6 +5604,7 @@ internal static partial class Program
             XboxApiKeyProtected = "x",
             PsnAccountId = "1234567890",
             PsnNpssoProtected = "x",
+            Rpcs3Folder = @"F:\rpcs3",
         };
         Equal(0, App.Views.WelcomeWindow.RemainingPlatforms(all).Count);
 
@@ -5612,17 +5617,74 @@ internal static partial class Program
         // above, which was correct BEFORE and AFTER the fix, so restoring the defect left it
         // green. The fault was in reading that list into two buttons, so that is what has to be
         // pinned: with one platform left the second button must be NULL, not a defaulted enum.
-        var (firstOfOne, secondOfOne) = App.Views.WelcomeWindow.AddButtonChoices(afterBoth);
+        var (firstOfOne, secondOfOne, thirdOfOne) = App.Views.WelcomeWindow.AddButtonChoices(afterBoth);
         Equal(App.Views.WelcomeChoice.PlayStation, firstOfOne);
         True(secondOfOne is null);
+        True(thirdOfOne is null);
 
-        var (firstOfNone, secondOfNone) = App.Views.WelcomeWindow.AddButtonChoices([]);
+        var (firstOfNone, secondOfNone, thirdOfNone) = App.Views.WelcomeWindow.AddButtonChoices([]);
         True(firstOfNone is null);
         True(secondOfNone is null);
+        True(thirdOfNone is null);
 
-        var (firstOfTwo, secondOfTwo) = App.Views.WelcomeWindow.AddButtonChoices(afterSteam);
-        True(firstOfTwo is not null && secondOfTwo is not null);
-        True(firstOfTwo != secondOfTwo);
+        // Three remain after Steam (0.55.15): all three buttons, all different, RPCS3 last.
+        var (firstOfThree, secondOfThree, thirdOfThree) = App.Views.WelcomeWindow.AddButtonChoices(afterSteam);
+        Equal(App.Views.WelcomeChoice.Xbox, firstOfThree);
+        Equal(App.Views.WelcomeChoice.PlayStation, secondOfThree);
+        Equal(App.Views.WelcomeChoice.Rpcs3, thirdOfThree);
+        // Two remain: the THIRD slot is null, not a defaulted enum, which is the same trap one slot along.
+        var (_, secondOfTwo, thirdOfTwo) = App.Views.WelcomeWindow.AddButtonChoices(
+            [App.Views.WelcomeChoice.Xbox, App.Views.WelcomeChoice.Rpcs3]);
+        Equal(App.Views.WelcomeChoice.Rpcs3, secondOfTwo);
+        True(thirdOfTwo is null);
+
+        // Connecting RPCS3 is a folder check, and a refusal saves NOTHING.
+        var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var install = Path.Combine(dir, "rpcs3");
+            Directory.CreateDirectory(install);
+            var saves = 0;
+            var target = new AppSettings();
+            void Save(AppSettings _) => saves++;
+            True(!App.PlatformSetup.ConnectRpcs3(target, "  ", Save).Connected);
+            True(!App.PlatformSetup.ConnectRpcs3(target, Path.Combine(dir, "missing"), Save).Connected);
+            var wrong = App.PlatformSetup.ConnectRpcs3(target, install, Save);
+            True(!wrong.Connected);
+            Equal("rpcs3.exe is not in that folder.", wrong.Headline);
+            Equal(0, saves);
+            True(target.Rpcs3Folder is null && target.HasNoPlatformConnected);
+            File.WriteAllBytes(Path.Combine(install, "rpcs3.exe"), []);
+            // A pasted path arrives quoted from Explorer's "Copy as path"; a fresh install has no trophies yet and is still accepted.
+            var accepted = App.PlatformSetup.ConnectRpcs3(target, $"\"{install}\" ", Save);
+            True(accepted.Connected);
+            True(accepted.Headline.StartsWith("Found RPCS3, but profile 00000001 has no trophies yet.", StringComparison.Ordinal));
+            Equal(1, saves);
+            Equal(install, target.Rpcs3Folder);
+            True(!target.HasNoPlatformConnected);
+            True(!App.Views.WelcomeWindow.RemainingPlatforms(target).Contains(App.Views.WelcomeChoice.Rpcs3));
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch (IOException) { }
+        }
+
+        // The wiring: four across (his pick A), a Browse… button only on a folder step, three
+        // add-another buttons sharing one row, and the wizard's connect reaching the folder check.
+        var viewsRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App", "Views");
+        var welcomeXaml = File.ReadAllText(Path.Combine(viewsRoot, "WelcomeWindow.xaml"));
+        True(welcomeXaml.Contains("<UniformGrid Columns=\"4\"", StringComparison.Ordinal));
+        True(welcomeXaml.IndexOf("x:Name=\"Rpcs3Button\"", StringComparison.Ordinal) > welcomeXaml.IndexOf("x:Name=\"PsnButton\"", StringComparison.Ordinal));
+        True(welcomeXaml.Contains("Text=\"a folder on this PC\"", StringComparison.Ordinal));
+        True(welcomeXaml.Contains("x:Name=\"BrowseButton\"", StringComparison.Ordinal));
+        True(welcomeXaml.Contains("<UniformGrid x:Name=\"AddAnotherGrid\" Rows=\"1\"", StringComparison.Ordinal));
+        True(welcomeXaml.Contains("x:Name=\"AddThirdButton\"", StringComparison.Ordinal));
+        var welcomeCode = File.ReadAllText(Path.Combine(viewsRoot, "WelcomeWindow.xaml.cs"));
+        True(welcomeCode.Contains("BrowseButton.Visibility = step.PicksFolder ? Visibility.Visible : Visibility.Collapsed;", StringComparison.Ordinal));
+        True(welcomeCode.Contains("ConfigureAddButton(AddThirdButton, third);", StringComparison.Ordinal));
+        True(welcomeCode.Contains("Rpcs3Button.Visibility = _settings.IsRpcs3Configured ? Visibility.Collapsed : Visibility.Visible;", StringComparison.Ordinal));
+        var mainVmSource = File.ReadAllText(Path.Combine(viewsRoot, "..", "ViewModels", "MainViewModel.cs"));
+        True(mainVmSource.Contains("Task.FromResult(PlatformSetup.ConnectRpcs3(_settings, secondInput)),", StringComparison.Ordinal));
 
         return Task.CompletedTask;
     }
@@ -5660,9 +5722,10 @@ internal static partial class Program
         // The Xbox real-time sign-in is offered on the Xbox path only, and stays optional.
         True(welcome.Contains("OffersXboxRealtime: true", StringComparison.Ordinal));
 
-        // Validation happens on exactly three steps, one per platform: any more would mean a
-        // platform asking twice, any fewer that one never checks its credential at all.
-        Equal(3, CountOf(welcome, "Validates: true"));
+        // Validation happens on exactly one step per platform (four since 0.55.15, RPCS3's being
+        // its folder check): any more would mean a platform asking twice, any fewer that one
+        // never checks what it was given at all.
+        Equal(4, CountOf(welcome, "Validates: true"));
 
         return Task.CompletedTask;
     }

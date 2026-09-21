@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.14`, 21 September 2026.**
+**Latest build: `0.55.15`, 21 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,16 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.15`) **First-run setup offers RPCS3**
+
+  The welcome window that appears on a fresh install, and again from "Set up a platform" or
+  "Run setup", now offers RPCS3 beside Steam, Xbox and PlayStation. It is one step: choose
+  the folder that holds `rpcs3.exe`, with a Browse button or by pasting the path, and
+  Connect checks the folder before saving it. A fresh RPCS3 with no trophies yet is accepted
+  and says so. Someone who only uses RPCS3 now counts as set up, so the welcome window no
+  longer reappears for them. After connecting one platform, "Add another platform?" can now
+  show three buttons instead of two.
 
 - (`0.55.14`) **An RPCS3 tab**
 

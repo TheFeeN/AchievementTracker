@@ -40,7 +40,8 @@ public partial class WelcomeWindow : Window
         string? LinkUrl = null,
         string? InputLabel = null,
         bool Validates = false,
-        bool OffersXboxRealtime = false);
+        bool OffersXboxRealtime = false,
+        bool PicksFolder = false);
 
     private readonly AppSettings _settings;
     private readonly Func<WelcomeChoice, string, string, Task<SetupResult>> _connect;
@@ -112,6 +113,15 @@ public partial class WelcomeWindow : Window
                 "Open the token page", "https://ca.account.sony.com/api/v1/ssocookie",
                 InputLabel: "Paste your npsso token", Validates: true),
         ],
+        // 0.55.15 (owner pick, 21 September 2026: the wizard offers RPCS3, one step, "Good as
+        // drawn"). No credential to fetch, so there is nothing to walk through: a folder, and
+        // Connect checks rpcs3.exe is in it.
+        WelcomeChoice.Rpcs3 =>
+        [
+            new Step("Choose your RPCS3 folder",
+                "RPCS3 is the PlayStation 3 emulator. Pick the folder that holds rpcs3.exe and the app reads the trophies you earn there from the files on this PC. No account, and nothing is sent anywhere.",
+                InputLabel: "The folder that holds rpcs3.exe", Validates: true, PicksFolder: true),
+        ],
         _ => [],
     };
 
@@ -120,6 +130,20 @@ public partial class WelcomeWindow : Window
         SteamButton.Visibility = _settings.IsConfigured ? Visibility.Collapsed : Visibility.Visible;
         XboxButton.Visibility = _settings.IsXboxConfigured ? Visibility.Collapsed : Visibility.Visible;
         PsnButton.Visibility = _settings.IsPsnConfigured ? Visibility.Collapsed : Visibility.Visible;
+        Rpcs3Button.Visibility = _settings.IsRpcs3Configured ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void Rpcs3Button_Click(object sender, RoutedEventArgs e) => Begin(WelcomeChoice.Rpcs3);
+
+    /// <summary>The ordinary folder picker; whatever it returns lands in the box, where it can still be edited.</summary>
+    private void BrowseButton_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "Choose the folder that holds rpcs3.exe" };
+        var current = InputBox.Text.Trim();
+        if (current.Length > 0 && System.IO.Directory.Exists(current)) dialog.InitialDirectory = current;
+        if (dialog.ShowDialog(this) != true) return;
+        InputBox.Text = dialog.FolderName;
+        MessageBox_.Visibility = Visibility.Collapsed;
     }
 
     private void SteamButton_Click(object sender, RoutedEventArgs e) => Begin(WelcomeChoice.Steam);
@@ -240,6 +264,7 @@ public partial class WelcomeWindow : Window
             WelcomeChoice.Steam => "Steam",
             WelcomeChoice.Xbox => "Xbox",
             WelcomeChoice.PlayStation => "PlayStation",
+            WelcomeChoice.Rpcs3 => "RPCS3",
             _ => "That platform",
         };
         DoneHeadline.Text = $"{name} connected";
@@ -249,9 +274,10 @@ public partial class WelcomeWindow : Window
 
         AddAnotherLabel.Visibility = remaining.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         AddAnotherGrid.Visibility = remaining.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        var (first, second) = AddButtonChoices(remaining);
+        var (first, second, third) = AddButtonChoices(remaining);
         ConfigureAddButton(AddFirstButton, first);
         ConfigureAddButton(AddSecondButton, second);
+        ConfigureAddButton(AddThirdButton, third);
 
         Show(Panel.Done);
     }
@@ -269,10 +295,15 @@ public partial class WelcomeWindow : Window
     /// the label switch's catch-all named it PlayStation, and clicking it ran <c>Begin(Skipped)</c>
     /// whose step list is empty, so <c>RenderStep</c> indexed [0] and crashed the app.
     /// </remarks>
-    internal static (WelcomeChoice? First, WelcomeChoice? Second) AddButtonChoices(
+    /// <para>
+    /// Three buttons since 0.55.15: with four platforms, three can remain after the first. The
+    /// rule is unchanged, and the same trap applies to the third slot as to the second.
+    /// </para>
+    internal static (WelcomeChoice? First, WelcomeChoice? Second, WelcomeChoice? Third) AddButtonChoices(
         IReadOnlyList<WelcomeChoice> remaining) =>
         (remaining.Count > 0 ? remaining[0] : null,
-         remaining.Count > 1 ? remaining[1] : null);
+         remaining.Count > 1 ? remaining[1] : null,
+         remaining.Count > 2 ? remaining[2] : null);
 
     /// <summary>
     /// The platforms still worth offering. Reads the saved connection flags rather than tracking
@@ -284,6 +315,7 @@ public partial class WelcomeWindow : Window
         if (!settings.IsConfigured) remaining.Add(WelcomeChoice.Steam);
         if (!settings.IsXboxConfigured) remaining.Add(WelcomeChoice.Xbox);
         if (!settings.IsPsnConfigured) remaining.Add(WelcomeChoice.PlayStation);
+        if (!settings.IsRpcs3Configured) remaining.Add(WelcomeChoice.Rpcs3);
         return remaining;
     }
 
@@ -305,6 +337,7 @@ public partial class WelcomeWindow : Window
             WelcomeChoice.Steam => "Steam",
             WelcomeChoice.Xbox => "Xbox",
             WelcomeChoice.PlayStation => "PlayStation",
+            WelcomeChoice.Rpcs3 => "RPCS3",
             _ => "",
         };
     }
@@ -341,6 +374,7 @@ public partial class WelcomeWindow : Window
         InputLabel.Visibility = wantsInput ? Visibility.Visible : Visibility.Collapsed;
         InputBox.Visibility = wantsInput ? Visibility.Visible : Visibility.Collapsed;
         InputBox.Text = "";
+        BrowseButton.Visibility = step.PicksFolder ? Visibility.Visible : Visibility.Collapsed;
         if (wantsInput) InputBox.Focus();
 
         NextButton.Content = step.OffersXboxRealtime ? "Set it up"
@@ -396,4 +430,5 @@ public enum WelcomeChoice
     Steam,
     Xbox,
     PlayStation,
+    Rpcs3,
 }
