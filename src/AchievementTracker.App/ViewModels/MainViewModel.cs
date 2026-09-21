@@ -101,6 +101,21 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             liveAch.IsLiveFiltering = true;
         }
 
+        // "Hide platforms that are not set up" (0.55.10): Xbox and PlayStation own their
+        // IsConfigured flags, so their tabs' visibility is re-announced from here.
+        Xbox.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName != nameof(XboxViewModel.IsConfigured)) return;
+            OnPropertyChanged(nameof(IsXboxTabVisible));
+            AnnouncePlatformTabsChanged();
+        };
+        Psn.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName != nameof(PsnViewModel.IsConfigured)) return;
+            OnPropertyChanged(nameof(IsPsnTabVisible));
+            AnnouncePlatformTabsChanged();
+        };
+
         // Keeps the "last refresh" ages in the status bar honest as time passes.
         // One-second ticks so the sub-minute seconds display counts truthfully
         // (owner request, 0.46.12); each tick is three tiny string formats, and the
@@ -218,6 +233,8 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         // Start with Windows (0.54.54) rides the same two moments: startup heals the registered
         // path to this executable, and a Save applies the choice. A Debug build does nothing.
         WindowsStartup.Apply(_settings.StartWithWindows);
+        // The same moments again (0.55.10): startup, a full reload and an app-only Save.
+        HideUnconfiguredPlatforms = _settings.HideUnconfiguredPlatforms;
     }
 
     public ObservableCollection<GameItemViewModel> Games { get; } = [];
@@ -292,6 +309,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     private string steamServiceOutageText = "";
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsSteamTabVisible))]
     private bool isConfigured;
 
     [ObservableProperty]
@@ -481,10 +499,14 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         // Each initializer keeps its existing request behavior; only the waits
         // are concurrent instead of Steam -> Xbox -> PlayStation sequential.
         var startupTimer = System.Diagnostics.Stopwatch.StartNew();
-        await ConcurrentStartup.RunAsync(
+        var startup = ConcurrentStartup.RunAsync(
             () => InitThenHealRecapsAsync("PlayStation", () => Psn.InitializeAsync(_settings, _cache)),
             () => InitThenHealRecapsAsync("Xbox", () => Xbox.InitializeAsync(_settings, _cache)),
             () => InitThenHealRecapsAsync("Steam", InitializeSteamAsync));
+        // Every initializer sets its IsConfigured before its first await, so all three have
+        // answered by the time RunAsync returns its task; the tabs can settle now (0.55.10).
+        SettlePlatformTabs();
+        await startup;
         DiagnosticLog.Current.WritePerf("Application", "Startup.Initialize", startupTimer.Elapsed);
 
         // Owner-reported 3 August 2026: the restored card read "All time 0 / 0" with a blank
@@ -947,6 +969,54 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     /// </summary>
     [ObservableProperty]
     private bool hasNoPlatformConnected;
+
+    /// <summary>
+    /// "Hide platforms that are not set up" (0.55.10, owner request 21 September 2026; default
+    /// off, and off is exactly the app before the option existed). On, a platform that is not
+    /// connected loses its MAIN tab only: Stats and Recap stay, and Stats keeps showing cached
+    /// data. The rule itself is <see cref="PlatformTabVisibility"/>.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsSteamTabVisible), nameof(IsXboxTabVisible), nameof(IsPsnTabVisible))]
+    private bool hideUnconfiguredPlatforms;
+
+    public bool IsSteamTabVisible => PlatformTabVisibility.ShowTab(HideUnconfiguredPlatforms, IsConfigured);
+    public bool IsXboxTabVisible => PlatformTabVisibility.ShowTab(HideUnconfiguredPlatforms, Xbox.IsConfigured);
+    public bool IsPsnTabVisible => PlatformTabVisibility.ShowTab(HideUnconfiguredPlatforms, Psn.IsConfigured);
+
+    /// <summary>The Get started tab: shown only while the option has hidden all three platform tabs.</summary>
+    public bool IsGetStartedTabVisible => PlatformTabVisibility.ShowGetStarted(
+        HideUnconfiguredPlatforms, IsConfigured, Xbox.IsConfigured, Psn.IsConfigured);
+
+    /// <summary>
+    /// Raised when a platform tab may have appeared or gone, so the window can move the
+    /// selection off a tab that was just hidden. Held back until startup has asked all three
+    /// platforms whether they are configured: each answers synchronously but one after another,
+    /// and resolving in between would land a Steam + PlayStation user on PlayStation.
+    /// </summary>
+    internal event Action? PlatformTabsChanged;
+
+    private bool _platformTabsSettled;
+
+    internal int ResolveSelectedTab(int selected) => PlatformTabVisibility.ResolveSelection(
+        selected, HideUnconfiguredPlatforms, IsConfigured, Xbox.IsConfigured, Psn.IsConfigured);
+
+    partial void OnHideUnconfiguredPlatformsChanged(bool value) => AnnouncePlatformTabsChanged();
+
+    partial void OnIsConfiguredChanged(bool value) => AnnouncePlatformTabsChanged();
+
+    /// <summary>Startup's "all three have answered" moment; internal so a check can reach it.</summary>
+    internal void SettlePlatformTabs()
+    {
+        _platformTabsSettled = true;
+        PlatformTabsChanged?.Invoke();
+    }
+
+    private void AnnouncePlatformTabsChanged()
+    {
+        OnPropertyChanged(nameof(IsGetStartedTabVisible));
+        if (_platformTabsSettled) PlatformTabsChanged?.Invoke();
+    }
 
     /// <summary>
     /// Whether the welcome should appear on its own. Static and settings-only on purpose: this

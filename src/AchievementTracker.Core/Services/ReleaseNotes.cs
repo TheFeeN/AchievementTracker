@@ -164,6 +164,21 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.55.10 — "Hide platforms that are not set up" (owner request 21 September 2026, built
+        // on his "Yes, build it" the same day), and the Steam connect overlay moved into its tab.
+        new ReleaseNote(
+            "0.55.10",
+            new DateOnly(2026, 9, 21),
+            Features:
+            [
+                new NoteItem("New Settings option, \"Hide platforms that are not set up\": only the platforms you have connected get a tab. Off by default.", InTesting: true),
+            ],
+            Fixes:
+            [
+                new NoteItem("The \"Connect your Steam account\" prompt no longer covers the whole window, so Xbox and PlayStation work without Steam set up.", InTesting: true),
+            ],
+            Improvements: []),
+
         // 0.55.9 — per-stage timing inside the Xbox library sync (owner request queued
         // 14 August 2026, started on his "Let's do 1 and 2", 20 September 2026).
         new ReleaseNote(

@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.9`, 20 September 2026.**
+**Latest build: `0.55.10`, 21 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,24 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.10`) **Hide the platforms you do not use**
+
+  Settings has a new Platforms section with one option, "Hide platforms that are not set
+  up". Turn it on and only the platforms you have connected get a tab: someone who only
+  uses Steam sees Steam, Stats and Recap. Stats and Recap always stay, and Stats keeps
+  showing anything already saved. A tab comes back as soon as you connect its account, and
+  if the tab you are looking at goes away because you disconnected it, the app moves you to
+  the first one that is left. With nothing connected at all, a Get started tab takes the
+  platforms' place, with a Run setup button that reopens the first-run guide and an Open
+  Settings button. The option is off by default, and off looks exactly as the app did
+  before, with one exception described next.
+
+  The "Connect your Steam account" prompt used to cover the whole window whenever Steam
+  was not set up, top bar and other tabs included, so someone with only Xbox or PlayStation
+  connected could not reach their own tab. It now covers the Steam tab only, the way the
+  Xbox and PlayStation prompts always have. This applies whether the new option is on or
+  off.
 
 - (`0.55.9`) **The log says which part of an Xbox sync was slow**
 

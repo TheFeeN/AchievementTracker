@@ -129,6 +129,7 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
             StartWithWindowsNote.Visibility = Visibility.Visible;
         }
         CloseToTrayBox.IsChecked = settings.CloseToTray;
+        HideUnconfiguredPlatformsBox.IsChecked = settings.HideUnconfiguredPlatforms;
         UpdateFolderBox.Text = settings.UpdateFolder ?? "";
         RefreshUpdateFolderStatus();
         if (!WindowsStartup.IsPublishedBuild) UpdateFolderNote.Visibility = Visibility.Visible;
@@ -912,6 +913,7 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
         if (WindowsStartup.IsPublishedBuild)
             _settings.StartWithWindows = StartWithWindowsBox.IsChecked == true;
         _settings.CloseToTray = CloseToTrayBox.IsChecked == true;
+        _settings.HideUnconfiguredPlatforms = HideUnconfiguredPlatformsBox.IsChecked == true;
         _settings.UpdateFolder = string.IsNullOrWhiteSpace(UpdateFolderBox.Text) ? null : UpdateFolderBox.Text.Trim();
         _settings.ScreenshotFolder = string.IsNullOrWhiteSpace(ScreenshotFolderBox.Text)
             ? null

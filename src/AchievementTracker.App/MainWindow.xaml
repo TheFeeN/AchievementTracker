@@ -130,7 +130,11 @@
                  directly and the other two go through their child view models. Presentation
                  only: every binding reuses presence state the platform already maintains for
                  its Now playing banner, so no extra API traffic is introduced. -->
-            <TabItem AutomationProperties.Name="Steam">
+            <!-- Each platform tab's Visibility follows "Hide platforms that are not set up"
+                 (0.55.10). A hidden tab is COLLAPSED, never removed, so every SelectedIndex
+                 below and in the code-behind keeps meaning the same tab. -->
+            <TabItem AutomationProperties.Name="Steam"
+                     Visibility="{Binding IsSteamTabVisible, Converter={StaticResource BoolToVis}}">
                 <TabItem.Header>
                     <!-- Composed header content inherits fonts from the TabItem's logical tree,
                          not the template ContentPresenter's TextElement values, so the emphasis
@@ -417,10 +421,32 @@
                             </Grid>
                         </Grid>
                     </Border>
+
+                    <!-- Steam connect overlay. Until 0.55.10 this sat at the window root and
+                         covered the top bar, every tab and the status bar whenever Steam was not
+                         set up, so an Xbox-only or PlayStation-only user could not reach their
+                         own tab. It now covers the Steam tab only, as the Xbox and PlayStation
+                         overlays always have (owner decision, 21 September 2026). -->
+                    <Border Grid.Row="0" Grid.RowSpan="2" Grid.ColumnSpan="2" Background="{DynamicResource Scrim}"
+                            Visibility="{Binding IsConfigured, Converter={StaticResource InvBoolToVis}}">
+                        <Border Background="{DynamicResource BgPanel}" CornerRadius="10" Padding="30"
+                                HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="520">
+                            <StackPanel>
+                                <TextBlock Text="Connect your Steam account" FontSize="20" FontWeight="Bold"
+                                           Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,10" />
+                                <TextBlock Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,16"
+                                           Text="You'll need a free Steam Web API key and your profile URL or SteamID. The Settings window walks you through both. It takes about two minutes. Xbox can be connected there too." />
+                                <Button Content="Open Settings" Style="{StaticResource ActionButton}" FontSize="14"
+                                        Padding="16,8" HorizontalAlignment="Left"
+                                        Command="{Binding OpenSettingsCommand}" />
+                            </StackPanel>
+                        </Border>
+                    </Border>
                 </Grid>
             </TabItem>
 
-            <TabItem AutomationProperties.Name="Xbox">
+            <TabItem AutomationProperties.Name="Xbox"
+                     Visibility="{Binding IsXboxTabVisible, Converter={StaticResource BoolToVis}}">
                 <TabItem.Header>
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Text="Xbox" FontSize="14" FontWeight="Bold" VerticalAlignment="Center" />
@@ -712,7 +738,8 @@
                 </Grid>
             </TabItem>
 
-            <TabItem AutomationProperties.Name="PlayStation">
+            <TabItem AutomationProperties.Name="PlayStation"
+                     Visibility="{Binding IsPsnTabVisible, Converter={StaticResource BoolToVis}}">
                 <TabItem.Header>
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Text="PlayStation" FontSize="14" FontWeight="Bold" VerticalAlignment="Center" />
@@ -1676,6 +1703,37 @@
                     </Grid>
                 </Grid>
             </TabItem>
+
+            <!-- Get started (0.55.10): stands in for the platform tabs when "Hide platforms that
+                 are not set up" has hidden all three. LAST on purpose (owner pick 2 of three
+                 mocks, 21 September 2026), so the five tabs before it keep their positions; the
+                 window selects it at launch. "Run setup" leads (his pick) and reopens the
+                 first-run wizard. It goes away as soon as one platform connects. -->
+            <TabItem x:Name="GetStartedTab" AutomationProperties.Name="Get started"
+                     Visibility="{Binding IsGetStartedTabVisible, Converter={StaticResource BoolToVis}}">
+                <TabItem.Header>
+                    <TextBlock Text="Get started" FontSize="14" FontWeight="Bold" VerticalAlignment="Center" />
+                </TabItem.Header>
+                <Border Background="{DynamicResource BgPanel}" CornerRadius="10" Padding="30"
+                        HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="520">
+                    <StackPanel>
+                        <TextBlock Text="Set up your first platform" FontSize="20" FontWeight="Bold"
+                                   Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,10" />
+                        <TextBlock Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,16"
+                                   Text="Connect Steam, Xbox or PlayStation and its tab appears here." />
+                        <StackPanel Orientation="Horizontal">
+                            <Button Content="Run setup" Style="{StaticResource ActionButton}" FontSize="14"
+                                    FontWeight="SemiBold" Padding="16,8" Margin="0,0,8,0"
+                                    Foreground="{DynamicResource Accent}" BorderBrush="{DynamicResource Accent}"
+                                    AutomationProperties.Name="Run setup"
+                                    Command="{Binding StartOnboardingCommand}" />
+                            <Button Content="Open Settings" Style="{StaticResource ActionButton}" FontSize="14"
+                                    Padding="16,8"
+                                    Command="{Binding OpenSettingsCommand}" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </TabItem>
         </TabControl>
 
         <!-- Unlock history: the full cached account history across all three platforms,
@@ -1935,23 +1993,6 @@
                     </TextBlock>
                 </Grid>
             </DockPanel>
-        </Border>
-
-        <!-- First-run overlay (Steam) -->
-        <Border Grid.Row="0" Grid.RowSpan="3" Background="{DynamicResource Scrim}"
-                Visibility="{Binding IsConfigured, Converter={StaticResource InvBoolToVis}}">
-            <Border Background="{DynamicResource BgPanel}" CornerRadius="10" Padding="30"
-                    HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="520">
-                <StackPanel>
-                    <TextBlock Text="Connect your Steam account" FontSize="20" FontWeight="Bold"
-                               Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,10" />
-                    <TextBlock Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,16"
-                               Text="You'll need a free Steam Web API key and your profile URL or SteamID. The Settings window walks you through both. It takes about two minutes. Xbox can be connected there too." />
-                    <Button Content="Open Settings" Style="{StaticResource ActionButton}" FontSize="14"
-                            Padding="16,8" HorizontalAlignment="Left"
-                            Command="{Binding OpenSettingsCommand}" />
-                </StackPanel>
-            </Border>
         </Border>
 
         <!-- Settings drawer (owner request, 31 July 2026): the settings panel slides

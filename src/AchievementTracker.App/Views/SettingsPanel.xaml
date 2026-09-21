@@ -254,6 +254,23 @@
                                        MinWidth="44" Margin="10,0,0,0" VerticalAlignment="Center" />
                         </StackPanel>
 
+                        <!-- Hide platforms that are not set up (0.55.10, owner request 21 September 2026;
+                             placement B of three mocks: its own section between Interface and Startup,
+                             wording and hint line as mocked). Default off. -->
+                        <TextBlock Text="Platforms" FontSize="18" FontWeight="Bold"
+                                   Foreground="{DynamicResource TextPrimary}" Margin="0,12,0,16" />
+                        <CheckBox x:Name="HideUnconfiguredPlatformsBox" Margin="0,0,0,4"
+                                  Foreground="{DynamicResource TextPrimary}"
+                                  AutomationProperties.Name="Hide platforms that are not set up">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Hide platforms that are not set up" />
+                                <TextBlock Style="{StaticResource HelpGlyph}"
+                                           ToolTip="Hides the main tab of every platform you have not connected, so someone who only uses Steam sees Steam, Stats and Recap. Stats and Recap always stay, and Stats keeps showing anything already saved. With nothing connected, a Get started tab takes the platforms' place." />
+                            </StackPanel>
+                        </CheckBox>
+                        <TextBlock Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,12"
+                                   Text="Tabs come back when you connect the account." />
+
                         <!-- Start with Windows (0.54.54, owner request 14 September 2026; placement C of
                              three mocks, 15 September). A published build registers its own path under
                              the user's Run key; a Debug build shows the box disabled with the note. -->

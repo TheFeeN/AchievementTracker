@@ -799,6 +799,15 @@ public partial class MainWindow : Window
             }
         };
 
+        // "Hide platforms that are not set up" (0.55.10): a collapsed TabItem stays selected in
+        // WPF, showing its content under a strip with nothing lit, so the selection is moved
+        // off a tab the moment it is hidden. With the option off this never moves anything.
+        viewModel.PlatformTabsChanged += () =>
+        {
+            var resolved = viewModel.ResolveSelectedTab(PlatformTabs.SelectedIndex);
+            if (resolved != PlatformTabs.SelectedIndex) PlatformTabs.SelectedIndex = resolved;
+        };
+
         // A new card always replaces whatever the tab was showing — including a temporary
         // sample — so the tab can never present a stale card as the latest session.
         viewModel.Stats.LastSessionArrived += _ =>

@@ -2870,13 +2870,14 @@ internal static partial class Program
         // string exemption on 1 Aug 2026 when it gained the composed recap-dot
         // header. On 2 Aug 2026 the recap moved to its OWN tab and took the dot with
         // it, so Recap is now the composed one and Stats keeps a composed header for
-        // its explicit emphasis. Five tabs, all named.
+        // its explicit emphasis. Five tabs, all named. Six since 0.55.10: Get started,
+        // LAST so the five before it keep their positions.
         var names = document.Descendants(presentation + "TabItem")
             .Select(tab => tab.Attribute("AutomationProperties.Name")?.Value)
             .Where(name => name is not null)
             .ToArray();
-        Equal(5, names.Length);
-        True(names.SequenceEqual(new[] { "Steam", "Xbox", "PlayStation", "Stats", "Recap" }));
+        Equal(6, names.Length);
+        True(names.SequenceEqual(new[] { "Steam", "Xbox", "PlayStation", "Stats", "Recap", "Get started" }));
 
         await RunOnStaAsync(() =>
         {
@@ -8667,9 +8668,9 @@ internal static partial class Program
         // subject — left the pin satisfied by the Xbox or PlayStation copy. Slice the
         // Steam TabItem (the first tab; it ends where the Xbox tab begins).
         var steamTabStart = mainWindow.IndexOf(
-            "<TabItem AutomationProperties.Name=\"Steam\">", StringComparison.Ordinal);
+            "<TabItem AutomationProperties.Name=\"Steam\"", StringComparison.Ordinal);
         var steamTabEnd = mainWindow.IndexOf(
-            "<TabItem AutomationProperties.Name=\"Xbox\">", StringComparison.Ordinal);
+            "<TabItem AutomationProperties.Name=\"Xbox\"", StringComparison.Ordinal);
         True(steamTabStart >= 0 && steamTabEnd > steamTabStart);
         True(mainWindow[steamTabStart..steamTabEnd].Contains(
             "Command=\"{Binding RefreshGameCommand}\"", StringComparison.Ordinal));
@@ -8957,9 +8958,9 @@ internal static partial class Program
         // unique automation name, because the Xbox slice alone still holds the
         // connect-overlay CTA's copy of the same Command.
         var xboxTabStart = mainWindow.IndexOf(
-            "<TabItem AutomationProperties.Name=\"Xbox\">", StringComparison.Ordinal);
+            "<TabItem AutomationProperties.Name=\"Xbox\"", StringComparison.Ordinal);
         var xboxTabEnd = mainWindow.IndexOf(
-            "<TabItem AutomationProperties.Name=\"PlayStation\">", StringComparison.Ordinal);
+            "<TabItem AutomationProperties.Name=\"PlayStation\"", StringComparison.Ordinal);
         True(xboxTabStart >= 0 && xboxTabEnd > xboxTabStart);
         var xboxTab = mainWindow[xboxTabStart..xboxTabEnd];
         True(xboxTab.Contains("Visibility=\"{Binding HasConnectionAlert", StringComparison.Ordinal));

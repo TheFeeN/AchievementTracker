@@ -536,6 +536,7 @@ internal static partial class Program
             ("The recap card follows the palette, light or dark, and redraws after a colour change", CheckRecapCardFollowsPaletteAsync),
             ("Among several active Xbox titles the newest confirmed arrival is primary, and a one-read flap never flips it", CheckXboxPrimaryTitleRuleAsync),
             ("A second confirmed Xbox title offers the choice once, and the owner's pick pins the primary while both are listed", CheckXboxWhichGameChoiceAsync),
+            ("Hide platforms that are not set up hides only unconfigured main tabs, is off by default, and the Steam prompt stays in its tab", CheckHideUnconfiguredPlatformsAsync),
         };
 
         foreach (var check in checks)
@@ -6431,9 +6432,14 @@ internal static partial class Program
     private static async Task CheckSteamPlaytimeFollowsPlayAsync()
     {
         const string account = "76561190000000000";
+        // 1 January 2100. The row is first advanced to the real "now" when the game starts, and
+        // AdvanceActivity only moves forward, so Steam's stamp must be later than any clock this
+        // runs under. It was 1790000000 (0.55.8), which the clock passed on 21 September 2026 at
+        // 15:13 BST, turning this check red with no code change.
+        const long lastPlayed = 4102444800;
         static string Owned(int wardogs, int bystander) =>
             "{\"response\":{\"game_count\":2,\"games\":[" +
-            $"{{\"appid\":440,\"name\":\"WARDOGS\",\"playtime_forever\":{wardogs},\"rtime_last_played\":1790000000}}," +
+            $"{{\"appid\":440,\"name\":\"WARDOGS\",\"playtime_forever\":{wardogs},\"rtime_last_played\":{lastPlayed}}}," +
             $"{{\"appid\":570,\"name\":\"Bystander\",\"playtime_forever\":{bystander}}}]}}}}";
 
         await WithCacheAsync(async cache =>
@@ -6461,7 +6467,7 @@ internal static partial class Program
             await WaitUntilAsync(() => played.PlaytimeMinutes == 708);
             Equal("11.8 h total", HeaderPlaytime.TotalLine(played.PlaytimeMinutes));
             Equal("11.8 h played", played.PlaytimeText);
-            Equal(1790000000L, played.LastPlayedUnix);
+            Equal(lastPlayed, played.LastPlayedUnix);
             lock (raised)
             {
                 True(raised.Contains(nameof(GameItemViewModel.PlaytimeText)));
@@ -13884,7 +13890,7 @@ internal static partial class Program
         // the Phase 2 launch-boundary check — a correction to the sweep record, which
         // said nothing guarded the collective.)
         var psnTabStart = mainXaml.IndexOf(
-            "<TabItem AutomationProperties.Name=\"PlayStation\">", StringComparison.Ordinal);
+            "<TabItem AutomationProperties.Name=\"PlayStation\"", StringComparison.Ordinal);
         var psnTabEnd = mainXaml.IndexOf(
             "<TabItem x:Name=\"StatsTab\"", StringComparison.Ordinal);
         True(psnTabStart >= 0 && psnTabEnd > psnTabStart);
@@ -20007,6 +20013,161 @@ internal static partial class Program
         var settingsCode = File.ReadAllText(Path.Combine(appRoot, "Views", "SettingsPanel.xaml.cs"));
         True(settingsCode.Contains("CloseToTrayBox.IsChecked = settings.CloseToTray;", StringComparison.Ordinal));
         True(settingsCode.Contains("_settings.CloseToTray = CloseToTrayBox.IsChecked == true;", StringComparison.Ordinal));
+    }
+
+    // 0.55.10 — owner request 21 September 2026: "if someone only has Steam, then it hides Xbox,
+    // Playstation etc", then "make it a toggle in the settings rather than the default". His
+    // decisions: default OFF and off is exactly the old app; only MAIN tabs hide; Stats and Recap
+    // always stay; with nothing connected a Get started tab (LAST, his pick 2) offers "Run setup"
+    // first and "Open Settings"; its own Platforms section between Interface and Startup. Found
+    // on the way and fixed on his word: the Steam connect overlay covered the WHOLE window. The
+    // rule is pure and driven through every combination; the view model half drives the real
+    // flags and the settle gate; the wiring half pins the XAML.
+    private static async Task CheckHideUnconfiguredPlatformsAsync()
+    {
+        // The setting: default off, survives a round trip, and is app-only (no platform reload).
+        True(JsonSerializer.Deserialize<AppSettings>("{}")?.HideUnconfiguredPlatforms == false);
+        True(JsonSerializer.Deserialize<AppSettings>(
+            JsonSerializer.Serialize(new AppSettings { HideUnconfiguredPlatforms = true }))?.HideUnconfiguredPlatforms == true);
+        True(SettingsChange.AppOnlyFields.Contains(nameof(AppSettings.HideUnconfiguredPlatforms)));
+
+        // Off: every tab shows, no Get started, and no selection ever moves, whatever is configured.
+        foreach (var steam in (bool[])[false, true])
+        foreach (var xbox in (bool[])[false, true])
+        foreach (var psn in (bool[])[false, true])
+        {
+            True(PlatformTabVisibility.ShowTab(false, steam));
+            True(!PlatformTabVisibility.ShowGetStarted(false, steam, xbox, psn));
+            for (var selected = 0; selected <= PlatformTabVisibility.RecapIndex; selected++)
+                Equal(selected, PlatformTabVisibility.ResolveSelection(selected, false, steam, xbox, psn));
+            // Get started cannot be shown while off, so a selection left there goes home.
+            Equal(PlatformTabVisibility.SteamIndex,
+                PlatformTabVisibility.ResolveSelection(PlatformTabVisibility.GetStartedIndex, false, steam, xbox, psn));
+        }
+
+        // On: a tab shows exactly when its platform is configured; Get started only when none is.
+        True(PlatformTabVisibility.ShowTab(true, true));
+        True(!PlatformTabVisibility.ShowTab(true, false));
+        True(PlatformTabVisibility.ShowGetStarted(true, false, false, false));
+        True(!PlatformTabVisibility.ShowGetStarted(true, true, false, false));
+        True(!PlatformTabVisibility.ShowGetStarted(true, false, true, false));
+        True(!PlatformTabVisibility.ShowGetStarted(true, false, false, true));
+        // A hidden selection moves to the first platform still shown, in tab order...
+        Equal(1, PlatformTabVisibility.ResolveSelection(0, true, false, true, true));
+        Equal(2, PlatformTabVisibility.ResolveSelection(0, true, false, false, true));
+        Equal(0, PlatformTabVisibility.ResolveSelection(2, true, true, true, false));
+        // ...a shown one stays put, Stats and Recap always do...
+        Equal(1, PlatformTabVisibility.ResolveSelection(1, true, false, true, true));
+        Equal(3, PlatformTabVisibility.ResolveSelection(3, true, false, false, false));
+        Equal(4, PlatformTabVisibility.ResolveSelection(4, true, false, false, false));
+        // ...nothing configured lands on Get started, and Get started retiring lands on the platform.
+        Equal(5, PlatformTabVisibility.ResolveSelection(0, true, false, false, false));
+        Equal(1, PlatformTabVisibility.ResolveSelection(5, true, false, true, false));
+
+        await RunOnDispatcherAsync(async () =>
+        {
+            await using var vm = new MainViewModel();
+            var raised = 0;
+            vm.PlatformTabsChanged += () => raised++;
+            var changed = new List<string?>();
+            vm.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+
+            // Off (the default): everything shows.
+            True(vm.IsSteamTabVisible && vm.IsXboxTabVisible && vm.IsPsnTabVisible && !vm.IsGetStartedTabVisible);
+
+            // Before startup settles, the three platforms answer one after another and the window
+            // must NOT be told: resolving in between lands a Steam + PlayStation user on PlayStation.
+            vm.HideUnconfiguredPlatforms = true;
+            vm.Psn.IsConfigured = true;
+            vm.IsConfigured = true;
+            Equal(0, raised);
+            vm.SettlePlatformTabs();
+            Equal(1, raised);
+            Equal(0, vm.ResolveSelectedTab(0));
+            True(vm.IsSteamTabVisible && !vm.IsXboxTabVisible && vm.IsPsnTabVisible && !vm.IsGetStartedTabVisible);
+            True(changed.Contains(nameof(MainViewModel.IsSteamTabVisible)));
+            True(changed.Contains(nameof(MainViewModel.IsPsnTabVisible)));
+            True(changed.Contains(nameof(MainViewModel.IsGetStartedTabVisible)));
+
+            // After it, every change is announced: Xbox connecting brings its tab back...
+            changed.Clear();
+            vm.Xbox.IsConfigured = true;
+            Equal(2, raised);
+            True(vm.IsXboxTabVisible);
+            True(changed.Contains(nameof(MainViewModel.IsXboxTabVisible)));
+            // ...Steam disconnecting while selected moves the selection to Xbox...
+            vm.IsConfigured = false;
+            Equal(3, raised);
+            Equal(1, vm.ResolveSelectedTab(0));
+            // ...and the last platform going leaves Get started.
+            vm.Xbox.IsConfigured = false;
+            vm.Psn.IsConfigured = false;
+            True(vm.IsGetStartedTabVisible);
+            Equal(5, vm.ResolveSelectedTab(2));
+            // Switching the option off brings all three back and retires Get started.
+            vm.HideUnconfiguredPlatforms = false;
+            True(vm.IsSteamTabVisible && vm.IsXboxTabVisible && vm.IsPsnTabVisible && !vm.IsGetStartedTabVisible);
+            Equal(0, vm.ResolveSelectedTab(5));
+        });
+
+        // The wiring. Tabs are collapsed, never removed, and Get started is LAST, so the
+        // SelectedIndex 0/1/2 the status bar and the toasts use still mean the same tabs.
+        var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var xaml = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml"));
+        int At(string needle) => xaml.IndexOf(needle, StringComparison.Ordinal);
+        var steamTab = At("<TabItem AutomationProperties.Name=\"Steam\"");
+        var xboxTab = At("<TabItem AutomationProperties.Name=\"Xbox\"");
+        var psnTab = At("<TabItem AutomationProperties.Name=\"PlayStation\"");
+        var statsTab = At("<TabItem x:Name=\"StatsTab\"");
+        var recapTab = At("<TabItem x:Name=\"RecapTab\"");
+        var getStartedTab = At("<TabItem x:Name=\"GetStartedTab\"");
+        True(steamTab >= 0 && steamTab < xboxTab && xboxTab < psnTab && psnTab < statsTab
+            && statsTab < recapTab && recapTab < getStartedTab && getStartedTab < At("</TabControl>"));
+        Equal(6, System.Text.RegularExpressions.Regex.Matches(xaml[steamTab..At("</TabControl>")], "<TabItem[ >]").Count);
+        True(xaml[steamTab..xboxTab].Contains("Visibility=\"{Binding IsSteamTabVisible, Converter={StaticResource BoolToVis}}\">", StringComparison.Ordinal));
+        True(xaml[xboxTab..psnTab].Contains("Visibility=\"{Binding IsXboxTabVisible, Converter={StaticResource BoolToVis}}\">", StringComparison.Ordinal));
+        True(xaml[psnTab..statsTab].Contains("Visibility=\"{Binding IsPsnTabVisible, Converter={StaticResource BoolToVis}}\">", StringComparison.Ordinal));
+        var getStarted = xaml[getStartedTab..At("</TabControl>")];
+        True(getStarted.Contains("Visibility=\"{Binding IsGetStartedTabVisible, Converter={StaticResource BoolToVis}}\">", StringComparison.Ordinal));
+        True(getStarted.Contains("Text=\"Set up your first platform\"", StringComparison.Ordinal));
+        // "Run setup" leads (his pick) and reopens the wizard; "Open Settings" follows.
+        var runSetup = getStarted.IndexOf("Content=\"Run setup\"", StringComparison.Ordinal);
+        var openSettings = getStarted.IndexOf("Content=\"Open Settings\"", StringComparison.Ordinal);
+        True(runSetup >= 0 && openSettings > runSetup);
+        True(getStarted.Contains("Command=\"{Binding StartOnboardingCommand}\"", StringComparison.Ordinal));
+        True(getStarted.Contains("Command=\"{Binding OpenSettingsCommand}\"", StringComparison.Ordinal));
+        // Stats and Recap carry no such binding: they always stay.
+        True(!xaml[statsTab..getStartedTab].Contains("TabVisible", StringComparison.Ordinal));
+
+        // The Steam connect overlay lives INSIDE the Steam tab now, exactly once, and nothing at
+        // the window root covers the other platforms when Steam is not set up.
+        Equal(1, System.Text.RegularExpressions.Regex.Matches(xaml, "Text=\"Connect your Steam account\"").Count);
+        var steamOverlay = At("Text=\"Connect your Steam account\"");
+        True(steamOverlay > steamTab && steamOverlay < xboxTab);
+        True(!xaml[At("</TabControl>")..].Contains("Visibility=\"{Binding IsConfigured, Converter={StaticResource InvBoolToVis}}\"", StringComparison.Ordinal));
+
+        // The window moves the selection only through the rule, and only when it differs.
+        var window = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml.cs"));
+        True(window.Contains("viewModel.PlatformTabsChanged += () =>", StringComparison.Ordinal));
+        True(window.Contains("var resolved = viewModel.ResolveSelectedTab(PlatformTabs.SelectedIndex);", StringComparison.Ordinal));
+        True(window.Contains("if (resolved != PlatformTabs.SelectedIndex) PlatformTabs.SelectedIndex = resolved;", StringComparison.Ordinal));
+        // The three moments the option is read: startup, a full reload, an app-only Save.
+        var mainViewModel = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"));
+        True(mainViewModel.Contains("HideUnconfiguredPlatforms = _settings.HideUnconfiguredPlatforms;", StringComparison.Ordinal));
+        True(mainViewModel.Contains("        SettlePlatformTabs();", StringComparison.Ordinal));
+
+        // Settings: its own Platforms section between Interface and Startup, loaded and saved.
+        var settingsXaml = File.ReadAllText(Path.Combine(appRoot, "Views", "SettingsPanel.xaml"));
+        Equal(1, System.Text.RegularExpressions.Regex.Matches(settingsXaml, "x:Name=\"HideUnconfiguredPlatformsBox\"").Count);
+        var platformsHeading = settingsXaml.IndexOf("Text=\"Platforms\"", StringComparison.Ordinal);
+        var box = settingsXaml.IndexOf("x:Name=\"HideUnconfiguredPlatformsBox\"", StringComparison.Ordinal);
+        True(platformsHeading > settingsXaml.IndexOf("x:Name=\"UiScaleSlider\"", StringComparison.Ordinal));
+        True(box > platformsHeading && box < settingsXaml.IndexOf("Text=\"Startup\"", StringComparison.Ordinal));
+        True(settingsXaml.Contains("<TextBlock Text=\"Hide platforms that are not set up\" />", StringComparison.Ordinal));
+        True(settingsXaml.Contains("Text=\"Tabs come back when you connect the account.\"", StringComparison.Ordinal));
+        var settingsCode = File.ReadAllText(Path.Combine(appRoot, "Views", "SettingsPanel.xaml.cs"));
+        True(settingsCode.Contains("HideUnconfiguredPlatformsBox.IsChecked = settings.HideUnconfiguredPlatforms;", StringComparison.Ordinal));
+        True(settingsCode.Contains("_settings.HideUnconfiguredPlatforms = HideUnconfiguredPlatformsBox.IsChecked == true;", StringComparison.Ordinal));
     }
 
     // 0.55.2 — owner request 17 September 2026, once the app was public on GitHub: "have the user

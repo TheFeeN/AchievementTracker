@@ -74,6 +74,13 @@ public sealed class AppSettings
     public bool CloseToTray { get; set; }
 
     /// <summary>
+    /// Hide the main tab of every platform that is not connected (owner request,
+    /// 21 September 2026; default off, and off is exactly the app before the option existed).
+    /// Stats and Recap always stay, and Stats keeps showing cached data.
+    /// </summary>
+    public bool HideUnconfiguredPlatforms { get; set; }
+
+    /// <summary>
     /// The folder the app looks in for newer builds (owner request, 17 September 2026): where
     /// the user downloads release zips to, or unzips them. Null = not looking. Honoured by a
     /// published build; a Debug build keeps offering its staged build instead.
