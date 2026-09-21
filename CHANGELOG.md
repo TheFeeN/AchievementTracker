@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.11`, 21 September 2026.**
+**Latest build: `0.55.12`, 21 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,19 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.12`) **Groundwork for RPCS3: reading its trophy files, no change in behaviour**
+
+  The second step towards tracking trophies earned in RPCS3, the PlayStation 3 emulator.
+  The app can now read RPCS3's own trophy files from a folder on your PC: each game's
+  trophy list, which trophies are earned, and when. It only ever reads them and never
+  changes anything RPCS3 owns. Nothing in the app uses this yet, so there is nothing new
+  to see.
+
+  The app's saved data gains a set of tables for RPCS3, kept apart from PlayStation's so a
+  game you own on both never mixes. This raises the saved data's format version: the first
+  time you run this build it upgrades your data in place, keeping a backup as it always
+  does, and an older build will then refuse to open it and ask you to update.
 
 - (`0.55.11`) **Groundwork for more platforms, no change in behaviour**
 

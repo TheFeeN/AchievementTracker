@@ -1,0 +1,70 @@
+namespace AchievementTracker.Core.Rpcs3;
+
+/// <summary>
+/// Where things are inside an RPCS3 folder (0.55.12). The folder is the one holding
+/// <c>rpcs3.exe</c> and always comes from Settings, never from a guess: the owner's was still
+/// in Downloads when this was written, and it may move.
+/// </summary>
+public static class Rpcs3Install
+{
+    public const string DefaultProfile = "00000001";
+
+    /// <summary>The folder holds <c>rpcs3.exe</c>. Nothing is executed or opened to find out.</summary>
+    public static bool IsInstallFolder(string? folder) =>
+        !string.IsNullOrWhiteSpace(folder) && File.Exists(Path.Combine(folder, "rpcs3.exe"));
+
+    /// <summary>
+    /// The virtual hard disk. It sits beside <c>rpcs3.exe</c> unless <c>config\vfs.yml</c>
+    /// moves it (the owner's install has no such file, so this path is the rule and the file is
+    /// the exception). A vfs.yml that cannot be read, or that names no <c>/dev_hdd0/</c>, leaves
+    /// the default standing.
+    /// </summary>
+    public static string DevHdd0(string installFolder)
+    {
+        var fallback = Path.Combine(installFolder, "dev_hdd0");
+        var vfs = Path.Combine(installFolder, "config", "vfs.yml");
+        try
+        {
+            if (!File.Exists(vfs)) return fallback;
+            return ParseDevHdd0(File.ReadAllLines(vfs), installFolder) ?? fallback;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return fallback;
+        }
+    }
+
+    /// <summary>
+    /// The <c>/dev_hdd0/</c> line of a vfs.yml, with RPCS3's <c>$(EmulatorDir)</c> token resolved
+    /// to the install folder. Null when the file does not name one.
+    /// </summary>
+    public static string? ParseDevHdd0(IEnumerable<string> vfsLines, string installFolder)
+    {
+        const string key = "/dev_hdd0/:";
+        foreach (var raw in vfsLines)
+        {
+            var line = raw.Trim();
+            if (!line.StartsWith(key, StringComparison.Ordinal)) continue;
+            var value = line[key.Length..].Trim().Trim('"', '\'');
+            if (value.Length == 0) return null;
+            value = value.Replace("$(EmulatorDir)", installFolder.TrimEnd('\\', '/') + "/", StringComparison.Ordinal);
+            return Path.GetFullPath(value);
+        }
+        return null;
+    }
+
+    /// <summary>Profile folders under <c>dev_hdd0\home</c> that hold a trophy folder, in name order.</summary>
+    public static IReadOnlyList<string> Profiles(string installFolder)
+    {
+        var home = Path.Combine(DevHdd0(installFolder), "home");
+        if (!Directory.Exists(home)) return [];
+        return Directory.EnumerateDirectories(home)
+            .Where(profile => Directory.Exists(Path.Combine(profile, "trophy")))
+            .Select(profile => Path.GetFileName(profile))
+            .Order(StringComparer.Ordinal)
+            .ToList();
+    }
+
+    public static string TrophyRoot(string installFolder, string profile) =>
+        Path.Combine(DevHdd0(installFolder), "home", profile, "trophy");
+}

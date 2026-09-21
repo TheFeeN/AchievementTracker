@@ -11,6 +11,7 @@ using AchievementTracker.App.ViewModels;
 using AchievementTracker.Core.Models;
 using AchievementTracker.Core.Providers;
 using AchievementTracker.Core.Psn;
+using AchievementTracker.Core.Rpcs3;
 using AchievementTracker.Core.Services;
 using AchievementTracker.Core.Steam;
 using AchievementTracker.Core.Storage;
@@ -537,6 +538,7 @@ internal static partial class Program
             ("Among several active Xbox titles the newest confirmed arrival is primary, and a one-read flap never flips it", CheckXboxPrimaryTitleRuleAsync),
             ("A second confirmed Xbox title offers the choice once, and the owner's pick pins the primary while both are listed", CheckXboxWhichGameChoiceAsync),
             ("Hide platforms that are not set up hides only unconfigured main tabs, is off by default, and the Steam prompt stays in its tab", CheckHideUnconfiguredPlatformsAsync),
+            ("RPCS3 trophy files read to the verified layout, dates included, and schema v21 adds its own tables beside PlayStation's", CheckRpcs3ReaderAndSchemaAsync),
         };
 
         foreach (var check in checks)
@@ -19226,7 +19228,7 @@ internal static partial class Program
         // 0.54.52: the Xbox pane's header command reaches its own sorter; PlayStation's stays Sony's.
         True(xbox.Contains("private Task SortDlcGroups(string? groupHeader) => SortDlcAsync(SelectedGame, groupHeader, automatic: false);", StringComparison.Ordinal));
         True(psn.Contains("private void SortDlcGroups(string? groupHeader)", StringComparison.Ordinal));
-        Equal(20, CacheDb.CurrentSchemaVersion);
+        Equal(21, CacheDb.CurrentSchemaVersion);
         return Task.CompletedTask;
     }
 
@@ -19443,7 +19445,7 @@ internal static partial class Program
             True(!cache.HasPendingXboxSortOffer(xuid, title));
             True(!cache.SettleXboxSortOffers(xuid, title));
             // The Steam side still reads and writes through the same core.
-            Equal(20, CacheDb.CurrentSchemaVersion);
+            Equal(21, CacheDb.CurrentSchemaVersion);
             return Task.CompletedTask;
         }
         finally
@@ -20193,6 +20195,227 @@ internal static partial class Program
         var settingsCode = File.ReadAllText(Path.Combine(appRoot, "Views", "SettingsPanel.xaml.cs"));
         True(settingsCode.Contains("HideUnconfiguredPlatformsBox.IsChecked = settings.HideUnconfiguredPlatforms;", StringComparison.Ordinal));
         True(settingsCode.Contains("_settings.HideUnconfiguredPlatforms = HideUnconfiguredPlatformsBox.IsChecked == true;", StringComparison.Ordinal));
+    }
+
+    // 0.55.12 — RPCS3 trophy tracking, rung 2 of 7 (owner request 21 September 2026; "Yes, start
+    // building" the same day): the file reader and cache schema v21. Nothing in the app calls
+    // either yet. The files are SYNTHETIC, built byte for byte to the layout verified on his real
+    // install (docs/RPCS3-RESEARCH.md): a binary header ahead of the TROPCONF XML and padding
+    // after it; big-endian TROPUSR tables with a 16-byte entry header ahead of each entry. The
+    // timestamp leg uses HIS real value, because the unit is the fact that cost the most: a
+    // CellRtcTick is microseconds since 0001-01-01, and read as Unix microseconds every date is
+    // silently lost.
+    private static Task CheckRpcs3ReaderAndSchemaAsync()
+    {
+        // His trophy 23: 63925529818909904 = Sunday 20 September 2026 19:36:58 UTC.
+        const ulong realTick = 63925529818909904;
+        var when = Rpcs3TrophyReader.FromCellRtcTick(realTick);
+        True(when is not null);
+        Equal(new DateTime(2026, 9, 20, 19, 36, 58, DateTimeKind.Utc), when!.Value.UtcDateTime.AddTicks(-(when.Value.UtcDateTime.Ticks % TimeSpan.TicksPerSecond)));
+        Equal(DayOfWeek.Sunday, when.Value.UtcDateTime.DayOfWeek);
+        True(Rpcs3TrophyReader.FromCellRtcTick(0) is null);                  // never earned
+        True(Rpcs3TrophyReader.FromCellRtcTick(1_000_000) is null);          // year 0001: junk, not a date
+        True(Rpcs3TrophyReader.FromCellRtcTick(ulong.MaxValue) is null);     // cannot overflow
+
+        static byte[] Conf(string xml, int headerBytes = 353, int padding = 64)
+        {
+            var header = new byte[headerBytes];
+            new Random(7).NextBytes(header);
+            for (var i = 0; i < header.Length; i++) if (header[i] == (byte)'<') header[i] = 0;
+            return [.. header, .. Encoding.UTF8.GetBytes(xml), .. new byte[padding]];
+        }
+        static void U32(byte[] data, int at, uint value) => System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan(at, 4), value);
+        static void U64(byte[] data, int at, ulong value) => System.Buffers.Binary.BinaryPrimitives.WriteUInt64BigEndian(data.AsSpan(at, 8), value);
+        // The real file's shape: header 48, two table headers (type 4 then type 6), entries of
+        // entry size + 16. Type 4 contents are id/grade/pid; type 6 are id, state, 2 × u32, 2 × u64.
+        static byte[] User((int Id, bool Earned, ulong First, ulong Second)[] trophies)
+        {
+            const int gradeSize = 0x50, stateSize = 0x60;
+            var gradeAt = 48 + 2 * 32;
+            var stateAt = gradeAt + trophies.Length * (gradeSize + 16);
+            var data = new byte[stateAt + trophies.Length * (stateSize + 16)];
+            U32(data, 0, 0x818F54AD);
+            U32(data, 8, 2);
+            U32(data, 48, 4); U32(data, 52, gradeSize); U32(data, 60, (uint)trophies.Length); U64(data, 64, (ulong)gradeAt);
+            U32(data, 80, 6); U32(data, 84, stateSize); U32(data, 92, (uint)trophies.Length); U64(data, 96, (ulong)stateAt);
+            for (var i = 0; i < trophies.Length; i++)
+            {
+                var grade = gradeAt + i * (gradeSize + 16) + 16;
+                U32(data, grade, (uint)trophies[i].Id); U32(data, grade + 4, 4);
+                var state = stateAt + i * (stateSize + 16) + 16;
+                U32(data, state, (uint)trophies[i].Id);
+                U32(data, state + 4, trophies[i].Earned ? 1u : 0u);
+                U64(data, state + 16, trophies[i].First);
+                U64(data, state + 24, trophies[i].Second);
+            }
+            return data;
+        }
+
+        const string flatXml = """
+            <trophyconf version="1.1" policy="large">
+              <npcommid>NPWR00501_00</npcommid>
+              <trophyset-version>01.00</trophyset-version>
+              <title-name>Wolverine Trophies</title-name>
+              <title-detail>Trophy set for Wolverine.</title-detail>
+              <trophy id="000" hidden="no" ttype="P" pid="-1"><name>Platinum</name><detail>All of them.</detail></trophy>
+              <trophy id="002" hidden="yes" ttype="S" pid="000"><name>Secret &amp; hidden</name><detail>Shh.</detail></trophy>
+              <trophy id="001" hidden="no" ttype="B" pid="000"><name> Getting Started </name><detail>Killed 100 enemies.</detail></trophy>
+              <trophy id="003" hidden="no" ttype="G" pid="000"><name>Gold one</name><detail></detail></trophy>
+            </trophyconf>
+            """;
+        var flat = Rpcs3TrophyReader.ParseConf(Conf(flatXml));
+        Equal("Wolverine Trophies", flat.TitleName);   // what the SET calls itself, never the game's name
+        Equal("01.00", flat.SetVersion);
+        // The FILE's order, which is the game's own list order (his Locked filter follows it).
+        True(flat.Defs.Select(d => d.TrophyId).SequenceEqual([0, 2, 1, 3]));
+        True(flat.Defs.Select(d => d.Type).SequenceEqual(["platinum", "silver", "bronze", "gold"]));
+        Equal("Secret & hidden", flat.Defs[1].Name);
+        True(flat.Defs[1].Hidden && !flat.Defs[0].Hidden);
+        Equal("Getting Started", flat.Defs[2].Name);   // trimmed
+        True(flat.Defs.All(d => d.GroupId is null));   // no gid anywhere = flat
+        Equal(0, flat.Groups.Count);
+
+        // DLC groups (the format per RPCS3; his own set has none, so this leg is synthetic only).
+        var grouped = Rpcs3TrophyReader.ParseConf(Conf("""
+            <trophyconf><title-name>Set</title-name>
+              <group id="001"><name>The DLC</name><detail>More.</detail></group>
+              <trophy id="000" ttype="B"><name>Base</name><detail>b</detail></trophy>
+              <trophy id="001" ttype="B" gid="001"><name>Extra</name><detail>e</detail></trophy>
+            </trophyconf>
+            """, headerBytes: 0, padding: 0));
+        Equal("default", grouped.Defs[0].GroupId);
+        Equal("001", grouped.Defs[1].GroupId);
+        Equal("The DLC", grouped.Groups.Single().Name);
+
+        // Not a trophy file, no closing tag, and a DTD: each refused as data, none as a crash.
+        foreach (var bad in (byte[][])[[1, 2, 3], Encoding.UTF8.GetBytes("<trophyconf><trophy id=\"000\">")])
+        {
+            var refused = false;
+            try { Rpcs3TrophyReader.ParseConf(bad); } catch (InvalidDataException) { refused = true; }
+            True(refused);
+        }
+        var dtdRefused = false;
+        try { Rpcs3TrophyReader.ParseConf(Encoding.UTF8.GetBytes("<trophyconf><!DOCTYPE x [<!ENTITY e \"x\">]></trophyconf>")); }
+        catch (System.Xml.XmlException) { dtdRefused = true; }
+        True(dtdRefused);
+
+        var userBytes = User([(0, false, 0, 0), (1, true, realTick, realTick), (2, true, 0, realTick), (3, true, 0, 0)]);
+        var states = Rpcs3TrophyReader.ParseUser(userBytes);
+        Equal(4, states.Count);
+        True(!states[0].Earned && states[0].EarnedAt is null);
+        True(states[1].Earned && states[1].EarnedAt == when);
+        True(states[2].EarnedAt == when);                       // the second stamp when the first is zero
+        True(states[3].Earned && states[3].EarnedAt is null);   // earned with no date is still earned
+        // A file cut off mid-table yields what it holds; the wrong magic and a stub are refused.
+        var truncated = Rpcs3TrophyReader.ParseUser(userBytes[..^(0x60 + 16 + 5)]);
+        Equal(2, truncated.Count);
+        foreach (var bad in (byte[][])[new byte[10], new byte[64]])
+        {
+            var refused = false;
+            try { Rpcs3TrophyReader.ParseUser(bad); } catch (InvalidDataException) { refused = true; }
+            True(refused);
+        }
+        // A table header pointing past the end of the file is ignored, not followed.
+        var wild = (byte[])userBytes.Clone();
+        U64(wild, 96, ulong.MaxValue);
+        Equal(0, Rpcs3TrophyReader.ParseUser(wild).Count);
+
+        var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        try
+        {
+            // An install: rpcs3.exe, dev_hdd0 beside it, one profile, three folders of which one is a set.
+            var install = Path.Combine(dir, "rpcs3");
+            var root = Path.Combine(install, "dev_hdd0", "home", "00000001", "trophy");
+            var setFolder = Path.Combine(root, "NPWR00501_00");
+            Directory.CreateDirectory(setFolder);
+            Directory.CreateDirectory(Path.Combine(root, "_TROPSYS_"));
+            Directory.CreateDirectory(Path.Combine(root, "_BU_NPWR00501_00"));
+            Directory.CreateDirectory(Path.Combine(root, "NPWR99999_00"));          // installing: no files yet
+            var broken = Path.Combine(root, "NPWR00002_00");
+            Directory.CreateDirectory(broken);
+            File.WriteAllBytes(Path.Combine(broken, "TROPCONF.SFM"), [1, 2, 3]);
+            True(!Rpcs3Install.IsInstallFolder(install));
+            File.WriteAllBytes(Path.Combine(install, "rpcs3.exe"), []);
+            True(Rpcs3Install.IsInstallFolder(install));
+            True(!Rpcs3Install.IsInstallFolder(null) && !Rpcs3Install.IsInstallFolder("  "));
+            File.WriteAllBytes(Path.Combine(setFolder, "TROPCONF.SFM"), Conf(flatXml));
+            File.WriteAllBytes(Path.Combine(setFolder, "TROPUSR.DAT"), userBytes);
+            File.WriteAllBytes(Path.Combine(setFolder, "ICON0.PNG"), [0]);
+            File.WriteAllBytes(Path.Combine(setFolder, "TROP001.PNG"), [0]);
+
+            True(Rpcs3Install.Profiles(install).SequenceEqual(["00000001"]));
+            Equal(root, Rpcs3Install.TrophyRoot(install, Rpcs3Install.DefaultProfile));
+            // vfs.yml is the exception, and only its /dev_hdd0/ line counts.
+            Equal(Path.GetFullPath(Path.Combine(install, "elsewhere") + Path.DirectorySeparatorChar),
+                Rpcs3Install.ParseDevHdd0(["/dev_hdd1/: nope", "  /dev_hdd0/: \"$(EmulatorDir)elsewhere/\""], install));
+            True(Rpcs3Install.ParseDevHdd0(["/dev_flash/: x"], install) is null);
+
+            // RPCS3 holds the file open while a game runs: the scan must still read it.
+            using (new FileStream(Path.Combine(setFolder, "TROPUSR.DAT"), FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete))
+            {
+                var scan = Rpcs3TrophyReader.Scan(root);
+                var set = scan.Sets.Single();
+                Equal("NPWR00501_00", set.NpCommId);          // the FOLDER name is the key
+                Equal(3, set.EarnedCount);
+                Equal(4, set.Defs.Count);
+                True(set.LastUpdated is not null);
+                True(set.IconPath is not null);
+                True(set.TrophyIconPath(1) is not null && set.TrophyIconPath(2) is null);
+                // Underscore folders are not sets; the unreadable two are REPORTED, not thrown.
+                True(scan.Skipped.Select(s => s.FolderName).SequenceEqual(["NPWR00002_00", "NPWR99999_00"]));
+            }
+            Equal(0, Rpcs3TrophyReader.Scan(Path.Combine(dir, "missing")).Sets.Count);
+            // Definitions without a TROPUSR.DAT are still a set, with nothing earned.
+            File.Delete(Path.Combine(setFolder, "TROPUSR.DAT"));
+            var unplayed = Rpcs3TrophyReader.ReadSet(setFolder)!;
+            True(unplayed.EarnedCount == 0 && unplayed.LastUpdated is null);
+
+            // Schema v21: a fresh cache has the seven tables; a v20 cache gains them and keeps its rows.
+            Equal(21, CacheDb.CurrentSchemaVersion);
+            string[] tables = ["rpcs3_games", "rpcs3_trophy_defs", "rpcs3_player_trophies", "rpcs3_unlock_history",
+                "rpcs3_pinned_trophies", "rpcs3_trophy_groups", "rpcs3_trophy_flags"];
+            var path = Path.Combine(dir, "cache.db");
+            Equal(21, new CacheDb(path).GetSchemaVersion());
+            SqliteConnection.ClearAllPools();
+            var connectionString = new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ConnectionString;
+            long Scalar(SqliteConnection connection, string sql)
+            {
+                using var command = connection.CreateCommand();
+                command.CommandText = sql;
+                return Convert.ToInt64(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
+            }
+            using (var connection = new SqliteConnection(connectionString))
+            {
+                connection.Open();
+                foreach (var table in tables)
+                    Equal(1L, Scalar(connection, $"SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = '{table}'"));
+                // Wind it back to v20 exactly as his live cache is today, with a PlayStation row in it.
+                foreach (var table in tables) Scalar(connection, $"DROP TABLE {table}");
+                Scalar(connection, "INSERT INTO psn_games(account_id, np_comm_id, name) VALUES ('me', 'NPWR00501_00', 'Wolverine on a real PS3')");
+                Scalar(connection, "PRAGMA user_version = 20");
+            }
+            Equal(21, new CacheDb(path).GetSchemaVersion());
+            SqliteConnection.ClearAllPools();
+            using (var connection = new SqliteConnection(connectionString))
+            {
+                connection.Open();
+                foreach (var table in tables)
+                    Equal(1L, Scalar(connection, $"SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = '{table}'"));
+                // The same NPWR id on a real console is PlayStation's row and stays PlayStation's.
+                Equal(1L, Scalar(connection, "SELECT COUNT(*) FROM psn_games WHERE np_comm_id = 'NPWR00501_00'"));
+                Equal(0L, Scalar(connection, "SELECT COUNT(*) FROM rpcs3_games"));
+                // One disc can carry several sets, so two rows may share a serial.
+                Scalar(connection, "INSERT INTO rpcs3_games(account_id, np_comm_id, title_name, serial) VALUES ('00000001', 'NPWR00001_00', 'A', 'BCUS98229')");
+                Scalar(connection, "INSERT INTO rpcs3_games(account_id, np_comm_id, title_name, serial) VALUES ('00000001', 'NPWR00002_00', 'B', 'BCUS98229')");
+                Equal(2L, Scalar(connection, "SELECT COUNT(*) FROM rpcs3_games WHERE serial = 'BCUS98229'"));
+            }
+            return Task.CompletedTask;
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            try { Directory.Delete(dir, recursive: true); } catch (IOException) { }
+        }
     }
 
     // 0.55.2 — owner request 17 September 2026, once the app was public on GitHub: "have the user

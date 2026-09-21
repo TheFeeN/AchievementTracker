@@ -29,7 +29,7 @@ internal sealed record CacheDatabaseInitialization(
 /// </summary>
 internal static class CacheDatabaseInitializer
 {
-    internal const int CurrentSchemaVersion = 20;
+    internal const int CurrentSchemaVersion = 21;
     internal const int BusyTimeoutMilliseconds = 5_000;
 
     private static readonly string[] RequiredTables =
@@ -64,6 +64,13 @@ internal static class CacheDatabaseInitializer
         "goals",
         "goal_items",
         "steam_provisional_unlocks",
+        "rpcs3_games",
+        "rpcs3_trophy_defs",
+        "rpcs3_player_trophies",
+        "rpcs3_unlock_history",
+        "rpcs3_pinned_trophies",
+        "rpcs3_trophy_groups",
+        "rpcs3_trophy_flags",
     ];
 
     internal static CacheDatabaseInitialization Initialize(
@@ -269,6 +276,9 @@ internal static class CacheDatabaseInitializer
                     case 20:
                         AddXboxProgressKind(connection, transaction);
                         break;
+                    case 21:
+                        AddRpcs3(connection, transaction);
+                        break;
                     default:
                         throw new CacheDatabaseException(
                             $"No cache migration is registered for schema version {targetVersion}.");
@@ -298,6 +308,7 @@ internal static class CacheDatabaseInitializer
                     18 => "PRAGMA user_version = 18;",
                     19 => "PRAGMA user_version = 19;",
                     20 => "PRAGMA user_version = 20;",
+                    21 => "PRAGMA user_version = 21;",
                     _ => throw new CacheDatabaseException(
                         $"No cache version pragma is registered for schema version {targetVersion}."),
                 };
@@ -730,6 +741,99 @@ internal static class CacheDatabaseInitializer
         // an old batch simply has no window and is sorted by name matching alone.
         AddColumnIfMissing(connection, transaction, "steam_content_batches", "window_start", "INTEGER");
         AddColumnIfMissing(connection, transaction, "xbox_content_batches", "window_start", "INTEGER");
+    }
+
+    private static void AddRpcs3(
+        SqliteConnection connection,
+        SqliteTransaction transaction)
+    {
+        // Schema v21 (0.55.12): RPCS3 trophy tracking (owner request 21 September 2026: "its
+        // own tab, it should not be linked to the playstation tab at all"). Its OWN seven
+        // tables, the psn_* shapes minus what a local emulator cannot supply (no rarity, no
+        // progress counters, no icon URLs: icons are files in the set's folder). Keeping them
+        // apart is also what removes the NPWR collision: the same game can sit in psn_games
+        // from a real console and here, and neither may touch the other's rows or totals.
+        // account_id is the RPCS3 profile folder ("00000001"). A trophy set is keyed by its
+        // folder name (NPWR00501_00). serial and game_name are NULL until the set is LINKED to
+        // its disc serial: nothing on disk carries that link, it is learned while the game runs.
+        // Additive only, so every existing row of every other table is untouched.
+        Execute(connection, transaction, """
+            CREATE TABLE IF NOT EXISTS rpcs3_games(
+                account_id   TEXT NOT NULL,
+                np_comm_id   TEXT NOT NULL,
+                title_name   TEXT NOT NULL,
+                serial       TEXT,
+                game_name    TEXT,
+                set_version  TEXT NOT NULL DEFAULT '',
+                last_updated INTEGER,
+                e_bronze INTEGER NOT NULL DEFAULT 0,
+                e_silver INTEGER NOT NULL DEFAULT 0,
+                e_gold INTEGER NOT NULL DEFAULT 0,
+                e_platinum INTEGER NOT NULL DEFAULT 0,
+                d_bronze INTEGER NOT NULL DEFAULT 0,
+                d_silver INTEGER NOT NULL DEFAULT 0,
+                d_gold INTEGER NOT NULL DEFAULT 0,
+                d_platinum INTEGER NOT NULL DEFAULT 0,
+                playtime_minutes INTEGER,
+                last_played  INTEGER,
+                last_synced  INTEGER,
+                last_seen    INTEGER,
+                inactive_since INTEGER,
+                PRIMARY KEY(account_id, np_comm_id)
+            );
+            CREATE TABLE IF NOT EXISTS rpcs3_trophy_defs(
+                account_id  TEXT NOT NULL,
+                np_comm_id  TEXT NOT NULL,
+                trophy_id   INTEGER NOT NULL,
+                type        TEXT NOT NULL DEFAULT 'bronze',
+                name        TEXT NOT NULL,
+                detail      TEXT NOT NULL DEFAULT '',
+                hidden      INTEGER NOT NULL DEFAULT 0,
+                group_id    TEXT,
+                PRIMARY KEY(account_id, np_comm_id, trophy_id)
+            );
+            CREATE TABLE IF NOT EXISTS rpcs3_player_trophies(
+                account_id  TEXT NOT NULL,
+                np_comm_id  TEXT NOT NULL,
+                trophy_id   INTEGER NOT NULL,
+                earned      INTEGER NOT NULL DEFAULT 0,
+                earned_at   INTEGER,
+                PRIMARY KEY(account_id, np_comm_id, trophy_id)
+            );
+            CREATE TABLE IF NOT EXISTS rpcs3_unlock_history(
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                account_id  TEXT NOT NULL,
+                np_comm_id  TEXT NOT NULL,
+                trophy_id   INTEGER NOT NULL,
+                earned_at   INTEGER NOT NULL,
+                detected_at INTEGER NOT NULL,
+                UNIQUE(account_id, np_comm_id, trophy_id)
+            );
+            CREATE TABLE IF NOT EXISTS rpcs3_pinned_trophies(
+                account_id TEXT NOT NULL,
+                np_comm_id TEXT NOT NULL,
+                trophy_id  INTEGER NOT NULL,
+                PRIMARY KEY(account_id, np_comm_id, trophy_id)
+            );
+            CREATE TABLE IF NOT EXISTS rpcs3_trophy_groups(
+                account_id TEXT NOT NULL,
+                np_comm_id TEXT NOT NULL,
+                group_id   TEXT NOT NULL,
+                name       TEXT NOT NULL DEFAULT '',
+                PRIMARY KEY(account_id, np_comm_id, group_id)
+            );
+            CREATE TABLE IF NOT EXISTS rpcs3_trophy_flags(
+                account_id TEXT NOT NULL,
+                np_comm_id TEXT NOT NULL,
+                trophy_id  INTEGER NOT NULL,
+                flag       TEXT NOT NULL,
+                PRIMARY KEY(account_id, np_comm_id, trophy_id, flag)
+            );
+            CREATE INDEX IF NOT EXISTS ix_rpcs3_games_serial
+                ON rpcs3_games(account_id, serial);
+            """);
+        // The serial index is deliberately NOT unique: one disc can carry several trophy sets
+        // (a collection's games each have their own), so several rows may share a serial.
     }
 
     private static void AddXboxProgressKind(
