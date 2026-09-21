@@ -539,6 +539,7 @@ internal static partial class Program
             ("A second confirmed Xbox title offers the choice once, and the owner's pick pins the primary while both are listed", CheckXboxWhichGameChoiceAsync),
             ("Hide platforms that are not set up hides only unconfigured main tabs, is off by default, and the Steam prompt stays in its tab", CheckHideUnconfiguredPlatformsAsync),
             ("RPCS3 trophy files read to the verified layout, dates included, and schema v21 adds its own tables beside PlayStation's", CheckRpcs3ReaderAndSchemaAsync),
+            ("An RPCS3 rescan imports quietly, reports a new unlock once, follows a reset, keeps the game link, and never touches PlayStation", CheckRpcs3StorageAndSyncAsync),
         };
 
         foreach (var check in checks)
@@ -20205,6 +20206,200 @@ internal static partial class Program
     // timestamp leg uses HIS real value, because the unit is the fact that cost the most: a
     // CellRtcTick is microseconds since 0001-01-01, and read as Unix microseconds every date is
     // silently lost.
+    private static byte[] Rpcs3ConfBytes(string xml, int headerBytes = 353, int padding = 64)
+    {
+        var header = new byte[headerBytes];
+        new Random(7).NextBytes(header);
+        for (var i = 0; i < header.Length; i++) if (header[i] == (byte)'<') header[i] = 0;
+        return [.. header, .. Encoding.UTF8.GetBytes(xml), .. new byte[padding]];
+    }
+
+    private static void Rpcs3U32(byte[] data, int at, uint value) => System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan(at, 4), value);
+
+    private static void Rpcs3U64(byte[] data, int at, ulong value) => System.Buffers.Binary.BinaryPrimitives.WriteUInt64BigEndian(data.AsSpan(at, 8), value);
+
+    // The real file's shape: header 48, two table headers (type 4 then type 6), entries of
+    // entry size + 16. Type 4 contents are id/grade/pid; type 6 are id, state, 2 × u32, 2 × u64.
+    private static byte[] Rpcs3UserBytes((int Id, bool Earned, ulong First, ulong Second)[] trophies)
+    {
+        const int gradeSize = 0x50, stateSize = 0x60;
+        var gradeAt = 48 + 2 * 32;
+        var stateAt = gradeAt + trophies.Length * (gradeSize + 16);
+        var data = new byte[stateAt + trophies.Length * (stateSize + 16)];
+        Rpcs3U32(data, 0, 0x818F54AD);
+        Rpcs3U32(data, 8, 2);
+        Rpcs3U32(data, 48, 4); Rpcs3U32(data, 52, gradeSize); Rpcs3U32(data, 60, (uint)trophies.Length); Rpcs3U64(data, 64, (ulong)gradeAt);
+        Rpcs3U32(data, 80, 6); Rpcs3U32(data, 84, stateSize); Rpcs3U32(data, 92, (uint)trophies.Length); Rpcs3U64(data, 96, (ulong)stateAt);
+        for (var i = 0; i < trophies.Length; i++)
+        {
+            var grade = gradeAt + i * (gradeSize + 16) + 16;
+            Rpcs3U32(data, grade, (uint)trophies[i].Id); Rpcs3U32(data, grade + 4, 4);
+            var state = stateAt + i * (stateSize + 16) + 16;
+            Rpcs3U32(data, state, (uint)trophies[i].Id);
+            Rpcs3U32(data, state + 4, trophies[i].Earned ? 1u : 0u);
+            Rpcs3U64(data, state + 16, trophies[i].First);
+            Rpcs3U64(data, state + 24, trophies[i].Second);
+        }
+        return data;
+    }
+
+    // 0.55.13 — RPCS3 rung 3a: the storage layer, the settings and the "Rescan" service. Still
+    // nothing on screen. What this pins: a first import announces NOTHING (importing a set must
+    // not pop up every trophy already earned in it) yet back-fills the dated unlock history; a
+    // later unlock is reported exactly once; the files are the truth, so a set that was reset
+    // goes back down (the one rule that differs from every service-backed platform); a rescan
+    // never touches the game link; a missing drive or a half-installed set retires nothing; and
+    // none of it reads or writes a PlayStation row.
+    private static Task CheckRpcs3StorageAndSyncAsync()
+    {
+        const ulong tick = 63925529818909904; // Sunday 20 September 2026 19:36:58 UTC
+        const string xml = """
+            <trophyconf><npcommid>NPWR00501_00</npcommid><trophyset-version>01.00</trophyset-version>
+              <title-name>Wolverine Trophies</title-name><title-detail>d</title-detail>
+              <trophy id="000" hidden="no" ttype="P" pid="-1"><name>Platinum</name><detail>All.</detail></trophy>
+              <trophy id="002" hidden="yes" ttype="S" pid="000"><name>Second listed</name><detail>s</detail></trophy>
+              <trophy id="001" hidden="no" ttype="B" pid="000"><name>Third listed</name><detail>b</detail></trophy>
+              <trophy id="003" hidden="no" ttype="G" pid="000"><name>Gold one</name><detail>g</detail></trophy>
+            </trophyconf>
+            """;
+        // The settings: off until a folder is chosen; a folder alone counts as a platform set up.
+        var fresh = JsonSerializer.Deserialize<AppSettings>("{}")!;
+        True(!fresh.IsRpcs3Configured && fresh.HasNoPlatformConnected);
+        Equal("00000001", fresh.Rpcs3Profile);
+        True(fresh.Rpcs3UnlockPopups && fresh.Rpcs3RecordSessions && fresh.Rpcs3ShowOnlyTrophyGames);
+        True(!fresh.Rpcs3ShowHiddenNames && !fresh.Rpcs3HideInactiveGames);
+        var chosen = JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(new AppSettings { Rpcs3Folder = @"F:\rpcs3", Rpcs3UnlockPopups = false }))!;
+        True(chosen.IsRpcs3Configured && !chosen.HasNoPlatformConnected && !chosen.Rpcs3UnlockPopups);
+        True(!new AppSettings { Rpcs3Folder = "  " }.IsRpcs3Configured);
+        // The folder is a PLATFORM field: changing it must reconfigure, so it is not app-only.
+        True(!SettingsChange.AppOnlyFields.Contains(nameof(AppSettings.Rpcs3Folder)));
+
+        var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var install = Path.Combine(dir, "rpcs3");
+            var root = Path.Combine(install, "dev_hdd0", "home", "00000001", "trophy");
+            var setFolder = Path.Combine(root, "NPWR00501_00");
+            Directory.CreateDirectory(setFolder);
+            File.WriteAllBytes(Path.Combine(install, "rpcs3.exe"), []);
+            File.WriteAllBytes(Path.Combine(setFolder, "TROPCONF.SFM"), Rpcs3ConfBytes(xml));
+            void Earned(params (int Id, bool Earned, ulong First, ulong Second)[] trophies) =>
+                File.WriteAllBytes(Path.Combine(setFolder, "TROPUSR.DAT"), Rpcs3UserBytes(trophies));
+            Earned((0, false, 0, 0), (1, true, tick, tick), (2, false, 0, 0), (3, true, 0, 0));
+
+            var cache = new CacheDb(Path.Combine(dir, "cache.db"));
+            const string profile = "00000001";
+            // A real-console row with the SAME NPWR id, to prove the two never meet.
+            cache.UpsertPsnGames("psn-me", [new PsnGame("NPWR00501_00", "trophy", "Wolverine on a PS3", null, "PS3", null, 50,
+                new PsnTrophyCounts(9, 0, 0, 0), new PsnTrophyCounts(38, 10, 2, 1))]);
+
+            // No install, and an install with no trophy folder: nothing stored, nothing retired.
+            True(!Rpcs3LibrarySync.Run(cache, Path.Combine(dir, "unplugged"), profile).FolderFound);
+            True(!Rpcs3LibrarySync.Run(cache, null, profile).FolderFound);
+            True(!Rpcs3LibrarySync.Run(cache, install, "00000002").FolderFound);
+
+            // FIRST import: two earned already, NOTHING announced, the dated one back-filled.
+            var first = Rpcs3LibrarySync.Run(cache, install, profile);
+            True(first.FolderFound);
+            Equal(1, first.FirstSeenSets);
+            Equal(0, first.NewUnlocks.Count);
+            var game = first.Games.Single();
+            Equal("Wolverine Trophies", game.DisplayName);   // unlinked: the set's own title
+            True(!game.IsLinked && game.Serial is null && game.PlaytimeMinutes is null);
+            Equal(2, game.Earned.Total);
+            Equal(new Rpcs3TrophyCounts(1, 0, 1, 0), game.Earned);
+            Equal(new Rpcs3TrophyCounts(1, 1, 1, 1), game.Defined);
+            Equal(50, game.ProgressPercent);
+            var stored = cache.TryLoadRpcs3Set(profile, "NPWR00501_00")!;
+            True(stored.Defs.Select(d => d.TrophyId).SequenceEqual([0, 2, 1, 3]));   // the game's own order survives storage
+            True(stored.Defs[1].Hidden && stored.Defs[1].Type == "silver");
+            True(stored.States[1].Earned && stored.States[1].EarnedAt == Rpcs3TrophyReader.FromCellRtcTick(tick)!.Value.AddTicks(-(Rpcs3TrophyReader.FromCellRtcTick(tick)!.Value.Ticks % TimeSpan.TicksPerSecond)));
+            True(stored.States[3].Earned && stored.States[3].EarnedAt is null);
+            True(cache.TryLoadRpcs3Set(profile, "NPWR99999_00") is null);
+
+            var path = Path.Combine(dir, "cache.db");
+            long Count(string sql)
+            {
+                SqliteConnection.ClearAllPools();
+                using var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ConnectionString);
+                connection.Open();
+                using var command = connection.CreateCommand();
+                command.CommandText = sql;
+                return Convert.ToInt64(command.ExecuteScalar(), CultureInfo.InvariantCulture);
+            }
+            Equal(1L, Count("SELECT COUNT(*) FROM rpcs3_unlock_history"));   // dated #1 only; undated #3's moment is unknown
+
+            // The link and a pin, then an UNCHANGED rescan: nothing new, and both survive it.
+            True(cache.LinkRpcs3Game(profile, "NPWR00501_00", "BLES00150", "X-Men Origins: Wolverine"));
+            True(!cache.LinkRpcs3Game(profile, "NPWR00501_00", "BLES00150", "X-Men Origins: Wolverine"));   // idempotent
+            True(!cache.LinkRpcs3Game(profile, "NPWR99999_00", "BLES00150", "X"));                          // unknown set
+            cache.SetRpcs3Pinned(profile, "NPWR00501_00", 2, true);
+            cache.SetRpcs3Flag(profile, "NPWR00501_00", 2, AchievementFlags.Missable, true);
+            var again = Rpcs3LibrarySync.Run(cache, install, profile);
+            Equal(0, again.NewUnlocks.Count);
+            Equal(0, again.FirstSeenSets);
+            Equal("X-Men Origins: Wolverine", again.Games.Single().DisplayName);
+            Equal("BLES00150", again.Games.Single().Serial);
+
+            // A NEW unlock: reported exactly once, by the watcher's one-folder route, with what a
+            // pop-up needs; it unpins itself; an undated one is stamped when it was detected.
+            Earned((0, false, 0, 0), (1, true, tick, tick), (2, true, 0, 0), (3, true, 0, 0));
+            var unlocks = Rpcs3LibrarySync.RunOne(cache, profile, setFolder)!;
+            Equal(2, unlocks.Single().Trophy.TrophyId);
+            Equal("Second listed", unlocks.Single().Trophy.Name);
+            Equal("NPWR00501_00", unlocks.Single().Set.NpCommId);
+            Equal(0, Rpcs3LibrarySync.RunOne(cache, profile, setFolder)!.Count);
+            True(!cache.GetRpcs3Pins(profile, "NPWR00501_00").Contains(2));
+            True(cache.GetRpcs3Flags(profile, "NPWR00501_00")[2].Contains(AchievementFlags.Missable));   // a tag outlives the unlock
+            Equal(2L, Count("SELECT COUNT(*) FROM rpcs3_unlock_history"));
+            Equal("BLES00150", cache.GetRpcs3Games(profile).Single().Serial);
+            // A folder RPCS3 is midway through rewriting is "not now", never a crash.
+            True(Rpcs3LibrarySync.RunOne(cache, profile, Path.Combine(root, "NPWR77777_00")) is null);
+
+            // The files are the truth: a set that was reset goes back DOWN. History keeps what happened.
+            Earned((0, false, 0, 0), (1, false, 0, 0), (2, false, 0, 0), (3, false, 0, 0));
+            var reset = Rpcs3LibrarySync.Run(cache, install, profile);
+            Equal(0, reset.Games.Single().Earned.Total);
+            Equal(0, reset.NewUnlocks.Count);
+            Equal(2L, Count("SELECT COUNT(*) FROM rpcs3_unlock_history"));
+
+            // Membership: a second set appears; a half-installed third blocks retirement; once it
+            // is gone, removing the second set's folder retires it (reversibly) and nothing else.
+            var second = Path.Combine(root, "NPWR00002_00");
+            Directory.CreateDirectory(second);
+            File.WriteAllBytes(Path.Combine(second, "TROPCONF.SFM"), Rpcs3ConfBytes(xml.Replace("Wolverine Trophies", "Second Set", StringComparison.Ordinal)));
+            Equal(2, Rpcs3LibrarySync.Run(cache, install, profile).Games.Count);
+            var half = Path.Combine(root, "NPWR00003_00");
+            Directory.CreateDirectory(half);
+            Directory.Delete(second, recursive: true);
+            Equal(1, Rpcs3LibrarySync.Run(cache, install, profile).Skipped.Count);
+            Equal(0, cache.GetInactiveRpcs3Ids(profile).Count);              // incomplete scan: nobody retired
+            Directory.Delete(half);
+            Rpcs3LibrarySync.Run(cache, install, profile);
+            True(cache.GetInactiveRpcs3Ids(profile).SetEquals(["NPWR00002_00"]));
+            Equal(2, cache.GetRpcs3Games(profile).Count);                    // retired, never deleted
+
+            // Unlinking forgets the link and its play time, and only when there was one.
+            True(cache.UnlinkRpcs3Game(profile, "NPWR00501_00"));
+            True(!cache.UnlinkRpcs3Game(profile, "NPWR00501_00"));
+            True(!cache.GetRpcs3Games(profile).First(g => g.NpCommId == "NPWR00501_00").IsLinked);
+
+            // PlayStation's row of the same id was never touched, and RPCS3 wrote nothing of its own there.
+            var psn = cache.GetPsnGames("psn-me").Single();
+            Equal("Wolverine on a PS3", psn.Name);
+            Equal(9, psn.Earned.Bronze);
+            Equal(0, cache.GetPsnGames(profile).Count);
+            // Another RPCS3 profile is another account: it sees none of this.
+            Equal(0, cache.GetRpcs3Games("00000002").Count);
+            return Task.CompletedTask;
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            try { Directory.Delete(dir, recursive: true); } catch (IOException) { }
+        }
+    }
+
     private static Task CheckRpcs3ReaderAndSchemaAsync()
     {
         // His trophy 23: 63925529818909904 = Sunday 20 September 2026 19:36:58 UTC.
@@ -20217,39 +20412,9 @@ internal static partial class Program
         True(Rpcs3TrophyReader.FromCellRtcTick(1_000_000) is null);          // year 0001: junk, not a date
         True(Rpcs3TrophyReader.FromCellRtcTick(ulong.MaxValue) is null);     // cannot overflow
 
-        static byte[] Conf(string xml, int headerBytes = 353, int padding = 64)
-        {
-            var header = new byte[headerBytes];
-            new Random(7).NextBytes(header);
-            for (var i = 0; i < header.Length; i++) if (header[i] == (byte)'<') header[i] = 0;
-            return [.. header, .. Encoding.UTF8.GetBytes(xml), .. new byte[padding]];
-        }
-        static void U32(byte[] data, int at, uint value) => System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan(at, 4), value);
-        static void U64(byte[] data, int at, ulong value) => System.Buffers.Binary.BinaryPrimitives.WriteUInt64BigEndian(data.AsSpan(at, 8), value);
-        // The real file's shape: header 48, two table headers (type 4 then type 6), entries of
-        // entry size + 16. Type 4 contents are id/grade/pid; type 6 are id, state, 2 × u32, 2 × u64.
-        static byte[] User((int Id, bool Earned, ulong First, ulong Second)[] trophies)
-        {
-            const int gradeSize = 0x50, stateSize = 0x60;
-            var gradeAt = 48 + 2 * 32;
-            var stateAt = gradeAt + trophies.Length * (gradeSize + 16);
-            var data = new byte[stateAt + trophies.Length * (stateSize + 16)];
-            U32(data, 0, 0x818F54AD);
-            U32(data, 8, 2);
-            U32(data, 48, 4); U32(data, 52, gradeSize); U32(data, 60, (uint)trophies.Length); U64(data, 64, (ulong)gradeAt);
-            U32(data, 80, 6); U32(data, 84, stateSize); U32(data, 92, (uint)trophies.Length); U64(data, 96, (ulong)stateAt);
-            for (var i = 0; i < trophies.Length; i++)
-            {
-                var grade = gradeAt + i * (gradeSize + 16) + 16;
-                U32(data, grade, (uint)trophies[i].Id); U32(data, grade + 4, 4);
-                var state = stateAt + i * (stateSize + 16) + 16;
-                U32(data, state, (uint)trophies[i].Id);
-                U32(data, state + 4, trophies[i].Earned ? 1u : 0u);
-                U64(data, state + 16, trophies[i].First);
-                U64(data, state + 24, trophies[i].Second);
-            }
-            return data;
-        }
+        static byte[] Conf(string xml, int headerBytes = 353, int padding = 64) => Rpcs3ConfBytes(xml, headerBytes, padding);
+        static void U64(byte[] data, int at, ulong value) => Rpcs3U64(data, at, value);
+        static byte[] User((int Id, bool Earned, ulong First, ulong Second)[] trophies) => Rpcs3UserBytes(trophies);
 
         const string flatXml = """
             <trophyconf version="1.1" policy="large">

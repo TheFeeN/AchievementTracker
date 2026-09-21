@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.12`, 21 September 2026.**
+**Latest build: `0.55.13`, 21 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,16 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.13`) **Groundwork for RPCS3: saving what was read, no change in behaviour**
+
+  The third step towards RPCS3 trophy tracking. The app can now save what it reads from
+  RPCS3's trophy files and work out what changed since last time: importing a game for
+  the first time stays quiet about trophies you already had, a trophy earned afterwards is
+  noticed once, and a trophy list you deleted and started again goes back to zero, because
+  the files on your PC are the truth. It also remembers which game a trophy list belongs
+  to once that has been learned. The RPCS3 options exist in the settings file but nothing
+  shows them yet, so there is still nothing new to see.
 
 - (`0.55.12`) **Groundwork for RPCS3: reading its trophy files, no change in behaviour**
 

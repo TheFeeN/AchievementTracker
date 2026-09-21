@@ -344,6 +344,39 @@ public sealed class AppSettings
     public bool IsPsnConfigured =>
         !string.IsNullOrEmpty(PsnAccountId) && !string.IsNullOrEmpty(PsnNpssoProtected);
 
+    // RPCS3 (0.55.13; owner request 21 September 2026). No credential and no service: the
+    // whole connection is a folder on this PC, and an empty folder means off.
+
+    /// <summary>The folder holding <c>rpcs3.exe</c>. Null or empty = RPCS3 tracking is off.</summary>
+    public string? Rpcs3Folder { get; set; }
+
+    /// <summary>The RPCS3 profile whose trophies are tracked; the emulator's first is "00000001".</summary>
+    public string Rpcs3Profile { get; set; } = Rpcs3.Rpcs3Install.DefaultProfile;
+
+    /// <summary>Pop up when a trophy is earned in RPCS3.</summary>
+    public bool Rpcs3UnlockPopups { get; set; } = true;
+
+    /// <summary>Record RPCS3 play sessions (and so their recaps).</summary>
+    public bool Rpcs3RecordSessions { get; set; } = true;
+
+    /// <summary>
+    /// List only games that have a trophy set (default on). Off also lists the games RPCS3
+    /// knows about that have none, as the other tabs list games without achievements.
+    /// </summary>
+    public bool Rpcs3ShowOnlyTrophyGames { get; set; } = true;
+
+    /// <summary>Show hidden RPCS3 trophies' real names; details stay click-to-reveal.</summary>
+    public bool Rpcs3ShowHiddenNames { get; set; }
+
+    /// <summary>Hide trophy sets whose folder is no longer in the RPCS3 profile.</summary>
+    public bool Rpcs3HideInactiveGames { get; set; }
+
+    /// <summary>
+    /// A folder has been chosen. Deliberately not a disk check: settings must answer the same
+    /// on every read, and a folder on an unplugged drive is still "set up", just unreadable now.
+    /// </summary>
+    public bool IsRpcs3Configured => !string.IsNullOrWhiteSpace(Rpcs3Folder);
+
     public bool IsXboxConfigured =>
         !string.IsNullOrEmpty(XboxXuid) && !string.IsNullOrEmpty(XboxApiKeyProtected);
 
@@ -352,10 +385,11 @@ public sealed class AppSettings
 
     /// <summary>
     /// True when not one platform is connected, which is what a genuinely fresh install looks
-    /// like. Derived from the three flags above rather than stored, so it can never disagree
-    /// with them.
+    /// like. Derived from the four flags above rather than stored, so it can never disagree
+    /// with them. RPCS3 counts (0.55.13): someone who only uses the emulator has set the app up.
     /// </summary>
-    public bool HasNoPlatformConnected => !IsConfigured && !IsXboxConfigured && !IsPsnConfigured;
+    public bool HasNoPlatformConnected =>
+        !IsConfigured && !IsXboxConfigured && !IsPsnConfigured && !IsRpcs3Configured;
 
     /// <summary>
     /// The user dismissed the first-run welcome with "Skip for now" (0.53.7).

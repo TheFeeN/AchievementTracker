@@ -59,6 +59,66 @@ public sealed record Rpcs3TrophySet(
     }
 }
 
+public sealed record Rpcs3TrophyCounts(int Bronze, int Silver, int Gold, int Platinum)
+{
+    public int Total => Bronze + Silver + Gold + Platinum;
+
+    public static Rpcs3TrophyCounts Of(IEnumerable<Rpcs3TrophyDef> defs)
+    {
+        int bronze = 0, silver = 0, gold = 0, platinum = 0;
+        foreach (var def in defs)
+        {
+            switch (def.Type)
+            {
+                case "platinum": platinum++; break;
+                case "gold": gold++; break;
+                case "silver": silver++; break;
+                default: bronze++; break;
+            }
+        }
+        return new Rpcs3TrophyCounts(bronze, silver, gold, platinum);
+    }
+}
+
+/// <summary>
+/// A library row as the cache holds it. <see cref="Serial"/> and <see cref="GameName"/> are
+/// null until the set has been LINKED to its disc, which only happens while the game runs; an
+/// unlinked row is shown under <see cref="TitleName"/> (owner pick, 21 September 2026: a quiet
+/// row that links itself on next play).
+/// </summary>
+public sealed record Rpcs3Game(
+    string NpCommId,
+    string TitleName,
+    string? Serial,
+    string? GameName,
+    string SetVersion,
+    DateTimeOffset? LastUpdated,
+    Rpcs3TrophyCounts Earned,
+    Rpcs3TrophyCounts Defined,
+    int? PlaytimeMinutes,
+    DateTimeOffset? LastPlayed)
+{
+    public bool IsLinked => Serial is not null;
+
+    public string DisplayName => string.IsNullOrWhiteSpace(GameName) ? TitleName : GameName;
+
+    /// <summary>Whole percent of trophies earned, the platinum counted like any other.</summary>
+    public int ProgressPercent => Defined.Total == 0 ? 0 : Earned.Total * 100 / Defined.Total;
+}
+
+/// <summary>What the cache holds for one set: what the tab draws when the files are not read.</summary>
+public sealed record Rpcs3StoredSet(
+    IReadOnlyList<Rpcs3TrophyDef> Defs,
+    IReadOnlyDictionary<string, Rpcs3TrophyGroup> Groups,
+    IReadOnlyDictionary<int, Rpcs3TrophyState> States);
+
+/// <summary>
+/// What saving a freshly read set changed. <see cref="NewlyEarned"/> is what a pop-up is for;
+/// it is empty on <see cref="FirstSeen"/>, because importing a set for the first time must not
+/// announce every trophy already earned in it.
+/// </summary>
+public sealed record Rpcs3SaveResult(bool FirstSeen, IReadOnlyList<Rpcs3TrophyState> NewlyEarned);
+
 /// <summary>A folder under the trophy root that could not be read, and why. Never thrown.</summary>
 public sealed record Rpcs3SkippedSet(string FolderName, string Reason);
 

@@ -19,7 +19,7 @@ public readonly record struct SteamUnresolvedGame(
 /// Local SQLite cache so the library and previously synced achievements stay
 /// browsable offline, and so the unlock watcher has a baseline to diff against.
 /// </summary>
-public sealed class CacheDb
+public sealed partial class CacheDb
 {
     private readonly string _connectionString;
 
