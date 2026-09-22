@@ -1176,6 +1176,12 @@
                                                          Minimum="0" Maximum="100" Value="{Binding CompletionPercent, Mode=OneWay}"
                                                          Background="{DynamicResource BgItem}" Foreground="{DynamicResource UnlockGreen}"
                                                          BorderThickness="0" />
+                                            <!-- 0.55.20: Game recap with the game's own line, as on the other headers. -->
+                                            <Button Content="Game recap" Style="{StaticResource ActionButton}"
+                                                    Padding="8,1" FontSize="11" Margin="14,0,0,0" VerticalAlignment="Center"
+                                                    Command="{Binding ShowGameRecapCommand}"
+                                                    AutomationProperties.Name="Game recap"
+                                                    ToolTip="Make a shareable card for this game: completion, the platinum, play time, first and last trophy. Nothing is uploaded" />
                                         </StackPanel>
                                     </StackPanel>
                                 </DockPanel>

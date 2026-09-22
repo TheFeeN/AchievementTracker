@@ -1555,6 +1555,18 @@ public sealed partial class CacheDb
                     """;
                 cmd.Parameters.AddWithValue("$id", gameKey);
                 break;
+            case "RPCS3":
+                // Its own tables (0.55.20), the PlayStation shape: the key is the set folder.
+                cmd.CommandText = """
+                    SELECT MIN(NULLIF(IFNULL(earned_at, 0), 0)),
+                           MAX(NULLIF(IFNULL(earned_at, 0), 0)),
+                           COUNT(*),
+                           SUM(CASE WHEN IFNULL(earned_at, 0) > 0 THEN 1 ELSE 0 END)
+                    FROM rpcs3_player_trophies
+                    WHERE account_id = $account AND np_comm_id = $id AND earned = 1
+                    """;
+                cmd.Parameters.AddWithValue("$id", gameKey);
+                break;
             default:
                 cmd.CommandText = """
                     SELECT MIN(NULLIF(IFNULL(earned_at, 0), 0)),
@@ -1589,7 +1601,12 @@ public sealed partial class CacheDb
         // A game with no platinum DEFINED keeps the aggregate's MAX (that list completes at
         // 100% of its trophies); a platinum defined but NOT earned cannot reach here as a
         // completion at all, so leaving the MAX in place costs nothing.
-        if (platform is not "Steam" and not "Xbox"
+        if (platform == "RPCS3")
+        {
+            if (GetRpcs3Platinum(accountId, gameKey) is { Earned: true, EarnedAt: { } rpcs3PlatinumAt })
+                last = rpcs3PlatinumAt;
+        }
+        else if (platform is not "Steam" and not "Xbox"
             && GetPsnPlatinumEarnedAt(conn, accountId, gameKey) is { } platinumAt)
         {
             last = platinumAt;

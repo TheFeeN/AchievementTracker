@@ -50,6 +50,29 @@ public partial class Rpcs3ViewModel : ObservableObject, IContentGroupSummarySour
     internal Action<string, string, string?, Action> NowPlayingToastPresenter { get; set; }
         = Views.NotificationWindow.ShowNowPlaying;
 
+    // The session recorder's hooks (0.55.20, rung 6), the PlayStation shape. Null in the checks.
+
+    /// <summary>MainViewModel's session-recorder hook: (gameKey, name), nulls when idle.</summary>
+    internal Action<string?, string?>? ActiveGameObserved { get; set; }
+
+    /// <summary>A session started under the disc serial (no linked row yet) is re-keyed to the row, not ended.</summary>
+    internal Action<string, string, string?>? ActiveGameRekeyed { get; set; }
+
+    /// <summary>The watcher is being torn down: the session clock stops without fabricating a quit.</summary>
+    internal Action? TrackingSuspended { get; set; }
+
+    /// <summary>A rescan replaced the rows: the recap cards re-render from them.</summary>
+    internal Action? LibrarySynced { get; set; }
+
+    /// <summary>The pane's "Game recap" button: the set id and name go to the main view model, which builds the card.</summary>
+    internal Action<string, string>? GameRecapRequested { get; set; }
+
+    /// <summary>How often a running game re-reports itself, so its banked time survives an app close.</summary>
+    internal static readonly TimeSpan SessionHeartbeat = TimeSpan.FromSeconds(30);
+
+    private string? _sessionKeyReported;
+    private DateTimeOffset _lastHeartbeat = DateTimeOffset.MinValue;
+
     public Rpcs3ViewModel()
     {
         GamesView = CollectionViewSource.GetDefaultView(Games);
@@ -248,6 +271,10 @@ public partial class Rpcs3ViewModel : ObservableObject, IContentGroupSummarySour
         _nowPlayingGate.Reset();
         IsGameRunning = false;
         CurrentlyPlayingText = "";
+        // The session clock stops with the watcher (the PlayStation tear-down rule): a game
+        // still running is revived by the rebuilt watcher's first presence pass.
+        _sessionKeyReported = null;
+        TrackingSuspended?.Invoke();
     }
 
     public ValueTask DisposeAsync() => new(StopWatcherAsync());
@@ -286,16 +313,81 @@ public partial class Rpcs3ViewModel : ObservableObject, IContentGroupSummarySour
         if (presence is null)
         {
             _nowPlayingGate.ShouldToast(null); // nothing playing: re-arm for the next session
+            ReportActiveGame(null, null);      // a witnessed stop: the recorder's session ends
             return;
         }
         var row = FindRunningGame();
         row?.AdvanceActivity(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        ReportActiveGame(row, presence);
         // Click-to-view toast on the first detection of a play session (0.55.18, the rule the
         // other tabs follow since 25 July 2026). Repeats stay silent: presence re-polls and the
         // row refresh both come back through here with the same serial.
         if (_nowPlayingGate.ShouldToast(presence.Serial))
             NowPlayingToastPresenter(presence.GameName, "RPCS3", row?.IconUrl, () => NowPlayingViewRequested?.Invoke());
     }
+
+    /// <summary>
+    /// The session recorder's view of what is running (0.55.20): the linked row's set id, or
+    /// the disc serial while the set is not linked yet, so a session that starts before the
+    /// link is learned still starts on time. When the row appears the session is RE-KEYED to
+    /// it (the PlayStation rule of 0.54.8), never ended and restarted. Nothing is reported
+    /// while "Record RPCS3 play sessions" is off.
+    /// </summary>
+    private void ReportActiveGame(Rpcs3GameItemViewModel? row, Rpcs3Presence? presence)
+    {
+        if (!_settings.Rpcs3RecordSessions) return;
+        var key = row?.NpCommId ?? presence?.Serial;
+        var name = row?.Name ?? presence?.GameName;
+        if (row is not null && key is not null && presence is not null && _sessionKeyReported is { } prior
+            && !prior.Equals(key, StringComparison.Ordinal)
+            && prior.Equals(presence.Serial, StringComparison.OrdinalIgnoreCase))
+        {
+            ActiveGameRekeyed?.Invoke(prior, key, name);
+        }
+        ActiveGameObserved?.Invoke(key, name);
+        _sessionKeyReported = key;
+        _lastHeartbeat = DateTimeOffset.Now;
+    }
+
+    /// <summary>
+    /// Re-reports the running game on a cadence (the Steam rule of 0.52.44): the watcher
+    /// raises presence only on CHANGE, so without this a session would bank nothing for its
+    /// whole life and a restart mid-game would lose it all. Called by the main view model's
+    /// 1 s clock; gated here so the recorder is written to twice a minute, not once a second.
+    /// </summary>
+    internal void HeartbeatSession(DateTimeOffset now)
+    {
+        if (_presence is null || _sessionKeyReported is not { } key) return;
+        if (now - _lastHeartbeat < SessionHeartbeat) return;
+        _lastHeartbeat = now;
+        // Name passed as null: a heartbeat is not new information about the title.
+        ActiveGameObserved?.Invoke(key, null);
+    }
+
+    /// <summary>Recomposes the header play-time lines; called by the main view model's
+    /// clock with this platform's held session, if any.</summary>
+    public void UpdateHeaderPlayLines(SessionRecorder.Active? session, DateTimeOffset now)
+    {
+        SelectedGameHoursLine = HeaderPlaytime.TotalLine(SelectedGame?.PlaytimeMinutes);
+        // The freshness bound: a live session is re-stamped by the heartbeat; silence well
+        // beyond it means the watcher is gone, and the line hides rather than counting blind.
+        SelectedGameSessionLine = HeaderPlaytime.SessionLineFor(
+            session, SelectedGame?.NpCommId, now,
+            maxSilence: SessionHeartbeat + Rpcs3Watcher.PresenceInterval + TimeSpan.FromMinutes(1));
+    }
+
+    [RelayCommand]
+    private void ShowGameRecap()
+    {
+        if (SelectedGame is { } game) GameRecapRequested?.Invoke(game.NpCommId, game.Name);
+    }
+
+    /// <summary>One trophy's icon from the set's folder, by the narrow local route; null when RPCS3 is off.</summary>
+    internal string? TrophyIconUrl(string npCommId, int trophyId) =>
+        _settings.Rpcs3Folder is { Length: > 0 } folder
+            ? Rpcs3IconSource.ToUrl(Path.Combine(Rpcs3Install.TrophyRoot(folder, Profile), npCommId,
+                string.Create(CultureInfo.InvariantCulture, $"TROP{trophyId:000}.PNG")))
+            : null;
 
     /// <summary>The row of the game RPCS3 is running, by disc serial; null while unlinked.</summary>
     private Rpcs3GameItemViewModel? FindRunningGame() => _presence is { } presence
@@ -421,6 +513,7 @@ public partial class Rpcs3ViewModel : ObservableObject, IContentGroupSummarySour
             {
                 _lastRescan = DateTimeOffset.UtcNow;
                 UpdateRefreshText();
+                LibrarySynced?.Invoke();   // the recap cards re-render from these rows
             }
             StatusMessage = result switch
             {

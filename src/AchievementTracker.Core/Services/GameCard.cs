@@ -153,7 +153,7 @@ public static class GameCardText
     public static string CountCaption(GameCardData data)
     {
         ArgumentNullException.ThrowIfNull(data);
-        return data.Platform == "PlayStation" ? "Trophies earned" : "Achievements unlocked";
+        return PlatformTerms.SaysTrophy(data.Platform) ? "Trophies earned" : "Achievements unlocked";
     }
 
     /// <summary>
@@ -184,7 +184,7 @@ public static class GameCardText
     {
         ArgumentNullException.ThrowIfNull(data);
         if (!IsComplete(data)) return null;
-        return data.Platform == "PlayStation" && data.PlatinumDefined ? "Platinum" : "Complete";
+        return PlatformTerms.SaysTrophy(data.Platform) && data.PlatinumDefined ? "Platinum" : "Complete";
     }
 
     /// <summary>

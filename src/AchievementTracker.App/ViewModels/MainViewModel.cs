@@ -202,6 +202,12 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         // local process watcher lives and dies with the app itself.
         Xbox.TrackingSuspended = () => Sessions.SuspendTracking("Xbox", DateTimeOffset.Now);
         Psn.TrackingSuspended = () => Sessions.SuspendTracking("PlayStation", DateTimeOffset.Now);
+        // RPCS3 (0.55.20, rung 6): the same five hooks as PlayStation, its own platform key.
+        Rpcs3.ActiveGameObserved = (key, name) => ObserveSession("RPCS3", key, name);
+        Rpcs3.ActiveGameRekeyed = (from, to, name) => RekeySession("RPCS3", from, to, name);
+        Rpcs3.TrackingSuspended = () => Sessions.SuspendTracking("RPCS3", DateTimeOffset.Now);
+        Rpcs3.LibrarySynced = MigrateThenHealRecaps;
+        Rpcs3.GameRecapRequested = (key, name) => ShowGameCard("RPCS3", key, name);
     }
 
     /// <summary>
@@ -2727,7 +2733,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         RefreshRecapHistory();
         if (!SessionRecapAnnouncement.ShouldToast(recap, _settings.ShowRecapToast)) return;
 
-        var word = recap.Platform == "PlayStation" ? "trophies" : "achievements";
+        var word = PlatformTerms.SaysTrophy(recap.Platform) ? "trophies" : "achievements";
         var detail = recap.UnlocksEarned > 0
             ? $"{recap.UnlocksEarned} {word} in {SessionRecapText.DurationText(recap.Duration)}"
             : $"Played for {SessionRecapText.DurationText(recap.Duration)}";
@@ -2749,6 +2755,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     internal void TickSessions()
     {
         HeartbeatRunningSteamSession(DateTimeOffset.Now);
+        Rpcs3.HeartbeatSession(DateTimeOffset.Now);   // presence there is raised on change only
         var due = Sessions.Tick(
             (platform, key) => SnapshotFor(platform, key), DateTimeOffset.Now,
             TimeSpan.FromMinutes(AppSettings.ClampSessionResumeMinutes(_settings.SessionResumeMinutes)));
@@ -2849,6 +2856,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             SelectedGame?.AppId.ToString(CultureInfo.InvariantCulture), now);
         Xbox.UpdateHeaderPlayLines(Sessions.CurrentSession("Xbox"), now);
         Psn.UpdateHeaderPlayLines(Sessions.CurrentSession("PlayStation"), now);
+        Rpcs3.UpdateHeaderPlayLines(Sessions.CurrentSession("RPCS3"), now);
     }
 
     /// <summary>
@@ -3032,6 +3040,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             {
                 ["Xbox"] = [.. Xbox.Games.Select(g => new RecapLibraryRow(g.TitleId, g.Name))],
                 ["PlayStation"] = [.. Psn.Games.Select(g => new RecapLibraryRow(g.NpCommunicationId, g.Name))],
+                ["RPCS3"] = [.. Rpcs3.Games.Select(g => new RecapLibraryRow(g.NpCommId, g.Name))],
             };
             var plan = RecapKeyMigration.Plan(cache.LoadRecaps(), library);
             if (plan.Count == 0) return 0;
@@ -3116,6 +3125,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     {
         "Steam" => _settings.SteamId64,
         "Xbox" => _settings.XboxXuid,
+        "RPCS3" => Rpcs3Install.HistoryProfile(_settings),
         _ => _settings.PsnAccountId,
     };
 
@@ -3249,6 +3259,30 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                     CompletionIsLowerBound: xboxRow is { DefinitionsComplete: false },
                     PlatformLabel: XboxGenerationLabel(key, xboxRow),
                     PlatinumIconUrl: null, PlatinumHeld: false);
+            case "RPCS3":
+                // No player name (an emulator profile is a folder), the set's own icon as the
+                // art, and the platinum's icon from the set's folder (0.55.20).
+                var rpcs3Row = Rpcs3.Games.FirstOrDefault(g =>
+                    g.NpCommId.Equals(key, StringComparison.OrdinalIgnoreCase));
+                var rpcs3Platinum = rpcs3Row is null
+                    ? null
+                    : _cache?.GetRpcs3Platinum(Rpcs3Install.HistoryProfile(_settings), rpcs3Row.NpCommId);
+                return new GameStanding(null,
+                    new SessionCardLifetime(
+                        rpcs3Row?.EarnedTotal ?? 0, rpcs3Row?.DefinedTotal ?? 0,
+                        null, null, rpcs3Row?.PlaytimeMinutes,
+                        span?.FirstAt)
+                    {
+                        LastUnlockAt = span?.LastAt,
+                        UnlockStampsComplete = span?.StampsComplete ?? false,
+                    },
+                    rpcs3Row?.IconUrl, null, null,
+                    CompletionIsLowerBound: false,
+                    PlatformLabel: "RPCS3",
+                    PlatinumIconUrl: rpcs3Platinum is { } plat && rpcs3Row is not null
+                        ? Rpcs3.TrophyIconUrl(rpcs3Row.NpCommId, plat.TrophyId)
+                        : null,
+                    PlatinumHeld: rpcs3Platinum?.Earned ?? false);
             default:
                 var psnRow = Psn.Games.FirstOrDefault(g =>
                     g.NpCommunicationId.Equals(key, StringComparison.OrdinalIgnoreCase));
@@ -3339,6 +3373,8 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                 : null,
             "Xbox" => Xbox.Games
                 .FirstOrDefault(g => g.TitleId.Equals(key, StringComparison.OrdinalIgnoreCase))?.IconUrl,
+            "RPCS3" => Rpcs3.Games
+                .FirstOrDefault(g => g.NpCommId.Equals(key, StringComparison.OrdinalIgnoreCase))?.IconUrl,
             _ => Psn.Games
                 .FirstOrDefault(g => g.NpCommunicationId.Equals(key, StringComparison.OrdinalIgnoreCase))?.IconUrl,
         };
@@ -3407,6 +3443,12 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                     ? new SessionSnapshot(
                         xboxRow.AchievementUnlocked, xboxRow.AchievementTotal, xboxRow.ScoreEarned,
                         CompleteGroups: XboxGroupsComplete(gameKey, xboxRow))
+                    : null;
+            case "RPCS3":
+                return Rpcs3.Games.FirstOrDefault(g =>
+                        g.NpCommId.Equals(gameKey, StringComparison.OrdinalIgnoreCase)) is { } rpcs3Row
+                    ? new SessionSnapshot(
+                        rpcs3Row.EarnedTotal, rpcs3Row.DefinedTotal, null, rpcs3Row.HasPlatinum)
                     : null;
             default:
                 return Psn.Games.FirstOrDefault(g =>

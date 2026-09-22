@@ -214,7 +214,7 @@ public sealed partial class SessionCardTemplate : UserControl
         if (SessionCardText.LifetimeUnlockedText(data) is { } unlocked)
         {
             AddTile(unlocked,
-                data.Recap.Platform == "PlayStation" ? "Trophies earned" : "Unlocked");
+                PlatformTerms.SaysTrophy(data.Recap.Platform) ? "Trophies earned" : "Unlocked");
         }
 
         if (SessionCardText.LifetimeScoreText(data.Lifetime) is { } score)

@@ -544,6 +544,7 @@ internal static partial class Program
             ("RPCS3 notices a new trophy once, names a game from the log in order, and follows the window title", CheckRpcs3WatcherAndLinksAsync),
             ("RPCS3 unlocks join the shared unlock history: the panel, the calendar day view and the day counts, as their own platform", CheckRpcs3UnlockHistoryAsync),
             ("RPCS3 play time and last played come from its own record: at a rescan, when a game stops, when a link lands, and by the sweep", CheckRpcs3PlaytimeAsync),
+            ("RPCS3 play sessions and recap cards: reported the PlayStation way, re-keyed when a link lands, heartbeaten, suspended with the watcher, and the cards say trophy", CheckRpcs3SessionsAndRecapAsync),
         };
 
         foreach (var check in checks)
@@ -1223,6 +1224,7 @@ internal static partial class Program
         Equal(1, CountOf(mainVm, "UpdateHeaderPlayLines();"));
         Equal(1, CountOf(mainVm, "Xbox.UpdateHeaderPlayLines(Sessions.CurrentSession(\"Xbox\"), now);"));
         Equal(1, CountOf(mainVm, "Psn.UpdateHeaderPlayLines(Sessions.CurrentSession(\"PlayStation\"), now);"));
+        Equal(1, CountOf(mainVm, "Rpcs3.UpdateHeaderPlayLines(Sessions.CurrentSession(\"RPCS3\"), now);"));
 
         // U-TIMERRUNSON wiring (source pins — the VM cannot be driven behaviourally until
         // the Configure injection seam exists; the recorder and helper behaviour above and
@@ -18442,7 +18444,7 @@ internal static partial class Program
         // hours line out of place). The tag button's own column is a single button again.
         var buttons = 0;
         var at = 0;
-        foreach (var tagButton in new[] { "SteamTagButton", "XboxTagButton", "PsnTagButton" })
+        foreach (var tagButton in new[] { "SteamTagButton", "XboxTagButton", "PsnTagButton", "Rpcs3TagButton" })
         {
             var tag = xaml.IndexOf($"x:Name=\"{tagButton}\"", at, StringComparison.Ordinal);
             True(tag >= 0);
@@ -18459,7 +18461,7 @@ internal static partial class Program
             buttons++;
             at = command;
         }
-        Equal(3, buttons);
+        Equal(4, buttons);   // RPCS3 joined at 0.55.20
         True(xaml.IndexOf("Command=\"{Binding ShowGameRecapCommand}\"", at + 1, StringComparison.Ordinal) < 0);
 
         // The overlay: below the dialog (40), above what's new (30); the image and the three actions.
@@ -20350,6 +20352,7 @@ internal static partial class Program
                 watcher.GameLinked += linked.Enqueue;
                 watcher.PresenceChanged += presences.Enqueue;
                 watcher.Start();
+                True(watcher.PresencePrimed.Wait(TimeSpan.FromSeconds(10)));
 
                 // What was already on disk is the baseline: nothing is announced for it.
                 watcher.SweepOnce();
@@ -20418,6 +20421,7 @@ internal static partial class Program
                 vm.InAppAchievementUnlocked += feed.Add;
                 Earned(setFolder, (0, true, tick, tick), (1, false, 0, 0));   // back to one earned (the files are the truth)
                 await vm.InitializeAsync(new AppSettings { Rpcs3Folder = install }, cache);
+                True(made!.PresencePrimed.Wait(TimeSpan.FromSeconds(10)));
                 True(made is not null);
                 var game = vm.Games.Single(g => g.NpCommId == "NPWR00501_00");
                 Equal("X-Men Origins: Wolverine", game.Name);                               // named from the stored link
@@ -20484,6 +20488,7 @@ internal static partial class Program
                 vm.InAppAchievementUnlocked += quiet.Add;
                 Earned(setFolder, (0, true, tick, tick), (1, false, 0, 0));
                 await vm.ReconfigureAsync(new AppSettings { Rpcs3Folder = install, Rpcs3UnlockPopups = false }, cache);
+                True(made!.PresencePrimed.Wait(TimeSpan.FromSeconds(10)));
                 Earned(setFolder, (0, true, tick, tick), (1, true, tick, tick));
                 made!.Schedule(setFolder);
                 await WaitUntilAsync(() => quiet.Count == 1);
@@ -21087,6 +21092,7 @@ internal static partial class Program
                 var updates = 0;
                 watcher.PlaytimeUpdated += () => Interlocked.Increment(ref updates);
                 watcher.Start();
+                True(watcher.PresencePrimed.Wait(TimeSpan.FromSeconds(10)));
                 title = "FPS: 30 | Vulkan | x | X-Men Origins: Wolverine [BLES00150]";
                 watcher.PollPresenceOnce();
                 Record("[Playtime]", "BLES00150=4500000", "BCES00081=1971409", "[LastPlayed]",
@@ -21133,6 +21139,7 @@ internal static partial class Program
                     NowPlayingToastPresenter = (_, _, _, _) => { },
                 };
                 await vm.InitializeAsync(new AppSettings { Rpcs3Folder = install }, cache);
+                True(made!.PresencePrimed.Wait(TimeSpan.FromSeconds(10)));
                 var game = vm.Games.Single(g => g.NpCommId == "NPWR00501_00");
                 vm.SelectedGame = game;
                 Equal("1.3 h total", vm.SelectedGameHoursLine);
@@ -21151,6 +21158,217 @@ internal static partial class Program
             var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
             var rpcs3Vm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "Rpcs3ViewModel.cs"));
             True(rpcs3Vm.Contains("watcher.PlaytimeUpdated += () => WhileCurrent(RefreshRowsFromCache);", StringComparison.Ordinal));
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            try { Directory.Delete(dir, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    // 0.55.20, RPCS3 rung 6: play sessions and the recap cards. The tab reports the running
+    // game to the session recorder the PlayStation way (the linked row's set id; the disc
+    // serial until the link is learned, then a re-key, never a restart), heartbeats it so the
+    // banked time survives a close, ends it on a witnessed stop and suspends it when the
+    // watcher goes; "Record RPCS3 play sessions" off reports nothing. The cards say trophy,
+    // the platinum ends the unlock span, and the pane has its Game recap button.
+    private static async Task CheckRpcs3SessionsAndRecapAsync()
+    {
+        True(PlatformTerms.SaysTrophy("RPCS3") && PlatformTerms.SaysTrophy("PlayStation"));
+        True(!PlatformTerms.SaysTrophy("Steam") && !PlatformTerms.SaysTrophy("Xbox") && !PlatformTerms.SaysTrophy(null));
+        var recap = new SessionRecap("RPCS3", "X-Men Origins: Wolverine",
+            new DateTimeOffset(2026, 9, 22, 19, 0, 0, TimeSpan.Zero), new DateTimeOffset(2026, 9, 22, 20, 0, 0, TimeSpan.Zero),
+            3, null, 10, 20);
+        Equal("3 Trophies", SessionCardText.Headline(recap));
+        True(SessionRecapText.Lines(recap).Contains("3 trophies earned"));
+        var lifetime = new SessionCardLifetime(20, 20, null, null, 61, null);
+        Equal("Trophies earned", GameCardText.CountCaption(
+            new GameCardData("RPCS3", "X-Men Origins: Wolverine", null, lifetime, null, false, DateTimeOffset.Now)));
+        Equal("Platinum", SessionCardText.CompletionLabel("RPCS3", true, true, false, lifetime));
+        True(SessionCardText.CompletionLabel("RPCS3", true, false, false, lifetime) is null);
+
+        const ulong tick1 = 63925529818909904;            // Sunday 20 September 2026 19:36:58 UTC
+        const ulong tick2 = tick1 + 3_600_000_000;         // an hour later: the platinum
+        const string xml = """
+            <trophyconf><title-name>Wolverine Trophies</title-name>
+              <trophy id="000" hidden="no" ttype="P" pid="-1"><name>Platinum</name><detail>All.</detail></trophy>
+              <trophy id="001" hidden="no" ttype="B" pid="000"><name>First</name><detail>one</detail></trophy>
+            </trophyconf>
+            """;
+        const string xml2 = """
+            <trophyconf><title-name>Killzone Trophies</title-name>
+              <trophy id="000" hidden="no" ttype="P" pid="-1"><name>Platinum</name><detail>All.</detail></trophy>
+              <trophy id="001" hidden="no" ttype="B" pid="000"><name>Only</name><detail>one</detail></trophy>
+            </trophyconf>
+            """;
+        var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var install = Path.Combine(dir, "rpcs3");
+            var root = Path.Combine(install, "dev_hdd0", "home", "00000001", "trophy");
+            var wolverine = Path.Combine(root, "NPWR00501_00");
+            var killzone = Path.Combine(root, "NPWR00153_00");
+            var logPath = Path.Combine(install, "log", "RPCS3.log");
+            Directory.CreateDirectory(wolverine);
+            Directory.CreateDirectory(killzone);
+            Directory.CreateDirectory(Path.GetDirectoryName(logPath)!);
+            File.WriteAllBytes(Path.Combine(install, "rpcs3.exe"), []);
+            File.WriteAllBytes(Path.Combine(wolverine, "TROPCONF.SFM"), Rpcs3ConfBytes(xml));
+            File.WriteAllBytes(Path.Combine(wolverine, "TROPUSR.DAT"), Rpcs3UserBytes([(0, true, tick2, tick2), (1, true, tick1, tick1)]));
+            File.WriteAllBytes(Path.Combine(killzone, "TROPCONF.SFM"), Rpcs3ConfBytes(xml2));
+            File.WriteAllBytes(Path.Combine(killzone, "TROPUSR.DAT"), Rpcs3UserBytes([(0, false, 0, 0), (1, false, 0, 0)]));
+            File.WriteAllText(logPath, "");
+            static DateTimeOffset Second(ulong tick)
+            {
+                var exact = Rpcs3TrophyReader.FromCellRtcTick(tick)!.Value;
+                return exact.AddTicks(-(exact.Ticks % TimeSpan.TicksPerSecond));
+            }
+
+            var cache = new CacheDb(Path.Combine(dir, "cache.db"));
+            const string profile = "00000001";
+            Rpcs3LibrarySync.Run(cache, install, profile);
+            True(cache.LinkRpcs3Game(profile, "NPWR00501_00", "BLES00150", "X-Men Origins: Wolverine"));
+
+            // The platinum, and the span it ends: the bronze came first, the platinum last.
+            var platinum = cache.GetRpcs3Platinum(profile, "NPWR00501_00")!.Value;
+            Equal((0, true), (platinum.TrophyId, platinum.Earned));
+            Equal(Second(tick2), platinum.EarnedAt!.Value);
+            Equal((0, false), (cache.GetRpcs3Platinum(profile, "NPWR00153_00")!.Value.TrophyId, cache.GetRpcs3Platinum(profile, "NPWR00153_00")!.Value.Earned));
+            True(cache.GetRpcs3Platinum(profile, "NPWR99999_00") is null && cache.GetRpcs3Platinum(null, "NPWR00501_00") is null);
+            var span = cache.GetUnlockSpan("RPCS3", profile, "NPWR00501_00");
+            Equal(Second(tick1), span.FirstAt!.Value);
+            Equal(Second(tick2), span.LastAt!.Value);
+            True(span.StampsComplete);
+            True(cache.GetUnlockSpan("RPCS3", profile, "NPWR00153_00").FirstAt is null);
+            True(cache.GetUnlockSpan("RPCS3", "00000002", "NPWR00501_00").FirstAt is null);   // another profile
+
+            // The tab, through the watcher's seams.
+            Task Delay(TimeSpan span, CancellationToken ct) =>
+                span == Rpcs3Watcher.Settle ? Task.CompletedTask : Task.Delay(Timeout.Infinite, ct);
+            await RunOnDispatcherAsync(async () =>
+            {
+                Rpcs3Watcher? made = null;
+                string? windowTitle = null;
+                var observed = new List<(string? Key, string? Name)>();
+                var rekeyed = new List<(string From, string To, string? Name)>();
+                var suspended = 0;
+                var vm = new Rpcs3ViewModel
+                {
+                    WatcherFactory = (c, folder, p) => made = new Rpcs3Watcher(c, folder, p, Delay, () => windowTitle),
+                    NowPlayingToastPresenter = (_, _, _, _) => { },
+                    ActiveGameObserved = (key, name) => observed.Add((key, name)),
+                    ActiveGameRekeyed = (from, to, name) => rekeyed.Add((from, to, name)),
+                    TrackingSuspended = () => suspended++,
+                };
+                True(new AppSettings().Rpcs3RecordSessions);                                 // on by default
+                await vm.InitializeAsync(new AppSettings { Rpcs3Folder = install }, cache);
+                True(made!.PresencePrimed.Wait(TimeSpan.FromSeconds(10)));
+                Equal(0, observed.Count);                                                    // nothing running: nothing said
+                var game = vm.Games.Single(g => g.NpCommId == "NPWR00501_00");
+                True(game.PlatinumDefined && game.HasPlatinum);
+                // The platinum's icon: the set folder's TROP000.PNG by the local route (a missing
+                // file is the image loader's business, as it is for the trophy list itself).
+                True(Rpcs3IconSource.IsLocal(vm.TrophyIconUrl("NPWR00501_00", 0)));
+                True(vm.TrophyIconUrl("NPWR00501_00", 0)!.EndsWith(Path.Combine("NPWR00501_00", "TROP000.PNG"), StringComparison.Ordinal));
+
+                // A linked game: reported under its set id; the heartbeat re-reports it twice a
+                // minute, name-less; a witnessed stop reports the nulls, and nothing after.
+                windowTitle = "FPS: 30 | Vulkan | x | X-Men Origins: Wolverine [BLES00150]";
+                made!.PollPresenceOnce();
+                True(observed.Count == 1);
+                Equal(("NPWR00501_00", "X-Men Origins: Wolverine"), observed[0]);
+                var now = DateTimeOffset.Now;
+                vm.HeartbeatSession(now);
+                True(observed.Count == 1);                                                   // throttled: just reported
+                vm.HeartbeatSession(now + Rpcs3ViewModel.SessionHeartbeat + TimeSpan.FromSeconds(1));
+                Equal(2, observed.Count);
+                Equal(("NPWR00501_00", null), observed[1]);
+                windowTitle = null;
+                made.PollPresenceOnce();
+                Equal(3, observed.Count);
+                Equal((null, null), observed[2]);
+                vm.HeartbeatSession(now.AddMinutes(5));
+                Equal(3, observed.Count);
+
+                // An unlinked game: reported under the disc serial; when its link lands from the
+                // log the session is RE-KEYED to the row and the same report follows.
+                windowTitle = "Killzone®2 [BCES00081]";
+                made.PollPresenceOnce();
+                Equal(("BCES00081", "Killzone®2"), observed[3]);
+                File.WriteAllText(logPath, string.Join("\n",
+                [
+                    "·! 0:00:25.174286 SYS: Title: Killzone®2",
+                    "·! 0:00:25.174288 SYS: Serial: BCES00081",
+                    "·W 0:00:40.295141 {PPU[0x1000015] Thread (Trophy System Init Thread) [HLE:0x01220bc4, LR:0x00bcd3ac]} sceNpTrophy: sceNpTrophyCreateContext(): commId = { data='NPWR00153', term='' (0x0), num=0, dummy=0 }",
+                ]) + "\n");
+                made.PollPresenceOnce();
+                await WaitUntilAsync(() => rekeyed.Count == 1);
+                Equal(("BCES00081", "NPWR00153_00", "Killzone®2"), rekeyed[0]);
+                Equal(("NPWR00153_00", "Killzone®2"), observed[^1]);
+
+                // The header line: this platform's session, keyed by set id, fresh.
+                vm.SelectedGame = game;
+                static SessionRecorder.Active Session(string key, DateTimeOffset heartbeat) =>
+                    new(key, "X-Men Origins: Wolverine", heartbeat.AddMinutes(-30), null, TimeSpan.Zero, heartbeat, null);
+                vm.UpdateHeaderPlayLines(Session("NPWR00501_00", now), now);
+                True(vm.SelectedGameSessionLine is { Length: > 0 });
+                vm.UpdateHeaderPlayLines(Session("BLES00150", now), now);
+                True(vm.SelectedGameSessionLine is null);                                    // the serial is not the row's key
+                vm.UpdateHeaderPlayLines(Session("NPWR00501_00", now.AddHours(-3)), now);
+                True(vm.SelectedGameSessionLine is null);                                    // a dead feed hides the line
+
+                // The Game recap button hands the main view model the set id and the name.
+                (string Key, string Name)? asked = null;
+                vm.GameRecapRequested = (key, name) => asked = (key, name);
+                vm.ShowGameRecapCommand.Execute(null);
+                Equal(("NPWR00501_00", "X-Men Origins: Wolverine"), asked!.Value);
+
+                // The watcher torn down (a reconfigure): the clock is suspended, not stopped by a
+                // fabricated quit. With recording off, a running game is not reported at all.
+                var before = observed.Count;
+                await vm.ReconfigureAsync(new AppSettings { Rpcs3Folder = install, Rpcs3RecordSessions = false }, cache);
+                True(made!.PresencePrimed.Wait(TimeSpan.FromSeconds(10)));
+                True(suspended == 1);
+                Equal(before, observed.Count);
+                windowTitle = "FPS: 30 | Vulkan | x | X-Men Origins: Wolverine [BLES00150]";
+                made!.PollPresenceOnce();
+                True(vm.IsGameRunning);
+                Equal(before, observed.Count);
+                await vm.DisposeAsync();
+                Equal(2, suspended);
+
+                // The main view model's routing: RPCS3 holds its own recorder slot, a re-key moves
+                // it, a suspension stops its clock.
+                var main = new MainViewModel();
+                main.NowPlayingToastPresenter = static (_, _, _, _) => { };
+                main.Rpcs3.ActiveGameObserved!("BCES00081", "Killzone®2");
+                Equal("BCES00081", main.Sessions.CurrentSession("RPCS3")!.GameKey);
+                True(main.Sessions.CurrentSession("PlayStation") is null);
+                main.Rpcs3.ActiveGameRekeyed!("BCES00081", "NPWR00153_00", "Killzone®2");
+                Equal("NPWR00153_00", main.Sessions.CurrentSession("RPCS3")!.GameKey);
+                True(main.Sessions.CurrentSession("RPCS3")!.ActiveSince is not null);
+                main.Rpcs3.TrackingSuspended!();
+                True(main.Sessions.CurrentSession("RPCS3")!.ActiveSince is null);
+            });
+
+            // Wiring: the five hooks, the clock's two calls, the window's auto-open route and
+            // the pane's button.
+            var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+            var mainVm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"));
+            True(mainVm.Contains("Rpcs3.ActiveGameObserved = (key, name) => ObserveSession(\"RPCS3\", key, name);", StringComparison.Ordinal));
+            True(mainVm.Contains("Rpcs3.ActiveGameRekeyed = (from, to, name) => RekeySession(\"RPCS3\", from, to, name);", StringComparison.Ordinal));
+            True(mainVm.Contains("Rpcs3.TrackingSuspended = () => Sessions.SuspendTracking(\"RPCS3\", DateTimeOffset.Now);", StringComparison.Ordinal));
+            True(mainVm.Contains("Rpcs3.LibrarySynced = MigrateThenHealRecaps;", StringComparison.Ordinal));
+            True(mainVm.Contains("Rpcs3.GameRecapRequested = (key, name) => ShowGameCard(\"RPCS3\", key, name);", StringComparison.Ordinal));
+            True(mainVm.Contains("Rpcs3.HeartbeatSession(DateTimeOffset.Now);", StringComparison.Ordinal));
+            True(mainVm.Contains("[\"RPCS3\"] = [.. Rpcs3.Games.Select(g => new RecapLibraryRow(g.NpCommId, g.Name))],", StringComparison.Ordinal));
+            var window = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml.cs"));
+            True(window.Contains("\"RPCS3\" => Rpcs3Tab,", StringComparison.Ordinal));
+            True(window.Contains("\"RPCS3\" => viewModel.Rpcs3.ViewRunningGameCommand,", StringComparison.Ordinal));
+            var xaml = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml"));
+            var pane = xaml[xaml.IndexOf("<TabItem x:Name=\"Rpcs3Tab\"", StringComparison.Ordinal)..xaml.IndexOf("<TabItem x:Name=\"StatsTab\"", StringComparison.Ordinal)];
+            True(pane.Contains("Content=\"Game recap\"", StringComparison.Ordinal));
+            True(pane.Contains("Command=\"{Binding ShowGameRecapCommand}\"", StringComparison.Ordinal));
         }
         finally
         {

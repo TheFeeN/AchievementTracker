@@ -878,7 +878,7 @@ public static class SessionRecapText
         {
             $"Played for {DurationText(recap.Duration)}",
         };
-        var word = recap.Platform == "PlayStation" ? "trophies earned" : "achievements unlocked";
+        var word = PlatformTerms.SaysTrophy(recap.Platform) ? "trophies earned" : "achievements unlocked";
         var earned = $"{recap.UnlocksEarned} {word}";
         // "worth …" rather than "· +…", matching the card headline (owner, 7 August 2026:
         // "update the digest as well to be the same").

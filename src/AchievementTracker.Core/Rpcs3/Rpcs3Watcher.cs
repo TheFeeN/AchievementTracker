@@ -190,6 +190,16 @@ public sealed class Rpcs3Watcher : IAsyncDisposable
         }
     }
 
+    private readonly TaskCompletionSource _primed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>
+    /// Completes once the presence loop has taken its first look (or the watcher stopped).
+    /// For the checks: their own <see cref="PollPresenceOnce"/> calls race that first look
+    /// otherwise, and a change the loop's thread saw first is POSTED to the tab rather than
+    /// handled in line, so a count taken straight after the check's own poll can read zero.
+    /// </summary>
+    internal Task PresencePrimed => _primed.Task;
+
     private async Task PresenceLoopAsync()
     {
         try
@@ -197,11 +207,16 @@ public sealed class Rpcs3Watcher : IAsyncDisposable
             while (!_stop.IsCancellationRequested)
             {
                 PollPresenceOnce();
+                _primed.TrySetResult();
                 await _delay(PresenceInterval, _stop.Token).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException)
         {
+        }
+        finally
+        {
+            _primed.TrySetResult();
         }
     }
 

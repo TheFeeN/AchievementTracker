@@ -22,6 +22,7 @@ public partial class Rpcs3GameItemViewModel : ObservableObject
         earnedTotal = game.Earned.Total;
         definedTotal = game.Defined.Total;
         hasPlatinum = game.Earned.Platinum > 0;
+        platinumDefined = game.Defined.Platinum > 0;
         playtimeMinutes = game.PlaytimeMinutes;
     }
 
@@ -56,6 +57,10 @@ public partial class Rpcs3GameItemViewModel : ObservableObject
 
     [ObservableProperty]
     private bool hasPlatinum;
+
+    /// <summary>The set defines a platinum (most do; a DLC-only set may not): the cards' "Platinum" label.</summary>
+    [ObservableProperty]
+    private bool platinumDefined;
 
     [ObservableProperty]
     private int unreadUnlockCount;
@@ -120,6 +125,7 @@ public partial class Rpcs3GameItemViewModel : ObservableObject
         EarnedTotal = game.Earned.Total;
         DefinedTotal = game.Defined.Total;
         HasPlatinum = game.Earned.Platinum > 0;
+        PlatinumDefined = game.Defined.Platinum > 0;
         PlaytimeMinutes = game.PlaytimeMinutes;
         // The one forward-only value: a running game's in-session bump is not in the cache.
         AdvanceActivity(Activity(game));

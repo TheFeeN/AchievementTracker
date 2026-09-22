@@ -727,11 +727,18 @@ public partial class MainWindow : Window
             // Skipped while he is actually using the app (his choice): the view must never
             // move out from under him. The toast still lets him jump there on purpose.
             if (IsActive) return;
-            var tab = platform switch { "Xbox" => XboxTab, "PlayStation" => PsnTab, _ => SteamTab };
+            var tab = platform switch
+            {
+                "Xbox" => XboxTab,
+                "PlayStation" => PsnTab,
+                "RPCS3" => Rpcs3Tab,
+                _ => SteamTab,
+            };
             var command = platform switch
             {
                 "Xbox" => viewModel.Xbox.ViewRunningGameCommand,
                 "PlayStation" => viewModel.Psn.ViewRunningGameCommand,
+                "RPCS3" => viewModel.Rpcs3.ViewRunningGameCommand,
                 _ => viewModel.ViewRunningGameCommand,
             };
             PlatformTabs.SelectedItem = tab;

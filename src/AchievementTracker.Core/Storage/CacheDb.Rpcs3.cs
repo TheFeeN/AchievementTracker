@@ -344,6 +344,32 @@ public sealed partial class CacheDb
         return changed;
     }
 
+    /// <summary>
+    /// The set's platinum, for the cards (0.55.20): which trophy it is (so the tab's folder can
+    /// supply its icon), whether it is earned, and when. Null when the set defines none.
+    /// MAX over the earned state, as the PlayStation lookup does, so a duplicate definition row
+    /// cannot make an earned platinum read as unearned.
+    /// </summary>
+    public (int TrophyId, bool Earned, DateTimeOffset? EarnedAt)? GetRpcs3Platinum(string? accountId, string npCommId)
+    {
+        if (string.IsNullOrEmpty(accountId) || string.IsNullOrEmpty(npCommId)) return null;
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT MIN(d.trophy_id), MAX(IFNULL(p.earned, 0)), MAX(NULLIF(IFNULL(p.earned_at, 0), 0))
+            FROM rpcs3_trophy_defs d
+            LEFT JOIN rpcs3_player_trophies p
+              ON p.account_id = d.account_id AND p.np_comm_id = d.np_comm_id AND p.trophy_id = d.trophy_id
+            WHERE d.account_id = $account AND d.np_comm_id = $comm AND d.type = 'platinum'
+            """;
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$comm", npCommId);
+        using var reader = cmd.ExecuteReader();
+        if (!reader.Read() || reader.IsDBNull(0)) return null;
+        return (reader.GetInt32(0), reader.GetInt64(1) > 0,
+            reader.IsDBNull(2) ? null : DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(2)));
+    }
+
     /// <summary>Forgets a link (the manual "this is the wrong game" route). Play time goes with it.</summary>
     public bool UnlinkRpcs3Game(string accountId, string npCommId)
     {

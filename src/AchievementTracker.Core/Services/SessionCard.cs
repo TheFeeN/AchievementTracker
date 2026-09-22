@@ -266,7 +266,7 @@ public static class SessionCardText
         // random · in the middle… Maybe 3 achievements worth 600G?") — the separator read
         // as leftover markup at headline size. "600 G" keeps its space to match the
         // Gamerscore tile below it ("1,600 G of 1,600 G").
-        var word = recap.Platform == "PlayStation"
+        var word = PlatformTerms.SaysTrophy(recap.Platform)
             ? recap.UnlocksEarned == 1 ? "Trophy" : "Trophies"
             : recap.UnlocksEarned == 1 ? "Achievement" : "Achievements";
         var text = string.Create(CultureInfo.InvariantCulture, $"{recap.UnlocksEarned:N0} {word}");
@@ -515,7 +515,7 @@ public static class SessionCardText
         bool completionIsLowerBound, SessionCardLifetime lifetime)
     {
         ArgumentNullException.ThrowIfNull(lifetime);
-        if (platform == "PlayStation" && platinumDefined)
+        if (PlatformTerms.SaysTrophy(platform) && platinumDefined)
             return platinumHeld ? "Platinum" : null;
         if (completionIsLowerBound) return null;
         return lifetime.Total > 0 && lifetime.Unlocked >= lifetime.Total ? "100%" : null;
@@ -616,7 +616,7 @@ public static class SessionCardText
         var platform = Clean(string.IsNullOrWhiteSpace(data.PlatformLabel)
             ? data.Recap.Platform
             : data.PlatformLabel);
-        var unit = data.Recap.Platform == "PlayStation" ? "Tph" : "Ach";
+        var unit = PlatformTerms.SaysTrophy(data.Recap.Platform) ? "Tph" : "Ach";
         return string.Create(CultureInfo.InvariantCulture,
             $"{name} - {platform} - {data.Recap.UnlocksEarned}{unit} - {data.Recap.EndedAt:HH.mm dd_MM_yyyy}.png");
     }
