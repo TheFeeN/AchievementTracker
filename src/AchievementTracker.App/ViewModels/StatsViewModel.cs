@@ -219,7 +219,7 @@ public sealed partial class StatsViewModel : ObservableObject
     private string streakText = "";
 
     private List<DateOnly> _unlockDays = [];
-    private (string? Steam, string? Xbox, string? Psn) _calendarScope;
+    private (string? Steam, string? Xbox, string? Psn, string? Rpcs3) _calendarScope;
     private bool _configuringStreaks;
 
     // The away digest (0.50.7): the window is captured ONCE at startup and
@@ -569,11 +569,11 @@ public sealed partial class StatsViewModel : ObservableObject
     {
         if (cell is null || !cell.InRange || _cache is null) return;
         var cache = _cache;
-        var (steam, xbox, psn) = _calendarScope;
+        var (steam, xbox, psn, rpcs3) = _calendarScope;
         var localStart = cell.Cell.Date.ToDateTime(TimeOnly.MinValue, DateTimeKind.Local);
         var from = new DateTimeOffset(localStart).ToUnixTimeSeconds();
         var to = new DateTimeOffset(localStart.AddDays(1)).ToUnixTimeSeconds();
-        var rows = await Task.Run(() => cache.GetUnlockHistoryRange(steam, xbox, psn, from, to));
+        var rows = await Task.Run(() => cache.GetUnlockHistoryRange(steam, xbox, psn, rpcs3, from, to));
         var day = cell.Cell.Date.ToString(
             "d MMM yyyy", System.Globalization.CultureInfo.InvariantCulture);
         SelectedDayTitle = rows.Count == 0 ? $"{day}: nothing unlocked" : day;
@@ -651,6 +651,10 @@ public sealed partial class StatsViewModel : ObservableObject
             var steam = all || filter == "Steam" ? _settings.SteamId64 : null;
             var xbox = all || filter == "Xbox" ? _settings.XboxXuid : null;
             var psn = all || filter == "PlayStation" ? _settings.PsnAccountId : null;
+            // RPCS3 (0.55.17) rides "All platforms" only: it has no filter entry yet and no
+            // totals of its own here, but its dated unlocks belong in the latest list, the
+            // calendar and the away digest like anyone else's.
+            var rpcs3 = all ? Core.Rpcs3.Rpcs3Install.HistoryProfile(_settings) : null;
             var stats = await Task.Run(() => cache.GetPlatformStats(steam, xbox, psn));
             // "All platforms" takes each platform's own rarest few and merges by
             // rarity, so one platform's rarity scale cannot monopolise the list; a
@@ -668,7 +672,7 @@ public sealed partial class StatsViewModel : ObservableObject
             // already merges the in-scope platforms newest-first, so the first page
             // IS the answer — single platform and "All platforms" alike.
             var latest = await Task.Run(() => cache.GetUnlockHistoryFeed(
-                steam, xbox, psn, StatsOverview.LatestCount, 0));
+                steam, xbox, psn, rpcs3, StatsOverview.LatestCount, 0));
 
             var included = new[]
             {
@@ -710,9 +714,9 @@ public sealed partial class StatsViewModel : ObservableObject
             // The unlock calendar (0.50.3): a rolling year of local-time days.
             var cutoff = DateTimeOffset.Now.AddDays(-(UnlockCalendar.Weeks * 7 + 7))
                 .ToUnixTimeSeconds();
-            var dayCounts = await Task.Run(() => cache.GetUnlockDayCounts(steam, xbox, psn, cutoff));
+            var dayCounts = await Task.Run(() => cache.GetUnlockDayCounts(steam, xbox, psn, rpcs3, cutoff));
             var cells = UnlockCalendar.Build(dayCounts, DateOnly.FromDateTime(DateTime.Now));
-            _calendarScope = (steam, xbox, psn);
+            _calendarScope = (steam, xbox, psn, rpcs3);
             _unlockDays = cells.Where(c => c.Total > 0).Select(c => c.Date).ToList();
             CalendarCells.Clear();
             foreach (var cell in cells)
@@ -727,6 +731,7 @@ public sealed partial class StatsViewModel : ObservableObject
             {
                 var awayRows = await Task.Run(() => cache.GetUnlockHistoryRange(
                     _settings.SteamId64, _settings.XboxXuid, _settings.PsnAccountId,
+                    Core.Rpcs3.Rpcs3Install.HistoryProfile(_settings),
                     digestSince.ToUnixTimeSeconds(), _digestUntil.ToUnixTimeSeconds()));
                 AwayUnlocks.Clear();
                 foreach (var row in awayRows)

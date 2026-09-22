@@ -1280,9 +1280,13 @@ public sealed partial class CacheDb
     /// The GAMES join stays inner deliberately: no code path deletes a game row, and a row with
     /// no game name has no context to show.
     /// </summary>
-    /// <summary>The three-platform dated-unlock union shared by the feed, the calendar's
-    /// day view, and the day-count aggregate (0.50.3) — one copy so they can never
-    /// disagree about what counts as a dated unlock.</summary>
+    /// <summary>The dated-unlock union shared by the feed, the calendar's day view, and the
+    /// day-count aggregate (0.50.3) — one copy so they can never disagree about what counts as
+    /// a dated unlock. RPCS3 joined it in 0.55.17 as its own platform row (owner decision,
+    /// 22 September 2026: the history, the calendar and the away digest all show it, and it
+    /// touches no PlayStation total). Its rows have no rarity, its game name falls back to
+    /// the set's own title until the game is linked, and its definitions are written with the
+    /// set, so a missing name only means a set folder without its TROPCONF.</summary>
     private const string UnlockFeedUnion = """
                 SELECT 'Steam' AS platform, g.name AS game_name, d.display_name AS item_name,
                        p.unlock_time AS unlocked_at, d.global_percent AS rarity,
@@ -1311,10 +1315,19 @@ public sealed partial class CacheDb
                  AND d.trophy_id = p.trophy_id
                 JOIN psn_games g ON g.account_id = p.account_id AND g.np_comm_id = p.np_comm_id
                 WHERE p.account_id = $psn AND p.earned = 1 AND IFNULL(p.earned_at, 0) > 0
+                UNION ALL
+                SELECT 'RPCS3', COALESCE(NULLIF(g.game_name, ''), g.title_name), d.name, p.earned_at,
+                       NULL, NULL, d.type, CAST(p.trophy_id AS TEXT)
+                FROM rpcs3_player_trophies p
+                LEFT JOIN rpcs3_trophy_defs d
+                  ON d.account_id = p.account_id AND d.np_comm_id = p.np_comm_id
+                 AND d.trophy_id = p.trophy_id
+                JOIN rpcs3_games g ON g.account_id = p.account_id AND g.np_comm_id = p.np_comm_id
+                WHERE p.account_id = $rpcs3 AND p.earned = 1 AND IFNULL(p.earned_at, 0) > 0
         """;
 
     public IReadOnlyList<UnlockHistoryEntry> GetUnlockHistoryFeed(
-        string? steamAccountId, string? xboxAccountId, string? psnAccountId,
+        string? steamAccountId, string? xboxAccountId, string? psnAccountId, string? rpcs3Profile,
         int limit, int offset)
     {
         using var conn = Open();
@@ -1326,9 +1339,7 @@ public sealed partial class CacheDb
             ORDER BY unlocked_at DESC, platform, game_name, item_name
             LIMIT $limit OFFSET $offset
             """;
-        cmd.Parameters.AddWithValue("$steam", steamAccountId ?? "");
-        cmd.Parameters.AddWithValue("$xbox", xboxAccountId ?? "");
-        cmd.Parameters.AddWithValue("$psn", psnAccountId ?? "");
+        AddUnlockFeedAccounts(cmd, steamAccountId, xboxAccountId, psnAccountId, rpcs3Profile);
         cmd.Parameters.AddWithValue("$limit", limit);
         cmd.Parameters.AddWithValue("$offset", offset);
         return ReadFeedRows(cmd);
@@ -1336,7 +1347,7 @@ public sealed partial class CacheDb
 
     /// <summary>Dated unlocks inside [from, to) — the calendar's click-a-day view (0.50.3).</summary>
     public IReadOnlyList<UnlockHistoryEntry> GetUnlockHistoryRange(
-        string? steamAccountId, string? xboxAccountId, string? psnAccountId,
+        string? steamAccountId, string? xboxAccountId, string? psnAccountId, string? rpcs3Profile,
         long fromUnix, long toUnixExclusive)
     {
         using var conn = Open();
@@ -1348,9 +1359,7 @@ public sealed partial class CacheDb
             WHERE unlocked_at >= $from AND unlocked_at < $to
             ORDER BY unlocked_at, platform, game_name, item_name
             """;
-        cmd.Parameters.AddWithValue("$steam", steamAccountId ?? "");
-        cmd.Parameters.AddWithValue("$xbox", xboxAccountId ?? "");
-        cmd.Parameters.AddWithValue("$psn", psnAccountId ?? "");
+        AddUnlockFeedAccounts(cmd, steamAccountId, xboxAccountId, psnAccountId, rpcs3Profile);
         cmd.Parameters.AddWithValue("$from", fromUnix);
         cmd.Parameters.AddWithValue("$to", toUnixExclusive);
         return ReadFeedRows(cmd);
@@ -1361,7 +1370,8 @@ public sealed partial class CacheDb
     /// LOCAL time as yyyy-MM-dd — a calendar is a wall-clock artefact (0.50.3).
     /// </summary>
     public IReadOnlyList<UnlockDayCount> GetUnlockDayCounts(
-        string? steamAccountId, string? xboxAccountId, string? psnAccountId, long fromUnix)
+        string? steamAccountId, string? xboxAccountId, string? psnAccountId, string? rpcs3Profile,
+        long fromUnix)
     {
         var results = new List<UnlockDayCount>();
         using var conn = Open();
@@ -1372,9 +1382,7 @@ public sealed partial class CacheDb
             WHERE unlocked_at >= $from
             GROUP BY platform, day
             """;
-        cmd.Parameters.AddWithValue("$steam", steamAccountId ?? "");
-        cmd.Parameters.AddWithValue("$xbox", xboxAccountId ?? "");
-        cmd.Parameters.AddWithValue("$psn", psnAccountId ?? "");
+        AddUnlockFeedAccounts(cmd, steamAccountId, xboxAccountId, psnAccountId, rpcs3Profile);
         cmd.Parameters.AddWithValue("$from", fromUnix);
         using var reader = cmd.ExecuteReader();
         while (reader.Read())
@@ -1384,6 +1392,16 @@ public sealed partial class CacheDb
         }
 
         return results;
+    }
+
+    /// <summary>The four account keys <see cref="UnlockFeedUnion"/> binds; a null is "no rows".</summary>
+    private static void AddUnlockFeedAccounts(SqliteCommand cmd,
+        string? steamAccountId, string? xboxAccountId, string? psnAccountId, string? rpcs3Profile)
+    {
+        cmd.Parameters.AddWithValue("$steam", steamAccountId ?? "");
+        cmd.Parameters.AddWithValue("$xbox", xboxAccountId ?? "");
+        cmd.Parameters.AddWithValue("$psn", psnAccountId ?? "");
+        cmd.Parameters.AddWithValue("$rpcs3", rpcs3Profile ?? "");
     }
 
     /// <summary>The cache schema version, straight from PRAGMA user_version (0.50.4).</summary>

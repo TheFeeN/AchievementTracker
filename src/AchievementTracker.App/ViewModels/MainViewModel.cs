@@ -7,6 +7,7 @@ using System.Windows;
 using System.Windows.Data;
 using AchievementTracker.Core.Models;
 using AchievementTracker.Core.Providers;
+using AchievementTracker.Core.Rpcs3;
 using AchievementTracker.Core.Services;
 using AchievementTracker.Core.Steam;
 using AchievementTracker.Core.Storage;
@@ -3612,7 +3613,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
 
     /// <summary>
     /// Rebuilds the history feed from the cache: the newest batch of every dated
-    /// unlock across all three platforms, grouped by local day. The SQLite read
+    /// unlock across all four platforms, grouped by local day. The SQLite read
     /// hops off the dispatcher (M-09); a failure leaves the previous content.
     /// </summary>
     private async Task ReloadUnlockFeedAsync()
@@ -3624,7 +3625,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             var cache = _cache;
             var batch = await Task.Run(() => cache.GetUnlockHistoryFeed(
                 _settings.SteamId64, _settings.XboxXuid, _settings.PsnAccountId,
-                UnlockHistoryFeed.BatchSize, 0));
+                Rpcs3Install.HistoryProfile(_settings), UnlockHistoryFeed.BatchSize, 0));
             UnlockFeedDays.Clear();
             _unlockFeedKeys.Clear();
             AppendUnlockFeedEntries(batch);
@@ -3652,7 +3653,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             var offset = _unlockFeedDbLoaded;
             var batch = await Task.Run(() => cache.GetUnlockHistoryFeed(
                 _settings.SteamId64, _settings.XboxXuid, _settings.PsnAccountId,
-                UnlockHistoryFeed.BatchSize, offset));
+                Rpcs3Install.HistoryProfile(_settings), UnlockHistoryFeed.BatchSize, offset));
             AppendUnlockFeedEntries(batch);
             _unlockFeedDbLoaded += batch.Count;
             CanShowMoreUnlocks = batch.Count == UnlockHistoryFeed.BatchSize;

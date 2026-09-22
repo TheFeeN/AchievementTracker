@@ -9,6 +9,18 @@ public static class Rpcs3Install
 {
     public const string DefaultProfile = "00000001";
 
+    /// <summary>
+    /// The profile whose cached rows the shared history queries read, or null when RPCS3 is not
+    /// set up (0.55.17). RPCS3 has no account id: the profile folder is the row key, and a blank
+    /// setting means the emulator's first profile, exactly as the tab reads it. Null follows the
+    /// other platforms' rule (a null account is "no rows"), so a folder that has been cleared
+    /// stops contributing to the unlock history, the calendar and the digest.
+    /// </summary>
+    public static string? HistoryProfile(Storage.AppSettings settings) =>
+        !settings.IsRpcs3Configured ? null
+        : string.IsNullOrWhiteSpace(settings.Rpcs3Profile) ? DefaultProfile
+        : settings.Rpcs3Profile;
+
     /// <summary>The folder holds <c>rpcs3.exe</c>. Nothing is executed or opened to find out.</summary>
     public static bool IsInstallFolder(string? folder) =>
         !string.IsNullOrWhiteSpace(folder) && File.Exists(Path.Combine(folder, "rpcs3.exe"));

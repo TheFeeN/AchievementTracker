@@ -23,7 +23,7 @@ public static class UnlockCalendar
     public static IReadOnlyList<CalendarCell> Build(
         IReadOnlyList<UnlockDayCount> counts, DateOnly today)
     {
-        var totals = new Dictionary<DateOnly, (int Total, int Steam, int Xbox, int Psn)>();
+        var totals = new Dictionary<DateOnly, (int Total, int Steam, int Xbox, int Psn, int Rpcs3)>();
         foreach (var count in counts)
         {
             if (!DateOnly.TryParseExact(count.Day, "yyyy-MM-dd", CultureInfo.InvariantCulture,
@@ -38,6 +38,7 @@ public static class UnlockCalendar
             {
                 case "Steam": t.Steam += count.Count; break;
                 case "Xbox": t.Xbox += count.Count; break;
+                case "RPCS3": t.Rpcs3 += count.Count; break;
                 default: t.Psn += count.Count; break;
             }
 
@@ -73,14 +74,15 @@ public static class UnlockCalendar
         _ => 4,
     };
 
-    private static string Tooltip(DateOnly date, (int Total, int Steam, int Xbox, int Psn) t)
+    private static string Tooltip(DateOnly date, (int Total, int Steam, int Xbox, int Psn, int Rpcs3) t)
     {
         var day = date.ToString("d MMM yyyy", CultureInfo.InvariantCulture);
         if (t.Total == 0) return $"{day} - nothing unlocked";
-        var parts = new List<string>(3);
+        var parts = new List<string>(4);
         if (t.Steam > 0) parts.Add($"{t.Steam} Steam");
         if (t.Xbox > 0) parts.Add($"{t.Xbox} Xbox");
         if (t.Psn > 0) parts.Add($"{t.Psn} PlayStation");
+        if (t.Rpcs3 > 0) parts.Add($"{t.Rpcs3} RPCS3");
         return $"{day} - {t.Total} unlocked ({string.Join(", ", parts)})";
     }
 

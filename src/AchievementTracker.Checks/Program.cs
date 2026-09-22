@@ -542,6 +542,7 @@ internal static partial class Program
             ("An RPCS3 rescan imports quietly, reports a new unlock once, follows a reset, keeps the game link, and never touches PlayStation", CheckRpcs3StorageAndSyncAsync),
             ("The RPCS3 tab matches the others: game order, quiet unlinked rows, local icons by a narrow rule, and its place among the tabs", CheckRpcs3TabAsync),
             ("RPCS3 notices a new trophy once, names a game from the log in order, and follows the window title", CheckRpcs3WatcherAndLinksAsync),
+            ("RPCS3 unlocks join the shared unlock history: the panel, the calendar day view and the day counts, as their own platform", CheckRpcs3UnlockHistoryAsync),
         };
 
         foreach (var check in checks)
@@ -3502,6 +3503,7 @@ internal static partial class Program
             new("Xbox", "2026-07-31", 1),
             new("PlayStation", "2026-07-30", 7),
             new("Steam", "2026-07-29", 1),
+            new("RPCS3", "2026-07-31", 1),
         };
         var cells = UnlockCalendar.Build(counts, today);
         Equal(UnlockCalendar.Weeks * 7, cells.Count);
@@ -3513,9 +3515,9 @@ internal static partial class Program
         Equal(new DateOnly(2026, 7, 27), cells[UnlockCalendar.Weeks - 1].Date);
 
         var friday = cells.Single(c => c.Date == today);
-        Equal(3, friday.Total);
-        Equal(2, friday.Level);
-        True(friday.Tooltip.Contains("31 Jul 2026 - 3 unlocked (2 Steam, 1 Xbox)", StringComparison.Ordinal));
+        Equal(4, friday.Total);
+        Equal(3, friday.Level);
+        True(friday.Tooltip.Contains("31 Jul 2026 - 4 unlocked (2 Steam, 1 Xbox, 1 RPCS3)", StringComparison.Ordinal));
         Equal(4, cells.Single(c => c.Date == new DateOnly(2026, 7, 30)).Level);
         Equal(1, cells.Single(c => c.Date == new DateOnly(2026, 7, 29)).Level);
         True(cells.Single(c => c.Date == new DateOnly(2026, 7, 28))
@@ -20839,6 +20841,93 @@ internal static partial class Program
             Equal(0, cache.GetPsnGames(profile).Count);
             // Another RPCS3 profile is another account: it sees none of this.
             Equal(0, cache.GetRpcs3Games("00000002").Count);
+            return Task.CompletedTask;
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            try { Directory.Delete(dir, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    // 0.55.17 (owner report, 22 September 2026: "RPCS3 trophies pop correctly in the app, but
+    // they don't show up in the unlock history"): the shared dated-unlock union carries RPCS3 as
+    // its own platform, so the history panel, the calendar and the away digest all list it. A
+    // row carries the tier and never a rarity; the game name is the set's own title until the
+    // game is linked; a PlayStation row with the SAME NPWR id stays PlayStation's; and no folder
+    // means no rows, the same null-account rule as every other platform.
+    private static Task CheckRpcs3UnlockHistoryAsync()
+    {
+        const ulong tick = 63925529818909904; // Sunday 20 September 2026 19:36:58 UTC
+        const string xml = """
+            <trophyconf><npcommid>NPWR00501_00</npcommid><trophyset-version>01.00</trophyset-version>
+              <title-name>Wolverine Trophies</title-name><title-detail>d</title-detail>
+              <trophy id="000" hidden="no" ttype="P" pid="-1"><name>Platinum</name><detail>All.</detail></trophy>
+              <trophy id="001" hidden="no" ttype="B" pid="000"><name>First blood</name><detail>b</detail></trophy>
+              <trophy id="002" hidden="no" ttype="G" pid="000"><name>Gold one</name><detail>g</detail></trophy>
+            </trophyconf>
+            """;
+        var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var install = Path.Combine(dir, "rpcs3");
+            var setFolder = Path.Combine(install, "dev_hdd0", "home", "00000001", "trophy", "NPWR00501_00");
+            Directory.CreateDirectory(setFolder);
+            File.WriteAllBytes(Path.Combine(install, "rpcs3.exe"), []);
+            File.WriteAllBytes(Path.Combine(setFolder, "TROPCONF.SFM"), Rpcs3ConfBytes(xml));
+            File.WriteAllBytes(Path.Combine(setFolder, "TROPUSR.DAT"),
+                Rpcs3UserBytes([(0, false, 0, 0), (1, true, tick, tick), (2, true, 0, 0)]));
+            var exact = Rpcs3TrophyReader.FromCellRtcTick(tick)!.Value;
+            var when = exact.AddTicks(-(exact.Ticks % TimeSpan.TicksPerSecond));   // stored to the second
+
+            var cache = new CacheDb(Path.Combine(dir, "cache.db"));
+            const string profile = "00000001";
+            // A real-console trophy with the SAME NPWR id, earned the same second.
+            cache.UpsertPsnGames("psn-me", [new PsnGame("NPWR00501_00", "trophy", "Wolverine on a PS3", null, "PS3", null, 50,
+                new PsnTrophyCounts(9, 0, 0, 0), new PsnTrophyCounts(38, 10, 2, 1))]);
+            cache.SavePsnSnapshot("psn-me", new PsnSnapshot("NPWR00501_00",
+                [new PsnTrophyDef(1, "bronze", "Console trophy", "", "", false, null)],
+                new Dictionary<int, PsnTrophyState> { [1] = new(1, true, when, 5.5, null) }, when));
+            True(Rpcs3LibrarySync.Run(cache, install, profile).FolderFound);
+
+            // RPCS3 alone: the dated bronze, named and tiered, with no rarity and no score; the
+            // undated gold has no moment to file under, so it never appears.
+            var feed = cache.GetUnlockHistoryFeed(null, null, null, profile, 10, 0);
+            Equal(1, feed.Count);
+            Equal("RPCS3", feed[0].Platform);
+            Equal("Wolverine Trophies", feed[0].GameName);   // unlinked: the set's own title
+            Equal("First blood", feed[0].Name);
+            Equal("bronze", feed[0].TrophyTier);
+            True(feed[0].RarityPercent is null && feed[0].Gamerscore is null);
+            Equal(when, feed[0].UnlockedAt);
+            Equal("Bronze trophy", UnlockHistoryFeed.DetailText(feed[0]));
+            Equal("Trophy 7", UnlockHistoryFeed.FallbackName("RPCS3", "7"));
+
+            // Both in scope: two rows, two platforms; the console's row is never RPCS3's.
+            var both = cache.GetUnlockHistoryFeed(null, null, "psn-me", profile, 10, 0);
+            Equal(2, both.Count);
+            True(both.Select(e => e.Platform).Order().SequenceEqual(["PlayStation", "RPCS3"]));
+            Equal("Console trophy", both.Single(e => e.Platform == "PlayStation").Name);
+            Equal(0, cache.GetUnlockHistoryFeed(null, null, null, null, 10, 0).Count);         // no folder
+            Equal(0, cache.GetUnlockHistoryFeed(null, null, null, "00000002", 10, 0).Count);   // another profile
+
+            // A linked game takes its real name; the day view and the calendar carry the platform.
+            True(cache.LinkRpcs3Game(profile, "NPWR00501_00", "BLES00150", "X-Men Origins: Wolverine"));
+            Equal("X-Men Origins: Wolverine", cache.GetUnlockHistoryFeed(null, null, null, profile, 10, 0)[0].GameName);
+            var range = cache.GetUnlockHistoryRange(null, null, null, profile,
+                when.ToUnixTimeSeconds(), when.ToUnixTimeSeconds() + 1);
+            Equal(1, range.Count);
+            Equal("RPCS3", range[0].Platform);
+            var days = cache.GetUnlockDayCounts(null, null, null, profile, 0);
+            Equal(1, days.Count);
+            Equal("RPCS3", days[0].Platform);
+            Equal(1, days[0].Count);
+            Equal(when.ToLocalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), days[0].Day);
+
+            // The settings pick the profile the way the tab does: off = null, blank = the first.
+            True(Rpcs3Install.HistoryProfile(new AppSettings()) is null);
+            Equal("00000001", Rpcs3Install.HistoryProfile(new AppSettings { Rpcs3Folder = install, Rpcs3Profile = " " }));
+            Equal("00000002", Rpcs3Install.HistoryProfile(new AppSettings { Rpcs3Folder = install, Rpcs3Profile = "00000002" }));
             return Task.CompletedTask;
         }
         finally

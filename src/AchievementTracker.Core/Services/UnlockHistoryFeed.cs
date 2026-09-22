@@ -4,7 +4,8 @@ namespace AchievementTracker.Core.Services;
 
 /// <summary>
 /// One row of the cross-platform unlock history feed. Steam/Xbox rows are
-/// achievements; PlayStation rows are trophies (<see cref="TrophyTier"/> set).
+/// achievements; PlayStation and RPCS3 rows are trophies (<see cref="TrophyTier"/> set;
+/// RPCS3 never has a rarity).
 /// Field semantics follow the shared row rule: null means the platform has no
 /// such concept, never "zero".
 /// </summary>
@@ -60,7 +61,7 @@ public static class UnlockHistoryFeed
         if (string.IsNullOrWhiteSpace(identifier)) return "Unknown achievement";
         return platform switch
         {
-            "PlayStation" => $"Trophy {identifier}",
+            "PlayStation" or "RPCS3" => $"Trophy {identifier}",
             "Xbox" => $"Achievement {identifier}",
             _ => identifier,
         };

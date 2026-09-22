@@ -7164,7 +7164,7 @@ internal static partial class Program
                 new Dictionary<int, PsnTrophyState> { [1] = new(1, true, t0.AddHours(1), 5.5, null) }, t0));
 
             // Newest first across platforms; undated and locked rows never appear.
-            var all = cache.GetUnlockHistoryFeed("steam-acct", "xuid", "psn-acct", 10, 0);
+            var all = cache.GetUnlockHistoryFeed("steam-acct", "xuid", "psn-acct", null, 10, 0);
             Equal(4, all.Count);
             Equal("Newest", all[0].Name);
             Equal("Xbox Ach", all[1].Name);
@@ -7179,14 +7179,14 @@ internal static partial class Program
             Equal(5.5, all[2].RarityPercent!.Value);
 
             // Paging via limit/offset for the "Show more" batches.
-            var page = cache.GetUnlockHistoryFeed("steam-acct", "xuid", "psn-acct", 2, 2);
+            var page = cache.GetUnlockHistoryFeed("steam-acct", "xuid", "psn-acct", null, 2, 2);
             Equal(2, page.Count);
             Equal("PSN Trophy", page[0].Name);
             Equal("Oldest", page[1].Name);
 
             // Account scoping: unrelated or absent accounts contribute nothing.
-            Equal(0, cache.GetUnlockHistoryFeed("other", null, null, 10, 0).Count);
-            Equal(1, cache.GetUnlockHistoryFeed(null, "xuid", null, 10, 0).Count);
+            Equal(0, cache.GetUnlockHistoryFeed("other", null, null, null, 10, 0).Count);
+            Equal(1, cache.GetUnlockHistoryFeed(null, "xuid", null, null, 10, 0).Count);
             return Task.CompletedTask;
         });
     }
@@ -7222,7 +7222,7 @@ internal static partial class Program
                 new PlayerAchievement("KILL_ENEMY_LOW", true, t0.AddHours(3)),
             ]);
 
-            var feed = cache.GetUnlockHistoryFeed("steam-acct", null, null, 10, 0);
+            var feed = cache.GetUnlockHistoryFeed("steam-acct", null, null, null, 10, 0);
             Equal(1, feed.Count);
             Equal("KILL_ENEMY_LOW", feed[0].Name);
             Equal("Walked Game", feed[0].GameName);
@@ -7240,7 +7240,7 @@ internal static partial class Program
                 },
                 new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase),
                 t0));
-            var healed = cache.GetUnlockHistoryFeed("steam-acct", null, null, 10, 0);
+            var healed = cache.GetUnlockHistoryFeed("steam-acct", null, null, null, 10, 0);
             Equal(1, healed.Count);
             Equal("Kill Enemy Low", healed[0].Name);
 
@@ -7261,7 +7261,7 @@ internal static partial class Program
                 [new XboxAchievementDef("78", "scid", "Kept Ach", "", "", false, "", 50, 4.0)],
                 new Dictionary<string, XboxAchievementState> { [kept.Key] = kept }, t0));
 
-            var xbox = cache.GetUnlockHistoryFeed(null, "xuid", null, 10, 0);
+            var xbox = cache.GetUnlockHistoryFeed(null, "xuid", null, null, 10, 0);
             Equal(2, xbox.Count);
             Equal("Achievement 77", xbox[0].Name);   // newest, definition pruned
             Equal("Kept Ach", xbox[1].Name);
@@ -7279,7 +7279,7 @@ internal static partial class Program
                 [new PsnTrophyDef(4, "bronze", "Other Trophy", "", "", false, null)],
                 new Dictionary<int, PsnTrophyState>(), t0));
 
-            var psn = cache.GetUnlockHistoryFeed(null, null, "psn-acct", 10, 0);
+            var psn = cache.GetUnlockHistoryFeed(null, null, "psn-acct", null, 10, 0);
             Equal(1, psn.Count);
             Equal("Trophy 3", psn[0].Name);
             True(psn[0].TrophyTier is null);
@@ -7362,7 +7362,7 @@ internal static partial class Program
             True(!cache.GetGameSyncInfo("steam-acct")[42].NeedsNames);
 
             // The unlock now carries its real name instead of 0.48.8's api-name fallback.
-            var feed = cache.GetUnlockHistoryFeed("steam-acct", null, null, 10, 0);
+            var feed = cache.GetUnlockHistoryFeed("steam-acct", null, null, null, 10, 0);
             Equal(1, feed.Count);
             Equal("Kill Enemy Low", feed[0].Name);
 
