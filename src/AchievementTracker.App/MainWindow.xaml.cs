@@ -716,6 +716,8 @@ public partial class MainWindow : Window
             OpenRunningGame(XboxTab, viewModel.Xbox.ViewRunningGameCommand);
         viewModel.Psn.NowPlayingViewRequested += () =>
             OpenRunningGame(PsnTab, viewModel.Psn.ViewRunningGameCommand);
+        viewModel.Rpcs3.NowPlayingViewRequested += () =>
+            OpenRunningGame(Rpcs3Tab, viewModel.Rpcs3.ViewRunningGameCommand);
 
         // A newly tracked game is selected so the app is already showing it when he arrives
         // (owner request, 3 August 2026). Deliberately NOT a raise — his words: "doesn't need

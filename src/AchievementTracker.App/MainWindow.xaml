@@ -1052,7 +1052,9 @@
                             <Ellipse Width="9" Height="9" Fill="{DynamicResource PlayingGreen}" Margin="0,1,8,0"
                                      VerticalAlignment="Center" />
                             <TextBlock Text="{Binding CurrentlyPlayingText}" Foreground="{DynamicResource Accent}"
-                                       FontWeight="SemiBold" VerticalAlignment="Center" />
+                                       FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,10,0" />
+                            <Button Content="View" Style="{StaticResource ActionButton}" Padding="10,2"
+                                    Command="{Binding ViewRunningGameCommand}" />
                         </StackPanel>
                     </Border>
 

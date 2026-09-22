@@ -40,6 +40,16 @@ public partial class Rpcs3ViewModel : ObservableObject, IContentGroupSummarySour
     internal Action<UnlockedAchievement, string> UnlockToastPresenter { get; set; } =
         static (unlock, celebration) => Views.NotificationWindow.ShowUnlock(unlock, celebration: celebration);
 
+    /// <summary>The now-playing toast was clicked: the window brings this tab forward and views the game.</summary>
+    public event Action? NowPlayingViewRequested;
+
+    /// <summary>Once per play session, keyed by the disc serial, the rule every other tab uses.</summary>
+    private readonly NowPlayingToastGate _nowPlayingGate = new();
+
+    /// <summary>Test seam: shows the now-playing toast. Production uses the app's notification window.</summary>
+    internal Action<string, string, string?, Action> NowPlayingToastPresenter { get; set; }
+        = Views.NotificationWindow.ShowNowPlaying;
+
     public Rpcs3ViewModel()
     {
         GamesView = CollectionViewSource.GetDefaultView(Games);
@@ -231,6 +241,10 @@ public partial class Rpcs3ViewModel : ObservableObject, IContentGroupSummarySour
         if (_watcher is not { } watcher) return;
         _watcher = null;
         await watcher.DisposeAsync();
+        // The old watcher's last word is not the new folder's: a stale presence would re-light
+        // the banner at the next row refresh, and the next detection is a fresh session.
+        _presence = null;
+        _nowPlayingGate.Reset();
         IsGameRunning = false;
         CurrentlyPlayingText = "";
     }
@@ -238,7 +252,7 @@ public partial class Rpcs3ViewModel : ObservableObject, IContentGroupSummarySour
     public ValueTask DisposeAsync() => new(StopWatcherAsync());
 
     /// <summary>Repaints the rows from the cache, in place. No file is read: the watcher already stored it.</summary>
-    private void RefreshRowsFromCache()
+    internal void RefreshRowsFromCache()
     {
         if (_cache is not { } cache || !IsConfigured) return;
         var profile = Profile;
@@ -265,9 +279,43 @@ public partial class Rpcs3ViewModel : ObservableObject, IContentGroupSummarySour
         _presence = presence;
         IsGameRunning = presence is not null;
         CurrentlyPlayingText = presence is null ? "" : $"Now playing: {presence.GameName}";
-        if (presence is null) return;
-        var row = Games.FirstOrDefault(g => string.Equals(g.Serial, presence.Serial, StringComparison.OrdinalIgnoreCase));
+        if (presence is null)
+        {
+            _nowPlayingGate.ShouldToast(null); // nothing playing: re-arm for the next session
+            return;
+        }
+        var row = FindRunningGame();
         row?.AdvanceActivity(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        // Click-to-view toast on the first detection of a play session (0.55.18, the rule the
+        // other tabs follow since 25 July 2026). Repeats stay silent: presence re-polls and the
+        // row refresh both come back through here with the same serial.
+        if (_nowPlayingGate.ShouldToast(presence.Serial))
+            NowPlayingToastPresenter(presence.GameName, "RPCS3", row?.IconUrl, () => NowPlayingViewRequested?.Invoke());
+    }
+
+    /// <summary>The row of the game RPCS3 is running, by disc serial; null while unlinked.</summary>
+    private Rpcs3GameItemViewModel? FindRunningGame() => _presence is { } presence
+        ? Games.FirstOrDefault(g => string.Equals(g.Serial, presence.Serial, StringComparison.OrdinalIgnoreCase))
+        : null;
+
+    /// <summary>
+    /// The banner's "View" and the now-playing toast's click (0.55.18; the stub recorded at
+    /// 0.55.14). An unlinked set has no row to show: the link is learned from RPCS3's log
+    /// when the game sets up its trophies, so the honest answer is to say so and stay put.
+    /// </summary>
+    [RelayCommand]
+    private void ViewRunningGame()
+    {
+        if (_presence is not { } presence) return;
+        var game = FindRunningGame();
+        if (game is null)
+        {
+            StatusMessage = $"{presence.GameName} has no linked trophy set yet; RPCS3 links it when the game sets up its trophies.";
+            return;
+        }
+
+        SearchText = "";
+        SelectedGame = game;
     }
 
     private void OnTrophiesEarned(IReadOnlyList<Rpcs3NewUnlock> unlocks)

@@ -20404,12 +20404,16 @@ internal static partial class Program
                 Rpcs3Watcher? made = null;
                 string? windowTitle = null;
                 var toasts = new List<(UnlockedAchievement Unlock, string Celebration)>();
+                var nowPlaying = new List<(string Name, string Detail, string? Icon, Action Open)>();
                 var feed = new List<InAppUnlockInfo>();
                 var vm = new Rpcs3ViewModel
                 {
                     WatcherFactory = (c, folder, p) => made = new Rpcs3Watcher(c, folder, p, Delay, () => windowTitle),
                     UnlockToastPresenter = (unlock, celebration) => toasts.Add((unlock, celebration)),
+                    NowPlayingToastPresenter = (name, detail, icon, open) => nowPlaying.Add((name, detail, icon, open)),
                 };
+                var viewRequests = 0;
+                vm.NowPlayingViewRequested += () => viewRequests++;
                 vm.InAppAchievementUnlocked += feed.Add;
                 Earned(setFolder, (0, true, tick, tick), (1, false, 0, 0));   // back to one earned (the files are the truth)
                 await vm.InitializeAsync(new AppSettings { Rpcs3Folder = install }, cache);
@@ -20443,9 +20447,36 @@ internal static partial class Program
                 made.PollPresenceOnce();
                 True(vm.IsGameRunning);
                 Equal("Now playing: X-Men Origins: Wolverine", vm.CurrentlyPlayingText);
+                // 0.55.18: the now-playing toast fires once per session, and its click, like the
+                // banner's "View", selects the running game's row and clears the library search.
+                Equal(1, nowPlaying.Count);
+                Equal(("X-Men Origins: Wolverine", "RPCS3"), (nowPlaying[0].Name, nowPlaying[0].Detail));
+                made.PollPresenceOnce();
+                vm.RefreshRowsFromCache();                                                    // re-announces the same presence
+                Equal(1, nowPlaying.Count);
+                vm.SelectedGame = null;
+                vm.SearchText = "nothing matches this";
+                nowPlaying[0].Open();
+                Equal(1, viewRequests);
+                vm.ViewRunningGameCommand.Execute(null);
+                True(ReferenceEquals(game, vm.SelectedGame));
+                Equal("", vm.SearchText);
                 windowTitle = null;
                 made.PollPresenceOnce();
                 True(!vm.IsGameRunning && vm.CurrentlyPlayingText.Length == 0);
+                // A game with no linked set: the banner lights, "View" says so and stays put, and
+                // the toast is a new session's.
+                windowTitle = "FPS: 30 | Vulkan | x | Some Other Game [BLES99999]";
+                made.PollPresenceOnce();
+                Equal(2, nowPlaying.Count);
+                True(nowPlaying[1].Icon is null);
+                vm.SelectedGame = null;
+                vm.ViewRunningGameCommand.Execute(null);
+                True(vm.SelectedGame is null);
+                True(vm.StatusMessage.StartsWith("Some Other Game has no linked trophy set yet", StringComparison.Ordinal));
+                windowTitle = null;
+                made.PollPresenceOnce();
+                True(!vm.IsGameRunning);
 
                 // Pop-ups off: the feed and the rows still know; only the interruption is withheld.
                 var quiet = new List<InAppUnlockInfo>();
@@ -20468,6 +20499,13 @@ internal static partial class Program
             True(mainVm.Contains("Rpcs3.InAppAchievementUnlocked += info => RunOnUi(() => RecordInAppUnlock(info));", StringComparison.Ordinal));
             True(mainVm.Contains("Rpcs3.AddUnreadUnlock(info.GameKey);", StringComparison.Ordinal));
             True(mainVm.Contains("await Rpcs3.DisposeAsync();", StringComparison.Ordinal));
+            // 0.55.18: the banner has its "View", and the toast's click reaches the tab through the window.
+            var xaml = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml"));
+            var banner = xaml[xaml.IndexOf("<!-- RPCS3 presence banner -->", StringComparison.Ordinal)..xaml.IndexOf("<!-- RPCS3 library -->", StringComparison.Ordinal)];
+            True(banner.Contains("Command=\"{Binding ViewRunningGameCommand}\"", StringComparison.Ordinal));
+            True(banner.Contains("Content=\"View\"", StringComparison.Ordinal));
+            var window = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml.cs"));
+            True(window.Contains("OpenRunningGame(Rpcs3Tab, viewModel.Rpcs3.ViewRunningGameCommand);", StringComparison.Ordinal));
             var rpcs3Vm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "Rpcs3ViewModel.cs"));
             True(rpcs3Vm.IndexOf("await RescanAsync();\n        StartWatcher();", StringComparison.Ordinal) > 0
                 || rpcs3Vm.IndexOf("await RescanAsync();\r\n        StartWatcher();", StringComparison.Ordinal) > 0);   // baseline AFTER the rescan
