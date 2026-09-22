@@ -43,6 +43,10 @@ public static class Rpcs3LibrarySync
         if (scan.Skipped.Count == 0)
             cache.MarkRpcs3LibraryMembership(profile, scan.Sets.Select(s => s.NpCommId));
 
+        // Hours and last played, from RPCS3's own record, onto the linked rows (0.55.19).
+        if (Rpcs3Playtime.Read(installFolder) is { } played)
+            cache.ApplyRpcs3Playtime(profile, played.Values);
+
         return new Rpcs3SyncResult(true, cache.GetRpcs3Games(profile), unlocks, scan.Skipped, firstSeen);
     }
 

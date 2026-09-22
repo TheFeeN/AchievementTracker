@@ -232,6 +232,7 @@ public partial class Rpcs3ViewModel : ObservableObject, IContentGroupSummarySour
         watcher.GameLinked += _ => WhileCurrent(RefreshRowsFromCache);
         watcher.TrophiesEarned += unlocks => WhileCurrent(() => OnTrophiesEarned(unlocks));
         watcher.PresenceChanged += presence => WhileCurrent(() => OnPresenceChanged(presence));
+        watcher.PlaytimeUpdated += () => WhileCurrent(RefreshRowsFromCache);
         _watcher = watcher;
         watcher.Start();
     }
@@ -258,6 +259,9 @@ public partial class Rpcs3ViewModel : ObservableObject, IContentGroupSummarySour
         var profile = Profile;
         var root = _settings.Rpcs3Folder is { Length: > 0 } folder ? Rpcs3Install.TrophyRoot(folder, profile) : null;
         ReplaceGames(cache.GetRpcs3Games(profile), cache.GetInactiveRpcs3Ids(profile), root);
+        // The header's hours line reads the selected row once, at selection; a play record that
+        // landed since (the game just stopped) must reach it too.
+        SelectedGameHoursLine = HeaderPlaytime.TotalLine(SelectedGame?.PlaytimeMinutes);
         OnPresenceChanged(_presence);
     }
 

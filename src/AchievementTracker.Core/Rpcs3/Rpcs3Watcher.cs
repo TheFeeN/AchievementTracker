@@ -27,7 +27,9 @@ public sealed class Rpcs3Watcher : IAsyncDisposable
 
     private readonly CacheDb _cache;
     private readonly string _profile;
+    private readonly string _installFolder;
     private readonly string _trophyRoot;
+    private DateTime _playtimeSeen;
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
     private readonly CancellationTokenSource _stop = new();
     private readonly object _gate = new();
@@ -56,6 +58,9 @@ public sealed class Rpcs3Watcher : IAsyncDisposable
     /// <summary>The running game changed; null = RPCS3 is closed or idle.</summary>
     public event Action<Rpcs3Presence?>? PresenceChanged;
 
+    /// <summary>RPCS3's play record moved and the cache now carries it: hours and last played (0.55.19).</summary>
+    public event Action? PlaytimeUpdated;
+
     /// <param name="delay">Seam for checks; production waits for real.</param>
     /// <param name="windowTitle">Seam for checks; production reads the rpcs3 process's main window title.</param>
     public Rpcs3Watcher(
@@ -65,6 +70,7 @@ public sealed class Rpcs3Watcher : IAsyncDisposable
     {
         _cache = cache ?? throw new ArgumentNullException(nameof(cache));
         _profile = profile;
+        _installFolder = installFolder;
         _trophyRoot = Rpcs3Install.TrophyRoot(installFolder, profile);
         _delay = delay ?? Task.Delay;
         _log = new Rpcs3LogFollower(installFolder);
@@ -109,12 +115,18 @@ public sealed class Rpcs3Watcher : IAsyncDisposable
 
             var presence = Rpcs3LogLinkParser.ParseWindowTitle(_windowTitle());
             bool changed;
+            Rpcs3Presence? previous;
             lock (_gate)
             {
+                previous = _presence;
                 changed = presence != _presence;
                 _presence = presence;
             }
-            if (changed) PresenceChanged?.Invoke(presence);
+            if (!changed) return;
+            PresenceChanged?.Invoke(presence);
+            // A game just stopped (or gave way to another): RPCS3 writes its play record at that
+            // moment, so it is read once the write has settled. The sweep is the safety net.
+            if (previous is not null) SchedulePlaytimeRead();
         }
         catch (Exception ex) when (ex is IOException or Microsoft.Data.Sqlite.SqliteException)
         {
@@ -128,13 +140,53 @@ public sealed class Rpcs3Watcher : IAsyncDisposable
         lock (_gate) pending = [.. _pendingLinks.Values];
         if (pending.Count == 0) return;
         var known = _cache.GetRpcs3Games(_profile).ToDictionary(g => g.NpCommId, StringComparer.OrdinalIgnoreCase);
+        var landed = false;
         foreach (var link in pending)
         {
             if (!known.TryGetValue(link.NpCommId, out var game)) continue; // not stored yet: keep it
             lock (_gate) _pendingLinks.Remove(link.NpCommId);
             if (game.Serial == link.Serial && game.GameName == link.GameName) continue;
-            if (_cache.LinkRpcs3Game(_profile, link.NpCommId, link.Serial, link.GameName))
-                GameLinked?.Invoke(link);
+            if (!_cache.LinkRpcs3Game(_profile, link.NpCommId, link.Serial, link.GameName)) continue;
+            landed = true;
+            GameLinked?.Invoke(link);
+        }
+        // A row that has just learned its serial can take the hours RPCS3 already has for it.
+        if (landed) ApplyPlaytime();
+    }
+
+    private void SchedulePlaytimeRead()
+    {
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await _delay(Settle, _stop.Token).ConfigureAwait(false);
+                ApplyPlaytime();
+            }
+            catch (OperationCanceledException)
+            {
+            }
+        });
+    }
+
+    /// <summary>
+    /// Reads RPCS3's play record and stores it; announces only when a row actually moved. The
+    /// write time is remembered so the sweep can tell a fresh write from one already taken.
+    /// </summary>
+    private void ApplyPlaytime()
+    {
+        if (_stop.IsCancellationRequested) return;
+        try
+        {
+            var written = Rpcs3Playtime.WriteTimeUtc(_installFolder);
+            if (Rpcs3Playtime.Read(_installFolder) is not { } records) return;
+            lock (_gate) _playtimeSeen = written;
+            if (_cache.ApplyRpcs3Playtime(_profile, records.Values) > 0) PlaytimeUpdated?.Invoke();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+            or Microsoft.Data.Sqlite.SqliteException)
+        {
+            DiagnosticLog.Current.WriteException("RPCS3", "Watcher.Playtime", ex, severity: "Warning");
         }
     }
 
@@ -161,6 +213,8 @@ public sealed class Rpcs3Watcher : IAsyncDisposable
     public void Start()
     {
         foreach (var (folder, written) in SnapshotWriteTimes()) _seenWriteTimes[folder] = written;
+        // The rescan that runs before this already took the play record as it stands.
+        _playtimeSeen = Rpcs3Playtime.WriteTimeUtc(_installFolder);
         TryAttachFileWatcher();
         _sweep = Task.Run(SweepLoopAsync);
         // Looks first, then waits: the log may already hold links from a game played before the
@@ -281,6 +335,10 @@ public sealed class Rpcs3Watcher : IAsyncDisposable
             lock (_gate) changed = !_seenWriteTimes.TryGetValue(folder, out var seen) || seen != written;
             if (changed) Schedule(Path.Combine(_trophyRoot, folder));
         }
+        // The play record too: a stop the presence poll missed is caught here within a minute.
+        bool playtimeMoved;
+        lock (_gate) playtimeMoved = Rpcs3Playtime.WriteTimeUtc(_installFolder) != _playtimeSeen;
+        if (playtimeMoved) ApplyPlaytime();
     }
 
     private List<(string Folder, DateTime Written)> SnapshotWriteTimes()

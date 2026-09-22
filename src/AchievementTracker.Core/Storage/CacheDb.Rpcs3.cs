@@ -314,6 +314,36 @@ public sealed partial class CacheDb
         return cmd.ExecuteNonQuery() > 0;
     }
 
+    /// <summary>
+    /// RPCS3's play record onto every LINKED row with that serial (0.55.19; several sets can
+    /// share one disc, so one record can land on more than one row). An unlinked set has no
+    /// serial and takes nothing. Rows on which nothing changed are left alone; returns how many
+    /// changed, so the watcher announces only real movement.
+    /// </summary>
+    public int ApplyRpcs3Playtime(string accountId, IEnumerable<Rpcs3PlayRecord> records)
+    {
+        using var conn = Open();
+        using var tx = conn.BeginTransaction();
+        var changed = 0;
+        foreach (var record in records)
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                UPDATE rpcs3_games SET playtime_minutes = $minutes, last_played = $last
+                WHERE account_id = $account AND serial = $serial
+                  AND (playtime_minutes IS NOT $minutes OR last_played IS NOT $last)
+                """;
+            cmd.Parameters.AddWithValue("$account", accountId);
+            cmd.Parameters.AddWithValue("$serial", record.Serial);
+            cmd.Parameters.AddWithValue("$minutes", record.Minutes);
+            cmd.Parameters.AddWithValue("$last", record.LastPlayed is { } at ? at.ToUnixTimeSeconds() : DBNull.Value);
+            changed += cmd.ExecuteNonQuery();
+        }
+        tx.Commit();
+        return changed;
+    }
+
     /// <summary>Forgets a link (the manual "this is the wrong game" route). Play time goes with it.</summary>
     public bool UnlinkRpcs3Game(string accountId, string npCommId)
     {

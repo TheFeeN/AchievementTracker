@@ -543,6 +543,7 @@ internal static partial class Program
             ("The RPCS3 tab matches the others: game order, quiet unlinked rows, local icons by a narrow rule, and its place among the tabs", CheckRpcs3TabAsync),
             ("RPCS3 notices a new trophy once, names a game from the log in order, and follows the window title", CheckRpcs3WatcherAndLinksAsync),
             ("RPCS3 unlocks join the shared unlock history: the panel, the calendar day view and the day counts, as their own platform", CheckRpcs3UnlockHistoryAsync),
+            ("RPCS3 play time and last played come from its own record: at a rescan, when a game stops, when a link lands, and by the sweep", CheckRpcs3PlaytimeAsync),
         };
 
         foreach (var check in checks)
@@ -20967,6 +20968,189 @@ internal static partial class Program
             Equal("00000001", Rpcs3Install.HistoryProfile(new AppSettings { Rpcs3Folder = install, Rpcs3Profile = " " }));
             Equal("00000002", Rpcs3Install.HistoryProfile(new AppSettings { Rpcs3Folder = install, Rpcs3Profile = "00000002" }));
             return Task.CompletedTask;
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            try { Directory.Delete(dir, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    // 0.55.19, RPCS3 rung 5b: play time and last played from RPCS3's own record,
+    // GuiConfigs\persistent_settings.dat (milliseconds, verified on the owner's install; local
+    // wall-clock times with no zone), onto the linked rows: at a rescan, when a game stops, when
+    // a link lands, and by the sweep when the stop was missed. Nothing is live: RPCS3 writes the
+    // file when the game stops, so that is when the hours line moves.
+    private static async Task CheckRpcs3PlaytimeAsync()
+    {
+        // His file, 21 September 2026, three games; plus what a parser must shrug off.
+        string[] hisFile =
+        [
+            "[Playtime]",
+            "BLES00150=3704650",
+            "BCES00081=1971409",
+            "BLES01050=172184",
+            "",
+            "[LastPlayed]",
+            "BLES01050=2026-09-21T22:00:23",
+            "BLES00150=2026-09-21T21:55:46",
+            "BCES00081=2026-09-21T21:07:26",
+        ];
+        var parsed = Rpcs3Playtime.Parse(hisFile);
+        Equal(3, parsed.Count);
+        Equal(61, parsed["BLES00150"].Minutes);                                    // 3,704,650 ms, rounded down
+        Equal(32, parsed["BCES00081"].Minutes);
+        Equal(2, parsed["bles01050"].Minutes);                                     // serials compare without case
+        var local = new DateTimeOffset(new DateTime(2026, 9, 21, 21, 55, 46, DateTimeKind.Local));
+        Equal(local, parsed["BLES00150"].LastPlayed!.Value);
+        var odd = Rpcs3Playtime.Parse(
+        [
+            "; a comment", "[Other]", "BLES00150=999999999", "[Playtime]", "BLES00150=-5", "BLES00150=abc",
+            "=12", "noequals", "BCES00081=59999", "  [LastPlayed]  ", "BLES01050=not a date", "BLES01050=2026-09-21T22:00:23",
+            "NPUB30000=2026-01-01T00:00:00",
+        ]);
+        Equal(3, odd.Count);
+        True(!odd.ContainsKey("BLES00150"));                                        // both its lines were junk
+        Equal(0, odd["BCES00081"].Minutes);                                        // 59,999 ms is not a minute yet
+        True(odd["BCES00081"].LastPlayed is null);
+        Equal(0, odd["BLES01050"].Minutes);                                        // last played only: still a record
+        True(odd["BLES01050"].LastPlayed is not null && odd["NPUB30000"].LastPlayed is not null);
+        Equal(0, Rpcs3Playtime.Parse([]).Count);
+        True(Rpcs3Playtime.Read(null) is null && Rpcs3Playtime.Read(@"Q:\nowhere") is null);
+
+        const ulong tick = 63925529818909904;
+        const string xml = """
+            <trophyconf><title-name>Wolverine Trophies</title-name>
+              <trophy id="000" hidden="no" ttype="B"><name>First</name><detail>one</detail></trophy>
+            </trophyconf>
+            """;
+        const string xml2 = """
+            <trophyconf><title-name>Killzone Trophies</title-name>
+              <trophy id="000" hidden="no" ttype="B"><name>Only</name><detail>one</detail></trophy>
+            </trophyconf>
+            """;
+        var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var install = Path.Combine(dir, "rpcs3");
+            var root = Path.Combine(install, "dev_hdd0", "home", "00000001", "trophy");
+            var wolverine = Path.Combine(root, "NPWR00501_00");
+            var killzone = Path.Combine(root, "NPWR00153_00");
+            var logPath = Path.Combine(install, "log", "RPCS3.log");
+            var played = Rpcs3Playtime.FilePath(install);
+            Directory.CreateDirectory(wolverine);
+            Directory.CreateDirectory(killzone);
+            Directory.CreateDirectory(Path.GetDirectoryName(logPath)!);
+            Directory.CreateDirectory(Path.GetDirectoryName(played)!);
+            File.WriteAllBytes(Path.Combine(install, "rpcs3.exe"), []);
+            File.WriteAllBytes(Path.Combine(wolverine, "TROPCONF.SFM"), Rpcs3ConfBytes(xml));
+            File.WriteAllBytes(Path.Combine(wolverine, "TROPUSR.DAT"), Rpcs3UserBytes([(0, true, tick, tick)]));
+            File.WriteAllBytes(Path.Combine(killzone, "TROPCONF.SFM"), Rpcs3ConfBytes(xml2));
+            File.WriteAllBytes(Path.Combine(killzone, "TROPUSR.DAT"), Rpcs3UserBytes([(0, false, 0, 0)]));
+            void Record(params string[] lines) => File.WriteAllLines(played, lines);
+            Record(hisFile);
+            True(Rpcs3Playtime.Read(install)!.Count == 3);
+
+            var cache = new CacheDb(Path.Combine(dir, "cache.db"));
+            const string profile = "00000001";
+            // Unlinked: the record is there, but no row has a serial to take it.
+            var first = Rpcs3LibrarySync.Run(cache, install, profile);
+            True(first.Games.All(g => g.PlaytimeMinutes is null && g.LastPlayed is null));
+            // Linked, then rescanned: the hours and the last-played time land (the list order they
+            // feed is pinned by the storage check; today's file write times would outrank a 21 Sept play).
+            True(cache.LinkRpcs3Game(profile, "NPWR00501_00", "BLES00150", "X-Men Origins: Wolverine"));
+            var second = Rpcs3LibrarySync.Run(cache, install, profile);
+            var row = second.Games.Single(g => g.NpCommId == "NPWR00501_00");
+            Equal(61, row.PlaytimeMinutes!.Value);
+            Equal(local, row.LastPlayed!.Value);
+            True(second.Games.Single(g => g.NpCommId == "NPWR00153_00").PlaytimeMinutes is null);
+            // The cache write is quiet when nothing moved, and touches only the matching serial.
+            Equal(0, cache.ApplyRpcs3Playtime(profile, parsed.Values));
+            Equal(1, cache.ApplyRpcs3Playtime(profile, [new Rpcs3PlayRecord("BLES00150", 62, local)]));
+            Equal(0, cache.ApplyRpcs3Playtime(profile, [new Rpcs3PlayRecord("BLES99999", 5, null)]));
+            Equal(62, cache.GetRpcs3Games(profile).Single(g => g.NpCommId == "NPWR00501_00").PlaytimeMinutes!.Value);
+            // Unlinking forgets the hours with the serial (the column's rule since 0.55.13).
+            True(cache.UnlinkRpcs3Game(profile, "NPWR00501_00"));
+            True(cache.GetRpcs3Games(profile).Single(g => g.NpCommId == "NPWR00501_00").PlaytimeMinutes is null);
+            True(cache.LinkRpcs3Game(profile, "NPWR00501_00", "BLES00150", "X-Men Origins: Wolverine"));
+            Rpcs3LibrarySync.Run(cache, install, profile);
+
+            // The watcher, through its seams: a stop reads the record once it settles; a re-poll
+            // with nothing playing reads nothing; a link landing takes the hours at once; the
+            // sweep catches a write the presence poll never saw.
+            string? title = null;
+            Task Delay(TimeSpan span, CancellationToken ct) =>
+                span == Rpcs3Watcher.Settle ? Task.CompletedTask : Task.Delay(Timeout.Infinite, ct);
+            File.WriteAllText(logPath, "");
+            await using (var watcher = new Rpcs3Watcher(cache, install, profile, Delay, () => title))
+            {
+                var updates = 0;
+                watcher.PlaytimeUpdated += () => Interlocked.Increment(ref updates);
+                watcher.Start();
+                title = "FPS: 30 | Vulkan | x | X-Men Origins: Wolverine [BLES00150]";
+                watcher.PollPresenceOnce();
+                Record("[Playtime]", "BLES00150=4500000", "BCES00081=1971409", "[LastPlayed]",
+                    "BLES00150=2026-09-21T23:10:00", "BCES00081=2026-09-21T21:07:26");   // RPCS3 writes at the stop
+                title = null;
+                watcher.PollPresenceOnce();
+                await WaitUntilAsync(() => Volatile.Read(ref updates) == 1);
+                Equal(75, cache.GetRpcs3Games(profile).Single(g => g.NpCommId == "NPWR00501_00").PlaytimeMinutes!.Value);
+                watcher.PollPresenceOnce();                                         // still nothing playing: no read
+                watcher.SweepOnce();                                                // seen already: no announcement
+                Equal(1, Volatile.Read(ref updates));
+
+                // Killzone links from the log: its row learns the serial AND the 32 minutes together.
+                File.WriteAllText(logPath, string.Join("\n",
+                [
+                    "·! 0:00:25.174286 SYS: Title: Killzone®2",
+                    "·! 0:00:25.174288 SYS: Serial: BCES00081",
+                    "·W 0:00:40.295141 {PPU[0x1000015] Thread (Trophy System Init Thread) [HLE:0x01220bc4, LR:0x00bcd3ac]} sceNpTrophy: sceNpTrophyCreateContext(): commId = { data='NPWR00153', term='' (0x0), num=0, dummy=0 }",
+                ]) + "\n");
+                watcher.PollPresenceOnce();
+                await WaitUntilAsync(() => Volatile.Read(ref updates) == 2);
+                var kz = cache.GetRpcs3Games(profile).Single(g => g.NpCommId == "NPWR00153_00");
+                Equal("BCES00081", kz.Serial);
+                Equal(32, kz.PlaytimeMinutes!.Value);
+
+                // A write with no presence change (the poll missed a short session): the sweep has it.
+                await Task.Delay(20);                                               // a distinct write time
+                Record("[Playtime]", "BLES00150=4500000", "BCES00081=2400000");
+                watcher.SweepOnce();
+                await WaitUntilAsync(() => Volatile.Read(ref updates) == 3);
+                Equal(40, cache.GetRpcs3Games(profile).Single(g => g.NpCommId == "NPWR00153_00").PlaytimeMinutes!.Value);
+                watcher.SweepOnce();
+                Equal(3, Volatile.Read(ref updates));
+            }
+
+            // The tab: the header's hours line follows a play record that lands while the game is open.
+            await RunOnDispatcherAsync(async () =>
+            {
+                Rpcs3Watcher? made = null;
+                string? windowTitle = null;
+                var vm = new Rpcs3ViewModel
+                {
+                    WatcherFactory = (c, folder, p) => made = new Rpcs3Watcher(c, folder, p, Delay, () => windowTitle),
+                    NowPlayingToastPresenter = (_, _, _, _) => { },
+                };
+                await vm.InitializeAsync(new AppSettings { Rpcs3Folder = install }, cache);
+                var game = vm.Games.Single(g => g.NpCommId == "NPWR00501_00");
+                vm.SelectedGame = game;
+                Equal("1.3 h total", vm.SelectedGameHoursLine);
+                windowTitle = "FPS: 30 | Vulkan | x | X-Men Origins: Wolverine [BLES00150]";
+                made!.PollPresenceOnce();
+                await Task.Delay(20);
+                Record("[Playtime]", "BLES00150=7200000", "BCES00081=2400000");
+                windowTitle = null;
+                made.PollPresenceOnce();
+                await WaitUntilAsync(() => game.PlaytimeMinutes == 120);
+                Equal("2 h total", vm.SelectedGameHoursLine);
+                await vm.DisposeAsync();
+            });
+
+            // Wiring: the tab listens, and the rescan reads the record after the sets.
+            var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+            var rpcs3Vm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "Rpcs3ViewModel.cs"));
+            True(rpcs3Vm.Contains("watcher.PlaytimeUpdated += () => WhileCurrent(RefreshRowsFromCache);", StringComparison.Ordinal));
         }
         finally
         {
