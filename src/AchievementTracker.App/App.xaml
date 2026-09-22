@@ -527,16 +527,22 @@
                 <Setter Property="Padding" Value="0" />
             </Style>
 
+            <!-- 0.55.22: the header's padding, margin and font size are properties, not template
+                 constants, so a host with less room (the Settings drawer, seven tabs in 650 px) can
+                 tighten them with a derived style instead of a second template. Defaults unchanged. -->
             <Style TargetType="TabItem">
                 <Setter Property="Foreground" Value="{DynamicResource TextMuted}" />
+                <Setter Property="Padding" Value="18,8" />
+                <Setter Property="Margin" Value="10,6,0,0" />
+                <Setter Property="FontSize" Value="14" />
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="TabItem">
                             <Border x:Name="HeaderBorder" Background="Transparent" CornerRadius="6,6,0,0"
-                                    Padding="18,8" Margin="10,6,0,0" Cursor="Hand">
+                                    Padding="{TemplateBinding Padding}" Margin="{TemplateBinding Margin}" Cursor="Hand">
                                 <ContentPresenter ContentSource="Header"
                                                   TextElement.Foreground="{TemplateBinding Foreground}"
-                                                  TextElement.FontSize="14" TextElement.FontWeight="SemiBold" />
+                                                  TextElement.FontSize="{TemplateBinding FontSize}" TextElement.FontWeight="SemiBold" />
                             </Border>
                             <ControlTemplate.Triggers>
                                 <Trigger Property="IsSelected" Value="True">

@@ -545,6 +545,7 @@ internal static partial class Program
             ("RPCS3 unlocks join the shared unlock history: the panel, the calendar day view and the day counts, as their own platform", CheckRpcs3UnlockHistoryAsync),
             ("RPCS3 play time and last played come from its own record: at a rescan, when a game stops, when a link lands, and by the sweep", CheckRpcs3PlaytimeAsync),
             ("RPCS3 play sessions and recap cards: reported the PlayStation way, re-keyed when a link lands, heartbeaten, suspended with the watcher, and the cards say trophy", CheckRpcs3SessionsAndRecapAsync),
+            ("The Settings tabs fit one row: seven in order, tighter spacing from a derived style, and Settings first", CheckSettingsTabsFitOneRowAsync),
         };
 
         foreach (var check in checks)
@@ -21375,6 +21376,50 @@ internal static partial class Program
             SqliteConnection.ClearAllPools();
             try { Directory.Delete(dir, recursive: true); } catch (IOException) { }
         }
+    }
+
+    // 0.55.22 (owner, 22 September 2026, with a screenshot of the Settings tabs in two jumbled
+    // rows: "i do not like this layout at all"): seven tabs no longer fit the 650 px drawer at the
+    // app-wide spacing, and a wrapped WPF TabControl moves the selected row to the bottom. His
+    // pick of two mocks: one row, tighter tabs, "Settings" for the first. The header's spacing is
+    // a property now, the drawer tightens it with a derived style, and the seven stay in order.
+    private static Task CheckSettingsTabsFitOneRowAsync()
+    {
+        var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var app = File.ReadAllText(Path.Combine(appRoot, "App.xaml"));
+        var panel = File.ReadAllText(Path.Combine(appRoot, "Views", "SettingsPanel.xaml"));
+
+        // The app-wide template reads its spacing from the properties, and the defaults are the
+        // old constants, so the main window's tabs look exactly as before.
+        var style = app[app.IndexOf("<Style TargetType=\"TabItem\">", StringComparison.Ordinal)..];
+        style = style[..style.IndexOf("</Style>", StringComparison.Ordinal)];
+        True(style.Contains("<Setter Property=\"Padding\" Value=\"18,8\" />", StringComparison.Ordinal));
+        True(style.Contains("<Setter Property=\"Margin\" Value=\"10,6,0,0\" />", StringComparison.Ordinal));
+        True(style.Contains("<Setter Property=\"FontSize\" Value=\"14\" />", StringComparison.Ordinal));
+        True(style.Contains("Padding=\"{TemplateBinding Padding}\" Margin=\"{TemplateBinding Margin}\"", StringComparison.Ordinal));
+        True(style.Contains("TextElement.FontSize=\"{TemplateBinding FontSize}\"", StringComparison.Ordinal));
+        True(!style.Contains("Padding=\"18,8\" Margin=", StringComparison.Ordinal));
+
+        // The drawer derives from that style (never replaces it) and tightens all three.
+        var tabs = panel[panel.IndexOf("<TabControl x:Name=\"SettingsTabs\"", StringComparison.Ordinal)..];
+        var resources = tabs[..tabs.IndexOf("</TabControl.Resources>", StringComparison.Ordinal)];
+        True(resources.Contains("<Style TargetType=\"TabItem\" BasedOn=\"{StaticResource {x:Type TabItem}}\">", StringComparison.Ordinal));
+        True(resources.Contains("<Setter Property=\"Padding\" Value=\"10,7\" />", StringComparison.Ordinal));
+        True(resources.Contains("<Setter Property=\"Margin\" Value=\"3,6,0,0\" />", StringComparison.Ordinal));
+        True(resources.Contains("<Setter Property=\"FontSize\" Value=\"13\" />", StringComparison.Ordinal));
+
+        // Seven tabs, this order, "Settings" first; the old "App Settings" header is gone.
+        string[] headers = ["Settings", "Steam", "Xbox", "PlayStation", "RPCS3", "Health", "About"];
+        var at = 0;
+        foreach (var header in headers)
+        {
+            var next = tabs.IndexOf($"<TabItem Header=\"{header}\">", at, StringComparison.Ordinal);
+            True(next > at || (at == 0 && next >= 0));
+            at = next;
+        }
+        Equal(7, System.Text.RegularExpressions.Regex.Matches(tabs, "<TabItem Header=\"").Count);
+        True(!panel.Contains("Header=\"App Settings\"", StringComparison.Ordinal));
+        return Task.CompletedTask;
     }
 
     private static Task CheckRpcs3ReaderAndSchemaAsync()

@@ -33,8 +33,21 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
+        <!-- 0.55.22 (owner, 22 September 2026: "i do not like this layout at all"): seven tabs no
+             longer fit the 650 px drawer at the app-wide spacing, and a wrapped WPF TabControl
+             moves the selected tab's row to the bottom, so the order jumped as he clicked. His pick
+             of two mocks: ONE row, tighter tabs, "Settings" for the first. The strip below is about
+             480 px of the 621 available; the drawer scales with the rest of the window, so the UI
+             scale setting cannot bring the wrap back. -->
         <TabControl x:Name="SettingsTabs" Grid.Row="0">
-            <TabItem Header="App Settings">
+            <TabControl.Resources>
+                <Style TargetType="TabItem" BasedOn="{StaticResource {x:Type TabItem}}">
+                    <Setter Property="Padding" Value="10,7" />
+                    <Setter Property="Margin" Value="3,6,0,0" />
+                    <Setter Property="FontSize" Value="13" />
+                </Style>
+            </TabControl.Resources>
+            <TabItem Header="Settings">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="20">
                         <TextBlock Text="Appearance" FontSize="18" FontWeight="Bold"
