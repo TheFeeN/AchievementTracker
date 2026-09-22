@@ -164,6 +164,51 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.55.20 — RPCS3 rung 6: sessions and the recap cards. Wording confirmed by the owner at
+        // the 0.55.21 publish build (22 September 2026).
+        new ReleaseNote(
+            "0.55.20",
+            new DateOnly(2026, 9, 22),
+            Features:
+            [
+                new NoteItem("RPCS3 play sessions: a session line while you play, a recap card after you quit, and a Game recap button on the RPCS3 tab.", InTesting: true),
+            ],
+            Fixes: [],
+            Improvements: []),
+
+        // 0.55.19 — RPCS3 rung 5b: play time from RPCS3's own persistent_settings.dat.
+        new ReleaseNote(
+            "0.55.19",
+            new DateOnly(2026, 9, 22),
+            Features:
+            [
+                new NoteItem("RPCS3 play time and last played come from RPCS3's own record: the hours line fills in and the list orders by last played once a game stops.", InTesting: true),
+            ],
+            Fixes: [],
+            Improvements: []),
+
+        // 0.55.18 — the banner's View button (the stub recorded at 0.55.14) and the now-playing toast.
+        new ReleaseNote(
+            "0.55.18",
+            new DateOnly(2026, 9, 22),
+            Features: [],
+            Fixes: [],
+            Improvements:
+            [
+                new NoteItem("The RPCS3 Now playing banner has a View button, and a now-playing toast appears once per session; clicking it opens the game.", InTesting: true),
+            ]),
+
+        // 0.55.17 — RPCS3 joins the shared unlock history (owner report the same evening).
+        new ReleaseNote(
+            "0.55.17",
+            new DateOnly(2026, 9, 22),
+            Features:
+            [
+                new NoteItem("RPCS3 trophies now appear in the unlock history, the Stats calendar and the while-you-were-away digest, as their own platform.", InTesting: true),
+            ],
+            Fixes: [],
+            Improvements: []),
+
         // 0.55.16 — RPCS3 rung 4 plus the naming half of rung 5, pulled forward on the owner's
         // report the same evening that Wolverine still read "Wolverine Trophies".
         new ReleaseNote(

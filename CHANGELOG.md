@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.16`, 21 September 2026.**
+**Latest build: `0.55.21`, 22 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,51 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.21`) **Housekeeping, no change in behaviour**
+
+  The in-app what's new now lists the four RPCS3 builds below. Nothing else changed in
+  this build.
+
+- (`0.55.20`) **RPCS3: play sessions and recap cards**
+
+  Playing a game in RPCS3 now records a session the way the other tabs do. While the
+  game runs, the RPCS3 tab's header shows "Session N min" for the selected game, and
+  about ninety seconds after you quit, a recap card appears on the Stats and Recap tabs
+  with the trophies earned, the time played and the game's icon. Closing and reopening
+  the app in the middle of a game keeps the time recorded so far. The RPCS3 header has
+  a "Game recap" button that makes a shareable card for the game, platinum included. A
+  game whose trophy list has not been matched to it yet still gets its session, and the
+  session moves to the right game once the match is learned. Settings, RPCS3, "Record
+  RPCS3 play sessions" turns all of this off. Both cards say trophies, as they should for
+  a PlayStation 3 game.
+
+- (`0.55.19`) **RPCS3: play time and last played**
+
+  RPCS3 keeps its own record of how long each game has been played and when it was last
+  played. The app now reads it, so a game's header on the RPCS3 tab shows its total hours
+  and the list is ordered by what you played most recently. RPCS3 writes that record when
+  a game stops, so the numbers move a few seconds after you quit a game, a minute at most.
+  A game that has just been matched to its trophy list takes its hours straight away; a
+  list that is not matched yet shows none.
+
+- (`0.55.18`) **RPCS3: a View button on the Now playing banner, and a now-playing toast**
+
+  The banner that appears while a game runs in RPCS3 now has a View button, which selects
+  that game in the list. A game whose trophy list has not been matched yet has nothing to
+  show, so the status bar says so and the list stays where it is. RPCS3 also gets the
+  small now-playing toast the other tabs have had since July: it appears once when a game
+  starts, and clicking it brings the app up on the RPCS3 tab with the game selected.
+
+- (`0.55.17`) **RPCS3 trophies appear in the unlock history**
+
+  Trophies earned in RPCS3 popped up but were missing from the Unlocks panel, the Stats
+  calendar and the "while you were away" digest, which all read one shared list that only
+  knew Steam, Xbox and PlayStation. RPCS3 is now a platform of its own in that list. A row
+  shows the trophy's tier ("Bronze trophy") and no rarity, since an emulator has none, and
+  the game is named as the RPCS3 tab names it. The calendar counts RPCS3 days separately
+  when you hover them. In Stats it appears under "All platforms" only for now; an RPCS3
+  entry in the platform filter and the monthly chart is still to come.
 
 - (`0.55.16`) **RPCS3: unlock popups, real game names, and a now-playing banner**
 
