@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.23`, 23 September 2026.**
+**Latest build: `0.55.24`, 23 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,12 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.24`) **The tray's Sync now includes RPCS3**
+
+  Sync now on the tray icon's menu re-read Steam, Xbox and PlayStation only. It now also
+  rescans the RPCS3 trophy folder, the same as the Rescan button on the RPCS3 tab. With no
+  folder set it does nothing for RPCS3, as before.
 
 - (`0.55.23`) **RPCS3 in the Stats tab and in goals**
 

@@ -626,13 +626,15 @@ public partial class MainWindow : Window
         Activate();
     }
 
-    /// <summary>The tray menu's Sync now: every configured platform's library refresh.</summary>
+    /// <summary>The tray menu's Sync now: every configured platform's library refresh. RPCS3's
+    /// (0.55.24) is its folder rescan, which refuses itself when no folder is set.</summary>
     private void SyncNowFromTray()
     {
         if (DataContext is not MainViewModel viewModel) return;
         foreach (var command in new ICommand[]
         {
             viewModel.RefreshLibraryCommand, viewModel.Xbox.RefreshLibraryCommand, viewModel.Psn.RefreshLibraryCommand,
+            viewModel.Rpcs3.RefreshLibraryCommand,
         })
         {
             if (command.CanExecute(null)) command.Execute(null);

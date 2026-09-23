@@ -20009,6 +20009,9 @@ internal static partial class Program
         True(mainWindow.Contains("if (TrayIcon.CloseHides(viewModel.CloseToTray, _exitRequested))", StringComparison.Ordinal));
         True(mainWindow.Contains("app.SessionEnding += (_, _) => _exitRequested = true;", StringComparison.Ordinal));
         True(mainWindow.Contains("viewModel.RefreshLibraryCommand, viewModel.Xbox.RefreshLibraryCommand, viewModel.Psn.RefreshLibraryCommand,", StringComparison.Ordinal));
+        // 0.55.24: RPCS3's folder rescan joins the tray's Sync now (the fourth platform, in order).
+        True(mainWindow.Contains("viewModel.Psn.RefreshLibraryCommand,\r\n            viewModel.Rpcs3.RefreshLibraryCommand,", StringComparison.Ordinal)
+            || mainWindow.Contains("viewModel.Psn.RefreshLibraryCommand,\n            viewModel.Rpcs3.RefreshLibraryCommand,", StringComparison.Ordinal));
         True(mainWindow.Contains("Loaded += async (_, _) => await InitializeOnceAsync();", StringComparison.Ordinal));
         True(mainWindow.Contains("if (_initialised || DataContext is not MainViewModel viewModel) return;", StringComparison.Ordinal));
         var app = File.ReadAllText(Path.Combine(appRoot, "App.xaml.cs"));
