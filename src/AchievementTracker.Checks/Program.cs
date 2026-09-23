@@ -547,6 +547,7 @@ internal static partial class Program
             ("RPCS3 play sessions and recap cards: reported the PlayStation way, re-keyed when a link lands, heartbeaten, suspended with the watcher, and the cards say trophy", CheckRpcs3SessionsAndRecapAsync),
             ("The Settings tabs fit one row: seven in order, tighter spacing from a derived style, and Settings first", CheckSettingsTabsFitOneRowAsync),
             ("RPCS3 joins the Stats tab: the platform filter, a trophies totals row, an accounts line, the chart's fourth share, and the two game-based goals", CheckRpcs3StatsAndGoalsAsync),
+            ("An RPCS3 trophy set links to its game by hand: the discs RPCS3 lists, PARAM.SFO titles, the row menu's Link and Unlink, play time on the link", CheckRpcs3ManualLinkAsync),
         };
 
         foreach (var check in checks)
@@ -21529,6 +21530,210 @@ internal static partial class Program
         True(goalWindow.Contains("GoalPlatforms.Rpcs3 => _cache.GetRpcs3Games(Rpcs3Install.HistoryProfile(_settings)!)", StringComparison.Ordinal));
         True(goalWindow.Contains("GoalPlatforms.Rpcs3 => _cache.GetRpcs3Pins(Rpcs3Install.HistoryProfile(_settings)!, key)", StringComparison.Ordinal));
         True(goalWindow.Contains("GoalPlatforms.Rpcs3 => Rpcs3Install.HistoryProfile(_settings),", StringComparison.Ordinal));
+    }
+
+    // 0.55.25, the manual RPCS3 link (owner pick A of three mocks, 23 September 2026): the row
+    // menu's "Link to a game…" opens a dialog listing the discs RPCS3 knows (games.yml plus the
+    // game data folders' PARAM.SFO titles, the title winning), the chosen link is stored like a
+    // learned one, the disc's recorded play time lands at once, the recap cards re-read the name,
+    // and "Unlink from …" puts the set back to its own title. The dialog itself is a real window,
+    // so the view model is driven through the presenter seam; the dialog's composition rule and
+    // the parsers are pure and tested directly.
+    private static async Task CheckRpcs3ManualLinkAsync()
+    {
+        // PARAM.SFO: a hand-built file with CATEGORY then TITLE; the title comes back, anything
+        // malformed answers null rather than a fragment.
+        static byte[] ParamSfo(params (string Key, string Value)[] entries)
+        {
+            var keys = new List<byte>();
+            var data = new List<byte>();
+            var index = new List<byte>();
+            foreach (var (key, value) in entries)
+            {
+                var keyOffset = (ushort)keys.Count;
+                keys.AddRange(Encoding.ASCII.GetBytes(key));
+                keys.Add(0);
+                var bytes = Encoding.UTF8.GetBytes(value);
+                var dataOffset = (uint)data.Count;
+                data.AddRange(bytes);
+                data.Add(0);
+                while (data.Count % 4 != 0) data.Add(0);
+                index.AddRange(BitConverter.GetBytes(keyOffset));
+                index.AddRange(BitConverter.GetBytes((ushort)0x0204));
+                index.AddRange(BitConverter.GetBytes((uint)(bytes.Length + 1)));
+                index.AddRange(BitConverter.GetBytes((uint)(bytes.Length + 1)));
+                index.AddRange(BitConverter.GetBytes(dataOffset));
+            }
+            var keyTable = (uint)(20 + index.Count);
+            var dataTable = (uint)(keyTable + keys.Count);
+            var file = new List<byte> { 0x00, (byte)'P', (byte)'S', (byte)'F' };
+            file.AddRange(BitConverter.GetBytes((uint)0x00000101));
+            file.AddRange(BitConverter.GetBytes(keyTable));
+            file.AddRange(BitConverter.GetBytes(dataTable));
+            file.AddRange(BitConverter.GetBytes((uint)entries.Length));
+            file.AddRange(index);
+            file.AddRange(keys);
+            file.AddRange(data);
+            return [.. file];
+        }
+        Equal("Wolverine", Rpcs3InstalledGames.ParamSfoTitle(ParamSfo(("CATEGORY", "DG"), ("TITLE", "Wolverine"))));
+        Equal("Saw II: Flesh & Blood", Rpcs3InstalledGames.ParamSfoTitle(ParamSfo(("TITLE", "Saw II: Flesh & Blood "))));
+        True(Rpcs3InstalledGames.ParamSfoTitle(ParamSfo(("CATEGORY", "DG"))) is null);      // no TITLE
+        True(Rpcs3InstalledGames.ParamSfoTitle(ParamSfo(("TITLE", ""))) is null);            // blank
+        True(Rpcs3InstalledGames.ParamSfoTitle([0, (byte)'P', (byte)'S', (byte)'F', 1, 1]) is null);   // too short
+        True(Rpcs3InstalledGames.ParamSfoTitle(Encoding.ASCII.GetBytes("<trophyconf/>")) is null);   // not one
+
+        // games.yml and the ISO name: quoted paths, comments and indented lines handled; tags stripped.
+        var yml = Rpcs3InstalledGames.ParseGamesYml(
+        [
+            "# RPCS3 games",
+            "BCES00081: E:/PS3ISO/Killzone 2 (Europe) (En,Fr,De).dec.iso",
+            "BLES01050: \"E:/PS3ISO/Saw II - Flesh & Blood (Europe) (En,Fr,De,Es,It).dec.iso\"",
+            "  indented: ignored",
+            "notaserial: E:/x.iso",
+            "BLUS30000:",
+        ]);
+        Equal(2, yml.Count);
+        Equal("BCES00081", yml[0].Serial);
+        Equal("E:/PS3ISO/Saw II - Flesh & Blood (Europe) (En,Fr,De,Es,It).dec.iso", yml[1].Path);
+        Equal("Killzone 2", Rpcs3InstalledGames.IsoDisplayName(yml[0].Path));
+        Equal("Saw II - Flesh & Blood", Rpcs3InstalledGames.IsoDisplayName(yml[1].Path));
+        Equal("X-Men Origins - Wolverine - Uncaged Edition",
+            Rpcs3InstalledGames.IsoDisplayName(@"E:\PS3ISO\X-Men Origins - Wolverine - Uncaged Edition (Europe) (En,Fr,Es,It).dec.iso"));
+        Equal("NCIS - Based on the TV Series", Rpcs3InstalledGames.IsoDisplayName("C:/iso/NCIS - Based on the TV Series [BLES01460].iso"));
+
+        // The dialog's composition rule: a serial is four letters and five digits, the name is trimmed
+        // and never blank, and the case of a typed serial is normalised.
+        var composed = AchievementTracker.App.Views.Rpcs3LinkWindow.Compose("NPWR00501_00", " bles00150 ", " X-Men Origins: Wolverine ")!;
+        Equal(new Rpcs3GameLink("NPWR00501_00", "BLES00150", "X-Men Origins: Wolverine"), composed);
+        True(AchievementTracker.App.Views.Rpcs3LinkWindow.Compose("NPWR00501_00", "BLES0015", "Name") is null);
+        True(AchievementTracker.App.Views.Rpcs3LinkWindow.Compose("NPWR00501_00", "BLES00150", "  ") is null);
+        True(AchievementTracker.App.Views.Rpcs3LinkWindow.Compose("NPWR00501_00", null, null) is null);
+
+        const ulong tick = 63925529818909904;
+        const string xml = """
+            <trophyconf><title-name>Wolverine Trophies</title-name><trophyset-version>01.00</trophyset-version>
+              <trophy id="000" hidden="no" ttype="P"><name>Platinum</name><detail>All.</detail></trophy>
+              <trophy id="001" hidden="no" ttype="B"><name>First blood</name><detail>b</detail></trophy>
+            </trophyconf>
+            """;
+        var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var install = Path.Combine(dir, "rpcs3");
+            var setFolder = Path.Combine(install, "dev_hdd0", "home", "00000001", "trophy", "NPWR00501_00");
+            Directory.CreateDirectory(setFolder);
+            Directory.CreateDirectory(Path.Combine(install, "config"));
+            Directory.CreateDirectory(Path.Combine(install, "GuiConfigs"));
+            File.WriteAllBytes(Path.Combine(install, "rpcs3.exe"), []);
+            File.WriteAllText(Path.Combine(install, "config", "games.yml"),
+                "BLES00150: E:/PS3ISO/X-Men Origins - Wolverine - Uncaged Edition (Europe) (En,Fr,Es,It).dec.iso\n" +
+                "BCES00081: E:/PS3ISO/Killzone 2 (Europe).iso\n");
+            // Game data for Wolverine carries a PARAM.SFO title (it wins over the ISO name); a
+            // data-only folder with no ISO is listed too; a folder that is not a serial is not.
+            Directory.CreateDirectory(Path.Combine(install, "dev_hdd0", "game", "BLES00150"));
+            File.WriteAllBytes(Path.Combine(install, "dev_hdd0", "game", "BLES00150", "PARAM.SFO"), ParamSfo(("TITLE", "Wolverine")));
+            Directory.CreateDirectory(Path.Combine(install, "dev_hdd0", "game", "NPUB30001"));
+            File.WriteAllBytes(Path.Combine(install, "dev_hdd0", "game", "NPUB30001", "PARAM.SFO"), ParamSfo(("TITLE", "Flower")));
+            Directory.CreateDirectory(Path.Combine(install, "dev_hdd0", "game", "＄locks"));
+            File.WriteAllBytes(Path.Combine(setFolder, "TROPCONF.SFM"), Rpcs3ConfBytes(xml));
+            File.WriteAllBytes(Path.Combine(setFolder, "TROPUSR.DAT"), Rpcs3UserBytes([(0, false, 0, 0), (1, true, tick, tick)]));
+            File.WriteAllText(Path.Combine(install, "GuiConfigs", "persistent_settings.dat"),
+                "[Playtime]\nBLES00150=726928\n\n[LastPlayed]\nBLES00150=2026-09-20T20:44:13\n");
+
+            var listed = Rpcs3InstalledGames.List(install);
+            True(listed.Select(g => g.ToString()).SequenceEqual(
+                ["NPUB30001 · Flower", "BCES00081 · Killzone 2", "BLES00150 · Wolverine"]));
+            Equal(0, Rpcs3InstalledGames.List(dir).Count);       // not an install folder
+            Equal(0, Rpcs3InstalledGames.List(null).Count);
+
+            await RunOnDispatcherAsync(async () =>
+            {
+                var cache = new CacheDb(Path.Combine(dir, "cache.db"));
+                Rpcs3LinkPrompt? asked = null;
+                Rpcs3GameLink? answer = null;
+                var synced = 0;
+                var vm = new Rpcs3ViewModel
+                {
+                    WatcherFactory = static (c, folder, p) => new Rpcs3Watcher(c, folder, p, windowTitle: static () => null),
+                    UnlockToastPresenter = static (_, _) => { },
+                    LinkPresenter = prompt => { asked = prompt; return answer; },
+                    LibrarySynced = () => synced++,
+                };
+                await vm.InitializeAsync(new AppSettings { Rpcs3Folder = install }, cache);
+                var row = vm.Games.Single();
+                True(!row.IsLinked && row.Name == "Wolverine Trophies" && row.PlaytimeMinutes is null);
+                synced = 0;
+
+                // Cancel: the dialog was asked with the set and the discs, and nothing changed.
+                await vm.LinkGameCommand.ExecuteAsync(row);
+                True(asked is not null);
+                Equal("Wolverine Trophies", asked!.SetTitle);
+                Equal("NPWR00501_00", asked.NpCommId);
+                Equal(3, asked.Games.Count);
+                True(asked.CurrentSerial is null && asked.CurrentName is null);
+                True(!row.IsLinked && synced == 0);
+
+                // Link: the row takes the name and the serial, the disc's play time lands at once
+                // (726,928 ms = 12 min), the cards re-read, and the status says so.
+                answer = new Rpcs3GameLink("NPWR00501_00", "BLES00150", "X-Men Origins: Wolverine");
+                await vm.LinkGameCommand.ExecuteAsync(row);
+                True(row.IsLinked);
+                Equal("BLES00150", row.Serial);
+                Equal("X-Men Origins: Wolverine", row.Name);
+                Equal(12, row.PlaytimeMinutes!.Value);
+                Equal(1, synced);
+                Equal("Linked Wolverine Trophies to X-Men Origins: Wolverine (BLES00150).", vm.StatusMessage);
+                True(cache.GetRpcs3Games("00000001").Single().Serial == "BLES00150");
+
+                // Asked again while linked, the dialog is told the current link.
+                answer = null;
+                await vm.LinkGameCommand.ExecuteAsync(row);
+                Equal("BLES00150", asked!.CurrentSerial);
+                Equal("X-Men Origins: Wolverine", asked.CurrentName);
+
+                // Unlink: back to the set's own title, no serial, no play time; the cards re-read.
+                await vm.UnlinkGameCommand.ExecuteAsync(row);
+                True(!row.IsLinked && row.Serial is null);
+                Equal("Wolverine Trophies", row.Name);
+                True(row.PlaytimeMinutes is null);
+                Equal(2, synced);
+                Equal("Unlinked Wolverine Trophies from X-Men Origins: Wolverine; it links itself on next play.", vm.StatusMessage);
+                await vm.UnlinkGameCommand.ExecuteAsync(row);   // already unlinked: nothing to report
+                Equal(2, synced);
+
+                // A row from another platform, or no row, is ignored.
+                asked = null;
+                await vm.LinkGameCommand.ExecuteAsync("not a row");
+                await vm.LinkGameCommand.ExecuteAsync(null);
+                True(asked is null);
+                await vm.DisposeAsync();
+            });
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            try { Directory.Delete(dir, recursive: true); } catch (IOException) { }
+        }
+
+        // The wiring: the shared row menu carries both items, shown by the RPCS3 row's IsLinked and
+        // collapsed by the fallback on every other platform's row, routed to the RPCS3 view model
+        // through the window's view model; the new window applies the dark title bar.
+        var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var app = File.ReadAllText(Path.Combine(appRoot, "App.xaml"));
+        var rowTemplate = app[app.IndexOf("<DataTemplate x:Key=\"GameRowTemplate\">", StringComparison.Ordinal)..];
+        rowTemplate = rowTemplate[..rowTemplate.IndexOf("</DataTemplate>", StringComparison.Ordinal)];
+        True(rowTemplate.Contains("<MenuItem Header=\"Link to a game…\"", StringComparison.Ordinal));
+        True(rowTemplate.Contains("HeaderStringFormat=\"Unlink from {0}\"", StringComparison.Ordinal));
+        True(rowTemplate.Contains("PlacementTarget.Tag.Rpcs3.LinkGameCommand", StringComparison.Ordinal));
+        True(rowTemplate.Contains("PlacementTarget.Tag.Rpcs3.UnlinkGameCommand", StringComparison.Ordinal));
+        Equal(2, rowTemplate.Split("PlacementTarget.DataContext.IsLinked").Length - 1);
+        Equal(2, rowTemplate.Split("FallbackValue=Collapsed").Length - 1);
+        True(rowTemplate.Contains("Converter={StaticResource InvBoolToVis}, FallbackValue=Collapsed", StringComparison.Ordinal));
+        var window = File.ReadAllText(Path.Combine(appRoot, "Views", "Rpcs3LinkWindow.xaml.cs"));
+        True(window.Contains("NativeTitleBar.ApplyWhenReady(this);", StringComparison.Ordinal));
+        var vmSource = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "Rpcs3ViewModel.cs"));
+        True(vmSource.Contains("LinkPresenter { get; set; } = Views.Rpcs3LinkWindow.Prompt;", StringComparison.Ordinal));
     }
 
     // 0.55.22 (owner, 22 September 2026, with a screenshot of the Settings tabs in two jumbled

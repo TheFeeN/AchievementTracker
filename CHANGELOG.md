@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.24`, 23 September 2026.**
+**Latest build: `0.55.25`, 23 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,16 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.25`) **Link an RPCS3 trophy set to its game by hand**
+
+  RPCS3 does not record which game a trophy list belongs to, and until now the app could only
+  learn it by watching the game start. Right-click a set on the RPCS3 tab and choose "Link to a
+  game…": a small dialog lists the games RPCS3 knows (from its game list and the game data it
+  has installed), you pick one, and the name shown in the app can be edited before linking.
+  The set takes the game's name and its recorded play time straight away. A linked set's menu
+  offers "Unlink from …" instead, which puts it back to its own title until it is linked again,
+  by hand or by playing it.
 
 - (`0.55.24`) **The tray's Sync now includes RPCS3**
 

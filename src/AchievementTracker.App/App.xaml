@@ -817,6 +817,18 @@
                             <MenuItem Header="Sort into DLC groups…"
                                       Command="{Binding PlacementTarget.Tag.SortGameDlcCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
                                       CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                            <!-- 0.55.25: the manual RPCS3 link, on RPCS3 rows only. Only the RPCS3 row
+                                 has IsLinked, so on every other platform's row the binding fails and
+                                 the FallbackValue keeps both items collapsed. -->
+                            <MenuItem Header="Link to a game…"
+                                      Visibility="{Binding PlacementTarget.DataContext.IsLinked, RelativeSource={RelativeSource AncestorType=ContextMenu}, Converter={StaticResource InvBoolToVis}, FallbackValue=Collapsed}"
+                                      Command="{Binding PlacementTarget.Tag.Rpcs3.LinkGameCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                      CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                            <MenuItem Header="{Binding PlacementTarget.DataContext.Name, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                      HeaderStringFormat="Unlink from {0}"
+                                      Visibility="{Binding PlacementTarget.DataContext.IsLinked, RelativeSource={RelativeSource AncestorType=ContextMenu}, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}"
+                                      Command="{Binding PlacementTarget.Tag.Rpcs3.UnlinkGameCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                      CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
                         </ContextMenu>
                     </Border.ContextMenu>
                     <Border.Style>

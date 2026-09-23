@@ -67,6 +67,12 @@ public partial class Rpcs3ViewModel : ObservableObject, IContentGroupSummarySour
     /// <summary>The pane's "Game recap" button: the set id and name go to the main view model, which builds the card.</summary>
     internal Action<string, string>? GameRecapRequested { get; set; }
 
+    /// <summary>
+    /// Test seam: the manual link dialog (0.55.25). Given the set and the games RPCS3 lists, answers
+    /// the disc chosen or null for Cancel. Production shows <see cref="Views.Rpcs3LinkWindow"/>.
+    /// </summary>
+    internal Func<Rpcs3LinkPrompt, Rpcs3GameLink?> LinkPresenter { get; set; } = Views.Rpcs3LinkWindow.Prompt;
+
     /// <summary>How often a running game re-reports itself, so its banked time survives an app close.</summary>
     internal static readonly TimeSpan SessionHeartbeat = TimeSpan.FromSeconds(30);
 
@@ -412,6 +418,46 @@ public partial class Rpcs3ViewModel : ObservableObject, IContentGroupSummarySour
 
         SearchText = "";
         SelectedGame = game;
+    }
+
+    /// <summary>
+    /// The row menu's "Link to a game…" (0.55.25, the manual route the 21 September design named
+    /// last: log line, then folder-write pairing, then this). The dialog offers the discs RPCS3
+    /// lists; the link is stored exactly as a learned one, the disc's recorded play time lands
+    /// on the row at once, and the recap cards re-read the new name. Nothing happens on Cancel.
+    /// </summary>
+    [RelayCommand]
+    private async Task LinkGame(object? row)
+    {
+        if (row is not Rpcs3GameItemViewModel game || _cache is not { } cache || !IsConfigured) return;
+        var folder = _settings.Rpcs3Folder;
+        var games = await Task.Run(() => Rpcs3InstalledGames.List(folder));
+        var prompt = new Rpcs3LinkPrompt(game.TitleName, game.NpCommId, games, game.Serial, game.IsLinked ? game.Name : null);
+        if (LinkPresenter(prompt) is not { } link) return;
+        var profile = Profile;
+        var changed = await Task.Run(() =>
+        {
+            if (!cache.LinkRpcs3Game(profile, game.NpCommId, link.Serial, link.GameName)) return false;
+            if (Rpcs3Playtime.Read(folder) is { } records) cache.ApplyRpcs3Playtime(profile, records.Values);
+            return true;
+        });
+        if (!changed) return;
+        RefreshRowsFromCache();
+        LibrarySynced?.Invoke();
+        StatusMessage = $"Linked {game.TitleName} to {link.GameName} ({link.Serial}).";
+    }
+
+    /// <summary>The row menu's "Unlink from …": the set goes back to its own title and links itself on next play.</summary>
+    [RelayCommand]
+    private async Task UnlinkGame(object? row)
+    {
+        if (row is not Rpcs3GameItemViewModel game || _cache is not { } cache || !IsConfigured) return;
+        var profile = Profile;
+        var wasNamed = game.Name;
+        if (!await Task.Run(() => cache.UnlinkRpcs3Game(profile, game.NpCommId))) return;
+        RefreshRowsFromCache();
+        LibrarySynced?.Invoke();
+        StatusMessage = $"Unlinked {game.TitleName} from {wasNamed}; it links itself on next play.";
     }
 
     private void OnTrophiesEarned(IReadOnlyList<Rpcs3NewUnlock> unlocks)
