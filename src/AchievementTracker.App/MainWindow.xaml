@@ -1557,6 +1557,11 @@
                                                    Margin="4,0,10,0" VerticalAlignment="Center" />
                                         <Rectangle Width="9" Height="9" Fill="#0070D1" RadiusX="2" RadiusY="2" />
                                         <TextBlock Text="PlayStation" Foreground="{DynamicResource TextMuted}" FontSize="10"
+                                                   Margin="4,0,10,0" VerticalAlignment="Center" />
+                                        <!-- RPCS3 (0.55.23): violet, the owner's pick of three mocks, kept
+                                             clear of both blues. -->
+                                        <Rectangle Width="9" Height="9" Fill="#8E5CF6" RadiusX="2" RadiusY="2" />
+                                        <TextBlock Text="RPCS3" Foreground="{DynamicResource TextMuted}" FontSize="10"
                                                    Margin="4,0,0,0" VerticalAlignment="Center" />
                                     </StackPanel>
                                     <TextBlock Text="Unlocks per month" Foreground="{DynamicResource Accent}"
@@ -1575,9 +1580,10 @@
                                                 <TextBlock Text="{Binding CountText}" Foreground="{DynamicResource TextMuted}"
                                                            FontSize="10" HorizontalAlignment="Center" />
                                                 <Border Height="152">
-                                                    <!-- Stacked: Steam at the bottom, Xbox, then PlayStation. -->
+                                                    <!-- Stacked: Steam at the bottom, Xbox, PlayStation, then RPCS3 on top. -->
                                                     <StackPanel VerticalAlignment="Bottom" Width="48"
                                                                 HorizontalAlignment="Center">
+                                                        <Rectangle Height="{Binding Rpcs3Height}" Fill="#8E5CF6" />
                                                         <Rectangle Height="{Binding PsnHeight}" Fill="#0070D1" />
                                                         <Rectangle Height="{Binding XboxHeight}" Fill="#107C10" />
                                                         <Rectangle Height="{Binding SteamHeight}" Fill="#66C0F4" />

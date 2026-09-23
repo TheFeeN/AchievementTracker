@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.22`, 22 September 2026.**
+**Latest build: `0.55.23`, 23 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,17 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.23`) **RPCS3 in the Stats tab and in goals**
+
+  The Stats tab's Show filter now has an RPCS3 entry, and RPCS3 gets its own row in the
+  Account overview (counted in trophies), its own line in the Accounts block with the
+  trophy tiers, and a fourth, violet share in the unlocks-per-month chart, stacked on top
+  of the other three. The Recap tab's platform filter lists RPCS3 too. A new goal can be
+  set on an RPCS3 game, either completing it or finishing its pinned trophies; there is no
+  trophy-count target for RPCS3, because it has no account-level count to aim at. The
+  rarest-unlocks list is unchanged: RPCS3 trophies carry no rarity figure. RPCS3 rows and
+  cards still show no logo until there is an RPCS3 logo to show.
 
 - (`0.55.22`) **The Settings tabs fit on one row again**
 

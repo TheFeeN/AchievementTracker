@@ -23,11 +23,12 @@ public sealed record PlatformStats(
 
 /// <summary>
 /// A calendar month's unlock counts for the unlocks-over-time chart, split per
-/// platform so the stacked bars can colour each platform's share.
+/// platform so the stacked bars can colour each platform's share. RPCS3 is the fourth
+/// share (0.55.23), defaulted so the older three-platform construction still reads.
 /// </summary>
-public sealed record MonthlyUnlocks(int Year, int Month, int Steam, int Xbox, int Psn)
+public sealed record MonthlyUnlocks(int Year, int Month, int Steam, int Xbox, int Psn, int Rpcs3 = 0)
 {
-    public int Count => Steam + Xbox + Psn;
+    public int Count => Steam + Xbox + Psn + Rpcs3;
 
     public string Label => new DateTime(Year, Month, 1)
         .ToString("MMM yy", CultureInfo.CurrentCulture);

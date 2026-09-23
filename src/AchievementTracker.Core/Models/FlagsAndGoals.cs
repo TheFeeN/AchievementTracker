@@ -77,8 +77,15 @@ public static class GoalPlatforms
     public const string Xbox = "xbox";
     public const string Psn = "psn";
 
+    /// <summary>RPCS3 (0.55.23): its account id is the profile folder, and its goals are the
+    /// two game-based kinds only, since it has no account-level trophy count to target.</summary>
+    public const string Rpcs3 = "rpcs3";
+
     public static bool IsKnown(string platform) =>
-        platform is Steam or Xbox or Psn;
+        platform is Steam or Xbox or Psn or Rpcs3;
+
+    /// <summary>The platforms whose goals count trophies rather than achievements.</summary>
+    public static bool SaysTrophy(string platform) => platform is Psn or Rpcs3;
 }
 
 /// <summary>

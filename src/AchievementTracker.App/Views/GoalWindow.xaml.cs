@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Windows;
 using AchievementTracker.Core.Models;
+using AchievementTracker.Core.Rpcs3;
 using AchievementTracker.Core.Services;
 using AchievementTracker.Core.Storage;
 
@@ -47,6 +48,8 @@ public partial class GoalWindow : Window
         if (settings.SteamId64 is { Length: > 0 }) platforms.Add("Steam");
         if (settings.XboxXuid is { Length: > 0 }) platforms.Add("Xbox");
         if (settings.PsnAccountId is { Length: > 0 }) platforms.Add("PlayStation");
+        // RPCS3 (0.55.23): the two game-based kinds only; the profile is its account key.
+        if (Rpcs3Install.HistoryProfile(settings) is not null) platforms.Add("RPCS3");
         PlatformBox.ItemsSource = platforms;
 
         var metrics = new List<MetricChoice>();
@@ -74,8 +77,21 @@ public partial class GoalWindow : Window
         "Steam" => GoalPlatforms.Steam,
         "Xbox" => GoalPlatforms.Xbox,
         "PlayStation" => GoalPlatforms.Psn,
+        "RPCS3" => GoalPlatforms.Rpcs3,
         _ => null,
     };
+
+    /// <summary>The account key a goal on <paramref name="platform"/> is stored under.</summary>
+    private string? AccountFor(string platform) => platform switch
+    {
+        GoalPlatforms.Steam => _settings.SteamId64,
+        GoalPlatforms.Xbox => _settings.XboxXuid,
+        GoalPlatforms.Rpcs3 => Rpcs3Install.HistoryProfile(_settings),
+        _ => _settings.PsnAccountId,
+    };
+
+    private static string NounFor(string platform) =>
+        GoalPlatforms.SaysTrophy(platform) ? "trophies" : "achievements";
 
     private void OnChoiceChanged(object sender, RoutedEventArgs e)
     {
@@ -112,6 +128,8 @@ public partial class GoalWindow : Window
                 .Select(g => new GameChoice(g.Name, g.TitleId)),
             GoalPlatforms.Psn => _cache.GetPsnGames(_settings.PsnAccountId!)
                 .Select(g => new GameChoice(g.Name, g.NpCommunicationId)),
+            GoalPlatforms.Rpcs3 => _cache.GetRpcs3Games(Rpcs3Install.HistoryProfile(_settings)!)
+                .Select(g => new GameChoice(g.DisplayName, g.NpCommId)),
             _ => Enumerable.Empty<GameChoice>(),
         };
         GameBox.ItemsSource = games.OrderBy(g => g.Name, StringComparer.OrdinalIgnoreCase).ToList();
@@ -124,7 +142,7 @@ public partial class GoalWindow : Window
             SelectedPlatformId is { } platform && GameBox.SelectedItem is GameChoice game)
         {
             var pinned = PinnedItems(platform, game.Key).Count;
-            var noun = platform == GoalPlatforms.Psn ? "trophies" : "achievements";
+            var noun = NounFor(platform);
             Hint(pinned > 0
                 ? $"{pinned} pinned {noun} in this game will make up the goal."
                 : $"This game has no pinned {noun}. Pin the ones you're hunting first.");
@@ -235,6 +253,8 @@ public partial class GoalWindow : Window
         GoalPlatforms.Steam => _cache.GetPins(
             _settings.SteamId64!, uint.Parse(key, CultureInfo.InvariantCulture)).ToList(),
         GoalPlatforms.Xbox => _cache.GetXboxPins(_settings.XboxXuid!, key).ToList(),
+        GoalPlatforms.Rpcs3 => _cache.GetRpcs3Pins(Rpcs3Install.HistoryProfile(_settings)!, key)
+            .Select(id => id.ToString(CultureInfo.InvariantCulture)).ToList(),
         _ => _cache.GetPsnPins(_settings.PsnAccountId!, key)
             .Select(id => id.ToString(CultureInfo.InvariantCulture)).ToList(),
     };
@@ -280,19 +300,14 @@ public partial class GoalWindow : Window
             Hint("Pick a platform and a game.");
             return;
         }
-        var platformAccount = platformId switch
-        {
-            GoalPlatforms.Steam => _settings.SteamId64,
-            GoalPlatforms.Xbox => _settings.XboxXuid,
-            _ => _settings.PsnAccountId,
-        };
+        var platformAccount = AccountFor(platformId);
         IReadOnlyCollection<string>? items = null;
         if (SelectedKind == KindFinishPinned)
         {
             items = PinnedItems(platformId, game.Key);
             if (items.Count == 0)
             {
-                var noun = platformId == GoalPlatforms.Psn ? "trophies" : "achievements";
+                var noun = NounFor(platformId);
                 Hint($"This game has no pinned {noun}. Pin the ones you're hunting first.");
                 return;
             }

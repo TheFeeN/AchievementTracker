@@ -8330,8 +8330,24 @@ internal static partial class Program
                 [new PsnTrophyDef(1, "gold", "PSN Trophy", "", "", false, null)],
                 new Dictionary<int, PsnTrophyState> { [1] = new(1, true, t0.AddDays(40), 5.5, null) }, t0));
 
-            var stats = cache.GetPlatformStats("steam-acct", "xuid", "psn-acct");
-            Equal(3, stats.Count);
+            // RPCS3 (0.55.23): one set, 1 of 3 earned, the bronze dated in t0's month. The
+            // profile is its account key; the files are the truth, so the counts come straight
+            // from the saved set.
+            const string rpcs3 = "00000001";
+            cache.SaveRpcs3Set(rpcs3, new AchievementTracker.Core.Rpcs3.Rpcs3TrophySet(
+                "NPWR00501_00", "Wolverine Trophies", "d", "01.00", "",
+                [new AchievementTracker.Core.Rpcs3.Rpcs3TrophyDef(0, "platinum", "Platinum", "", false, null),
+                 new AchievementTracker.Core.Rpcs3.Rpcs3TrophyDef(1, "bronze", "First blood", "", false, null),
+                 new AchievementTracker.Core.Rpcs3.Rpcs3TrophyDef(2, "gold", "Gold one", "", false, null)],
+                [],
+                new Dictionary<int, AchievementTracker.Core.Rpcs3.Rpcs3TrophyState>
+                {
+                    [1] = new(1, true, t0.AddHours(5)),
+                },
+                t0));
+
+            var stats = cache.GetPlatformStats("steam-acct", "xuid", "psn-acct", rpcs3);
+            Equal(4, stats.Count);
             Equal("Steam", stats[0].Platform);
             Equal(2, stats[0].GamesWithAchievements);
             Equal(2, stats[0].Unlocked);
@@ -8349,11 +8365,22 @@ internal static partial class Program
             Equal(0, stats[2].Completed100);
             Equal(1, stats[2].Bronze!.Value);
             Equal(1, stats[2].Gold!.Value);
+            Equal("RPCS3", stats[3].Platform);
+            Equal(1, stats[3].GamesWithAchievements);
+            Equal(1, stats[3].Unlocked);
+            Equal(3, stats[3].Total);
+            Equal(0, stats[3].Completed100);
+            Equal(1, stats[3].Bronze!.Value);
+            Equal(0, stats[3].Platinum!.Value);
+            True(stats[3].GamerscoreEarned is null);
 
-            // Absent accounts yield zeroed rows, not errors.
+            // Absent accounts yield zeroed rows, not errors; the RPCS3 row is zeroed when the
+            // profile is omitted (the three-argument callers) and when it is null alike.
             var empty = cache.GetPlatformStats(null, null, null);
+            Equal(4, empty.Count);
             Equal(0, empty[0].GamesWithAchievements + empty[1].GamesWithAchievements
-                + empty[2].GamesWithAchievements);
+                + empty[2].GamesWithAchievements + empty[3].GamesWithAchievements);
+            Equal(0, cache.GetPlatformStats(null, null, null, "00000002")[3].GamesWithAchievements);
 
             // Rarest: rarity ascending; the undated Xbox row leads; rows with no
             // cached rarity (a_locked, done_one) never appear.
@@ -8372,8 +8399,18 @@ internal static partial class Program
             Equal(2, monthly[0].Count);
             Equal(2, monthly[0].Steam);
             Equal(0, monthly[0].Xbox);
+            Equal(0, monthly[0].Rpcs3);   // not asked for: the three-argument form binds no profile
             Equal(1, monthly[1].Count);
             Equal(1, monthly[1].Psn);
+            // With the profile bound, the dated RPCS3 bronze is a fourth share of t0's month
+            // and counts toward the month's total; the undated gold stays out.
+            var withRpcs3 = cache.GetMonthlyUnlockCounts("steam-acct", "xuid", "psn-acct", rpcs3);
+            Equal(3, withRpcs3[0].Count);
+            Equal(1, withRpcs3[0].Rpcs3);
+            Equal(2, withRpcs3[0].Steam);
+            Equal(0, withRpcs3[1].Rpcs3);
+            // The rarest list never ranks an RPCS3 row: it has no rarity to rank by.
+            Equal(3, cache.GetRarestUnlocks("steam-acct", "xuid", "psn-acct", 10).Count);
             return Task.CompletedTask;
         });
     }

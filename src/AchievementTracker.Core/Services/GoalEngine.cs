@@ -86,7 +86,7 @@ public static class GoalProgress
             : "";
         return goal.Kind switch
         {
-            GoalKind.CompleteGame => goal.Platform == GoalPlatforms.Psn
+            GoalKind.CompleteGame => GoalPlatforms.SaysTrophy(goal.Platform)
                 ? $"{current:N0} / {target:N0} trophies{percent}"
                 : $"{current:N0} / {target:N0} achievements{percent}",
             GoalKind.FinishPinned => $"{current:N0} / {target:N0} pinned{percent}",
@@ -108,11 +108,15 @@ public static class GoalProgress
 /// </summary>
 public static class GoalEvaluator
 {
+    /// <param name="rpcs3Account">The RPCS3 profile (0.55.23), the account key its rows carry;
+    /// null when RPCS3 is not set up, and then its goals evaluate to nothing, like any other
+    /// platform whose account is absent.</param>
     public static IReadOnlyList<GoalCard> Evaluate(
         CacheDb cache,
         string? steamAccount, string? xboxAccount, string? psnAccount,
         GoalMetricValues metrics,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        string? rpcs3Account = null)
     {
         var goals = cache.GetGoals();
         if (goals.Count == 0) return [];
@@ -121,6 +125,7 @@ public static class GoalEvaluator
         IReadOnlyDictionary<uint, SteamGameSyncInfo>? steamCounts = null;
         Dictionary<string, XboxGame>? xboxGames = null;
         Dictionary<string, PsnGame>? psnGames = null;
+        Dictionary<string, Rpcs3.Rpcs3Game>? rpcs3Games = null;
 
         var cards = new List<GoalCard>(goals.Count);
         foreach (var goal in goals)
@@ -151,6 +156,12 @@ public static class GoalEvaluator
                             if (psnGames.TryGetValue(gameKey, out var pg))
                                 (current, target, complete) = GoalProgress.CompleteGame(pg.Earned.Total, pg.Defined.Total, totalIsExact: true);
                             break;
+                        case GoalPlatforms.Rpcs3 when rpcs3Account is not null:
+                            rpcs3Games ??= cache.GetRpcs3Games(rpcs3Account)
+                                .ToDictionary(g => g.NpCommId, StringComparer.OrdinalIgnoreCase);
+                            if (rpcs3Games.TryGetValue(gameKey, out var rg))
+                                (current, target, complete) = GoalProgress.CompleteGame(rg.Earned.Total, rg.Defined.Total, totalIsExact: true);
+                            break;
                     }
                     break;
 
@@ -166,6 +177,7 @@ public static class GoalEvaluator
                     {
                         GoalPlatforms.Steam => steamAccount,
                         GoalPlatforms.Xbox => xboxAccount,
+                        GoalPlatforms.Rpcs3 => rpcs3Account,
                         _ => psnAccount,
                     };
                     if (account is not null)

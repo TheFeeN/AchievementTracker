@@ -546,6 +546,7 @@ internal static partial class Program
             ("RPCS3 play time and last played come from its own record: at a rescan, when a game stops, when a link lands, and by the sweep", CheckRpcs3PlaytimeAsync),
             ("RPCS3 play sessions and recap cards: reported the PlayStation way, re-keyed when a link lands, heartbeaten, suspended with the watcher, and the cards say trophy", CheckRpcs3SessionsAndRecapAsync),
             ("The Settings tabs fit one row: seven in order, tighter spacing from a derived style, and Settings first", CheckSettingsTabsFitOneRowAsync),
+            ("RPCS3 joins the Stats tab: the platform filter, a trophies totals row, an accounts line, the chart's fourth share, and the two game-based goals", CheckRpcs3StatsAndGoalsAsync),
         };
 
         foreach (var check in checks)
@@ -21376,6 +21377,155 @@ internal static partial class Program
             SqliteConnection.ClearAllPools();
             try { Directory.Delete(dir, recursive: true); } catch (IOException) { }
         }
+    }
+
+    // 0.55.23, RPCS3 rung 7 (Stats), the last piece of "I want it to match the other tabs":
+    // RPCS3 joins the Stats platform filter, has its own totals row (saying trophies), an
+    // Accounts line (no logo, no name: there is no asset and no account), the monthly chart's
+    // fourth share (violet, his pick of three mocks, on top of the stack), and the two game-based
+    // goal kinds. The rarest list is untouched: RPCS3 rows carry no rarity, so nothing there can
+    // rank them. Each filter gets its own view model: the filter setter fires a refresh that
+    // cannot be awaited, so a shared one would race itself.
+    private static async Task CheckRpcs3StatsAndGoalsAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            const string profile = "00000001";
+            var now = DateTimeOffset.Now;
+            var recent = now.AddDays(-1);
+            recent = recent.AddTicks(-(recent.Ticks % TimeSpan.TicksPerSecond));
+            var earlier = now.AddDays(-2);
+            earlier = earlier.AddTicks(-(earlier.Ticks % TimeSpan.TicksPerSecond));
+
+            // Set A: 1 of 3 earned (the bronze, dated yesterday). Set B: 1 of 1, complete.
+            cache.SaveRpcs3Set(profile, new Rpcs3TrophySet("NPWR00501_00", "Wolverine Trophies", "d", "01.00", "",
+                [new Rpcs3TrophyDef(0, "platinum", "Platinum", "", false, null),
+                 new Rpcs3TrophyDef(1, "bronze", "First blood", "", false, null),
+                 new Rpcs3TrophyDef(2, "gold", "Gold one", "", false, null)],
+                [], new Dictionary<int, Rpcs3TrophyState> { [1] = new(1, true, recent) }, recent));
+            cache.SaveRpcs3Set(profile, new Rpcs3TrophySet("NPWR00153_00", "Small Set", "d", "01.00", "",
+                [new Rpcs3TrophyDef(1, "bronze", "Only one", "", false, null)],
+                [], new Dictionary<int, Rpcs3TrophyState> { [1] = new(1, true, earlier) }, earlier));
+            True(cache.LinkRpcs3Game(profile, "NPWR00501_00", "BLES00150", "X-Men Origins: Wolverine"));
+            var settings = new AppSettings { Rpcs3Folder = @"C:\rpcs3-for-the-check" };   // configured = a folder
+
+            // The filter lists carry RPCS3 (the Recap tab's platform filter too: its cards say RPCS3).
+            var probe = new StatsViewModel();
+            True(probe.PlatformFilters.Contains("RPCS3"));
+            True(probe.ArchivePlatforms.Contains("RPCS3"));
+
+            // Under the RPCS3 filter: one totals row saying trophies, the accounts line without a
+            // logo, the chart's whole bar violet, the latest list RPCS3's, the rarest list empty.
+            var only = new StatsViewModel { SelectedPlatformFilter = "RPCS3" };
+            only.Configure(settings, cache);
+            await only.RefreshAsync();
+            Equal(1, only.TotalRows.Count);
+            Equal("RPCS3", only.TotalRows[0].Name);
+            Equal("2", only.TotalRows[0].GamesText);
+            Equal("2 / 4", only.TotalRows[0].UnlockedText);
+            Equal("1", only.TotalRows[0].CompletedText);
+            True(only.TotalRows[0].CompletionToolTip!.Contains("RPCS3 trophies", StringComparison.Ordinal));
+            Equal(1, only.AccountSummaries.Count);
+            True(only.AccountSummaries[0].LogoSource is null);
+            Equal("RPCS3, trophies: 0 Platinum · 0 Gold · 0 Silver · 2 Bronze", only.AccountSummaries[0].Text);
+            var bars = only.Months.Where(m => m.Count > 0).ToList();
+            True(bars.Count is 1 or 2);   // yesterday and two days ago share a month, or straddle one
+            Equal(2, bars.Sum(m => m.Count));
+            foreach (var bar in bars)
+            {
+                True(bar.Rpcs3Height > 0);
+                Equal(0.0, bar.SteamHeight + bar.XboxHeight + bar.PsnHeight);
+                True(bar.ToolTip.Contains($"RPCS3 {bar.Count}", StringComparison.Ordinal));
+            }
+            Equal(2, only.LatestUnlocks.Count);
+            True(only.LatestUnlocks.All(u => u.LogoSource is null));
+            Equal(0, only.RarestUnlocks.Count);
+            True(only.HasData);
+
+            // Under "All platforms": the RPCS3 row plus Overall, which folds it in.
+            var all = new StatsViewModel();
+            all.Configure(settings, cache);
+            await all.RefreshAsync();
+            True(all.TotalRows.Select(r => r.Name).SequenceEqual(["RPCS3", "Overall"]));
+            Equal("2 / 4", all.TotalRows[1].UnlockedText);
+            Equal(2, all.Months.Sum(m => m.Count));
+
+            // Under "Steam": nothing of RPCS3's, as for any other platform out of scope.
+            var steam = new StatsViewModel { SelectedPlatformFilter = "Steam" };
+            steam.Configure(settings, cache);
+            await steam.RefreshAsync();
+            Equal(0, steam.TotalRows.Count);
+            Equal(0, steam.AccountSummaries.Count);
+            Equal(0, steam.Months.Sum(m => m.Count));
+
+            // Not set up: no folder means no profile, and the RPCS3 row and line stay away.
+            var off = new StatsViewModel { SelectedPlatformFilter = "RPCS3" };
+            off.Configure(new AppSettings(), cache);
+            await off.RefreshAsync();
+            Equal(0, off.TotalRows.Count);
+
+            // Goals: the platform is known, says trophies, and its unlocked keys read from its
+            // own table; the two game-based kinds evaluate against the profile, and nothing
+            // progresses without it. The card shows no logo (no asset yet).
+            True(GoalPlatforms.IsKnown(GoalPlatforms.Rpcs3));
+            True(GoalPlatforms.SaysTrophy(GoalPlatforms.Rpcs3) && GoalPlatforms.SaysTrophy(GoalPlatforms.Psn));
+            True(!GoalPlatforms.SaysTrophy(GoalPlatforms.Xbox) && !GoalPlatforms.SaysTrophy(GoalPlatforms.Steam));
+            True(cache.GetUnlockedItemKeys(GoalPlatforms.Rpcs3, profile, "NPWR00501_00").SetEquals(["1"]));
+            var completeA = cache.AddGoal(new GoalRecord(0, GoalKind.CompleteGame, GoalPlatforms.Rpcs3, profile,
+                "NPWR00501_00", null, null, null, "Complete Wolverine", 500, null, null));
+            var completeB = cache.AddGoal(new GoalRecord(0, GoalKind.CompleteGame, GoalPlatforms.Rpcs3, profile,
+                "NPWR00153_00", null, null, null, "Complete Small Set", 500, null, null));
+            var pinned = cache.AddGoal(new GoalRecord(0, GoalKind.FinishPinned, GoalPlatforms.Rpcs3, profile,
+                "NPWR00501_00", null, null, null, "Finish the pinned", 500, null, null), ["1", "2"]);
+            var metrics = new GoalMetricValues(null, null, null, null, null);
+            var evaluated = DateTimeOffset.FromUnixTimeSeconds(1_000);
+            var cards = GoalEvaluator.Evaluate(cache, null, null, null, metrics, evaluated, profile);
+            Equal(3, cards.Count);
+            var cardA = cards.Single(c => c.Goal.Id == completeA);
+            True(!cardA.IsComplete);
+            Equal("1 / 3 trophies (33%)", cardA.ProgressLine);
+            var cardB = cards.Single(c => c.Goal.Id == completeB);
+            True(cardB.IsComplete);
+            Equal<long?>(1_000, cardB.CompletedAtUnix);
+            var cardP = cards.Single(c => c.Goal.Id == pinned);
+            Equal("1 / 2 pinned (50%)", cardP.ProgressLine);
+            True(new GoalCardViewModel(cardA).LogoSource is null);
+            var withoutProfile = GoalEvaluator.Evaluate(cache, null, null, null, metrics, evaluated);
+            Equal(0L, withoutProfile.Single(c => c.Goal.Id == completeA).Target);
+            True(withoutProfile.Single(c => c.Goal.Id == completeB).IsComplete);   // the stamp holds
+            Equal(0L, withoutProfile.Single(c => c.Goal.Id == pinned).Current);
+
+            // The Stats tab hands the evaluator the profile.
+            var statsVm = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App",
+                "ViewModels", "StatsViewModel.cs"));
+            var evaluate = statsVm.IndexOf("GoalEvaluator.Evaluate(", StringComparison.Ordinal);
+            True(evaluate >= 0 && statsVm.IndexOf("Core.Rpcs3.Rpcs3Install.HistoryProfile(_settings)));", evaluate,
+                StringComparison.Ordinal) > evaluate);
+        });
+
+        // A filled month keeps its RPCS3 share; a gap month has none.
+        var filled = StatsOverview.FillMonths(
+            [new MonthlyUnlocks(2026, 8, 1, 0, 0, 4)], new DateTimeOffset(2026, 9, 15, 0, 0, 0, TimeSpan.Zero), 2);
+        Equal(4, filled[0].Rpcs3);
+        Equal(5, filled[0].Count);
+        Equal(0, filled[1].Rpcs3);
+
+        // The chart draws the fourth share on TOP of the stack in the owner's violet, and the
+        // legend names it beside the other three; the goal dialog offers RPCS3 only when it is
+        // set up and reads its games and pins from the RPCS3 tables.
+        var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var xaml = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml"));
+        var rpcs3Bar = xaml.IndexOf("<Rectangle Height=\"{Binding Rpcs3Height}\" Fill=\"#8E5CF6\" />", StringComparison.Ordinal);
+        var psnBar = xaml.IndexOf("<Rectangle Height=\"{Binding PsnHeight}\" Fill=\"#0070D1\" />", StringComparison.Ordinal);
+        True(rpcs3Bar >= 0 && psnBar > rpcs3Bar);
+        var legend = xaml.IndexOf("<Rectangle Width=\"9\" Height=\"9\" Fill=\"#8E5CF6\" RadiusX=\"2\" RadiusY=\"2\" />", StringComparison.Ordinal);
+        True(legend >= 0 && xaml.IndexOf("<TextBlock Text=\"RPCS3\"", legend, StringComparison.Ordinal) - legend < 200);
+        Equal(2, xaml.Split("#8E5CF6").Length - 1);
+        var goalWindow = File.ReadAllText(Path.Combine(appRoot, "Views", "GoalWindow.xaml.cs"));
+        True(goalWindow.Contains("if (Rpcs3Install.HistoryProfile(settings) is not null) platforms.Add(\"RPCS3\");", StringComparison.Ordinal));
+        True(goalWindow.Contains("GoalPlatforms.Rpcs3 => _cache.GetRpcs3Games(Rpcs3Install.HistoryProfile(_settings)!)", StringComparison.Ordinal));
+        True(goalWindow.Contains("GoalPlatforms.Rpcs3 => _cache.GetRpcs3Pins(Rpcs3Install.HistoryProfile(_settings)!, key)", StringComparison.Ordinal));
+        True(goalWindow.Contains("GoalPlatforms.Rpcs3 => Rpcs3Install.HistoryProfile(_settings),", StringComparison.Ordinal));
     }
 
     // 0.55.22 (owner, 22 September 2026, with a screenshot of the Settings tabs in two jumbled

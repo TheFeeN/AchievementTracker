@@ -2007,14 +2007,17 @@ public sealed partial class CacheDb
     }
 
     /// <summary>
-    /// Per-platform aggregate totals for the Stats tab, from the three games tables
-    /// only (no per-achievement scan). Rows appear in Steam/Xbox/PlayStation order;
+    /// Per-platform aggregate totals for the Stats tab, from the four games tables
+    /// only (no per-achievement scan). Rows appear in Steam/Xbox/PlayStation/RPCS3 order;
     /// a null/empty account yields a zeroed row. Steam/Xbox count games with a known
     /// positive achievement total; PlayStation uses its defined-trophy counts and its
-    /// service-reported 100% progress flag.
+    /// service-reported 100% progress flag; RPCS3 (0.55.23) uses its own defined and earned
+    /// tier counts, complete when every defined trophy is earned (the files are the truth, so
+    /// there is no service flag to prefer).
     /// </summary>
     public IReadOnlyList<PlatformStats> GetPlatformStats(
-        string? steamAccountId, string? xboxAccountId, string? psnAccountId)
+        string? steamAccountId, string? xboxAccountId, string? psnAccountId,
+        string? rpcs3Profile = null)
     {
         var results = new List<PlatformStats>();
         using var conn = Open();
@@ -2079,6 +2082,27 @@ public sealed partial class CacheDb
             using var reader = cmd.ExecuteReader();
             reader.Read();
             results.Add(new PlatformStats("PlayStation", reader.GetInt32(0), reader.GetInt32(1),
+                reader.GetInt32(2), reader.GetInt32(3), null,
+                reader.GetInt32(4), reader.GetInt32(5), reader.GetInt32(6), reader.GetInt32(7)));
+        }
+
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = """
+                SELECT COUNT(*),
+                       IFNULL(SUM(e_bronze + e_silver + e_gold + e_platinum), 0),
+                       IFNULL(SUM(d_bronze + d_silver + d_gold + d_platinum), 0),
+                       IFNULL(SUM(CASE WHEN (e_bronze + e_silver + e_gold + e_platinum)
+                                        >= (d_bronze + d_silver + d_gold + d_platinum) THEN 1 ELSE 0 END), 0),
+                       IFNULL(SUM(e_bronze), 0), IFNULL(SUM(e_silver), 0),
+                       IFNULL(SUM(e_gold), 0), IFNULL(SUM(e_platinum), 0)
+                FROM rpcs3_games
+                WHERE account_id = $account AND (d_bronze + d_silver + d_gold + d_platinum) > 0
+                """;
+            cmd.Parameters.AddWithValue("$account", rpcs3Profile ?? "");
+            using var reader = cmd.ExecuteReader();
+            reader.Read();
+            results.Add(new PlatformStats("RPCS3", reader.GetInt32(0), reader.GetInt32(1),
                 reader.GetInt32(2), reader.GetInt32(3), null,
                 reader.GetInt32(4), reader.GetInt32(5), reader.GetInt32(6), reader.GetInt32(7)));
         }
@@ -2165,12 +2189,14 @@ public sealed partial class CacheDb
     }
 
     /// <summary>
-    /// Dated unlock counts grouped by local calendar month across all three
+    /// Dated unlock counts grouped by local calendar month across all four
     /// platforms, for the unlocks-over-time chart. Months with no unlocks are
-    /// absent — <see cref="StatsOverview.FillMonths"/> fills the gaps.
+    /// absent — <see cref="StatsOverview.FillMonths"/> fills the gaps. RPCS3 (0.55.23) is
+    /// its own share, bound by the profile the unlock feed uses; null is "no rows".
     /// </summary>
     public IReadOnlyList<MonthlyUnlocks> GetMonthlyUnlockCounts(
-        string? steamAccountId, string? xboxAccountId, string? psnAccountId)
+        string? steamAccountId, string? xboxAccountId, string? psnAccountId,
+        string? rpcs3Profile = null)
     {
         var results = new List<MonthlyUnlocks>();
         using var conn = Open();
@@ -2180,7 +2206,8 @@ public sealed partial class CacheDb
                    CAST(strftime('%m', datetime(unlocked_at, 'unixepoch', 'localtime')) AS INTEGER),
                    SUM(CASE platform WHEN 's' THEN 1 ELSE 0 END),
                    SUM(CASE platform WHEN 'x' THEN 1 ELSE 0 END),
-                   SUM(CASE platform WHEN 'p' THEN 1 ELSE 0 END)
+                   SUM(CASE platform WHEN 'p' THEN 1 ELSE 0 END),
+                   SUM(CASE platform WHEN 'r' THEN 1 ELSE 0 END)
             FROM (
                 SELECT unlock_time AS unlocked_at, 's' AS platform FROM steam_player_achievements_v2
                 WHERE account_id = $steam AND unlocked = 1 AND IFNULL(unlock_time, 0) > 0
@@ -2190,6 +2217,9 @@ public sealed partial class CacheDb
                 UNION ALL
                 SELECT earned_at, 'p' FROM psn_player_trophies
                 WHERE account_id = $psn AND earned = 1 AND IFNULL(earned_at, 0) > 0
+                UNION ALL
+                SELECT earned_at, 'r' FROM rpcs3_player_trophies
+                WHERE account_id = $rpcs3 AND earned = 1 AND IFNULL(earned_at, 0) > 0
             )
             GROUP BY 1, 2
             ORDER BY 1, 2
@@ -2197,11 +2227,12 @@ public sealed partial class CacheDb
         cmd.Parameters.AddWithValue("$steam", steamAccountId ?? "");
         cmd.Parameters.AddWithValue("$xbox", xboxAccountId ?? "");
         cmd.Parameters.AddWithValue("$psn", psnAccountId ?? "");
+        cmd.Parameters.AddWithValue("$rpcs3", rpcs3Profile ?? "");
         using var reader = cmd.ExecuteReader();
         while (reader.Read())
         {
             results.Add(new MonthlyUnlocks(reader.GetInt32(0), reader.GetInt32(1),
-                reader.GetInt32(2), reader.GetInt32(3), reader.GetInt32(4)));
+                reader.GetInt32(2), reader.GetInt32(3), reader.GetInt32(4), reader.GetInt32(5)));
         }
         return results;
     }
@@ -4201,6 +4232,10 @@ public sealed partial class CacheDb
                 """,
             GoalPlatforms.Psn => """
                 SELECT CAST(trophy_id AS TEXT) FROM psn_player_trophies
+                WHERE account_id = $account AND np_comm_id = $game AND earned = 1;
+                """,
+            GoalPlatforms.Rpcs3 => """
+                SELECT CAST(trophy_id AS TEXT) FROM rpcs3_player_trophies
                 WHERE account_id = $account AND np_comm_id = $game AND earned = 1;
                 """,
             _ => throw new ArgumentException($"Unknown goal platform '{platform}'.", nameof(platform)),

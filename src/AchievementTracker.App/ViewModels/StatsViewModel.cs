@@ -28,16 +28,20 @@ public sealed record StatsRowViewModel(
 
 /// <summary>
 /// One stacked bar of the unlocks-per-month chart: per-platform segment heights
-/// (Steam sits at the bottom, then Xbox, then PlayStation) plus a breakdown tooltip.
+/// (Steam sits at the bottom, then Xbox, then PlayStation, then RPCS3 on top since
+/// 0.55.23) plus a breakdown tooltip.
 /// </summary>
 public sealed record MonthBarViewModel(
-    string Label, int Count, double SteamHeight, double XboxHeight, double PsnHeight, string ToolTip)
+    string Label, int Count, double SteamHeight, double XboxHeight, double PsnHeight, string ToolTip,
+    double Rpcs3Height = 0)
 {
     public string CountText => Count > 0 ? Count.ToString("N0") : "";
 }
 
-/// <summary>One Accounts-block line: the platform logo and the summary text.</summary>
-public sealed record AccountLineViewModel(string LogoSource, string Text);
+/// <summary>One Accounts-block line: the platform logo and the summary text. The logo is
+/// null for RPCS3 (0.55.23): no owner-provided asset exists yet, and another platform's
+/// logo would mislabel the line (the 0.55.16 feed-row rule).</summary>
+public sealed record AccountLineViewModel(string? LogoSource, string Text);
 
 /// <summary>One unlock-calendar heatmap cell (0.50.3); wraps the Core cell for binding.</summary>
 public sealed record CalendarCellViewModel(CalendarCell Cell)
@@ -161,10 +165,12 @@ public sealed record GoalCardViewModel(GoalCard Card)
     public bool HasStatus => Card.StatusLine.Length > 0;
     public double Percent => Card.Fraction * 100;
     public bool IsComplete => Card.IsComplete;
-    public string LogoSource => Card.Goal.Platform switch
+    public string? LogoSource => Card.Goal.Platform switch
     {
         GoalPlatforms.Steam => "/Assets/platform-steam.png",
         GoalPlatforms.Xbox => "/Assets/platform-xbox.png",
+        // No logo rather than PlayStation's (0.55.23): there is no RPCS3 asset yet.
+        GoalPlatforms.Rpcs3 => null,
         _ => "/Assets/platform-psn.png",
     };
 }
@@ -195,7 +201,7 @@ public sealed partial class StatsViewModel : ObservableObject
 
     /// <summary>Owner-requested scope filter: every block narrows to the selection.</summary>
     public IReadOnlyList<string> PlatformFilters { get; } =
-        ["All platforms", "Steam", "Xbox", "PlayStation"];
+        ["All platforms", "Steam", "Xbox", "PlayStation", "RPCS3"];
 
     [ObservableProperty]
     private string selectedPlatformFilter = "All platforms";
@@ -387,7 +393,7 @@ public sealed partial class StatsViewModel : ObservableObject
     /// <summary>The platform filter over the game list; "All" is the owner's chosen
     /// default (14 Aug 2026).</summary>
     public IReadOnlyList<string> ArchivePlatforms { get; } =
-        ["All", "Steam", "Xbox", "PlayStation"];
+        ["All", "Steam", "Xbox", "PlayStation", "RPCS3"];
 
     [ObservableProperty]
     private string selectedArchivePlatform = "All";
@@ -625,7 +631,7 @@ public sealed partial class StatsViewModel : ObservableObject
         string name, int games, int unlocked, int total, int completed, bool isOverall)
     {
         var noun = isOverall ? "achievements and trophies"
-            : name == "PlayStation" ? "trophies" : "achievements";
+            : PlatformTerms.SaysTrophy(name) ? "trophies" : "achievements";
         return new StatsRowViewModel(
             name,
             games.ToString("N0"),
@@ -651,11 +657,10 @@ public sealed partial class StatsViewModel : ObservableObject
             var steam = all || filter == "Steam" ? _settings.SteamId64 : null;
             var xbox = all || filter == "Xbox" ? _settings.XboxXuid : null;
             var psn = all || filter == "PlayStation" ? _settings.PsnAccountId : null;
-            // RPCS3 (0.55.17) rides "All platforms" only: it has no filter entry yet and no
-            // totals of its own here, but its dated unlocks belong in the latest list, the
-            // calendar and the away digest like anyone else's.
-            var rpcs3 = all ? Core.Rpcs3.Rpcs3Install.HistoryProfile(_settings) : null;
-            var stats = await Task.Run(() => cache.GetPlatformStats(steam, xbox, psn));
+            // RPCS3 joined the feed, the calendar and the digest in 0.55.17 and the filter, the
+            // totals and the chart in 0.55.23 (rung 7). Its profile stands in for an account id.
+            var rpcs3 = all || filter == "RPCS3" ? Core.Rpcs3.Rpcs3Install.HistoryProfile(_settings) : null;
+            var stats = await Task.Run(() => cache.GetPlatformStats(steam, xbox, psn, rpcs3));
             // "All platforms" takes each platform's own rarest few and merges by
             // rarity, so one platform's rarity scale cannot monopolise the list; a
             // single-platform view shows that platform's full top ten.
@@ -667,7 +672,7 @@ public sealed partial class StatsViewModel : ObservableObject
                     .ToList()
                 : (IReadOnlyList<UnlockHistoryEntry>)cache.GetRarestUnlocks(
                     steam, xbox, psn, StatsOverview.RarestCount));
-            var monthly = await Task.Run(() => cache.GetMonthlyUnlockCounts(steam, xbox, psn));
+            var monthly = await Task.Run(() => cache.GetMonthlyUnlockCounts(steam, xbox, psn, rpcs3));
             // Latest unlocks (owner request, 25 July 2026): the unlock-history feed
             // already merges the in-scope platforms newest-first, so the first page
             // IS the answer — single platform and "All platforms" alike.
@@ -679,6 +684,7 @@ public sealed partial class StatsViewModel : ObservableObject
                 (Row: stats[0], Active: steam is { Length: > 0 }),
                 (Row: stats[1], Active: xbox is { Length: > 0 }),
                 (Row: stats[2], Active: psn is { Length: > 0 }),
+                (Row: stats[3], Active: rpcs3 is { Length: > 0 }),
             };
             TotalRows.Clear();
             var overallGames = 0;
@@ -747,7 +753,8 @@ public sealed partial class StatsViewModel : ObservableObject
                     _settings.XboxGamerscore,
                     _settings.PsnPlatinumTrophies, _settings.PsnGoldTrophies,
                     _settings.PsnSilverTrophies, _settings.PsnBronzeTrophies),
-                DateTimeOffset.Now));
+                DateTimeOffset.Now,
+                Core.Rpcs3.Rpcs3Install.HistoryProfile(_settings)));
             ActiveGoals.Clear();
             CompletedGoals.Clear();
             foreach (var card in goalCards)
@@ -769,7 +776,8 @@ public sealed partial class StatsViewModel : ObservableObject
                     height * month.Xbox / Math.Max(1, month.Count),
                     height * month.Psn / Math.Max(1, month.Count),
                     $"{month.Label}: Steam {month.Steam:N0} · Xbox {month.Xbox:N0} · " +
-                    $"PlayStation {month.Psn:N0} (total {month.Count:N0})"));
+                    $"PlayStation {month.Psn:N0} · RPCS3 {month.Rpcs3:N0} (total {month.Count:N0})",
+                    height * month.Rpcs3 / Math.Max(1, month.Count)));
             }
 
             AccountSummaries.Clear();
@@ -800,6 +808,15 @@ public sealed partial class StatsViewModel : ObservableObject
                     $"{_settings.PsnGoldTrophies ?? p.Gold ?? 0:N0} Gold · " +
                     $"{_settings.PsnSilverTrophies ?? p.Silver ?? 0:N0} Silver · " +
                     $"{_settings.PsnBronzeTrophies ?? p.Bronze ?? 0:N0} Bronze{level}"));
+            }
+            if (rpcs3 is { Length: > 0 })
+            {
+                // RPCS3 (0.55.23) has no account name and no service summary: the line is the
+                // cache's own tier sums, the files being the truth (the 0.55.13 rule).
+                var r = stats[3];
+                AccountSummaries.Add(new AccountLineViewModel(null,
+                    $"RPCS3, trophies: {r.Platinum ?? 0:N0} Platinum · {r.Gold ?? 0:N0} Gold · " +
+                    $"{r.Silver ?? 0:N0} Silver · {r.Bronze ?? 0:N0} Bronze"));
             }
 
             HasData = TotalRows.Count > 0;
