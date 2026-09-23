@@ -164,6 +164,54 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.55.22–0.55.26 — the five lines the owner approved at the 0.55.27 publish build
+        // (23 September 2026, "Add all five lines"); each build had shipped without one.
+        new ReleaseNote(
+            "0.55.26",
+            new DateOnly(2026, 9, 23),
+            Features:
+            [
+                new NoteItem("A Changes button above a game's list records renamed, re-described, removed and added achievements.", InTesting: true),
+            ],
+            Fixes: [],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.25",
+            new DateOnly(2026, 9, 23),
+            Features:
+            [
+                new NoteItem("Right-click an RPCS3 trophy set to link it to its game by hand, or unlink it.", InTesting: true),
+            ],
+            Fixes: [],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.24",
+            new DateOnly(2026, 9, 23),
+            Features: [],
+            Fixes: [],
+            Improvements:
+            [
+                new NoteItem("The tray's Sync now also rescans RPCS3.", InTesting: true),
+            ]),
+        new ReleaseNote(
+            "0.55.23",
+            new DateOnly(2026, 9, 23),
+            Features:
+            [
+                new NoteItem("RPCS3 has its own Stats filter, totals row, chart share, and can be picked for a goal.", InTesting: true),
+            ],
+            Fixes: [],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.22",
+            new DateOnly(2026, 9, 22),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("Settings tabs fit one row again.", InTesting: true),
+            ],
+            Improvements: []),
+
         // 0.55.20 — RPCS3 rung 6: sessions and the recap cards. Wording confirmed by the owner at
         // the 0.55.21 publish build (22 September 2026).
         new ReleaseNote(
