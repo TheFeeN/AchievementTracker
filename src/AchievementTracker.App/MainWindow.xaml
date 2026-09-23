@@ -308,6 +308,12 @@
                                             <ContentControl Content="{Binding TagFilter}"
                                                             ContentTemplate="{StaticResource TagFilterPopupTemplate}" />
                                         </Popup>
+                                        <Popup x:Name="SteamChangesPopup" Placement="Bottom" StaysOpen="False"
+                                               AllowsTransparency="True" Opened="OnChangeHistoryOpened"
+                                               PlacementTarget="{Binding ElementName=SteamChangesButton}">
+                                            <ContentControl Content="{Binding Changes}"
+                                                            ContentTemplate="{StaticResource ChangeHistoryPopupTemplate}" />
+                                        </Popup>
                                         <Button x:Name="SteamTagButton" HorizontalAlignment="Right" Margin="0,5,0,0"
                                                 Style="{StaticResource ActionButton}" Padding="8,1" FontSize="11"
                                                 Tag="{x:Reference SteamTagPopup}" Click="OnOpenTagFilter"
@@ -315,6 +321,16 @@
                                                 ToolTip="Show only achievements with the tags you pick. Right-click any achievement to tag it">
                                             <emoji:TextBlock Text="{Binding TagFilter.ButtonText}" />
                                         </Button>
+                                        <!-- 0.55.26: the change history, under Tags in the same column (a second
+                                             button BESIDE it widened the column and pushed the hours line, the
+                                             0.54.39 lesson), shown only when the game has one. -->
+                                        <Button x:Name="SteamChangesButton" HorizontalAlignment="Right" Margin="0,4,0,0"
+                                                Style="{StaticResource ActionButton}" Padding="8,1" FontSize="11"
+                                                Tag="{x:Reference SteamChangesPopup}" Click="OnOpenChangeHistory"
+                                                Visibility="{Binding Changes.HasEntries, Converter={StaticResource BoolToVis}}"
+                                                AutomationProperties.Name="Change history"
+                                                ToolTip="What a sync found renamed, re-described, removed or added in this game"
+                                                Content="{Binding Changes.ButtonText}" />
                                     </StackPanel>
                                     <StackPanel DockPanel.Dock="Right" Margin="0,2,10,0" VerticalAlignment="Top">
                                         <TextBlock Text="{Binding SelectedGameHoursLine}" FontSize="13" TextAlignment="Right"
@@ -611,6 +627,12 @@
                                                 <ContentControl Content="{Binding TagFilter}"
                                                                 ContentTemplate="{StaticResource TagFilterPopupTemplate}" />
                                             </Popup>
+                                            <Popup x:Name="XboxChangesPopup" Placement="Bottom" StaysOpen="False"
+                                                   AllowsTransparency="True" Opened="OnChangeHistoryOpened"
+                                                   PlacementTarget="{Binding ElementName=XboxChangesButton}">
+                                                <ContentControl Content="{Binding Changes}"
+                                                                ContentTemplate="{StaticResource ChangeHistoryPopupTemplate}" />
+                                            </Popup>
                                             <Button x:Name="XboxTagButton" HorizontalAlignment="Right" Margin="0,5,0,0"
                                                     Style="{StaticResource ActionButton}" Padding="8,1" FontSize="11"
                                                     Tag="{x:Reference XboxTagPopup}" Click="OnOpenTagFilter"
@@ -618,6 +640,13 @@
                                                     ToolTip="Show only achievements with the tags you pick. Right-click any achievement to tag it">
                                                 <emoji:TextBlock Text="{Binding TagFilter.ButtonText}" />
                                             </Button>
+                                            <Button x:Name="XboxChangesButton" HorizontalAlignment="Right" Margin="0,4,0,0"
+                                                    Style="{StaticResource ActionButton}" Padding="8,1" FontSize="11"
+                                                    Tag="{x:Reference XboxChangesPopup}" Click="OnOpenChangeHistory"
+                                                    Visibility="{Binding Changes.HasEntries, Converter={StaticResource BoolToVis}}"
+                                                    AutomationProperties.Name="Change history"
+                                                    ToolTip="What a sync found renamed, re-described, removed or added in this game"
+                                                    Content="{Binding Changes.ButtonText}" />
                                         </StackPanel>
                                         <StackPanel DockPanel.Dock="Right" Margin="0,2,10,0" VerticalAlignment="Top">
                                             <TextBlock Text="{Binding SelectedGameHoursLine}" FontSize="13" TextAlignment="Right"
@@ -889,6 +918,12 @@
                                             <ContentControl Content="{Binding TagFilter}"
                                                             ContentTemplate="{StaticResource TagFilterPopupTemplate}" />
                                         </Popup>
+                                        <Popup x:Name="PsnChangesPopup" Placement="Bottom" StaysOpen="False"
+                                               AllowsTransparency="True" Opened="OnChangeHistoryOpened"
+                                               PlacementTarget="{Binding ElementName=PsnChangesButton}">
+                                            <ContentControl Content="{Binding Changes}"
+                                                            ContentTemplate="{StaticResource ChangeHistoryPopupTemplate}" />
+                                        </Popup>
                                         <Button x:Name="PsnTagButton" HorizontalAlignment="Right" Margin="0,5,0,0"
                                                 Style="{StaticResource ActionButton}" Padding="8,1" FontSize="11"
                                                 Tag="{x:Reference PsnTagPopup}" Click="OnOpenTagFilter"
@@ -896,6 +931,13 @@
                                                 ToolTip="Show only trophies with the tags you pick. Right-click any trophy to tag it">
                                             <emoji:TextBlock Text="{Binding TagFilter.ButtonText}" />
                                         </Button>
+                                        <Button x:Name="PsnChangesButton" HorizontalAlignment="Right" Margin="0,4,0,0"
+                                                Style="{StaticResource ActionButton}" Padding="8,1" FontSize="11"
+                                                Tag="{x:Reference PsnChangesPopup}" Click="OnOpenChangeHistory"
+                                                Visibility="{Binding Changes.HasEntries, Converter={StaticResource BoolToVis}}"
+                                                AutomationProperties.Name="Change history"
+                                                ToolTip="What a sync found renamed, re-described, removed or added in this game"
+                                                Content="{Binding Changes.ButtonText}" />
                                     </StackPanel>
                                     <StackPanel DockPanel.Dock="Right" Margin="0,2,10,0" VerticalAlignment="Top">
                                         <TextBlock Text="{Binding SelectedGameHoursLine}" FontSize="13" TextAlignment="Right"
@@ -1144,6 +1186,12 @@
                                             <ContentControl Content="{Binding TagFilter}"
                                                             ContentTemplate="{StaticResource TagFilterPopupTemplate}" />
                                         </Popup>
+                                        <Popup x:Name="Rpcs3ChangesPopup" Placement="Bottom" StaysOpen="False"
+                                               AllowsTransparency="True" Opened="OnChangeHistoryOpened"
+                                               PlacementTarget="{Binding ElementName=Rpcs3ChangesButton}">
+                                            <ContentControl Content="{Binding Changes}"
+                                                            ContentTemplate="{StaticResource ChangeHistoryPopupTemplate}" />
+                                        </Popup>
                                         <Button x:Name="Rpcs3TagButton" HorizontalAlignment="Right" Margin="0,5,0,0"
                                                 Style="{StaticResource ActionButton}" Padding="8,1" FontSize="11"
                                                 Tag="{x:Reference Rpcs3TagPopup}" Click="OnOpenTagFilter"
@@ -1151,6 +1199,13 @@
                                                 ToolTip="Show only trophies with the tags you pick. Right-click any trophy to tag it">
                                             <emoji:TextBlock Text="{Binding TagFilter.ButtonText}" />
                                         </Button>
+                                        <Button x:Name="Rpcs3ChangesButton" HorizontalAlignment="Right" Margin="0,4,0,0"
+                                                Style="{StaticResource ActionButton}" Padding="8,1" FontSize="11"
+                                                Tag="{x:Reference Rpcs3ChangesPopup}" Click="OnOpenChangeHistory"
+                                                Visibility="{Binding Changes.HasEntries, Converter={StaticResource BoolToVis}}"
+                                                AutomationProperties.Name="Change history"
+                                                ToolTip="What a rescan found renamed, re-described, removed or added in this set"
+                                                Content="{Binding Changes.ButtonText}" />
                                     </StackPanel>
                                     <StackPanel DockPanel.Dock="Right" Margin="0,2,10,0" VerticalAlignment="Top">
                                         <TextBlock Text="{Binding SelectedGameHoursLine}" FontSize="13" TextAlignment="Right"

@@ -87,6 +87,24 @@ public sealed partial class CacheDb
             game.ExecuteNonQuery();
         }
 
+        // The content-change record (0.55.26): the files are the truth, so every save is
+        // complete; the guard is only that the set was already stored (a first import is a
+        // baseline, never a change). previouslyEarned was read above, before the delete.
+        var changes = new List<Services.DetectedContentChange>();
+        if (!firstSeen)
+        {
+            var priorTexts = ReadDefTexts(conn, tx,
+                "SELECT CAST(trophy_id AS TEXT), name, detail FROM rpcs3_trophy_defs WHERE account_id = $account AND np_comm_id = $comm",
+                ("$account", accountId), ("$comm", set.NpCommId));
+            var currentTexts = new Dictionary<string, Services.ContentItemText>(StringComparer.OrdinalIgnoreCase);
+            foreach (var d in set.Defs)
+                currentTexts[d.TrophyId.ToString(System.Globalization.CultureInfo.InvariantCulture)] = new Services.ContentItemText(d.Name, d.Detail);
+            var earnedKeys = new HashSet<string>(
+                previouslyEarned.Select(id => id.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+                StringComparer.OrdinalIgnoreCase);
+            changes.AddRange(Services.ContentChangeDetector.Diff(priorTexts, currentTexts, earnedKeys));
+        }
+
         foreach (var table in (string[])["rpcs3_trophy_defs", "rpcs3_trophy_groups", "rpcs3_player_trophies"])
             DeleteRpcs3Rows(conn, tx, table, accountId, set.NpCommId);
 
@@ -192,7 +210,9 @@ public sealed partial class CacheDb
             }
         }
 
+        var recorded = RecordContentChanges(conn, tx, "RPCS3", accountId, set.NpCommId, changes);
         tx.Commit();
+        if (recorded > 0) ContentChangesRecorded?.Invoke("RPCS3", set.NpCommId, recorded);
         return new Rpcs3SaveResult(firstSeen, newlyEarned);
     }
 

@@ -548,6 +548,7 @@ internal static partial class Program
             ("The Settings tabs fit one row: seven in order, tighter spacing from a derived style, and Settings first", CheckSettingsTabsFitOneRowAsync),
             ("RPCS3 joins the Stats tab: the platform filter, a trophies totals row, an accounts line, the chart's fourth share, and the two game-based goals", CheckRpcs3StatsAndGoalsAsync),
             ("An RPCS3 trophy set links to its game by hand: the discs RPCS3 lists, PARAM.SFO titles, the row menu's Link and Unlink, play time on the link", CheckRpcs3ManualLinkAsync),
+            ("A sync records renames, description changes, removals and additions on every platform, the history names a removed unlock, and the Changes button shows it badge-only", CheckContentChangeHistoryAsync),
         };
 
         foreach (var check in checks)
@@ -19239,7 +19240,7 @@ internal static partial class Program
         // 0.54.52: the Xbox pane's header command reaches its own sorter; PlayStation's stays Sony's.
         True(xbox.Contains("private Task SortDlcGroups(string? groupHeader) => SortDlcAsync(SelectedGame, groupHeader, automatic: false);", StringComparison.Ordinal));
         True(psn.Contains("private void SortDlcGroups(string? groupHeader)", StringComparison.Ordinal));
-        Equal(21, CacheDb.CurrentSchemaVersion);
+        Equal(22, CacheDb.CurrentSchemaVersion);
         return Task.CompletedTask;
     }
 
@@ -19456,7 +19457,7 @@ internal static partial class Program
             True(!cache.HasPendingXboxSortOffer(xuid, title));
             True(!cache.SettleXboxSortOffers(xuid, title));
             // The Steam side still reads and writes through the same core.
-            Equal(21, CacheDb.CurrentSchemaVersion);
+            Equal(22, CacheDb.CurrentSchemaVersion);
             return Task.CompletedTask;
         }
         finally
@@ -21736,6 +21737,243 @@ internal static partial class Program
         True(vmSource.Contains("LinkPresenter { get; set; } = Views.Rpcs3LinkWindow.Prompt;", StringComparison.Ordinal));
     }
 
+    // 0.55.26, the content-detection leftovers (register item 47; owner picks 23 September 2026:
+    // the history behind a Changes button beside Tags, badge-only). The 0.49.5 batches noticed
+    // additions and nothing else; every platform's definition save now diffs the prior texts
+    // against a complete response and stores renames, description changes, removals (with
+    // whether the owner had earned it) and additions, schema v22. The unlock feed names a
+    // removed unlock from that record; the popup groups additions by the moment observed.
+    private static async Task CheckContentChangeHistoryAsync()
+    {
+        // The pure diff: keys match case-insensitively, texts exactly; order is added, renamed,
+        // described, removed; a removed key the owner had earned says so.
+        var prior = new Dictionary<string, ContentItemText>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["A"] = new("Speed Demon", "Finish Act 1"),
+            ["B"] = new("Collector", "Find 10 relics"),
+            ["C"] = new("Beta Tester", "Play the beta"),
+            ["E"] = new("Untouched", "Same as ever"),
+        };
+        var current = new Dictionary<string, ContentItemText>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["a"] = new("Need for Speed", "Finish Act 1"),
+            ["B"] = new("Collector", "Find 20 relics"),
+            ["D"] = new("Newcomer", "Just added"),
+            ["E"] = new("Untouched", "Same as ever"),
+        };
+        var diff = ContentChangeDetector.Diff(prior, current, new HashSet<string>(["c"], StringComparer.OrdinalIgnoreCase));
+        True(diff.Select(c => c.Kind).SequenceEqual(["added", "renamed", "described", "removed"]));
+        Equal(new DetectedContentChange("added", "D", "Newcomer", null, "Newcomer"), diff[0]);
+        Equal(new DetectedContentChange("renamed", "a", "Need for Speed", "Speed Demon", "Need for Speed"), diff[1]);
+        Equal(new DetectedContentChange("described", "B", "Collector", "Find 10 relics", "Find 20 relics"), diff[2]);
+        Equal(new DetectedContentChange("removed", "C", "Beta Tester", "Beta Tester", "earned"), diff[3]);
+        Equal(0, ContentChangeDetector.Diff(current, current, new HashSet<string>()).Count);
+
+        // The wording, and the grouping of additions observed together.
+        var when = DateTimeOffset.FromUnixTimeSeconds(1_800_000_000);
+        var stored = new List<ContentChange>
+        {
+            new(6, "renamed", "a", "Need for Speed", "Speed Demon", "Need for Speed", when.AddDays(2), false),
+            new(5, "added", "F", "Sixth", null, "Sixth", when.AddDays(1), false),
+            new(4, "added", "D", "Fifth", null, "Fifth", when.AddDays(1), false),
+            new(3, "added", "G", "Fourth", null, "Fourth", when.AddDays(1), true),
+            new(2, "added", "H", "Third", null, "Third", when.AddDays(1), true),
+            new(1, "added", "I", "Second", null, "Second", when.AddDays(1), true),
+            new(0, "removed", "C", "Beta Tester", "Beta Tester", "earned", when, true),
+        };
+        var lines = ContentChangeText.Lines(stored, saysTrophy: false);
+        Equal(3, lines.Count);
+        Equal("Renamed \"Speed Demon\" to \"Need for Speed\"", lines[0].Text);
+        True(lines[0].Unseen);
+        Equal("Added 5 achievements: Sixth, Fifth, Fourth, Third and 1 more", lines[1].Text);
+        True(lines[1].Unseen);   // any unseen row in the group
+        Equal("Removed \"Beta Tester\" (you had earned it)", lines[2].Text);
+        True(!lines[2].Unseen);
+        Equal("Added 1 trophy: Only", ContentChangeText.Lines(
+            [new(9, "added", "X", "Only", null, "Only", when, false)], saysTrophy: true)[0].Text);
+        Equal("\"Collector\": description changed", ContentChangeText.Describe(stored[0] with { Kind = "described", ItemName = "Collector" }));
+        Equal("Removed \"Beta Tester\"", ContentChangeText.Describe(stored[6] with { NewValue = null }));
+        Equal("Changes (3)", ContentChangeText.ButtonText(3));
+        Equal("Changes", ContentChangeText.ButtonText(0));
+        Equal("Changes to this game's trophies", ContentChangeText.Heading(true));
+
+        var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(dir, "cache.db");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var cache = new CacheDb(path);
+            var t0 = DateTimeOffset.FromUnixTimeSeconds(1_700_000_000);
+            var recorded = new List<(string Platform, string Game, int Count)>();
+            cache.ContentChangesRecorded += (p, g, n) => recorded.Add((p, g, n));
+
+            // Steam: the first save is a baseline (nothing recorded); the second, complete, records
+            // one of each; a degraded third save records nothing, and never a removal.
+            static AchievementDef Def(string api, string name, string desc) => new(api, name, desc, false, "", "");
+            static Dictionary<string, PlayerAchievement> NoState() => new(StringComparer.OrdinalIgnoreCase);
+            static Dictionary<string, double> NoPct() => new(StringComparer.OrdinalIgnoreCase);
+            cache.UpsertOwnedGames("steam-acct", [new OwnedGame(42, "Steam Game", 0, null)]);
+            cache.SaveSnapshot("steam-acct", new GameAchievementSnapshot(42,
+                [Def("ACH_A", "Speed Demon", "Finish Act 1"), Def("ACH_B", "Collector", "Find 10 relics"),
+                 Def("ACH_C", "Beta Tester", "Play the beta")], NoState(), NoPct(), t0));
+            cache.UpdatePlayerState("steam-acct", 42, [new PlayerAchievement("ACH_C", true, t0.AddHours(1), null, null)]);
+            Equal(0, cache.GetContentChanges("Steam", "steam-acct", "42").Count);
+            Equal(0, recorded.Count);
+            cache.SaveSnapshot("steam-acct", new GameAchievementSnapshot(42,
+                [Def("ACH_A", "Need for Speed", "Finish Act 1"), Def("ACH_B", "Collector", "Find 20 relics"),
+                 Def("ACH_D", "Newcomer", "Just added")], NoState(), NoPct(), t0.AddDays(1)));
+            var steam = cache.GetContentChanges("Steam", "steam-acct", "42");
+            Equal(4, steam.Count);
+            True(steam.Select(c => c.Kind).Order().SequenceEqual(["added", "described", "removed", "renamed"]));
+            var removed = steam.Single(c => c.Kind == "removed");
+            Equal("Beta Tester", removed.ItemName);
+            Equal("earned", removed.NewValue);
+            True(steam.All(c => !c.Seen));
+            Equal(("Steam", "42", 4), recorded.Single());
+            cache.SaveSnapshot("steam-acct", new GameAchievementSnapshot(42,
+                [Def("ACH_A", "Need for Speed", "Finish Act 1")], NoState(), NoPct(), t0.AddDays(2), IsComplete: false));
+            Equal(4, cache.GetContentChanges("Steam", "steam-acct", "42").Count);
+            // The unlock history names the removed achievement from the record, not its api key.
+            var feed = cache.GetUnlockHistoryFeed("steam-acct", null, null, null, 10, 0);
+            Equal(1, feed.Count);
+            Equal("Beta Tester", feed[0].Name);
+            // Seen: the popup opening marks the game's rows, and only that game's.
+            True(cache.MarkContentChangesSeen("Steam", "steam-acct", "42"));
+            True(!cache.MarkContentChangesSeen("Steam", "steam-acct", "42"));
+            True(cache.GetContentChanges("Steam", "steam-acct", "42").All(c => c.Seen));
+            Equal(0, cache.GetContentChanges("Steam", null, "42").Count);
+
+            // Pruned to the newest 200 per game: 210 renames in one save leave 200 rows plus none
+            // of the older four, all of which are older.
+            var many = Enumerable.Range(0, 210).Select(i => Def($"M_{i}", $"Name {i}", "")).ToList();
+            cache.SaveSnapshot("steam-acct", new GameAchievementSnapshot(42, many, NoState(), NoPct(), t0.AddDays(3)));
+            cache.SaveSnapshot("steam-acct", new GameAchievementSnapshot(42,
+                many.Select(d => d with { DisplayName = d.DisplayName + "!" }).ToList(), NoState(), NoPct(), t0.AddDays(4)));
+            var pruned = cache.GetContentChanges("Steam", "steam-acct", "42");
+            Equal(ContentChangeText.KeptPerGame, pruned.Count);
+            True(pruned.All(c => c.Kind == "renamed"));
+
+            // Xbox: keys are scid:id; a description change and a removal the owner had NOT earned.
+            cache.UpsertXboxGames("xuid", [new XboxGame("t1", "Xbox Game", null, null, 0, 2, 0, 200)]);
+            static XboxAchievementDef XDef(string id, string name, string desc) => new(id, "scid", name, desc, "", false, "", 100, 2.5);
+            cache.SaveXboxSnapshot("xuid", new XboxSnapshot("t1",
+                [XDef("1", "First", "Do the first thing"), XDef("2", "Second", "Do the second thing")],
+                new Dictionary<string, XboxAchievementState>(), t0));
+            cache.SaveXboxSnapshot("xuid", new XboxSnapshot("t1",
+                [XDef("1", "First", "Do the first thing, faster")],
+                new Dictionary<string, XboxAchievementState>(), t0.AddDays(1)));
+            var xbox = cache.GetContentChanges("Xbox", "xuid", "t1");
+            Equal(2, xbox.Count);
+            Equal("scid:1", xbox.Single(c => c.Kind == "described").ItemKey);
+            True(xbox.Single(c => c.Kind == "removed").NewValue is null);
+
+            // PlayStation: no batch detector of its own, the same rule stated directly; RPCS3: a
+            // first import is a baseline, the next save records.
+            cache.UpsertPsnGames("psn-acct", [new PsnGame("NPWR1_00", "trophy2", "PSN Game", null,
+                "PS5", t0, 50, new PsnTrophyCounts(1, 0, 0, 0), new PsnTrophyCounts(2, 0, 0, 0))]);
+            cache.SavePsnSnapshot("psn-acct", new PsnSnapshot("NPWR1_00",
+                [new PsnTrophyDef(1, "bronze", "Old Name", "d", "", false, null)], new Dictionary<int, PsnTrophyState>(), t0));
+            cache.SavePsnSnapshot("psn-acct", new PsnSnapshot("NPWR1_00",
+                [new PsnTrophyDef(1, "bronze", "New Name", "d", "", false, null),
+                 new PsnTrophyDef(2, "bronze", "Extra", "d", "", false, null)], new Dictionary<int, PsnTrophyState>(), t0.AddDays(1)));
+            var psn = cache.GetContentChanges("PlayStation", "psn-acct", "NPWR1_00");
+            True(psn.Select(c => c.Kind).Order().SequenceEqual(["added", "renamed"]));
+            Equal("Old Name", psn.Single(c => c.Kind == "renamed").OldValue);
+            Rpcs3TrophySet Set(params Rpcs3TrophyDef[] defs) => new("NPWR00501_00", "Wolverine Trophies", "d", "01.00", "",
+                defs, [], new Dictionary<int, Rpcs3TrophyState> { [1] = new(1, true, t0) }, t0);
+            cache.SaveRpcs3Set("00000001", Set(new Rpcs3TrophyDef(1, "bronze", "First blood", "b", false, null)));
+            Equal(0, cache.GetContentChanges("RPCS3", "00000001", "NPWR00501_00").Count);
+            cache.SaveRpcs3Set("00000001", Set(new Rpcs3TrophyDef(2, "gold", "Gold one", "g", false, null)));
+            var rpcs3 = cache.GetContentChanges("RPCS3", "00000001", "NPWR00501_00");
+            Equal(2, rpcs3.Count);
+            Equal("earned", rpcs3.Single(c => c.Kind == "removed").NewValue);
+            Equal("First blood", cache.GetUnlockHistoryFeed(null, null, null, "00000001", 10, 0).Single().Name);
+
+            // The pane's history: loaded for a game, badge-only, seen on opening, cleared without one.
+            var history = new ContentChangeHistoryViewModel();
+            history.Load(cache, "PlayStation", "psn-acct", "NPWR1_00");
+            True(history.HasEntries);
+            Equal(2, history.UnseenCount);
+            Equal("Changes (2)", history.ButtonText);
+            Equal("Changes to this game's trophies", history.Heading);
+            Equal(2, history.Lines.Count);
+            True(history.Lines.All(l => l.Unseen));
+            history.MarkSeen();
+            Equal(0, history.UnseenCount);
+            Equal("Changes", history.ButtonText);
+            True(history.Lines.All(l => !l.Unseen) && history.HasEntries);
+            True(cache.GetContentChanges("PlayStation", "psn-acct", "NPWR1_00").All(c => c.Seen));
+            history.Load(cache, "Xbox", "xuid", "t1");
+            Equal(2, history.UnseenCount);   // the other game's rows are its own, still unseen
+            Equal("Changes to this game's achievements", history.Heading);
+            history.Load(cache, "Steam", "steam-acct", null);
+            True(!history.HasEntries && history.ButtonText == "Changes");
+            history.Load(cache, "Steam", null, "42");
+            True(!history.HasEntries);
+
+            // Schema v22: a v21 cache gains the table and keeps its rows.
+            static object Scalar(SqliteConnection connection, string sql)
+            {
+                using var cmd = connection.CreateCommand();
+                cmd.CommandText = sql;
+                return cmd.ExecuteScalar()!;
+            }
+            SqliteConnection.ClearAllPools();
+            using (var connection = OpenUnpooledCache(path))
+            {
+                Equal(1L, Scalar(connection, "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'content_changes'"));
+                Scalar(connection, "DROP TABLE content_changes");
+                Scalar(connection, "PRAGMA user_version = 21");
+            }
+            Equal(CacheDb.CurrentSchemaVersion, new CacheDb(path).GetSchemaVersion());
+            SqliteConnection.ClearAllPools();
+            using (var connection = OpenUnpooledCache(path))
+            {
+                Equal(1L, Scalar(connection, "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'content_changes'"));
+                Equal(210L, Scalar(connection, "SELECT COUNT(*) FROM steam_achievement_defs_v2 WHERE app_id = 42"));
+            }
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            try { Directory.Delete(dir, recursive: true); } catch (IOException) { }
+        }
+
+        // The wiring: each pane loads the history for its selection under its own platform word
+        // and account; each pane has the button under Tags, shown only with entries, and a popup
+        // that marks seen on opening; nothing toasts or glows for a change.
+        var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var main = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"));
+        True(main.Contains("Changes.Load(_cache, \"Steam\", _settings.SteamId64,", StringComparison.Ordinal));
+        var xboxVm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "XboxViewModel.cs"));
+        True(xboxVm.Contains("Changes.Load(_cache, \"Xbox\", _settings.XboxXuid, value?.TitleId);", StringComparison.Ordinal));
+        var psnVm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "PsnViewModel.cs"));
+        True(psnVm.Contains("Changes.Load(_cache, \"PlayStation\", _settings.PsnAccountId, value?.NpCommunicationId);", StringComparison.Ordinal));
+        var rpcs3Vm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "Rpcs3ViewModel.cs"));
+        True(rpcs3Vm.Contains("Changes.Load(_cache, \"RPCS3\", IsConfigured ? Profile : null, value?.NpCommId);", StringComparison.Ordinal));
+        var xaml = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml"));
+        foreach (var pane in new[] { "Steam", "Xbox", "Psn", "Rpcs3" })
+        {
+            var tag = xaml.IndexOf($"x:Name=\"{pane}TagButton\"", StringComparison.Ordinal);
+            var button = xaml.IndexOf($"x:Name=\"{pane}ChangesButton\"", StringComparison.Ordinal);
+            True(tag >= 0 && button > tag && button - tag < 1200);   // under Tags, in its column
+            var buttonMarkup = xaml.Substring(button, 1100);   // seven attribute lines at the deepest pane's indent
+            True(buttonMarkup.Contains("Visibility=\"{Binding Changes.HasEntries, Converter={StaticResource BoolToVis}}\"", StringComparison.Ordinal));
+            True(buttonMarkup.Contains("Content=\"{Binding Changes.ButtonText}\"", StringComparison.Ordinal));
+            True(buttonMarkup.Contains($"Tag=\"{{x:Reference {pane}ChangesPopup}}\" Click=\"OnOpenChangeHistory\"", StringComparison.Ordinal));
+            var popup = xaml.IndexOf($"x:Name=\"{pane}ChangesPopup\"", StringComparison.Ordinal);
+            True(popup >= 0 && xaml.Substring(popup, 400).Contains("Opened=\"OnChangeHistoryOpened\"", StringComparison.Ordinal));
+        }
+        var window = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml.cs"));
+        True(window.Contains("Content: ContentChangeHistoryViewModel history } })\r\n            history.MarkSeen();", StringComparison.Ordinal)
+            || window.Contains("Content: ContentChangeHistoryViewModel history } })\n            history.MarkSeen();", StringComparison.Ordinal));
+        var app = File.ReadAllText(Path.Combine(appRoot, "App.xaml"));
+        True(app.Contains("<DataTemplate x:Key=\"ChangeHistoryPopupTemplate\">", StringComparison.Ordinal));
+        // Badge-only: no toast presenter and no row glow reads the change record.
+        True(!main.Contains("ContentChangesRecorded", StringComparison.Ordinal));
+        True(!File.ReadAllText(Path.Combine(appRoot, "Views", "NotificationWindow.xaml.cs")).Contains("ContentChange", StringComparison.Ordinal));
+    }
+
     // 0.55.22 (owner, 22 September 2026, with a screenshot of the Settings tabs in two jumbled
     // rows: "i do not like this layout at all"): seven tabs no longer fit the 650 px drawer at the
     // app-wide spacing, and a wrapped WPF TabControl moves the selected row to the bottom. His
@@ -21916,11 +22154,11 @@ internal static partial class Program
             True(unplayed.EarnedCount == 0 && unplayed.LastUpdated is null);
 
             // Schema v21: a fresh cache has the seven tables; a v20 cache gains them and keeps its rows.
-            Equal(21, CacheDb.CurrentSchemaVersion);
+            Equal(22, CacheDb.CurrentSchemaVersion);
             string[] tables = ["rpcs3_games", "rpcs3_trophy_defs", "rpcs3_player_trophies", "rpcs3_unlock_history",
                 "rpcs3_pinned_trophies", "rpcs3_trophy_groups", "rpcs3_trophy_flags"];
             var path = Path.Combine(dir, "cache.db");
-            Equal(21, new CacheDb(path).GetSchemaVersion());
+            Equal(CacheDb.CurrentSchemaVersion, new CacheDb(path).GetSchemaVersion());
             SqliteConnection.ClearAllPools();
             var connectionString = new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ConnectionString;
             long Scalar(SqliteConnection connection, string sql)
@@ -21939,7 +22177,7 @@ internal static partial class Program
                 Scalar(connection, "INSERT INTO psn_games(account_id, np_comm_id, name) VALUES ('me', 'NPWR00501_00', 'Wolverine on a real PS3')");
                 Scalar(connection, "PRAGMA user_version = 20");
             }
-            Equal(21, new CacheDb(path).GetSchemaVersion());
+            Equal(CacheDb.CurrentSchemaVersion, new CacheDb(path).GetSchemaVersion());
             SqliteConnection.ClearAllPools();
             using (var connection = new SqliteConnection(connectionString))
             {

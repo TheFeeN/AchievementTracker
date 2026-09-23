@@ -7263,7 +7263,10 @@ internal static partial class Program
 
             var xbox = cache.GetUnlockHistoryFeed(null, "xuid", null, null, 10, 0);
             Equal(2, xbox.Count);
-            Equal("Achievement 77", xbox[0].Name);   // newest, definition pruned
+            // 0.55.26: the complete save that pruned the definition RECORDED the removal with its
+            // last name, so the history names the unlock; the api-key fallback remains for a
+            // definition that was never cached at all (the Steam leg above).
+            Equal("Retired Ach", xbox[0].Name);   // newest, definition pruned, name kept
             Equal("Kept Ach", xbox[1].Name);
             True(xbox[0].Gamerscore is null);
 
@@ -7281,10 +7284,11 @@ internal static partial class Program
 
             var psn = cache.GetUnlockHistoryFeed(null, null, "psn-acct", null, 10, 0);
             Equal(1, psn.Count);
-            Equal("Trophy 3", psn[0].Name);
+            Equal("Retired Trophy", psn[0].Name);   // 0.55.26: the removal kept its name
             True(psn[0].TrophyTier is null);
             // PlayStation keeps rarity on the PLAYER row, so a definition-less trophy is still
-            // rankable and must appear in Rarest — the one place that list changes.
+            // rankable and must appear in Rarest — the one place that list changes. The rarest
+            // list has no removal lookup, so there the fallback name still shows.
             var rarest = cache.GetRarestUnlocks(null, null, "psn-acct", 10);
             Equal(1, rarest.Count);
             Equal("Trophy 3", rarest[0].Name);

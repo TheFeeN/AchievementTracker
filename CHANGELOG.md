@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.25`, 23 September 2026.**
+**Latest build: `0.55.26`, 23 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,18 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.26`) **A game's achievement changes are kept and shown**
+
+  Until now a sync only noticed newly added achievements. A renamed or re-described
+  achievement was quietly overwritten, and a removed one vanished from the list, its unlock
+  surviving in the history under a placeholder name. Every sync now records what changed:
+  renamed, description changed, removed (noting whether you had earned it) and added, on all
+  four platforms. A **Changes** button appears beside Tags above a game's list once it has any
+  change, with the number not yet looked at in brackets; opening it lists them, newest first,
+  and clears the number. Nothing pops up and no row lights up for these. An achievement that a
+  developer removed keeps its real name in the unlock history. The cache database moves to
+  schema version 22 on first launch; older builds refuse a cache at this version.
 
 - (`0.55.25`) **Link an RPCS3 trophy set to its game by hand**
 

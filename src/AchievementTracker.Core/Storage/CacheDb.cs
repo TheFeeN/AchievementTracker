@@ -187,6 +187,22 @@ public sealed partial class CacheDb
             if (newRows > 0)
                 newBatch = CreateSteamDeltaBatch(conn, tx, accountId, snapshot.AppId);
         }
+        // The content-change record (0.55.26): the prior texts and the earned set, read before
+        // the complete-save delete below, under the batch detector's own guard (a known title,
+        // a complete response), diffed after the inserts.
+        var changes = new List<DetectedContentChange>();
+        if (priorBatches.Count > 0 && snapshot.IsComplete)
+        {
+            var priorTexts = ReadDefTexts(conn, tx,
+                "SELECT api_name, display_name, description FROM steam_achievement_defs_v2 WHERE account_id = $account AND app_id = $id",
+                ("$account", accountId), ("$id", (long)snapshot.AppId));
+            var earned = ReadEarnedKeys(conn, tx,
+                "SELECT api_name FROM steam_player_achievements_v2 WHERE account_id = $account AND app_id = $id AND unlocked = 1",
+                ("$account", accountId), ("$id", (long)snapshot.AppId));
+            var currentTexts = new Dictionary<string, ContentItemText>(StringComparer.OrdinalIgnoreCase);
+            foreach (var d in snapshot.Defs) currentTexts[d.ApiName] = new ContentItemText(d.DisplayName, d.Description);
+            changes.AddRange(ContentChangeDetector.Diff(priorTexts, currentTexts, earned));
+        }
 
         if (snapshot.IsComplete)
         {
@@ -252,9 +268,12 @@ public sealed partial class CacheDb
             touch.ExecuteNonQuery();
         }
 
+        var steamGameKey = snapshot.AppId.ToString(CultureInfo.InvariantCulture);
+        var recorded = RecordContentChanges(conn, tx, "Steam", accountId, steamGameKey, changes);
         tx.Commit();
         if (newBatch is { } createdBatch)
-            ContentBatchCreated?.Invoke("steam", snapshot.AppId.ToString(CultureInfo.InvariantCulture), createdBatch, newRows);
+            ContentBatchCreated?.Invoke("steam", steamGameKey, createdBatch, newRows);
+        if (recorded > 0) ContentChangesRecorded?.Invoke("Steam", steamGameKey, recorded);
     }
 
     public void UpdatePlayerState(string accountId, uint appId, IEnumerable<PlayerAchievement> state)
@@ -1288,7 +1307,11 @@ public sealed partial class CacheDb
     /// the set's own title until the game is linked, and its definitions are written with the
     /// set, so a missing name only means a set folder without its TROPCONF.</summary>
     private const string UnlockFeedUnion = """
-                SELECT 'Steam' AS platform, g.name AS game_name, d.display_name AS item_name,
+                SELECT 'Steam' AS platform, g.name AS game_name,
+                       COALESCE(d.display_name, (SELECT c.item_name FROM content_changes c
+                           WHERE c.platform = 'Steam' AND c.account_id = p.account_id
+                             AND c.game_key = CAST(p.app_id AS TEXT) AND c.item_key = p.api_name COLLATE NOCASE
+                             AND c.kind = 'removed' ORDER BY c.observed_at DESC, c.id DESC LIMIT 1)) AS item_name,
                        p.unlock_time AS unlocked_at, d.global_percent AS rarity,
                        NULL AS gamerscore, NULL AS trophy_type, p.api_name AS identifier
                 FROM steam_player_achievements_v2 p
@@ -1297,7 +1320,12 @@ public sealed partial class CacheDb
                 JOIN steam_games_v2 g ON g.account_id = p.account_id AND g.app_id = p.app_id
                 WHERE p.account_id = $steam AND p.unlocked = 1 AND IFNULL(p.unlock_time, 0) > 0
                 UNION ALL
-                SELECT 'Xbox', g.name, d.name, p.unlock_time, d.rarity, d.gamerscore, NULL,
+                SELECT 'Xbox', g.name,
+                       COALESCE(d.name, (SELECT c.item_name FROM content_changes c
+                           WHERE c.platform = 'Xbox' AND c.account_id = p.account_id
+                             AND c.game_key = p.title_id AND c.item_key = p.scid || ':' || p.achievement_id
+                             AND c.kind = 'removed' ORDER BY c.observed_at DESC, c.id DESC LIMIT 1)),
+                       p.unlock_time, d.rarity, d.gamerscore, NULL,
                        p.achievement_id
                 FROM xbox_player_achievements_v2 p
                 LEFT JOIN xbox_achievement_defs_v2 d
@@ -1307,7 +1335,12 @@ public sealed partial class CacheDb
                 WHERE p.account_id = $xbox AND LOWER(p.state) = 'achieved'
                   AND IFNULL(p.unlock_time, 0) > 0
                 UNION ALL
-                SELECT 'PlayStation', g.name, d.name, p.earned_at, p.rarity, NULL, d.type,
+                SELECT 'PlayStation', g.name,
+                       COALESCE(d.name, (SELECT c.item_name FROM content_changes c
+                           WHERE c.platform = 'PlayStation' AND c.account_id = p.account_id
+                             AND c.game_key = p.np_comm_id AND c.item_key = CAST(p.trophy_id AS TEXT)
+                             AND c.kind = 'removed' ORDER BY c.observed_at DESC, c.id DESC LIMIT 1)),
+                       p.earned_at, p.rarity, NULL, d.type,
                        CAST(p.trophy_id AS TEXT)
                 FROM psn_player_trophies p
                 LEFT JOIN psn_trophy_defs d
@@ -1316,7 +1349,12 @@ public sealed partial class CacheDb
                 JOIN psn_games g ON g.account_id = p.account_id AND g.np_comm_id = p.np_comm_id
                 WHERE p.account_id = $psn AND p.earned = 1 AND IFNULL(p.earned_at, 0) > 0
                 UNION ALL
-                SELECT 'RPCS3', COALESCE(NULLIF(g.game_name, ''), g.title_name), d.name, p.earned_at,
+                SELECT 'RPCS3', COALESCE(NULLIF(g.game_name, ''), g.title_name),
+                       COALESCE(d.name, (SELECT c.item_name FROM content_changes c
+                           WHERE c.platform = 'RPCS3' AND c.account_id = p.account_id
+                             AND c.game_key = p.np_comm_id AND c.item_key = CAST(p.trophy_id AS TEXT)
+                             AND c.kind = 'removed' ORDER BY c.observed_at DESC, c.id DESC LIMIT 1)),
+                       p.earned_at,
                        NULL, NULL, d.type, CAST(p.trophy_id AS TEXT)
                 FROM rpcs3_player_trophies p
                 LEFT JOIN rpcs3_trophy_defs d
@@ -2884,6 +2922,27 @@ public sealed partial class CacheDb
         using var conn = Open();
         using var tx = conn.BeginTransaction();
 
+        // The content-change record (0.55.26). PlayStation has no batch detector, so the guard
+        // is the same idea stated directly: a title the cache already holds definitions for,
+        // and a complete response. Keys are trophy ids; the description is Sony's detail.
+        var changes = new List<DetectedContentChange>();
+        if (snapshot.IsComplete)
+        {
+            var priorTexts = ReadDefTexts(conn, tx,
+                "SELECT CAST(trophy_id AS TEXT), name, detail FROM psn_trophy_defs WHERE account_id = $account AND np_comm_id = $id",
+                ("$account", accountId), ("$id", snapshot.NpCommunicationId));
+            if (priorTexts.Count > 0)
+            {
+                var earned = ReadEarnedKeys(conn, tx,
+                    "SELECT CAST(trophy_id AS TEXT) FROM psn_player_trophies WHERE account_id = $account AND np_comm_id = $id AND earned = 1",
+                    ("$account", accountId), ("$id", snapshot.NpCommunicationId));
+                var currentTexts = new Dictionary<string, ContentItemText>(StringComparer.OrdinalIgnoreCase);
+                foreach (var d in snapshot.Defs)
+                    currentTexts[d.TrophyId.ToString(CultureInfo.InvariantCulture)] = new ContentItemText(d.Name, d.Detail);
+                changes.AddRange(ContentChangeDetector.Diff(priorTexts, currentTexts, earned));
+            }
+        }
+
         if (snapshot.IsComplete)
         {
             using var del = conn.CreateCommand();
@@ -2997,7 +3056,9 @@ public sealed partial class CacheDb
             touch.ExecuteNonQuery();
         }
 
+        var recorded = RecordContentChanges(conn, tx, "PlayStation", accountId, snapshot.NpCommunicationId, changes);
         tx.Commit();
+        if (recorded > 0) ContentChangesRecorded?.Invoke("PlayStation", snapshot.NpCommunicationId, recorded);
     }
 
     /// <summary>
@@ -3206,6 +3267,21 @@ public sealed partial class CacheDb
             if (newRows > 0)
                 newBatch = CreateXboxDeltaBatch(conn, tx, accountId, snapshot.TitleId);
         }
+        // The content-change record (0.55.26), under the batch detector's guard; keys are
+        // "{scid}:{id}" like the batch map's, and the description compared is the unlocked one.
+        var changes = new List<DetectedContentChange>();
+        if (priorBatches.Count > 0 && snapshot.IsComplete)
+        {
+            var priorTexts = ReadDefTexts(conn, tx,
+                "SELECT scid || ':' || achievement_id, name, description FROM xbox_achievement_defs_v2 WHERE account_id = $account AND title_id = $id",
+                ("$account", accountId), ("$id", snapshot.TitleId));
+            var earned = ReadEarnedKeys(conn, tx,
+                "SELECT scid || ':' || achievement_id FROM xbox_player_achievements_v2 WHERE account_id = $account AND title_id = $id AND LOWER(state) = 'achieved'",
+                ("$account", accountId), ("$id", snapshot.TitleId));
+            var currentTexts = new Dictionary<string, ContentItemText>(StringComparer.OrdinalIgnoreCase);
+            foreach (var d in snapshot.Defs) currentTexts[XboxDefKey(d.Scid, d.Id)] = new ContentItemText(d.Name, d.Description);
+            changes.AddRange(ContentChangeDetector.Diff(priorTexts, currentTexts, earned));
+        }
 
         if (snapshot.IsComplete)
         {
@@ -3394,9 +3470,11 @@ public sealed partial class CacheDb
             touch.ExecuteNonQuery();
         }
 
+        var recorded = RecordContentChanges(conn, tx, "Xbox", accountId, snapshot.TitleId, changes);
         tx.Commit();
         if (newBatch is { } createdBatch)
             ContentBatchCreated?.Invoke("xbox", snapshot.TitleId, createdBatch, newRows);
+        if (recorded > 0) ContentChangesRecorded?.Invoke("Xbox", snapshot.TitleId, recorded);
     }
 
     /// <summary>"{scid}:{id}" → stamped batch id (null = base/unassigned) for one Xbox title.</summary>

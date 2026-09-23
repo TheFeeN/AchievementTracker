@@ -29,7 +29,7 @@ internal sealed record CacheDatabaseInitialization(
 /// </summary>
 internal static class CacheDatabaseInitializer
 {
-    internal const int CurrentSchemaVersion = 21;
+    internal const int CurrentSchemaVersion = 22;
     internal const int BusyTimeoutMilliseconds = 5_000;
 
     private static readonly string[] RequiredTables =
@@ -279,6 +279,9 @@ internal static class CacheDatabaseInitializer
                     case 21:
                         AddRpcs3(connection, transaction);
                         break;
+                    case 22:
+                        AddContentChanges(connection, transaction);
+                        break;
                     default:
                         throw new CacheDatabaseException(
                             $"No cache migration is registered for schema version {targetVersion}.");
@@ -309,6 +312,7 @@ internal static class CacheDatabaseInitializer
                     19 => "PRAGMA user_version = 19;",
                     20 => "PRAGMA user_version = 20;",
                     21 => "PRAGMA user_version = 21;",
+                    22 => "PRAGMA user_version = 22;",
                     _ => throw new CacheDatabaseException(
                         $"No cache version pragma is registered for schema version {targetVersion}."),
                 };
@@ -741,6 +745,34 @@ internal static class CacheDatabaseInitializer
         // an old batch simply has no window and is sorted by name matching alone.
         AddColumnIfMissing(connection, transaction, "steam_content_batches", "window_start", "INTEGER");
         AddColumnIfMissing(connection, transaction, "xbox_content_batches", "window_start", "INTEGER");
+    }
+
+    private static void AddContentChanges(
+        SqliteConnection connection,
+        SqliteTransaction transaction)
+    {
+        // Schema v22 (0.55.26): the content-detection leftovers. One table for every platform
+        // (the platform is a column, the way the unlock feed names them: Steam, Xbox,
+        // PlayStation, RPCS3): what a sync found renamed, re-described, removed or added, with
+        // the old and new texts, so the pane's Changes popup can say it and the unlock history
+        // can keep naming a removed achievement. Additive only; nothing existing is touched.
+        Execute(connection, transaction, """
+            CREATE TABLE IF NOT EXISTS content_changes(
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                platform    TEXT NOT NULL,
+                account_id  TEXT NOT NULL,
+                game_key    TEXT NOT NULL,
+                item_key    TEXT NOT NULL,
+                item_name   TEXT NOT NULL,
+                kind        TEXT NOT NULL,
+                old_value   TEXT,
+                new_value   TEXT,
+                observed_at INTEGER NOT NULL,
+                seen        INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE INDEX IF NOT EXISTS ix_content_changes_game
+                ON content_changes(platform, account_id, game_key, observed_at);
+            """);
     }
 
     private static void AddRpcs3(

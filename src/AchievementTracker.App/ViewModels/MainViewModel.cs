@@ -1852,6 +1852,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     /// <summary>This pane's tag filter (0.54.17); the popup binds to it.</summary>
     public TagFilterViewModel TagFilter { get; } = new();
 
+    /// <summary>The selected game's change history (0.55.26): the Changes button beside Tags.</summary>
+    public ContentChangeHistoryViewModel Changes { get; } = new();
+
     // The v12 flags (right-click menu, owner decision 1 Aug 2026): one command per
     // fixed flag because a MenuItem carries a single parameter, all routing by the
     // row's StateKey exactly like TogglePin. The vocabulary grew to six on
@@ -4096,6 +4099,8 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         // under the new name — the next 1 s tick restores it when this IS the tracked game.
         SelectedGameHoursLine = HeaderPlaytime.TotalLine(value?.PlaytimeMinutes);
         SelectedGameSessionLine = null;
+        Changes.Load(_cache, "Steam", _settings.SteamId64,
+            value?.AppId.ToString(System.Globalization.CultureInfo.InvariantCulture));
         _ = LoadAchievementsAsync(value);
     }
 

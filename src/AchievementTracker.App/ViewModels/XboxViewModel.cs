@@ -255,6 +255,9 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
     /// <summary>This pane's tag filter (0.54.17); the popup binds to it.</summary>
     public TagFilterViewModel TagFilter { get; } = new();
 
+    /// <summary>The selected game's change history (0.55.26): the Changes button beside Tags.</summary>
+    public ContentChangeHistoryViewModel Changes { get; } = new();
+
     [ObservableProperty]
     private bool isConfigured;
 
@@ -2651,6 +2654,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         // main view model's next 1 s tick restores it when this IS the tracked game.
         SelectedGameHoursLine = HeaderPlaytime.TotalLine(value?.PlaytimeMinutes);
         SelectedGameSessionLine = null;
+        Changes.Load(_cache, "Xbox", _settings.XboxXuid, value?.TitleId);
         _ = LoadAchievementsAsync(value);
     }
 

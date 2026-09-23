@@ -306,6 +306,39 @@
             <!-- The tag-filter popup body, shared by all three platform panes.
                  DataContext is the pane's TagFilterViewModel. Shadow underlay on a
                  childless sibling per the 0.52.62 ClearType precedent. -->
+            <!-- The Changes popup (0.55.26): what a sync found renamed, re-described, removed or
+                 added in the selected game. Same chrome as the tag filter popup below. -->
+            <DataTemplate x:Key="ChangeHistoryPopupTemplate">
+                <Grid Margin="0,4,10,10">
+                    <Border Background="{DynamicResource BgPanel}" BorderBrush="{DynamicResource BorderMuted}"
+                            BorderThickness="1" CornerRadius="8">
+                        <Border.Effect>
+                            <DropShadowEffect BlurRadius="10" ShadowDepth="2" Opacity="0.5" />
+                        </Border.Effect>
+                    </Border>
+                    <Border Background="{DynamicResource BgPanel}" BorderBrush="{DynamicResource BorderMuted}"
+                            BorderThickness="1" CornerRadius="8" Padding="12,10,12,10">
+                        <StackPanel MaxWidth="340">
+                            <TextBlock Text="{Binding Heading}" FontSize="12" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,6" />
+                            <ScrollViewer MaxHeight="260" VerticalScrollBarVisibility="Auto">
+                                <ItemsControl ItemsSource="{Binding Lines}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <StackPanel Margin="0,3,0,3">
+                                                <TextBlock Text="{Binding Text}" FontSize="12" TextWrapping="Wrap"
+                                                           Foreground="{DynamicResource TextPrimary}" />
+                                                <TextBlock Text="{Binding DateText}" FontSize="10"
+                                                           Foreground="{DynamicResource TextMuted}" />
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+            </DataTemplate>
             <DataTemplate x:Key="TagFilterPopupTemplate">
                 <Grid Margin="0,4,10,10">
                     <Border Background="{DynamicResource BgPanel}" BorderBrush="{DynamicResource BorderMuted}"

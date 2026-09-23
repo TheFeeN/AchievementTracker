@@ -132,6 +132,9 @@ public partial class Rpcs3ViewModel : ObservableObject, IContentGroupSummarySour
     /// <summary>This pane's tag filter; the popup binds to it.</summary>
     public TagFilterViewModel TagFilter { get; } = new();
 
+    /// <summary>The selected game's change history (0.55.26): the Changes button beside Tags.</summary>
+    public ContentChangeHistoryViewModel Changes { get; } = new();
+
     /// <summary>A folder is chosen in Settings. The tab's overlay and the hide-platforms rule read this.</summary>
     [ObservableProperty]
     private bool isConfigured;
@@ -810,6 +813,7 @@ public partial class Rpcs3ViewModel : ObservableObject, IContentGroupSummarySour
         AchievementSearchText = "";
         SelectedGameHoursLine = HeaderPlaytime.TotalLine(value?.PlaytimeMinutes);
         SelectedGameSessionLine = null;
+        Changes.Load(_cache, "RPCS3", IsConfigured ? Profile : null, value?.NpCommId);
         LoadTrophies(value);
     }
 }

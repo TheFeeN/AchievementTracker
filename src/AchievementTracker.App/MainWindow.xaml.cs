@@ -917,6 +917,19 @@ public partial class MainWindow : Window
             popup.IsOpen = true;
     }
 
+    /// <summary>The Changes button (0.55.26): opens the popup its Tag names, like the tag filter's.</summary>
+    private void OnOpenChangeHistory(object sender, RoutedEventArgs e) => OnOpenTagFilter(sender, e);
+
+    /// <summary>
+    /// The Changes popup opened (0.55.26): the game's changes are seen, which clears the
+    /// badge. The popup's content IS the history view model, so no pane-specific code.
+    /// </summary>
+    private void OnChangeHistoryOpened(object sender, EventArgs e)
+    {
+        if (sender is System.Windows.Controls.Primitives.Popup { Child: ContentControl { Content: ContentChangeHistoryViewModel history } })
+            history.MarkSeen();
+    }
+
     /// <summary>Now-playing toast click: restore from minimized, front and focus the
     /// window, select the platform's tab, and show its running game.</summary>
     private void OpenRunningGame(TabItem platformTab, System.Windows.Input.ICommand viewRunningGame)
