@@ -549,6 +549,11 @@ internal static partial class Program
             ("RPCS3 joins the Stats tab: the platform filter, a trophies totals row, an accounts line, the chart's fourth share, and the two game-based goals", CheckRpcs3StatsAndGoalsAsync),
             ("An RPCS3 trophy set links to its game by hand: the discs RPCS3 lists, PARAM.SFO titles, the row menu's Link and Unlink, play time on the link", CheckRpcs3ManualLinkAsync),
             ("A sync records renames, description changes, removals and additions on every platform, the history names a removed unlock, and the Changes button shows it badge-only", CheckContentChangeHistoryAsync),
+            ("Xbox achievement groups parse from the contract-6 shape: today's empty rows are not live data, the first BaseGame group wins, and the fetch policy re-asks on a live load or a stale stamp", CheckXboxAchievementGroupParserAsync),
+            ("The app's own Xbox Live achievements call sends contract 6 with the sign-in's header, pages with the completion block kept, re-mints once on a 401 and classifies refusals", CheckXboxLiveAchievementsClientAsync),
+            ("Schema v23 stores a title's group fetch stamp, groups and memberships, replaced whole on every save, and hands back the first BaseGame group", CheckXboxGroupStorageAsync),
+            ("OpenXBL's paged achievements keep a completion block and the snapshot carries the groups, while a group-less response leaves it null", CheckOpenXblCarriesCompletionAsync),
+            ("Opening an Xbox game records its group data: the direct call runs only with the real-time sign-in and only when the policy says so, OpenXBL's live groups are saved either way, and the switch-on line is logged", CheckXboxGroupFetchWiringAsync),
         };
 
         foreach (var check in checks)
@@ -19240,7 +19245,7 @@ internal static partial class Program
         // 0.54.52: the Xbox pane's header command reaches its own sorter; PlayStation's stays Sony's.
         True(xbox.Contains("private Task SortDlcGroups(string? groupHeader) => SortDlcAsync(SelectedGame, groupHeader, automatic: false);", StringComparison.Ordinal));
         True(psn.Contains("private void SortDlcGroups(string? groupHeader)", StringComparison.Ordinal));
-        Equal(22, CacheDb.CurrentSchemaVersion);
+        Equal(23, CacheDb.CurrentSchemaVersion);
         return Task.CompletedTask;
     }
 
@@ -19457,7 +19462,7 @@ internal static partial class Program
             True(!cache.HasPendingXboxSortOffer(xuid, title));
             True(!cache.SettleXboxSortOffers(xuid, title));
             // The Steam side still reads and writes through the same core.
-            Equal(22, CacheDb.CurrentSchemaVersion);
+            Equal(23, CacheDb.CurrentSchemaVersion);
             return Task.CompletedTask;
         }
         finally
@@ -22154,7 +22159,7 @@ internal static partial class Program
             True(unplayed.EarnedCount == 0 && unplayed.LastUpdated is null);
 
             // Schema v21: a fresh cache has the seven tables; a v20 cache gains them and keeps its rows.
-            Equal(22, CacheDb.CurrentSchemaVersion);
+            Equal(23, CacheDb.CurrentSchemaVersion);
             string[] tables = ["rpcs3_games", "rpcs3_trophy_defs", "rpcs3_player_trophies", "rpcs3_unlock_history",
                 "rpcs3_pinned_trophies", "rpcs3_trophy_groups", "rpcs3_trophy_flags"];
             var path = Path.Combine(dir, "cache.db");
@@ -23062,6 +23067,480 @@ internal static partial class Program
     {
         if (!value) throw new InvalidOperationException($"Expected condition to be true (line {line}).");
     }
+
+    // ---------------------------------------------------------------------------------------
+    // 0.55.28 — the Xbox "Mythic" groundwork (docs/XBOX-MYTHIC-RESEARCH.md). Nothing displays
+    // from any of this yet (owner decision, 24 September 2026): the data layer, the direct
+    // Xbox Live call, the v23 storage, the OpenXBL half and the pane wiring, each pinned
+    // against the leaked contract-6 shape and the live capture of that day.
+    // ---------------------------------------------------------------------------------------
+
+    /// <summary>The leaked contract-6 shape (xct.live/wiki/mythic), values invented.</summary>
+    private const string GroupFixtureInProgress = """
+        {"achievements":[
+          {"id":"1","groupIds":["g1"]},{"id":"2","groupIds":["g1"]},{"id":"3","groupIds":[]}],
+         "completion":[{"titleId":"1234567890","groups":{
+           "g1":{"groupType":"BaseGame","achievementIds":["1","2"],"unlockedAchievementIds":["1"],"isComplete":false,"completedTime":null}}}],
+         "pagingInfo":{"continuationToken":null,"totalRecords":3}}
+        """;
+
+    // Deliberate breaks, one at a time: BaseGame picking the LAST BaseGame group (leg e);
+    // HasLiveData true on empty groupIds (leg a); the policy ignoring `liveSnapshot` (leg g).
+    private static Task CheckXboxAchievementGroupParserAsync()
+    {
+        var now = new DateTimeOffset(2026, 9, 24, 19, 0, 0, TimeSpan.Zero);
+
+        // (a) The live capture of 24 September 2026 (DOOM: The Dark Ages, contract 6): groupIds
+        // on every row, all empty, no completion block. Present, but NOT live data.
+        using (var today = JsonDocument.Parse(
+                   """{"achievements":[{"id":"1","groupIds":[]},{"id":"2","groupIds":[]}],"pagingInfo":{"totalRecords":2}}"""))
+        {
+            var r = XboxAchievementGroupParser.Parse(today.RootElement, "1902585111", now, XboxGroupReport.SourceXboxLive);
+            True(r.GroupIdsPresent);
+            True(!r.CompletionPresent);
+            True(!r.HasLiveData);
+            True(r.BaseGame is null);
+            True(r.SwitchOnNote() is null);
+            True(r.IsAddOn("1") is null);
+            Equal(2, r.MembershipByAchievement.Count);
+            Equal(now, r.FetchedAt);
+        }
+
+        // (b) Contract 4 (also captured that day): no groupIds anywhere.
+        using (var v4 = JsonDocument.Parse("""{"achievements":[{"id":"1"},{"id":"2"}]}"""))
+        {
+            var r = XboxAchievementGroupParser.Parse(v4.RootElement, "t", now, XboxGroupReport.SourceXboxLive);
+            True(!r.GroupIdsPresent);
+            True(!r.HasLiveData);
+            Equal(0, r.MembershipByAchievement["1"].Count);
+        }
+
+        // (c) The leaked shape, in progress: 1 of 2 in the base game, 3 is add-on content.
+        using (var doc = JsonDocument.Parse(GroupFixtureInProgress))
+        {
+            var r = XboxAchievementGroupParser.Parse(doc.RootElement, "1234567890", now, XboxGroupReport.SourceOpenXbl);
+            True(r.HasLiveData);
+            True(r.CompletionPresent);
+            var baseGame = r.BaseGame!;
+            Equal("g1", baseGame.GroupId);
+            Equal(2, baseGame.Total);
+            Equal(1, baseGame.Unlocked);
+            True(!baseGame.IsComplete);
+            True(baseGame.CompletedTime is null);
+            True(r.IsAddOn("1") == false);
+            True(r.IsAddOn("3") == true);
+            var note = r.SwitchOnNote()!;
+            True(note.Contains("BaseGame 1/2", StringComparison.Ordinal));
+            True(note.Contains("complete=False", StringComparison.Ordinal));
+            True(note.Contains("2 of 3 achievements name a group", StringComparison.Ordinal));
+            // Value-free: no id, no name, no time reaches the diagnostics line.
+            True(!note.Contains("g1", StringComparison.Ordinal));
+        }
+
+        // (d) Complete, with the server's stamp; tolerant of numeric ids, a string boolean and
+        // a bare completion object.
+        using (var doc = JsonDocument.Parse("""
+            {"achievements":[{"id":1,"groupIds":[7]},{"id":2,"groupIds":[7]}],
+             "completion":{"titleId":42,"groups":{"7":{"groupType":"BaseGame","achievementIds":[1,2],"unlockedAchievementIds":[1,2],"isComplete":"true","completedTime":"2026-09-25T10:00:00Z"}}}}
+            """))
+        {
+            var r = XboxAchievementGroupParser.Parse(doc.RootElement, "42", now, XboxGroupReport.SourceXboxLive);
+            var baseGame = r.BaseGame!;
+            True(baseGame.IsComplete);
+            Equal(new DateTimeOffset(2026, 9, 25, 10, 0, 0, TimeSpan.Zero), baseGame.CompletedTime);
+            Equal(2, baseGame.Unlocked);
+            True(r.MembershipByAchievement["1"].Contains("7"));
+        }
+
+        // (e) Several groups: the FIRST BaseGame in server order wins (the Xbox app's rule), a
+        // DLC group is kept but never the base, and a year-1 placeholder time reads as none.
+        using (var doc = JsonDocument.Parse("""
+            {"achievements":[{"id":"1","groupIds":["dlc"]},{"id":"2","groupIds":["base-a"]}],
+             "completion":[{"titleId":"t","groups":{
+               "dlc":{"groupType":"Addon","achievementIds":["1"],"unlockedAchievementIds":[],"isComplete":false,"completedTime":null},
+               "base-a":{"groupType":"BaseGame","achievementIds":["2"],"unlockedAchievementIds":["2"],"isComplete":true,"completedTime":"0001-01-01T00:00:00Z"},
+               "base-b":{"groupType":"BaseGame","achievementIds":["1","2"],"unlockedAchievementIds":[],"isComplete":false,"completedTime":null}}}]}
+            """))
+        {
+            var r = XboxAchievementGroupParser.Parse(doc.RootElement, "t", now, XboxGroupReport.SourceXboxLive);
+            Equal(3, r.Groups.Count);
+            Equal("base-a", r.BaseGame!.GroupId);
+            True(r.BaseGame.CompletedTime is null);
+            True(r.IsAddOn("1") == true);
+        }
+
+        // (f) Another title's completion block is ignored, so a multi-title answer cannot
+        // credit this title with someone else's groups; a group-less title reads as none.
+        using (var doc = JsonDocument.Parse("""
+            {"achievements":[{"id":"1","groupIds":[]}],
+             "completion":[{"titleId":"other","groups":{"g":{"groupType":"BaseGame","achievementIds":["1"],"unlockedAchievementIds":["1"],"isComplete":true}}}]}
+            """))
+        {
+            var r = XboxAchievementGroupParser.Parse(doc.RootElement, "mine", now, XboxGroupReport.SourceXboxLive);
+            True(!r.CompletionPresent);
+            True(r.BaseGame is null);
+            True(!r.HasLiveData);
+        }
+
+        // (g) The fetch policy: a live load always re-asks; a cached open re-asks only with no
+        // stamp or a stamp a week old.
+        True(XboxGroupFetchPolicy.ShouldFetch(null, now, liveSnapshot: false));
+        True(XboxGroupFetchPolicy.ShouldFetch(now.AddMinutes(-5), now, liveSnapshot: true));
+        True(!XboxGroupFetchPolicy.ShouldFetch(now.AddMinutes(-5), now, liveSnapshot: false));
+        True(!XboxGroupFetchPolicy.ShouldFetch(now.AddDays(-6), now, liveSnapshot: false));
+        True(XboxGroupFetchPolicy.ShouldFetch(now.AddDays(-8), now, liveSnapshot: false));
+        return Task.CompletedTask;
+    }
+
+    // Deliberate breaks, one at a time: contract "4" (header leg); dropping the completion
+    // clone across pages (paging leg); skipping the 401 re-mint (auth leg).
+    private static async Task CheckXboxLiveAchievementsClientAsync()
+    {
+        var mints = 0;
+        Task<string> Auth(CancellationToken _) => Task.FromResult($"XBL3.0 x=UHS;TOKEN{++mints}");
+
+        // Paging: the completion block rides on page 1; page 2 carries only rows.
+        const string Page1 = """
+            {"achievements":[{"id":"1","groupIds":["g1"]},{"id":"2","groupIds":["g1"]}],
+             "completion":[{"titleId":"777","groups":{"g1":{"groupType":"BaseGame","achievementIds":["1","2","3"],"unlockedAchievementIds":["1"],"isComplete":false,"completedTime":null}}}],
+             "pagingInfo":{"continuationToken":"abc","totalRecords":3}}
+            """;
+        const string Page2 = """{"achievements":[{"id":"3","groupIds":["g1"]}],"pagingInfo":{"continuationToken":null,"totalRecords":3}}""";
+        var paged = new RecordingJsonHandler(request =>
+            request.RequestUri!.Query.Contains("continuationToken=abc", StringComparison.Ordinal)
+                ? (HttpStatusCode.OK, Page2, null)
+                : (HttpStatusCode.OK, Page1, null));
+        var invalidations = 0;
+        var client = new XboxLiveAchievementsClient(Auth, () => invalidations++, new HttpClient(paged));
+        var report = await client.GetGroupsAsync("123", "777");
+
+        Equal(2, paged.Requests.Count);
+        True(paged.Requests.All(r => r.Contract == XboxLiveAchievementsClient.ContractVersion));
+        Equal("6", XboxLiveAchievementsClient.ContractVersion);
+        Equal("XBL3.0 x=UHS;TOKEN1", paged.Requests[0].Authorization);
+        True(paged.Requests[0].Uri.StartsWith("https://achievements.xboxlive.com/users/xuid(123)/achievements?titleId=777", StringComparison.Ordinal));
+        True(!paged.Requests[0].Uri.Contains("possibleOnly", StringComparison.OrdinalIgnoreCase));
+        True(paged.Requests[1].Uri.Contains("continuationToken=abc", StringComparison.Ordinal));
+        Equal(3, report.MembershipByAchievement.Count);
+        True(report.CompletionPresent);
+        Equal(3, report.BaseGame!.Total);
+        Equal(1, report.BaseGame.Unlocked);
+        Equal(XboxGroupReport.SourceXboxLive, report.Source);
+        Equal(0, invalidations);
+
+        // One 401 re-mints the header and retries exactly once.
+        var unauthorizedOnce = 0;
+        var flaky = new RecordingJsonHandler(_ => unauthorizedOnce++ == 0
+            ? (HttpStatusCode.Unauthorized, "{}", null)
+            : (HttpStatusCode.OK, """{"achievements":[{"id":"1","groupIds":[]}]}""", null));
+        mints = 0;
+        var retrying = new XboxLiveAchievementsClient(Auth, () => invalidations++, new HttpClient(flaky));
+        var healed = await retrying.GetGroupsAsync("123", "1");
+        Equal(2, flaky.Requests.Count);
+        Equal(1, invalidations);
+        Equal("XBL3.0 x=UHS;TOKEN2", flaky.Requests[1].Authorization);
+        True(healed.GroupIdsPresent);
+
+        // A second 401 is a real refusal: Authentication, never a loop.
+        var dead = new XboxLiveAchievementsClient(Auth, () => { },
+            new HttpClient(new RecordingJsonHandler(_ => (HttpStatusCode.Unauthorized, "{}", null))));
+        var refusal = await ThrowsAsync<XboxApiException>(() => dead.GetGroupsAsync("123", "1"));
+        True(refusal.Unauthorized);
+
+        // 429 honours Retry-After; 5xx is a service failure; a repeated token is malformed.
+        var limited = new XboxLiveAchievementsClient(Auth, null,
+            new HttpClient(new RecordingJsonHandler(_ => (HttpStatusCode.TooManyRequests, "{}", TimeSpan.FromSeconds(30)))));
+        var tooMany = await ThrowsAsync<XboxApiException>(() => limited.GetGroupsAsync("123", "1"));
+        Equal(ApiFailureKind.RateLimited, tooMany.Kind);
+        Equal(TimeSpan.FromSeconds(30), tooMany.RetryAfter);
+
+        var outage = new XboxLiveAchievementsClient(Auth, null,
+            new HttpClient(new RecordingJsonHandler(_ => (HttpStatusCode.ServiceUnavailable, "", null))));
+        Equal(ApiFailureKind.Service, (await ThrowsAsync<XboxApiException>(() => outage.GetGroupsAsync("123", "1"))).Kind);
+
+        var looping = new XboxLiveAchievementsClient(Auth, null,
+            new HttpClient(new RecordingJsonHandler(_ => (HttpStatusCode.OK,
+                """{"achievements":[],"pagingInfo":{"continuationToken":"same"}}""", null))));
+        Equal(ApiFailureKind.MalformedResponse, (await ThrowsAsync<XboxApiException>(() => looping.GetGroupsAsync("123", "1"))).Kind);
+    }
+
+    private static async Task<T> ThrowsAsync<T>(Func<Task> action) where T : Exception
+    {
+        try
+        {
+            await action();
+        }
+        catch (T ex)
+        {
+            return ex;
+        }
+        throw new InvalidOperationException($"Expected {typeof(T).Name} to be thrown.");
+    }
+
+    private static XboxGroupReport GroupReport(
+        string titleId, string source, DateTimeOffset fetchedAt, params XboxAchievementGroup[] groups)
+    {
+        var membership = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var group in groups)
+            foreach (var id in group.AchievementIds)
+                membership[id] = membership.TryGetValue(id, out var existing) ? [.. existing, group.GroupId] : [group.GroupId];
+        return new XboxGroupReport(titleId, membership, groups, groups.Length > 0, groups.Length > 0, fetchedAt, source);
+    }
+
+    // Deliberate breaks, one at a time: the save skipping the DELETE (a stale group survives
+    // the third save); GetXboxBaseGameGroup ordering by group_id instead of ordinal.
+    private static Task CheckXboxGroupStorageAsync() => WithCacheAsync(cache =>
+    {
+        Equal(23, CacheDb.CurrentSchemaVersion);
+        const string Xuid = "555";
+        var at = new DateTimeOffset(2026, 9, 24, 19, 0, 0, TimeSpan.Zero);
+        True(cache.TryGetXboxGroupFetch(Xuid, "t1") is null);
+        True(cache.GetXboxBaseGameGroup(Xuid, "t1") is null);
+
+        // In progress: base 1 of 2, one DLC group, plus a membership naming a group the
+        // completion block never listed (recorded as membership, never invented as a group).
+        var inProgress = GroupReport("t1", XboxGroupReport.SourceXboxLive, at,
+            new XboxAchievementGroup("g1", "BaseGame", ["1", "2"], ["1"], false, null),
+            new XboxAchievementGroup("dlc", "Addon", ["3"], [], false, null));
+        var extra = new Dictionary<string, IReadOnlyList<string>>(inProgress.MembershipByAchievement, StringComparer.OrdinalIgnoreCase)
+        {
+            ["4"] = ["ghost"],
+        };
+        cache.SaveXboxGroupReport(Xuid, inProgress with { MembershipByAchievement = extra });
+
+        var stamp = cache.TryGetXboxGroupFetch(Xuid, "t1")!;
+        Equal(at, stamp.FetchedAt);
+        Equal(XboxGroupReport.SourceXboxLive, stamp.Source);
+        True(stamp.GroupIdsPresent);
+        True(stamp.CompletionPresent);
+        var baseGame = cache.GetXboxBaseGameGroup(Xuid, "t1")!;
+        Equal("g1", baseGame.GroupId);
+        Equal(2, baseGame.Total);
+        Equal(1, baseGame.Unlocked);
+        True(baseGame.UnlockedAchievementIds.Contains("1"));
+        True(!baseGame.IsComplete);
+        True(baseGame.CompletedTime is null);
+        True(cache.GetXboxBaseGameGroup("other", "t1") is null);
+
+        // Complete, a day later, from OpenXBL: replaced whole — the newest answer wins.
+        var done = at.AddDays(1);
+        cache.SaveXboxGroupReport(Xuid, GroupReport("t1", XboxGroupReport.SourceOpenXbl, done,
+            new XboxAchievementGroup("g1", "BaseGame", ["1", "2"], ["1", "2"], true, done)));
+        stamp = cache.TryGetXboxGroupFetch(Xuid, "t1")!;
+        Equal(done, stamp.FetchedAt);
+        Equal(XboxGroupReport.SourceOpenXbl, stamp.Source);
+        baseGame = cache.GetXboxBaseGameGroup(Xuid, "t1")!;
+        True(baseGame.IsComplete);
+        Equal(done, baseGame.CompletedTime);
+        Equal(2, baseGame.Unlocked);
+
+        // Two BaseGame groups: the FIRST in server order comes back, whatever the ids sort like.
+        cache.SaveXboxGroupReport(Xuid, GroupReport("t1", XboxGroupReport.SourceXboxLive, done,
+            new XboxAchievementGroup("zzz-first", "BaseGame", ["1"], ["1"], true, done),
+            new XboxAchievementGroup("aaa-second", "BaseGame", ["1", "2"], [], false, null)));
+        Equal("zzz-first", cache.GetXboxBaseGameGroup(Xuid, "t1")!.GroupId);
+
+        // The server withdraws the groups (today's shape again): the stamp stays, the groups go.
+        cache.SaveXboxGroupReport(Xuid, new XboxGroupReport("t1",
+            new Dictionary<string, IReadOnlyList<string>> { ["1"] = [], ["2"] = [] },
+            [], GroupIdsPresent: true, CompletionPresent: false, done.AddDays(1), XboxGroupReport.SourceXboxLive));
+        stamp = cache.TryGetXboxGroupFetch(Xuid, "t1")!;
+        True(!stamp.CompletionPresent);
+        True(cache.GetXboxBaseGameGroup(Xuid, "t1") is null);
+        return Task.CompletedTask;
+    });
+
+    // Deliberate breaks, one at a time: BuildCollectionDocument dropping the completion
+    // argument (the block vanishes across pages); attaching Groups unconditionally (the
+    // group-less leg reddens).
+    private static async Task CheckOpenXblCarriesCompletionAsync()
+    {
+        const string Page1 = """
+            {"content":{"achievements":[
+               {"id":"1","serviceConfigId":"s","name":"A","progressState":"Achieved","groupIds":["g1"],
+                "progression":{"timeUnlocked":"2026-09-01T10:00:00Z"},"rewards":[{"type":"Gamerscore","value":"10"}]}],
+              "pagingInfo":{"continuationToken":"tok","totalRecords":2},
+              "completion":[{"titleId":"t1","groups":{"g1":{"groupType":"BaseGame","achievementIds":["1","2"],"unlockedAchievementIds":["1"],"isComplete":false,"completedTime":null}}}]},
+             "code":200}
+            """;
+        const string Page2 = """
+            {"content":{"achievements":[
+               {"id":"2","serviceConfigId":"s","name":"B","progressState":"NotStarted","groupIds":["g1"],
+                "progression":{"timeUnlocked":"0001-01-01T00:00:00Z"},"rewards":[{"type":"Gamerscore","value":"10"}]}],
+              "pagingInfo":{"continuationToken":null,"totalRecords":2}},
+             "code":200}
+            """;
+        var client = new OpenXblClient(
+            new HttpClient(new XboxLiveResponseHandler((HttpStatusCode.OK, Page1), (HttpStatusCode.OK, Page2))), "key",
+            new XboxRequestScheduler(burstCapacity: 1000, requestsPerHour: 1_000_000));
+        var snapshot = await client.GetAchievementsAsync("123", "t1");
+        Equal(2, snapshot.Defs.Count);
+        var groups = snapshot.Groups!;
+        True(groups.CompletionPresent);
+        Equal(XboxGroupReport.SourceOpenXbl, groups.Source);
+        Equal(2, groups.BaseGame!.Total);
+        Equal(1, groups.BaseGame.Unlocked);
+        True(groups.IsAddOn("2") == false);
+
+        // The pre-0.55.28 shape (no group fields at all) leaves the snapshot exactly as before.
+        var plain = new OpenXblClient(
+            new HttpClient(new XboxLiveResponseHandler((HttpStatusCode.OK, """
+                {"content":{"achievements":[{"id":"1","serviceConfigId":"s","name":"A","progressState":"Achieved",
+                 "progression":{"timeUnlocked":"2026-09-01T10:00:00Z"},"rewards":[{"type":"Gamerscore","value":"10"}]}],
+                 "pagingInfo":{"continuationToken":null,"totalRecords":1}},"code":200}
+                """))), "key",
+            new XboxRequestScheduler(burstCapacity: 1000, requestsPerHour: 1_000_000));
+        var untouched = await plain.GetAchievementsAsync("123", "t1");
+        Equal(1, untouched.Defs.Count);
+        True(untouched.Groups is null);
+    }
+
+    // Deliberate breaks, one at a time: StartGroupFetch never called (leg 1 has no stamp);
+    // the policy ignored (leg 1's re-open asks twice); the OpenXBL save dropped (leg 2).
+    private static Task CheckXboxGroupFetchWiringAsync() => RunOnDispatcherAsync(async () =>
+    {
+        const string Xuid = "12345"; // must match the scripted XSTS xid: the identity guard is real
+        const string PlainAchievements = """
+            {"content":{"achievements":[
+              {"id":"1","serviceConfigId":"scid","name":"One","progressState":"Achieved",
+               "progression":{"timeUnlocked":"2026-09-01T10:00:00Z"},"isSecret":false,
+               "description":"d","lockedDescription":"l","rewards":[{"type":"Gamerscore","value":"10"}]}],
+              "pagingInfo":{"continuationToken":null,"totalRecords":1}},"code":200}
+            """;
+        const string GroupedAchievements = """
+            {"content":{"achievements":[
+              {"id":"1","serviceConfigId":"scid","name":"One","progressState":"Achieved","groupIds":["g1"],
+               "progression":{"timeUnlocked":"2026-09-01T10:00:00Z"},"isSecret":false,
+               "description":"d","lockedDescription":"l","rewards":[{"type":"Gamerscore","value":"10"}]}],
+              "pagingInfo":{"continuationToken":null,"totalRecords":1},
+              "completion":[{"titleId":"t1","groups":{"g1":{"groupType":"BaseGame","achievementIds":["1"],"unlockedAchievementIds":["1"],"isComplete":true,"completedTime":"2026-09-01T10:00:00Z"}}}]},
+             "code":200}
+            """;
+        static PathRoutedJsonHandler OpenXbl(string achievements) => new(path =>
+            path.Contains("rta", StringComparison.OrdinalIgnoreCase)
+                ? """{"content":{"nonce":"NONCE-1"},"code":200}"""
+                : path.Contains("presence", StringComparison.OrdinalIgnoreCase)
+                    ? """{"content":[{"state":"Offline","devices":[]}],"code":200}"""
+                    : path.Contains("/x360/", StringComparison.OrdinalIgnoreCase)
+                        ? """{"content":{"achievements":[]},"code":200}"""
+                        : path.Contains("achievements", StringComparison.OrdinalIgnoreCase)
+                            ? achievements
+                            : """{"content":{"titles":[]},"code":200}""");
+        static XboxLiveResponseHandler ScriptedSignIn()
+        {
+            var notAfter = DateTimeOffset.UtcNow.AddHours(8).ToString("o");
+            return new XboxLiveResponseHandler(
+                (HttpStatusCode.OK, """{"expires_in":3600,"access_token":"FAKE-ACCESS","refresh_token":"NEW-REFRESH"}"""),
+                (HttpStatusCode.OK, $$$"""{"NotAfter":"{{{notAfter}}}","Token":"FAKE-USER-TOKEN","DisplayClaims":{"xui":[{"uhs":"FAKEUHS"}]}}"""),
+                (HttpStatusCode.OK, $$$"""{"NotAfter":"{{{notAfter}}}","Token":"FAKE-XSTS","DisplayClaims":{"xui":[{"xid":"12345","uhs":"FAKEUHS"}]}}"""));
+        }
+        static XboxGameItemViewModel Game() =>
+            new(new XboxGame("t1", "Grouped", null, null, 1, 1, 10, 10));
+        var liveReport = GroupReport("t1", XboxGroupReport.SourceXboxLive, DateTimeOffset.UtcNow,
+            new XboxAchievementGroup("g1", "BaseGame", ["1", "2"], ["1"], false, null));
+
+        // Leg 1: the real-time sign-in is connected, OpenXBL sends no groups. The direct call
+        // runs once for the live load, is recorded, is logged, and a cached re-open with a
+        // fresh stamp does not ask again — while an explicit Refresh (a live load) does.
+        await WithCacheAsync(async cache =>
+        {
+            var settings = new AppSettings { XboxXuid = Xuid, XboxGamertag = "Tester", XboxRtaEnabled = true, XboxAutoSyncPaused = true };
+            SettingsStore.SetXboxApiKey(settings, "key");
+            SettingsStore.SetXboxLiveRefreshToken(settings, "OLD-REFRESH");
+            var authHandler = ScriptedSignIn();
+            var achievementSocket = new FakeRtaSocket();
+            var presenceSocket = new FakeRtaSocket();
+            using var acks = new CancellationTokenSource();
+            StartAutoAck(achievementSocket, acks.Token);
+            StartAutoAck(presenceSocket, acks.Token, firstId: 5000);
+            var source = new FakeGroupSource(_ => liveReport);
+            XboxLiveAuth? handedAuth = null;
+
+            await using var xbox = new XboxViewModel
+            {
+                ClientFactory = _ => new OpenXblClient(new HttpClient(OpenXbl(PlainAchievements)), "key",
+                    new XboxRequestScheduler(burstCapacity: 1000, requestsPerHour: 1_000_000)),
+                PresenceSocketFactory = () => presenceSocket,
+                AchievementSocketFactory = () => achievementSocket,
+                AchievementAuthFactory = token => new XboxLiveAuth(token, expectedXuid: Xuid, http: new HttpClient(authHandler)),
+                GroupSourceFactory = auth => { handedAuth = auth; return source; },
+                NowPlayingToastPresenter = static (_, _, _, _) => { },
+            };
+            await xbox.InitializeAsync(settings, cache);
+            True(handedAuth is not null); // built over the socket's own sign-in, never a second chain
+
+            var game = Game();
+            xbox.Games.Add(game);
+            xbox.SelectedGame = game;
+            await WaitForConditionAsync(() => xbox.Achievements.Count == 1, "the pane load");
+            await WaitForConditionAsync(() => xbox.LastGroupFetch is { IsCompleted: true }, "the group fetch");
+            Equal(1, source.Asked.Count);
+            Equal("t1", source.Asked[0]);
+            var stamp = cache.TryGetXboxGroupFetch(Xuid, "t1")!;
+            Equal(XboxGroupReport.SourceXboxLive, stamp.Source);
+            Equal(2, cache.GetXboxBaseGameGroup(Xuid, "t1")!.Total);
+            var events = ReadSharedText(Path.Combine(DiagnosticLog.Current.DirectoryPath, "events.ndjson"));
+            True(events.Contains("Achievements.Groups", StringComparison.Ordinal));
+            True(events.Contains("Group data is live via xboxlive", StringComparison.Ordinal));
+
+            // Cached re-open, fresh stamp: no second call.
+            xbox.SelectedGame = null;
+            xbox.SelectedGame = game;
+            await WaitForConditionAsync(() => xbox.Achievements.Count == 1, "the cached re-open");
+            await WaitForConditionAsync(() => xbox.LastGroupFetch is { IsCompleted: true }, "the re-open's fetch task");
+            Equal(1, source.Asked.Count);
+
+            // An explicit Refresh is a live load: it asks again.
+            await xbox.RefreshGameCommand.ExecuteAsync(null);
+            await WaitForConditionAsync(() => xbox.LastGroupFetch is { IsCompleted: true }, "the refresh's fetch task");
+            Equal(2, source.Asked.Count);
+        });
+
+        // Leg 2: no real-time sign-in, but OpenXBL forwards live groups — saved as OpenXBL's.
+        await WithCacheAsync(async cache =>
+        {
+            var settings = new AppSettings { XboxXuid = Xuid, XboxAutoSyncPaused = true };
+            SettingsStore.SetXboxApiKey(settings, "key");
+            var factoryCalls = 0;
+            await using var xbox = new XboxViewModel
+            {
+                ClientFactory = _ => new OpenXblClient(new HttpClient(OpenXbl(GroupedAchievements)), "key",
+                    new XboxRequestScheduler(burstCapacity: 1000, requestsPerHour: 1_000_000)),
+                GroupSourceFactory = _ => { factoryCalls++; return new FakeGroupSource(_ => liveReport); },
+                NowPlayingToastPresenter = static (_, _, _, _) => { },
+            };
+            await xbox.InitializeAsync(settings, cache);
+            var game = Game();
+            xbox.Games.Add(game);
+            xbox.SelectedGame = game;
+            await WaitForConditionAsync(() => xbox.Achievements.Count == 1, "the pane load");
+            await WaitForConditionAsync(() => xbox.LastGroupFetch is { IsCompleted: true }, "the group save");
+            Equal(0, factoryCalls);
+            var stamp = cache.TryGetXboxGroupFetch(Xuid, "t1")!;
+            Equal(XboxGroupReport.SourceOpenXbl, stamp.Source);
+            True(cache.GetXboxBaseGameGroup(Xuid, "t1")!.IsComplete);
+        });
+
+        // Leg 3: no sign-in and today's OpenXBL shape — nothing is recorded, nothing is asked.
+        await WithCacheAsync(async cache =>
+        {
+            var settings = new AppSettings { XboxXuid = Xuid, XboxAutoSyncPaused = true };
+            SettingsStore.SetXboxApiKey(settings, "key");
+            await using var xbox = new XboxViewModel
+            {
+                ClientFactory = _ => new OpenXblClient(new HttpClient(OpenXbl(PlainAchievements)), "key",
+                    new XboxRequestScheduler(burstCapacity: 1000, requestsPerHour: 1_000_000)),
+                NowPlayingToastPresenter = static (_, _, _, _) => { },
+            };
+            await xbox.InitializeAsync(settings, cache);
+            var game = Game();
+            xbox.Games.Add(game);
+            xbox.SelectedGame = game;
+            await WaitForConditionAsync(() => xbox.Achievements.Count == 1, "the pane load");
+            await WaitForConditionAsync(() => xbox.LastGroupFetch is { IsCompleted: true }, "the no-op fetch task");
+            True(cache.TryGetXboxGroupFetch(Xuid, "t1") is null);
+        });
+    });
 }
 
 internal sealed class StaticJsonHandler(string json) : HttpMessageHandler
@@ -23246,6 +23725,48 @@ internal sealed class FakeRtaSocket : IRtaSocket
 /// Scripted responses for the Xbox Live auth chain, recording every request URI and body
 /// so checks can pin the exact wire shape. The last response repeats when exhausted.
 /// </summary>
+/// <summary>
+/// Answers each request by a caller-supplied rule and records the URI plus the two headers the
+/// Xbox Live achievements call is defined by (0.55.28). The response may carry a Retry-After.
+/// </summary>
+internal sealed class RecordingJsonHandler(
+    Func<HttpRequestMessage, (HttpStatusCode Status, string Json, TimeSpan? RetryAfter)> respond) : HttpMessageHandler
+{
+    public List<(string Uri, string? Contract, string? Authorization)> Requests { get; } = [];
+
+    protected override Task<HttpResponseMessage> SendAsync(
+        HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        lock (Requests)
+        {
+            Requests.Add((
+                request.RequestUri!.ToString(),
+                request.Headers.TryGetValues("x-xbl-contract-version", out var contract) ? string.Join(",", contract) : null,
+                request.Headers.TryGetValues("Authorization", out var auth) ? string.Join(",", auth) : null));
+        }
+        var (status, json, retryAfter) = respond(request);
+        var response = new HttpResponseMessage(status)
+        {
+            Content = new StringContent(json, Encoding.UTF8, "application/json"),
+        };
+        if (retryAfter is { } delay)
+            response.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(delay);
+        return Task.FromResult(response);
+    }
+}
+
+/// <summary>A scripted <see cref="IXboxGroupSource"/>: records the titles asked and answers one report.</summary>
+internal sealed class FakeGroupSource(Func<string, XboxGroupReport> reportFor) : IXboxGroupSource
+{
+    public List<string> Asked { get; } = [];
+
+    public Task<XboxGroupReport> GetGroupsAsync(string xuid, string titleId, CancellationToken ct = default)
+    {
+        lock (Asked) Asked.Add(titleId);
+        return Task.FromResult(reportFor(titleId));
+    }
+}
+
 internal sealed class XboxLiveResponseHandler(
     params (HttpStatusCode Status, string Json)[] responses) : HttpMessageHandler
 {

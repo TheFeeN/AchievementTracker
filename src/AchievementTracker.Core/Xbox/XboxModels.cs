@@ -83,7 +83,17 @@ public sealed record XboxSnapshot(
     IReadOnlyList<XboxAchievementDef> Defs,
     IReadOnlyDictionary<string, XboxAchievementState> PlayerState, // keyed by "{scid}:{id}"
     DateTimeOffset FetchedAt,
-    bool IsComplete = true);
+    bool IsComplete = true)
+{
+    /// <summary>
+    /// The contract-6 group data the SAME response carried, when the source forwarded any
+    /// (<c>groupIds</c> on the rows or a <c>completion</c> block) — the OpenXBL half of the
+    /// "Mythic" data path (0.55.28, owner decision "Both"). Null when the response had neither,
+    /// so every fixture and cache load built before groups existed is unchanged. A body
+    /// member, not a positional parameter, for the same reason as <see cref="XboxGame.DefsComplete"/>.
+    /// </summary>
+    public XboxGroupReport? Groups { get; init; }
+}
 
 /// <summary>Why the presence poll is running at whatever cadence it currently is.</summary>
 public enum XboxPresenceCadenceReason

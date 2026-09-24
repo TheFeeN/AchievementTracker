@@ -356,6 +356,14 @@ public sealed class OpenXblClient : IXboxDataSource
         using var doc = await GetPagedAsync(
             $"achievements/player/{xuid}/{titleId}", "achievements", ct).ConfigureAwait(false);
         var modern = ParseModernAchievements(doc, titleId, out var modernDroppedEmptyId);
+        // 0.55.28: the contract-6 group fields, IF OpenXBL forwards them (its July 2026 responses
+        // already carried `groupIds: []`, and GetPagedAsync now keeps a top-level `completion`
+        // block). Attached only when something group-shaped was present, so a response without
+        // them leaves the snapshot exactly as before.
+        var groups = XboxAchievementGroupParser.Parse(
+            doc.RootElement, titleId, DateTimeOffset.UtcNow, XboxGroupReport.SourceOpenXbl);
+        if (groups.GroupIdsPresent || groups.CompletionPresent)
+            modern = modern with { Groups = groups };
 
         // CR-12 (MF3): route selection must stay byte-identical to before the empty-id rule.
         // Empty-id rows used to become definitions, so they counted here; adding them back keeps
@@ -928,6 +936,10 @@ public sealed class OpenXblClient : IXboxDataSource
         var seenTokens = new HashSet<string>(StringComparer.Ordinal);
         string? token = null;
         int? declaredTotal = null;
+        // 0.55.28: a top-level `completion` block (the contract-6 group verdicts) rides along
+        // from whichever page carries it. Before this the rebuilt document held ONLY the
+        // collection, so any such block OpenXBL forwarded was dropped unread.
+        JsonElement? completion = null;
 
         for (var page = 0; page < maxPages; page++)
         {
@@ -940,6 +952,11 @@ public sealed class OpenXblClient : IXboxDataSource
                 collection.ValueKind == JsonValueKind.Array)
             {
                 items.AddRange(collection.EnumerateArray().Select(item => item.Clone()));
+            }
+            if (completion is null && root.ValueKind == JsonValueKind.Object &&
+                root.TryGetProperty("completion", out var completionEl))
+            {
+                completion = completionEl.Clone();
             }
 
             var paging = root.TryGetProperty("pagingInfo", out var pagingInfo) &&
@@ -955,7 +972,7 @@ public sealed class OpenXblClient : IXboxDataSource
                 if (declaredTotal is { } total && items.Count < total)
                     throw new XboxApiException(
                         $"OpenXBL returned only {items.Count} of {total} {collectionProperty}; the complete cache was preserved.");
-                return BuildCollectionDocument(collectionProperty, items);
+                return BuildCollectionDocument(collectionProperty, items, completion);
             }
 
             if (!seenTokens.Add(next))
@@ -969,7 +986,7 @@ public sealed class OpenXblClient : IXboxDataSource
     }
 
     private static JsonDocument BuildCollectionDocument(
-        string collectionProperty, IReadOnlyList<JsonElement> items)
+        string collectionProperty, IReadOnlyList<JsonElement> items, JsonElement? completion = null)
     {
         using var stream = new MemoryStream();
         using (var writer = new Utf8JsonWriter(stream))
@@ -979,6 +996,11 @@ public sealed class OpenXblClient : IXboxDataSource
             writer.WriteStartArray();
             foreach (var item in items) item.WriteTo(writer);
             writer.WriteEndArray();
+            if (completion is { } block)
+            {
+                writer.WritePropertyName("completion");
+                block.WriteTo(writer);
+            }
             writer.WriteEndObject();
         }
         return JsonDocument.Parse(stream.ToArray());

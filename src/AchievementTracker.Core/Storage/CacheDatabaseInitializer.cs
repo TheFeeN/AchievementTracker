@@ -29,7 +29,7 @@ internal sealed record CacheDatabaseInitialization(
 /// </summary>
 internal static class CacheDatabaseInitializer
 {
-    internal const int CurrentSchemaVersion = 22;
+    internal const int CurrentSchemaVersion = 23;
     internal const int BusyTimeoutMilliseconds = 5_000;
 
     private static readonly string[] RequiredTables =
@@ -282,6 +282,9 @@ internal static class CacheDatabaseInitializer
                     case 22:
                         AddContentChanges(connection, transaction);
                         break;
+                    case 23:
+                        AddXboxAchievementGroups(connection, transaction);
+                        break;
                     default:
                         throw new CacheDatabaseException(
                             $"No cache migration is registered for schema version {targetVersion}.");
@@ -313,6 +316,7 @@ internal static class CacheDatabaseInitializer
                     20 => "PRAGMA user_version = 20;",
                     21 => "PRAGMA user_version = 21;",
                     22 => "PRAGMA user_version = 22;",
+                    23 => "PRAGMA user_version = 23;",
                     _ => throw new CacheDatabaseException(
                         $"No cache version pragma is registered for schema version {targetVersion}."),
                 };
@@ -745,6 +749,49 @@ internal static class CacheDatabaseInitializer
         // an old batch simply has no window and is sorted by name matching alone.
         AddColumnIfMissing(connection, transaction, "steam_content_batches", "window_start", "INTEGER");
         AddColumnIfMissing(connection, transaction, "xbox_content_batches", "window_start", "INTEGER");
+    }
+
+    private static void AddXboxAchievementGroups(
+        SqliteConnection connection,
+        SqliteTransaction transaction)
+    {
+        // Schema v23 (0.55.28): the Xbox "Mythic" groundwork (docs/XBOX-MYTHIC-RESEARCH.md). A
+        // per-title stamp of when group data was asked for and whether the server sent any,
+        // the groups with Microsoft's own completion verdict (never recomputed here), and
+        // their memberships. Replaced whole on every save; nothing displays from these tables
+        // until the server sends real group data (owner decision, 24 September 2026).
+        // Additive only; nothing existing is touched.
+        Execute(connection, transaction, """
+            CREATE TABLE IF NOT EXISTS xbox_group_fetches(
+                account_id         TEXT NOT NULL,
+                title_id           TEXT NOT NULL,
+                fetched_at         INTEGER NOT NULL,
+                source             TEXT NOT NULL,
+                group_ids_present  INTEGER NOT NULL DEFAULT 0,
+                completion_present INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY(account_id, title_id)
+            );
+            CREATE TABLE IF NOT EXISTS xbox_achievement_groups(
+                account_id     TEXT NOT NULL,
+                title_id       TEXT NOT NULL,
+                group_id       TEXT NOT NULL,
+                ordinal        INTEGER NOT NULL DEFAULT 0,
+                group_type     TEXT NOT NULL DEFAULT '',
+                is_complete    INTEGER NOT NULL DEFAULT 0,
+                completed_time INTEGER,
+                group_total    INTEGER NOT NULL DEFAULT 0,
+                group_unlocked INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY(account_id, title_id, group_id)
+            );
+            CREATE TABLE IF NOT EXISTS xbox_achievement_group_members(
+                account_id     TEXT NOT NULL,
+                title_id       TEXT NOT NULL,
+                group_id       TEXT NOT NULL,
+                achievement_id TEXT NOT NULL,
+                unlocked       INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY(account_id, title_id, group_id, achievement_id)
+            );
+            """);
     }
 
     private static void AddContentChanges(

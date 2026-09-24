@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.27`, 23 September 2026.**
+**Latest build: `0.55.28`, 24 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,17 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.28`) **Groundwork for Xbox's coming "Mythic" achievement, nothing visible yet**
+
+  Xbox is preparing a Platinum-style award for unlocking every achievement in a game's
+  original set, decided by Microsoft's servers and not yet switched on. The app now asks
+  Xbox Live for that group data when you open an Xbox game, using the real-time unlocks
+  sign-in (nothing happens without it), and keeps whatever the servers answer. Today they
+  answer with no groups, so nothing changes on screen: no badge, no filter, no wording. When
+  the data goes live the app records it and notes it in the diagnostics log; the visible
+  parts come in a later build. The cache database moves to schema version 23 on first
+  launch; older builds refuse a cache at this version.
 
 - (`0.55.27`) **Housekeeping, no change in behaviour**
 

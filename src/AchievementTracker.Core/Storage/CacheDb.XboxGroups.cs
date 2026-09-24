@@ -1,0 +1,203 @@
+using AchievementTracker.Core.Xbox;
+using Microsoft.Data.Sqlite;
+
+namespace AchievementTracker.Core.Storage;
+
+/// <summary>When a title's group data was last asked for, and what the answer carried.</summary>
+public sealed record XboxGroupFetchStamp(
+    DateTimeOffset FetchedAt, string Source, bool GroupIdsPresent, bool CompletionPresent);
+
+/// <summary>
+/// Storage for the contract-6 achievement groups (schema v23, 0.55.28): the per-title fetch
+/// stamp, the groups with the server's own completion verdict, and their memberships.
+/// Replaced whole on every save — Microsoft can change a game's group membership, so the
+/// newest answer wins and nothing here is merged monotonically. Display reads nothing from
+/// these tables yet (owner decision 24 September 2026: nothing visible until the server sends
+/// real group data); the switch-on diagnostics line is the only consumer.
+/// </summary>
+public sealed partial class CacheDb
+{
+    public void SaveXboxGroupReport(string accountId, XboxGroupReport report)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(accountId);
+        ArgumentNullException.ThrowIfNull(report);
+
+        using var conn = Open();
+        using var tx = conn.BeginTransaction();
+
+        using (var stamp = conn.CreateCommand())
+        {
+            stamp.Transaction = tx;
+            stamp.CommandText = """
+                INSERT INTO xbox_group_fetches(account_id, title_id, fetched_at, source, group_ids_present, completion_present)
+                VALUES ($account, $title, $at, $source, $ids, $completion)
+                ON CONFLICT(account_id, title_id) DO UPDATE SET
+                    fetched_at = excluded.fetched_at,
+                    source = excluded.source,
+                    group_ids_present = excluded.group_ids_present,
+                    completion_present = excluded.completion_present
+                """;
+            stamp.Parameters.AddWithValue("$account", accountId);
+            stamp.Parameters.AddWithValue("$title", report.TitleId);
+            stamp.Parameters.AddWithValue("$at", report.FetchedAt.ToUnixTimeSeconds());
+            stamp.Parameters.AddWithValue("$source", report.Source);
+            stamp.Parameters.AddWithValue("$ids", report.GroupIdsPresent ? 1 : 0);
+            stamp.Parameters.AddWithValue("$completion", report.CompletionPresent ? 1 : 0);
+            stamp.ExecuteNonQuery();
+        }
+
+        foreach (var table in new[] { "xbox_achievement_group_members", "xbox_achievement_groups" })
+        {
+            using var del = conn.CreateCommand();
+            del.Transaction = tx;
+            del.CommandText = $"DELETE FROM {table} WHERE account_id = $account AND title_id = $title";
+            del.Parameters.AddWithValue("$account", accountId);
+            del.Parameters.AddWithValue("$title", report.TitleId);
+            del.ExecuteNonQuery();
+        }
+
+        using (var group = conn.CreateCommand())
+        using (var member = conn.CreateCommand())
+        {
+            group.Transaction = tx;
+            group.CommandText = """
+                INSERT INTO xbox_achievement_groups(account_id, title_id, group_id, ordinal, group_type, is_complete, completed_time, group_total, group_unlocked)
+                VALUES ($account, $title, $group, $ordinal, $type, $complete, $completed, $total, $unlocked)
+                """;
+            var gAccount = group.Parameters.AddWithValue("$account", accountId);
+            group.Parameters.AddWithValue("$title", report.TitleId);
+            var gId = group.Parameters.Add("$group", SqliteType.Text);
+            var gOrdinal = group.Parameters.Add("$ordinal", SqliteType.Integer);
+            var gType = group.Parameters.Add("$type", SqliteType.Text);
+            var gComplete = group.Parameters.Add("$complete", SqliteType.Integer);
+            var gCompleted = group.Parameters.Add("$completed", SqliteType.Integer);
+            var gTotal = group.Parameters.Add("$total", SqliteType.Integer);
+            var gUnlocked = group.Parameters.Add("$unlocked", SqliteType.Integer);
+            _ = gAccount;
+
+            member.Transaction = tx;
+            member.CommandText = """
+                INSERT OR REPLACE INTO xbox_achievement_group_members(account_id, title_id, group_id, achievement_id, unlocked)
+                VALUES ($account, $title, $group, $achievement, $unlocked)
+                """;
+            member.Parameters.AddWithValue("$account", accountId);
+            member.Parameters.AddWithValue("$title", report.TitleId);
+            var mGroup = member.Parameters.Add("$group", SqliteType.Text);
+            var mAchievement = member.Parameters.Add("$achievement", SqliteType.Text);
+            var mUnlocked = member.Parameters.Add("$unlocked", SqliteType.Integer);
+
+            var ordinal = 0;
+            foreach (var g in report.Groups)
+            {
+                gId.Value = g.GroupId;
+                gOrdinal.Value = ordinal++;
+                gType.Value = g.GroupType;
+                gComplete.Value = g.IsComplete ? 1 : 0;
+                gCompleted.Value = g.CompletedTime is { } time ? time.ToUnixTimeSeconds() : DBNull.Value;
+                gTotal.Value = g.Total;
+                gUnlocked.Value = g.Unlocked;
+                group.ExecuteNonQuery();
+
+                var unlocked = new HashSet<string>(g.UnlockedAchievementIds, StringComparer.OrdinalIgnoreCase);
+                foreach (var achievementId in g.AchievementIds)
+                {
+                    mGroup.Value = g.GroupId;
+                    mAchievement.Value = achievementId;
+                    mUnlocked.Value = unlocked.Contains(achievementId) ? 1 : 0;
+                    member.ExecuteNonQuery();
+                }
+            }
+
+            // Per-achievement groupIds that name a group the completion block did not list
+            // still record the membership (unlocked unknown → 0); a group row without a
+            // completion entry is not invented, so the verdict stays the server's.
+            foreach (var (achievementId, groupIds) in report.MembershipByAchievement)
+            {
+                foreach (var groupId in groupIds)
+                {
+                    if (report.Groups.Any(g => g.GroupId.Equals(groupId, StringComparison.OrdinalIgnoreCase) &&
+                                               g.Contains(achievementId)))
+                    {
+                        continue;
+                    }
+                    mGroup.Value = groupId;
+                    mAchievement.Value = achievementId;
+                    mUnlocked.Value = 0;
+                    member.ExecuteNonQuery();
+                }
+            }
+        }
+
+        tx.Commit();
+    }
+
+    public XboxGroupFetchStamp? TryGetXboxGroupFetch(string? accountId, string titleId)
+    {
+        if (string.IsNullOrEmpty(accountId) || string.IsNullOrEmpty(titleId)) return null;
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT fetched_at, source, group_ids_present, completion_present
+            FROM xbox_group_fetches WHERE account_id = $account AND title_id = $title
+            """;
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$title", titleId);
+        using var reader = cmd.ExecuteReader();
+        if (!reader.Read()) return null;
+        return new XboxGroupFetchStamp(
+            DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(0)),
+            reader.GetString(1), reader.GetInt64(2) != 0, reader.GetInt64(3) != 0);
+    }
+
+    /// <summary>
+    /// The stored BaseGame group for a title (the first in server order), or null when the
+    /// server has sent none. The ONLY read a Mythic surface may build on.
+    /// </summary>
+    public XboxAchievementGroup? GetXboxBaseGameGroup(string? accountId, string titleId)
+    {
+        if (string.IsNullOrEmpty(accountId) || string.IsNullOrEmpty(titleId)) return null;
+        using var conn = Open();
+
+        string groupId;
+        bool isComplete;
+        DateTimeOffset? completedTime;
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = """
+                SELECT group_id, is_complete, completed_time
+                FROM xbox_achievement_groups
+                WHERE account_id = $account AND title_id = $title AND group_type = $type COLLATE NOCASE
+                ORDER BY ordinal LIMIT 1
+                """;
+            cmd.Parameters.AddWithValue("$account", accountId);
+            cmd.Parameters.AddWithValue("$title", titleId);
+            cmd.Parameters.AddWithValue("$type", XboxAchievementGroup.BaseGameType);
+            using var reader = cmd.ExecuteReader();
+            if (!reader.Read()) return null;
+            groupId = reader.GetString(0);
+            isComplete = reader.GetInt64(1) != 0;
+            completedTime = reader.IsDBNull(2) ? null : DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(2));
+        }
+
+        var all = new List<string>();
+        var unlocked = new List<string>();
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = """
+                SELECT achievement_id, unlocked FROM xbox_achievement_group_members
+                WHERE account_id = $account AND title_id = $title AND group_id = $group
+                """;
+            cmd.Parameters.AddWithValue("$account", accountId);
+            cmd.Parameters.AddWithValue("$title", titleId);
+            cmd.Parameters.AddWithValue("$group", groupId);
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                var id = reader.GetString(0);
+                all.Add(id);
+                if (reader.GetInt64(1) != 0) unlocked.Add(id);
+            }
+        }
+        return new XboxAchievementGroup(groupId, XboxAchievementGroup.BaseGameType, all, unlocked, isComplete, completedTime);
+    }
+}

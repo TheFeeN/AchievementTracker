@@ -27,6 +27,12 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
     private XboxWatcher? _watcher;
     private XboxWatcherOptions _watcherOptions = XboxWatcherOptions.Default;
     private XboxLiveAuth? _rtaAuth;
+    // The "Mythic" group source (0.55.28): alive exactly as long as _rtaAuth, because it is
+    // authorised by the same chain. Null = no real-time sign-in = no group data, by design.
+    private IXboxGroupSource? _groupSource;
+    // Titles whose group fetch already failed this process: the failure is logged once, and
+    // a broken endpoint cannot write a warning per pane open.
+    private readonly HashSet<string> _groupFetchFailed = new(StringComparer.OrdinalIgnoreCase);
     private RtaConnection? _rtaConnection;
     private XboxRtaWatcher? _rtaWatcher;
     private RtaConnection? _presenceRtaConnection;
@@ -120,6 +126,17 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
     /// one over a scripted handler so the socket can be reached without a live sign-in.
     /// </summary>
     internal Func<string, XboxLiveAuth>? AchievementAuthFactory { get; set; }
+
+    /// <summary>
+    /// Test seam: the contract-6 achievement group source built over the real-time sign-in
+    /// (0.55.28). Null means production (<see cref="XboxLiveAchievementsClient"/> over the same
+    /// <see cref="XboxLiveAuth"/> the socket uses, so a rotated refresh token is persisted by
+    /// the one existing subscriber). A check hands back a fake to see which titles are asked.
+    /// </summary>
+    internal Func<XboxLiveAuth, IXboxGroupSource>? GroupSourceFactory { get; set; }
+
+    /// <summary>The most recent group fetch this pane started; checks await it. Null when none ran.</summary>
+    internal Task? LastGroupFetch { get; private set; }
 
     /// <summary>
     /// Test seam: the achievement RTA watcher's clock. Null means production. A check needs this
@@ -681,6 +698,55 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         if (repaint is not null) StatusMessage = repaint;
     }
 
+    /// <summary>
+    /// Records the contract-6 group data for one title (0.55.28, docs/XBOX-MYTHIC-RESEARCH.md).
+    /// Two sources, per the owner's "Both": whatever OpenXBL forwarded on the snapshot just
+    /// loaded (saved only when it holds LIVE data — today it carries empty <c>groupIds</c> on
+    /// every row, which is not an answer), and the app's own contract-6 call through the
+    /// real-time sign-in, by <see cref="XboxGroupFetchPolicy"/>. Fire-and-forget and fail-soft:
+    /// the pane never waits on it, a failure is logged once per title per process, and the
+    /// only owner-visible product is the diagnostics line that says the server has switched
+    /// the feature on. Nothing here touches a row, a badge or a status line by decision.
+    /// </summary>
+    private void StartGroupFetch(string accountId, string titleId, bool live, XboxGroupReport? viaOpenXbl)
+    {
+        var cache = _cache;
+        var source = _groupSource;
+        if (cache is null) return;
+
+        LastGroupFetch = Task.Run(async () =>
+        {
+            try
+            {
+                if (viaOpenXbl is { HasLiveData: true })
+                {
+                    cache.SaveXboxGroupReport(accountId, viaOpenXbl);
+                    if (viaOpenXbl.SwitchOnNote() is { } openXblNote)
+                        DiagnosticLog.Current.WriteNote("Xbox", "Achievements.Groups", openXblNote);
+                }
+
+                if (source is null) return;
+                var stamp = cache.TryGetXboxGroupFetch(accountId, titleId);
+                if (!XboxGroupFetchPolicy.ShouldFetch(stamp?.FetchedAt, DateTimeOffset.UtcNow, live))
+                    return;
+
+                var report = await source.GetGroupsAsync(accountId, titleId).ConfigureAwait(false);
+                cache.SaveXboxGroupReport(accountId, report);
+                if (report.SwitchOnNote() is { } note)
+                    DiagnosticLog.Current.WriteNote("Xbox", "Achievements.Groups", note);
+            }
+            catch (Exception ex) when (ex is XboxApiException or ObjectDisposedException or XboxLiveAuthException)
+            {
+                // A disposed auth means a reconfigure raced this fetch; the next open retries.
+                lock (_groupFetchFailed)
+                {
+                    if (!_groupFetchFailed.Add(titleId)) return;
+                }
+                DiagnosticLog.Current.WriteException("Xbox", "Achievements.Groups.Fetch", ex, severity: "Warning");
+            }
+        });
+    }
+
     private bool IsRtaCovering(string titleId) =>
         _rtaConnection is { IsConnected: true, AuthFailed: false }
         && _rtaWatcher?.IsSubscribed(titleId) == true;
@@ -716,6 +782,9 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         _rtaAuth = AchievementAuthFactory is { } authFactory
             ? authFactory(refreshToken)
             : new XboxLiveAuth(refreshToken, expectedXuid: _settings.XboxXuid);
+        _groupSource = GroupSourceFactory is { } groupFactory
+            ? groupFactory(_rtaAuth)
+            : new XboxLiveAchievementsClient(_rtaAuth.GetAuthHeaderAsync, _rtaAuth.InvalidateAuthHeader);
         // Microsoft rotates refresh tokens; the newest one must be the saved one or the next
         // silent resume fails and nags for a reconnect. RTA-2 (0.51.61): this subscriber is
         // invoked SYNCHRONOUSLY from the auth chain — RunOnUi uses Dispatcher.Invoke, which
@@ -847,6 +916,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
             await _rtaConnection.DisposeAsync();
             _rtaConnection = null;
         }
+        _groupSource = null; // dies with the sign-in it is authorised by
         _rtaAuth?.Dispose();
         _rtaAuth = null;
         _rtaWatcher = null;
@@ -1525,6 +1595,11 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
             }
 
             if (SelectedGame?.TitleId != game.TitleId) return; // user moved on
+
+            // 0.55.28: the "Mythic" group data, off the pane's own path (nothing displays from
+            // it yet; see StartGroupFetch). Runs after the snapshot so its stamp never precedes
+            // the definitions it describes.
+            StartGroupFetch(accountId, game.TitleId, live: !fromCache, snapshot.Groups);
 
             // 0.54.52 (the sorter's Xbox stage): a fresh "Title Update" batch offers the sorter
             // once the list is painted — the Steam pane's rule since 0.54.42/0.54.44: a durable
