@@ -66,6 +66,9 @@ public sealed record GameCardData(
     /// <inheritdoc cref="SessionCardData.PlatinumHeld"/>
     public bool PlatinumHeld { get; init; }
 
+    /// <inheritdoc cref="SessionCardData.MythicHeld"/>
+    public bool MythicHeld { get; init; }
+
     /// <summary>What the card calls the platform: the label when there is one, else the key.</summary>
     public string PlatformText =>
         string.IsNullOrWhiteSpace(PlatformLabel) ? Platform : PlatformLabel.Trim();
@@ -165,7 +168,7 @@ public static class GameCardText
         ArgumentNullException.ThrowIfNull(data);
         return SessionCardText.CompletionLabel(
             data.Platform, data.PlatinumDefined, data.PlatinumHeld,
-            data.CompletionIsLowerBound, data.Lifetime);
+            data.CompletionIsLowerBound, data.Lifetime, data.MythicHeld);
     }
 
     /// <summary>True when the platform calls this game finished.</summary>
@@ -184,6 +187,8 @@ public static class GameCardText
     {
         ArgumentNullException.ThrowIfNull(data);
         if (!IsComplete(data)) return null;
+        if (data.MythicHeld && data.Platform.Equals("Xbox", StringComparison.OrdinalIgnoreCase))
+            return Xbox.XboxMythic.CompletionWord;
         return PlatformTerms.SaysTrophy(data.Platform) && data.PlatinumDefined ? "Platinum" : "Complete";
     }
 

@@ -4893,6 +4893,13 @@ internal static partial class Program
         Equal(UnlockCelebrationKind.None, UnlockCelebrations.Decide(false, "", null));
         Equal(UnlockCelebrationKind.None, UnlockCelebrations.Decide(false, "", 0)); // 0 = no data
         Equal(UnlockCelebrationKind.None, UnlockCelebrations.Decide(false, "bronze", 60));
+        // 0.55.29 (owner pick, 24 September 2026): the Mythic outranks everything, including
+        // the 100% it usually coincides with; absent, nothing else moves.
+        Equal(UnlockCelebrationKind.Mythic, UnlockCelebrations.Decide(true, "", 0.5, completesMythic: true));
+        Equal(UnlockCelebrationKind.Mythic, UnlockCelebrations.Decide(false, "platinum", 60, completesMythic: true));
+        Equal(UnlockCelebrationKind.GameComplete, UnlockCelebrations.Decide(true, "", 0.5, completesMythic: false));
+        True(UnlockCelebrations.Label(UnlockCelebrationKind.Mythic, null)
+            .Contains("MYTHIC", StringComparison.Ordinal));
 
         // Labels: platform-safe wording (platinum says trophy), rarity carries its number,
         // and a normal unlock stays empty so the toast is untouched.
@@ -4918,7 +4925,8 @@ internal static partial class Program
         // a cache count that includes the incoming unlock. Steam and PlayStation genuinely
         // refresh state before raising (PsnWatcher.cs saves the snapshot then invokes
         // StateRefreshed), so their row tests are correct — do NOT "restore symmetry" here.
-        True(xbox.Contains("UnlockCelebrations.Decide(completesGame, \"\", def.RarityPercent)",
+        // 0.55.29: the same call now also carries the server-group Mythic verdict.
+        True(xbox.Contains("UnlockCelebrations.Decide(completesGame, \"\", def.RarityPercent, completesMythic)",
             StringComparison.Ordinal));
         True(xbox.Contains("XboxUnlockCompletion.Completes(", StringComparison.Ordinal));
         True(!xbox.Contains("Decide(row?.IsCompleted", StringComparison.Ordinal));

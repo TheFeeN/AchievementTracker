@@ -157,6 +157,13 @@ public sealed record SessionCardData(
 
     /// <summary>Whether the platinum is held, at any time — drives muted versus full colour.</summary>
     public bool PlatinumHeld { get; init; }
+
+    /// <summary>
+    /// Whether Xbox's server has marked the game's Mythic complete (0.55.29): the word under
+    /// the ring becomes "Mythic", even with add-on achievements outstanding — the Platinum
+    /// rule (owner pick C, 24 September 2026). Never inferred from counts.
+    /// </summary>
+    public bool MythicHeld { get; init; }
 }
 
 /// <summary>
@@ -504,17 +511,24 @@ public static class SessionCardText
     /// </remarks>
     private static string? CompletionLabel(SessionCardData data) =>
         CompletionLabel(data.Recap.Platform, data.PlatinumIconUrl is { Length: > 0 },
-            data.PlatinumHeld, data.CompletionIsLowerBound, data.Lifetime);
+            data.PlatinumHeld, data.CompletionIsLowerBound, data.Lifetime, data.MythicHeld);
 
     /// <summary>
-    /// The platform's completion label from its parts — "Platinum", "100%", or null when the
-    /// game is not finished. The rule above, made callable by any card (0.54.37).
+    /// The platform's completion label from its parts — "Mythic", "Platinum", "100%", or null
+    /// when the game is not finished. The rule above, made callable by any card (0.54.37).
     /// </summary>
+    /// <remarks>
+    /// The Mythic is the server's verdict (0.55.29), so it names the game finished before any
+    /// count is consulted — including a lower-bound Xbox total, which only ever concerns OUR
+    /// count. Add-ons outstanding do not unmake it (the Platinum rule).
+    /// </remarks>
     public static string? CompletionLabel(
         string platform, bool platinumDefined, bool platinumHeld,
-        bool completionIsLowerBound, SessionCardLifetime lifetime)
+        bool completionIsLowerBound, SessionCardLifetime lifetime, bool mythicHeld = false)
     {
         ArgumentNullException.ThrowIfNull(lifetime);
+        if (mythicHeld && platform.Equals("Xbox", StringComparison.OrdinalIgnoreCase))
+            return Xbox.XboxMythic.CompletionWord;
         if (PlatformTerms.SaysTrophy(platform) && platinumDefined)
             return platinumHeld ? "Platinum" : null;
         if (completionIsLowerBound) return null;

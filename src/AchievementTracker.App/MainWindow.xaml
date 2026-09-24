@@ -679,6 +679,19 @@
                                                         AutomationProperties.Name="Game recap"
                                                         ToolTip="Make a shareable card for this game: completion, Gamerscore, play time, first and last unlock. Nothing is uploaded" />
                                             </StackPanel>
+                                            <!-- 0.55.29: the Mythic progress, a second thinner bar under the main one (owner
+                                                 pick A). Shown only once Xbox's server has sent the game's BaseGame group;
+                                                 the counts are the server's, never ours. -->
+                                            <StackPanel Orientation="Horizontal" Margin="0,4,0,0"
+                                                        Visibility="{Binding HasMythicGroup, Converter={StaticResource BoolToVis}}">
+                                                <TextBlock Text="{Binding MythicLine}" FontSize="12" VerticalAlignment="Center"
+                                                           Foreground="{DynamicResource TextMuted}"
+                                                           ToolTip="Progress towards the Mythic achievement: every achievement in the original game, as Xbox counts it. Add-ons are not required" />
+                                                <ProgressBar Width="220" Height="4" Margin="12,0,0,0" VerticalAlignment="Center"
+                                                             Minimum="0" Maximum="100" Value="{Binding MythicPercent, Mode=OneWay}"
+                                                             Background="{DynamicResource BgItem}" Foreground="{DynamicResource UnlockGreen}"
+                                                             BorderThickness="0" />
+                                            </StackPanel>
                                         </StackPanel>
                                     </DockPanel>
 
@@ -699,6 +712,14 @@
                                                      ToolTip="Only the achievements you've pinned">
                                             <emoji:TextBlock Text="📌 Pinned" />
                                         </RadioButton>
+                                        <!-- 0.55.29: "Required for Mythic" (owner pick B): the server's BaseGame members
+                                             only. Offered once the server has sent the group for this game. -->
+                                        <RadioButton Content="★ Required for Mythic" GroupName="XboxFilter"
+                                                     Style="{StaticResource FilterRadio}"
+                                                     Command="{Binding SetFilterCommand}" CommandParameter="Mythic"
+                                                     AutomationProperties.Name="Required for Mythic"
+                                                     ToolTip="Only the achievements in the original game, the ones Xbox counts towards the Mythic achievement"
+                                                     Visibility="{Binding HasMythicGroup, Converter={StaticResource BoolToVis}}" />
                                     </StackPanel>
 
                                     <Grid Grid.Row="2" Margin="0,0,0,8">

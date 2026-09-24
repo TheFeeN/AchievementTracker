@@ -919,6 +919,13 @@
                             <TextBlock Text="{Binding UnreadUnlockText}" Foreground="{DynamicResource BgDark}"
                                        FontSize="11" FontWeight="Bold" />
                         </Border>
+                        <!-- 0.55.29: the Mythic star (owner pick A), beside the tick, never instead of it.
+                             Only the Xbox row has HasMythic; the fallback keeps the shared template
+                             quiet on every other platform's rows (the 0.55.25 pattern). -->
+                        <TextBlock Text="★" FontWeight="Bold" FontSize="14"
+                                   Foreground="{DynamicResource UnlockGreen}" VerticalAlignment="Center"
+                                   Margin="6,0,0,0" ToolTip="Mythic achievement earned: every achievement in the original game"
+                                   Visibility="{Binding HasMythic, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}" />
                         <TextBlock Text="✔" FontWeight="Bold" FontSize="14"
                                    Foreground="{DynamicResource UnlockGreen}" VerticalAlignment="Center"
                                    Margin="6,0,2,0" ToolTip="100% completed!"

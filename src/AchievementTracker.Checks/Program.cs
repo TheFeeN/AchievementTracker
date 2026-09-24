@@ -554,6 +554,7 @@ internal static partial class Program
             ("Schema v23 stores a title's group fetch stamp, groups and memberships, replaced whole on every save, and hands back the first BaseGame group", CheckXboxGroupStorageAsync),
             ("OpenXBL's paged achievements keep a completion block and the snapshot carries the groups, while a group-less response leaves it null", CheckOpenXblCarriesCompletionAsync),
             ("Opening an Xbox game records its group data: the direct call runs only with the real-time sign-in and only when the policy says so, OpenXBL's live groups are saved either way, and the switch-on line is logged", CheckXboxGroupFetchWiringAsync),
+            ("The Mythic surfaces read the server's group only: the row star, the header's second bar, the Required for Mythic filter, the toast rule, and a fresh report re-applies to both", CheckXboxMythicSurfacesAsync),
         };
 
         foreach (var check in checks)
@@ -18214,7 +18215,7 @@ internal static partial class Program
             string platform, int unlocked, int total, int? playtime = null,
             DateTimeOffset? firstAt = null, DateTimeOffset? lastAt = null, bool stamped = false,
             bool lowerBound = false, string? platinumIcon = null, bool platinumHeld = false,
-            int? score = null, int? scoreTotal = null) =>
+            int? score = null, int? scoreTotal = null, bool mythicHeld = false) =>
             new(platform, "Resident Evil 5", "player",
                 new SessionCardLifetime(unlocked, total, score, scoreTotal, playtime, firstAt)
                 {
@@ -18225,6 +18226,7 @@ internal static partial class Program
             {
                 PlatinumIconUrl = platinumIcon,
                 PlatinumHeld = platinumHeld,
+                MythicHeld = mythicHeld,
             };
 
         // Below completion: the recap card's rounding, capped at 99, and NEVER a word or a
@@ -18260,6 +18262,24 @@ internal static partial class Program
         Equal(null, GameCardText.CompletionSpanText(floor));
         True(!GameCardText.IsComplete(floor));
         Equal("500 G of 500 G", SessionCardText.LifetimeScoreText(floor.Lifetime));
+
+        // 0.55.29 (owner pick C): the server's Mythic names the ring even with add-ons
+        // outstanding — "79%" over "Mythic", the Platinum rule — and the chip says so; a
+        // lower-bound total still cannot unmake the server's verdict; and without the verdict
+        // an Xbox card is exactly what it was.
+        var mythic = Card("Xbox", 45, 57, 100, first, last, stamped: true, mythicHeld: true);
+        var mythicRing = GameCardRing.For(mythic);
+        Equal("79%", mythicRing.Label);
+        Equal("Mythic", mythicRing.GainLabel);
+        True(GameCardText.IsComplete(mythic));
+        Equal("Mythic in 2 years 5 months", GameCardText.CompletionSpanText(mythic));
+        Equal("Mythic", SessionCardText.CompletionLabel("Xbox", false, false, true,
+            mythic.Lifetime, mythicHeld: true));
+        Equal(null, GameCardRing.For(Card("Xbox", 45, 57)).GainLabel);
+        Equal("Complete", GameCardRing.For(Card("Xbox", 57, 57)).GainLabel);
+        // A PlayStation card ignores the flag: the Mythic is Xbox's word.
+        Equal(null, SessionCardText.CompletionLabel("PlayStation", false, false, false,
+            Card("PlayStation", 45, 57).Lifetime, mythicHeld: true));
 
         // An unknown total: no ring, and the bare count rather than "3 of 0".
         True(!GameCardRing.For(Card("Steam", 3, 0)).Shown);
@@ -18628,9 +18648,9 @@ internal static partial class Program
             }
             return count;
         }
-        Equal(16, Count(mainXaml, "Style=\"{StaticResource FilterRadio}\""));
+        Equal(17, Count(mainXaml, "Style=\"{StaticResource FilterRadio}\"")); // 0.55.29: + Required for Mythic
         Equal(4, Count(mainXaml, "GroupName=\"Filter\""));
-        Equal(4, Count(mainXaml, "GroupName=\"XboxFilter\""));
+        Equal(5, Count(mainXaml, "GroupName=\"XboxFilter\"")); // 0.55.29: + Required for Mythic
         Equal(4, Count(mainXaml, "GroupName=\"PsnFilter\""));
         return Task.CompletedTask;
     }
@@ -21734,7 +21754,7 @@ internal static partial class Program
         True(rowTemplate.Contains("PlacementTarget.Tag.Rpcs3.LinkGameCommand", StringComparison.Ordinal));
         True(rowTemplate.Contains("PlacementTarget.Tag.Rpcs3.UnlinkGameCommand", StringComparison.Ordinal));
         Equal(2, rowTemplate.Split("PlacementTarget.DataContext.IsLinked").Length - 1);
-        Equal(2, rowTemplate.Split("FallbackValue=Collapsed").Length - 1);
+        Equal(3, rowTemplate.Split("FallbackValue=Collapsed").Length - 1); // 0.55.29: + the Xbox row's Mythic star
         True(rowTemplate.Contains("Converter={StaticResource InvBoolToVis}, FallbackValue=Collapsed", StringComparison.Ordinal));
         var window = File.ReadAllText(Path.Combine(appRoot, "Views", "Rpcs3LinkWindow.xaml.cs"));
         True(window.Contains("NativeTitleBar.ApplyWhenReady(this);", StringComparison.Ordinal));
@@ -23539,6 +23559,134 @@ internal static partial class Program
             await WaitForConditionAsync(() => xbox.Achievements.Count == 1, "the pane load");
             await WaitForConditionAsync(() => xbox.LastGroupFetch is { IsCompleted: true }, "the no-op fetch task");
             True(cache.TryGetXboxGroupFetch(Xuid, "t1") is null);
+        });
+    });
+
+    // 0.55.29 — the five Mythic surfaces (owner picks from two mock rounds, 24 September 2026),
+    // every one fed by the STORED server group. Deliberate breaks, one at a time: the filter
+    // predicate returning true with no group (leg 2's count); ApplyGroupReport not touching the
+    // row (leg 3); Completes ignoring IsComplete (leg 1).
+    private static Task CheckXboxMythicSurfacesAsync() => RunOnDispatcherAsync(async () =>
+    {
+        // Leg 1: the pure rules.
+        var inProgress = new XboxAchievementGroup("g1", "BaseGame", ["1", "2", "3"], ["1", "2"], false, null);
+        True(XboxMythic.Completes(inProgress, "3"));
+        True(!XboxMythic.Completes(inProgress, "2"));    // already unlocked: not the last one
+        True(!XboxMythic.Completes(inProgress, "9"));    // not a member: add-on content
+        True(!XboxMythic.Completes(null, "3"));           // no server group: never
+        var stillOpen = new XboxAchievementGroup("g1", "BaseGame", ["1", "2", "3"], ["1"], false, null);
+        True(!XboxMythic.Completes(stillOpen, "3"));     // 2 is still locked per the server
+        var awarded = new XboxAchievementGroup("g1", "BaseGame", ["1", "2"], ["1", "2"], true, DateTimeOffset.UtcNow);
+        True(!XboxMythic.Completes(awarded, "2"));       // already awarded: nothing to announce
+        Equal("Mythic 2 / 3 original", XboxMythic.HeaderLine(inProgress));
+        Equal(0.0, XboxMythic.HeaderPercent(new XboxAchievementGroup("g", "BaseGame", [], [], false, null)));
+        True(Math.Abs(XboxMythic.HeaderPercent(inProgress) - 200.0 / 3) < 0.001);
+
+        // Wiring pins: the unlock funnel hands the verdict to the celebration, the card
+        // standing reads the row's star, the XAML binds what the view model exposes.
+        static int Occurrences(string text, string needle) => text.Split(needle).Length - 1;
+        var root = FindRepositoryRoot();
+        var xboxVm = File.ReadAllText(Path.Combine(root, "src", "AchievementTracker.App", "ViewModels", "XboxViewModel.cs"));
+        True(xboxVm.Contains("UnlockCelebrations.Decide(completesGame, \"\", def.RarityPercent, completesMythic)", StringComparison.Ordinal));
+        True(xboxVm.Contains("completesMythic = XboxMythic.Completes(baseGame, def.Id);", StringComparison.Ordinal));
+        var mainVm = File.ReadAllText(Path.Combine(root, "src", "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
+        True(mainVm.Contains("MythicHeld = xboxRow?.HasMythic ?? false,", StringComparison.Ordinal));
+        var mainXaml = File.ReadAllText(Path.Combine(root, "src", "AchievementTracker.App", "MainWindow.xaml"));
+        Equal(1, Occurrences(mainXaml, "CommandParameter=\"Mythic\""));
+        Equal(1, Occurrences(mainXaml, "{Binding MythicLine}"));
+        Equal(1, Occurrences(mainXaml, "{Binding MythicPercent, Mode=OneWay}"));
+        Equal(2, Occurrences(mainXaml, "{Binding HasMythicGroup, Converter={StaticResource BoolToVis}}"));
+        var appXaml = File.ReadAllText(Path.Combine(root, "src", "AchievementTracker.App", "App.xaml"));
+        Equal(1, Occurrences(appXaml, "{Binding HasMythic, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}"));
+
+        await WithCacheAsync(async cache =>
+        {
+            const string Xuid = "42424";
+            static string Achievements(bool grouped) => grouped
+                ? """
+                  {"content":{"achievements":[
+                    {"id":"1","serviceConfigId":"s","name":"One","progressState":"Achieved","groupIds":["g1"],"progression":{"timeUnlocked":"2026-09-01T10:00:00Z"},"rewards":[{"type":"Gamerscore","value":"10"}]},
+                    {"id":"2","serviceConfigId":"s","name":"Two","progressState":"Achieved","groupIds":["g1"],"progression":{"timeUnlocked":"2026-09-02T10:00:00Z"},"rewards":[{"type":"Gamerscore","value":"10"}]},
+                    {"id":"3","serviceConfigId":"s","name":"Three","progressState":"NotStarted","groupIds":[],"progression":{"timeUnlocked":"0001-01-01T00:00:00Z"},"rewards":[{"type":"Gamerscore","value":"10"}]}],
+                   "pagingInfo":{"continuationToken":null,"totalRecords":3},
+                   "completion":[{"titleId":"t3","groups":{"g1":{"groupType":"BaseGame","achievementIds":["1","2"],"unlockedAchievementIds":["1","2"],"isComplete":true,"completedTime":"2026-09-02T10:00:00Z"}}}]},
+                   "code":200}
+                  """
+                : """
+                  {"content":{"achievements":[
+                    {"id":"1","serviceConfigId":"s","name":"One","progressState":"Achieved","progression":{"timeUnlocked":"2026-09-01T10:00:00Z"},"rewards":[{"type":"Gamerscore","value":"10"}]},
+                    {"id":"2","serviceConfigId":"s","name":"Two","progressState":"NotStarted","progression":{"timeUnlocked":"0001-01-01T00:00:00Z"},"rewards":[{"type":"Gamerscore","value":"10"}]},
+                    {"id":"3","serviceConfigId":"s","name":"Three","progressState":"NotStarted","progression":{"timeUnlocked":"0001-01-01T00:00:00Z"},"rewards":[{"type":"Gamerscore","value":"10"}]}],
+                   "pagingInfo":{"continuationToken":null,"totalRecords":3}},"code":200}
+                  """;
+            var handler = new PathRoutedJsonHandler(path =>
+                path.Contains("/x360/", StringComparison.OrdinalIgnoreCase)
+                    ? """{"content":{"achievements":[]},"code":200}"""
+                    : path.Contains("achievements", StringComparison.OrdinalIgnoreCase)
+                        ? Achievements(grouped: path.Contains("/t3", StringComparison.Ordinal))
+                        : """{"content":{"titles":[]},"code":200}""");
+
+            // Stored server groups before the pane opens: t1 awarded, t2 in progress, t3 none yet.
+            var when = new DateTimeOffset(2026, 9, 24, 20, 0, 0, TimeSpan.Zero);
+            cache.UpsertXboxGames(Xuid,
+            [
+                new XboxGame("t1", "Awarded", null, when, 3, 3, 30, 30),
+                new XboxGame("t2", "In progress", null, when, 1, 3, 10, 30),
+                new XboxGame("t3", "Arrives live", null, when, 2, 3, 20, 30),
+            ]);
+            cache.SaveXboxGroupReport(Xuid, GroupReport("t1", XboxGroupReport.SourceXboxLive, when,
+                new XboxAchievementGroup("g1", "BaseGame", ["1", "2"], ["1", "2"], true, when)));
+            cache.SaveXboxGroupReport(Xuid, GroupReport("t2", XboxGroupReport.SourceXboxLive, when,
+                new XboxAchievementGroup("g1", "BaseGame", ["1", "2"], ["1"], false, null),
+                new XboxAchievementGroup("dlc", "Addon", ["3"], [], false, null)));
+
+            var settings = new AppSettings { XboxXuid = Xuid, XboxAutoSyncPaused = true };
+            SettingsStore.SetXboxApiKey(settings, "key");
+            await using var xbox = new XboxViewModel
+            {
+                ClientFactory = _ => new OpenXblClient(new HttpClient(handler), "key",
+                    new XboxRequestScheduler(burstCapacity: 1000, requestsPerHour: 1_000_000)),
+                NowPlayingToastPresenter = static (_, _, _, _) => { },
+            };
+            await xbox.InitializeAsync(settings, cache);
+            await WaitForConditionAsync(() => xbox.Games.Count == 3, "the cached library rows");
+
+            // Leg 2: the row star is the stored verdict; the header and filter follow the group.
+            XboxGameItemViewModel Row(string id) => xbox.Games.Single(g => g.TitleId == id);
+            True(Row("t1").HasMythic);
+            True(!Row("t2").HasMythic);
+            True(!Row("t3").HasMythic);
+            True(!xbox.HasMythicGroup);
+
+            xbox.SelectedGame = Row("t2");
+            await WaitForConditionAsync(() => xbox.Achievements.Count == 3 && xbox.HasMythicGroup, "the in-progress pane");
+            Equal("Mythic 1 / 2 original", xbox.MythicLine);
+            Equal(50.0, xbox.MythicPercent);
+            xbox.SetFilterCommand.Execute(XboxMythic.FilterMode);
+            var shown = xbox.AchievementsView.Cast<AchievementItemViewModel>().Select(a => a.ApiName).OrderBy(a => a).ToList();
+            Equal("1,2", string.Join(",", shown));
+            await WaitForConditionAsync(() => xbox.LastGroupFetch is { IsCompleted: true }, "the no-op fetch");
+            True(!Row("t2").HasMythic); // no live data arrived: nothing changed
+
+            // Deselecting drops the group and returns the hidden radio's filter to All.
+            xbox.SelectedGame = null;
+            True(!xbox.HasMythicGroup);
+            Equal("", xbox.MythicLine);
+            Equal("All", xbox.FilterMode);
+
+            // Leg 3: OpenXBL forwards a live, complete group for t3 — the row's star and the
+            // header appear from the SAME open, through ApplyGroupReport.
+            xbox.SelectedGame = Row("t3");
+            await WaitForConditionAsync(() => xbox.Achievements.Count == 3, "the t3 pane");
+            await WaitForConditionAsync(() => xbox.LastGroupFetch is { IsCompleted: true }, "the OpenXBL group save");
+            await WaitForConditionAsync(() => Row("t3").HasMythic && xbox.HasMythicGroup, "the applied report");
+            Equal("Mythic 2 / 2 original", xbox.MythicLine);
+            True(cache.GetXboxBaseGameGroup(Xuid, "t3")!.IsComplete);
+
+            // The awarded title's header reads complete, and its bar is full.
+            xbox.SelectedGame = Row("t1");
+            await WaitForConditionAsync(() => xbox.Achievements.Count == 3 && xbox.MythicLine == "Mythic 2 / 2 original", "the awarded pane");
+            Equal(100.0, xbox.MythicPercent);
         });
     });
 }

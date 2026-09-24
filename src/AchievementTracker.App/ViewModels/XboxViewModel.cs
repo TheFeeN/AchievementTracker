@@ -236,6 +236,12 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
                 "Locked" => !item.Unlocked,
                 "Unlocked" => item.Unlocked,
                 "Pinned" => item.IsPinned,
+                // 0.55.29 "Required for Mythic" (owner pick B): the server's BaseGame members
+                // by achievement id (an Xbox row's ApiName IS the definition id). With no
+                // group known the radio is hidden, and the predicate shows nothing rather
+                // than everything, so a stale selection cannot pass off the whole list as
+                // "required".
+                XboxMythic.FilterMode => _mythicGroup?.Contains(item.ApiName) ?? false,
                 _ => true,
             };
             // The tag filter ANDs with state and search; pinned rows get no
@@ -342,6 +348,22 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
 
     [ObservableProperty]
     private double completionPercent;
+
+    // The Mythic surfaces (0.55.29): the selected game's BaseGame group as the SERVER last sent
+    // it — null until it has. Feeds the header's second bar, the "Required for Mythic" filter
+    // and nothing else; the game row's star has its own property. Counts are the server's.
+    private XboxAchievementGroup? _mythicGroup;
+
+    /// <summary>True once the server has sent the selected game's BaseGame group.</summary>
+    [ObservableProperty]
+    private bool hasMythicGroup;
+
+    /// <summary>"Mythic 21 / 45 original" — the header's second bar (owner pick A).</summary>
+    [ObservableProperty]
+    private string mythicLine = "";
+
+    [ObservableProperty]
+    private double mythicPercent;
 
     /// <summary>"X: 5 min ago" — when Xbox data was last fetched from OpenXBL (any trigger).</summary>
     [ObservableProperty]
@@ -713,6 +735,14 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         var cache = _cache;
         var source = _groupSource;
         if (cache is null) return;
+        // The caller's context (the pane load runs on the UI thread): a saved report is applied
+        // to the row and the header back there, never from the worker.
+        var ui = SynchronizationContext.Current;
+        void OnUi(Action action)
+        {
+            if (ui is null) action();
+            else ui.Post(_ => action(), null);
+        }
 
         LastGroupFetch = Task.Run(async () =>
         {
@@ -723,6 +753,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
                     cache.SaveXboxGroupReport(accountId, viaOpenXbl);
                     if (viaOpenXbl.SwitchOnNote() is { } openXblNote)
                         DiagnosticLog.Current.WriteNote("Xbox", "Achievements.Groups", openXblNote);
+                    OnUi(() => ApplyGroupReport(titleId, viaOpenXbl));
                 }
 
                 if (source is null) return;
@@ -734,6 +765,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
                 cache.SaveXboxGroupReport(accountId, report);
                 if (report.SwitchOnNote() is { } note)
                     DiagnosticLog.Current.WriteNote("Xbox", "Achievements.Groups", note);
+                OnUi(() => ApplyGroupReport(titleId, report));
             }
             catch (Exception ex) when (ex is XboxApiException or ObjectDisposedException or XboxLiveAuthException)
             {
@@ -745,6 +777,36 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
                 DiagnosticLog.Current.WriteException("Xbox", "Achievements.Groups.Fetch", ex, severity: "Warning");
             }
         });
+    }
+
+    /// <summary>
+    /// A freshly saved group report reaches the two live surfaces (0.55.29): the game row's
+    /// star follows the server's verdict in BOTH directions (the server owns it), and the
+    /// selected game's header bar and filter re-read the group.
+    /// </summary>
+    private void ApplyGroupReport(string titleId, XboxGroupReport report)
+    {
+        var baseGame = report.BaseGame;
+        var row = Games.FirstOrDefault(g => g.TitleId.Equals(titleId, StringComparison.OrdinalIgnoreCase));
+        if (row is not null) row.HasMythic = baseGame?.IsComplete ?? false;
+        if (SelectedGame?.TitleId.Equals(titleId, StringComparison.OrdinalIgnoreCase) == true)
+            SetMythicGroup(baseGame);
+    }
+
+    /// <summary>The selected game's BaseGame group as the header and the filter read it.</summary>
+    private void SetMythicGroup(XboxAchievementGroup? group)
+    {
+        _mythicGroup = group;
+        HasMythicGroup = group is not null;
+        MythicLine = group is null ? "" : XboxMythic.HeaderLine(group);
+        MythicPercent = group is null ? 0 : XboxMythic.HeaderPercent(group);
+        if (FilterMode == XboxMythic.FilterMode)
+        {
+            // The radio it belongs to is hidden without a group: fall back to All rather
+            // than leave an empty list under a filter the user can no longer see.
+            if (group is null) FilterMode = "All";
+            else AchievementsView?.Refresh();
+        }
     }
 
     private bool IsRtaCovering(string titleId) =>
@@ -1428,6 +1490,9 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         var unobtainable = _cache is not null && _settings.XboxXuid is { } flagsXuid
             ? _cache.GetXboxUnobtainableLockedCounts(flagsXuid)
             : new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        // 0.55.29: the rows the server has marked Mythic-complete, one query for the list.
+        var mythicTitles = _cache?.GetXboxMythicTitleIds(_settings.XboxXuid)
+            ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         Games.Clear();
         foreach (var game in games)
         {
@@ -1437,6 +1502,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
             item.HasUnseenContentBatch = unseenBatches.Contains(game.TitleId);
             item.UnobtainableLockedCount =
                 unobtainable.TryGetValue(game.TitleId, out var u) ? u : 0;
+            item.HasMythic = mythicTitles.Contains(game.TitleId);
             Games.Add(item);
         }
 
@@ -1470,6 +1536,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         UnlockedCount = 0;
         TotalCount = 0;
         CompletionPercent = 0;
+        SetMythicGroup(null);
         if (game is null || _client is null || _cache is null)
         {
             var wasBusy = IsBusy;
@@ -1600,6 +1667,11 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
             // it yet; see StartGroupFetch). Runs after the snapshot so its stamp never precedes
             // the definitions it describes.
             StartGroupFetch(accountId, game.TitleId, live: !fromCache, snapshot.Groups);
+            // 0.55.29: the header bar and the filter read the STORED group now; a fetch that
+            // lands later re-applies through ApplyGroupReport.
+            var storedGroup = await Task.Run(() => _cache.GetXboxBaseGameGroup(accountId, game.TitleId));
+            if (!operation.IsCurrent) return;
+            SetMythicGroup(storedGroup);
 
             // 0.54.52 (the sorter's Xbox stage): a fresh "Title Update" batch offers the sorter
             // once the list is painted — the Steam pane's rule since 0.54.42/0.54.44: a durable
@@ -2500,10 +2572,19 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         // gets the same answer. (PlayStation's identical-looking test is CORRECT — its
         // watcher genuinely saves state before raising — so do not "restore symmetry".)
         var completesGame = false;
+        var completesMythic = false;
         try
         {
             if (_cache is not null && _settings.XboxXuid is { Length: > 0 } xuid)
             {
+                // 0.55.29: the Mythic toast, from the SERVER's group and this one unlock —
+                // under-fire only (see XboxMythic.Completes). When the server has sent the
+                // group at all, the unlock also triggers a re-fetch so the star and the card
+                // follow the server's own verdict within seconds.
+                var baseGame = _cache.GetXboxBaseGameGroup(xuid, titleId);
+                completesMythic = XboxMythic.Completes(baseGame, def.Id);
+                if (baseGame is not null) StartGroupFetch(xuid, titleId, live: true, null);
+
                 var unlockedNow = _cache.CountXboxUnlockedIncluding(xuid, titleId, def.Id);
                 // The persisted total, not the row's: a push can arrive before the library
                 // collection has loaded, and an unknown total must not read as complete.
@@ -2566,7 +2647,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         try
         {
             var celebration = UnlockCelebrations.Label(
-                UnlockCelebrations.Decide(completesGame, "", def.RarityPercent),
+                UnlockCelebrations.Decide(completesGame, "", def.RarityPercent, completesMythic),
                 def.RarityPercent);
             var description = def.Gamerscore > 0 ? $"{def.Description}  (+{def.Gamerscore} G)" : def.Description;
             Views.NotificationWindow.ShowUnlock(new UnlockedAchievement(

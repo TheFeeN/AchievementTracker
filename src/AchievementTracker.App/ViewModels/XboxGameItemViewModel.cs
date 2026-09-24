@@ -105,6 +105,14 @@ public partial class XboxGameItemViewModel : ObservableObject
         (DefinitionsComplete && AchievementTotal == 0 && ScoreTotal > 0 && ScoreEarned == ScoreTotal);
 
     /// <summary>
+    /// Xbox's server has marked this game's Mythic complete (0.55.29): the green star beside
+    /// the tick (mock pick A). Read from <c>xbox_achievement_groups</c>, never inferred from
+    /// the counts above, and deliberately NOT monotonic — the server owns the verdict.
+    /// </summary>
+    [ObservableProperty]
+    private bool hasMythic;
+
+    /// <summary>
     /// Titles reporting no achievements and no Gamerscore (apps, demos). Gated on the
     /// definitions flag so "we could not read the list" is never mistaken for "there is no
     /// list": this drives a 40% opacity trigger, the "only games with achievements" filter and

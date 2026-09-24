@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.28`, 24 September 2026.**
+**Latest build: `0.55.29`, 24 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,18 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.29`) **The Mythic achievement's screens, ready for when Xbox switches it on**
+
+  Built on the groundwork below and invisible until Microsoft's servers start sending the
+  group data. When they do: a green star appears beside the 100% tick on any Xbox game whose
+  Mythic the server has awarded; the game's header gains a thinner second bar, "Mythic 21 /
+  45 original", counting only the original game's achievements as Xbox counts them; a
+  "Required for Mythic" filter appears beside Pinned, showing just those achievements; the
+  game and recap cards say "Mythic" under the ring once it is earned, even with add-on
+  achievements still to do; and the unlock that finishes the original set pops up as "MYTHIC
+  ACHIEVEMENT EARNED!", ahead of the usual 100% message. Every one of these reads Microsoft's
+  own verdict, never the app's count. Nothing changes for Steam, PlayStation or RPCS3.
 
 - (`0.55.28`) **Groundwork for Xbox's coming "Mythic" achievement, nothing visible yet**
 

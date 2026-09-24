@@ -3180,6 +3180,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             PlatformLabel = standing.PlatformLabel,
             PlatinumIconUrl = standing.PlatinumIconUrl,
             PlatinumHeld = standing.PlatinumHeld,
+            MythicHeld = standing.MythicHeld,
         };
     }
 
@@ -3194,6 +3195,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             PlatformLabel = standing.PlatformLabel,
             PlatinumIconUrl = standing.PlatinumIconUrl,
             PlatinumHeld = standing.PlatinumHeld,
+            MythicHeld = standing.MythicHeld,
         };
     }
 
@@ -3211,7 +3213,11 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         bool CompletionIsLowerBound,
         string? PlatformLabel,
         string? PlatinumIconUrl,
-        bool PlatinumHeld);
+        bool PlatinumHeld)
+    {
+        /// <summary>Xbox's server verdict on the game's Mythic (0.55.29); false everywhere else.</summary>
+        public bool MythicHeld { get; init; }
+    }
 
     private GameStanding StandingFor(string platform, string? key, string? gameName)
     {
@@ -3261,7 +3267,11 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                     // the ring can be withheld. A row we cannot find claims nothing either way.
                     CompletionIsLowerBound: xboxRow is { DefinitionsComplete: false },
                     PlatformLabel: XboxGenerationLabel(key, xboxRow),
-                    PlatinumIconUrl: null, PlatinumHeld: false);
+                    PlatinumIconUrl: null, PlatinumHeld: false)
+                {
+                    // The row's star is the server's verdict, already loaded with the list.
+                    MythicHeld = xboxRow?.HasMythic ?? false,
+                };
             case "RPCS3":
                 // No player name (an emulator profile is a folder), the set's own icon as the
                 // art, and the platinum's icon from the set's folder (0.55.20).

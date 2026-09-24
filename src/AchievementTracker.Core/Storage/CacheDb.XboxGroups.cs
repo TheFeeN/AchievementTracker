@@ -150,6 +150,33 @@ public sealed partial class CacheDb
     }
 
     /// <summary>
+    /// The titles whose FIRST BaseGame group the server has marked complete — the library
+    /// rows that show the Mythic star (0.55.29). One query for the whole list.
+    /// </summary>
+    public IReadOnlySet<string> GetXboxMythicTitleIds(string? accountId)
+    {
+        var titles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrEmpty(accountId)) return titles;
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT g.title_id
+            FROM xbox_achievement_groups g
+            WHERE g.account_id = $account AND g.is_complete = 1
+              AND g.group_type = $type COLLATE NOCASE
+              AND g.ordinal = (
+                  SELECT MIN(ordinal) FROM xbox_achievement_groups
+                  WHERE account_id = g.account_id AND title_id = g.title_id
+                    AND group_type = $type COLLATE NOCASE)
+            """;
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$type", XboxAchievementGroup.BaseGameType);
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read()) titles.Add(reader.GetString(0));
+        return titles;
+    }
+
+    /// <summary>
     /// The stored BaseGame group for a title (the first in server order), or null when the
     /// server has sent none. The ONLY read a Mythic surface may build on.
     /// </summary>

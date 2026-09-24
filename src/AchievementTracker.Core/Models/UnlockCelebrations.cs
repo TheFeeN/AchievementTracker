@@ -6,6 +6,8 @@ public enum UnlockCelebrationKind
     GameComplete,
     Platinum,
     UltraRare,
+    /// <summary>The unlock that completes an Xbox game's BaseGame group (0.55.29).</summary>
+    Mythic,
 }
 
 /// <summary>
@@ -53,10 +55,15 @@ public static class UnlockCelebrations
         return unlocked.Count >= live.Count;
     }
 
-    /// <summary>Priority: completing the game outranks a platinum outranks rarity.</summary>
+    /// <summary>
+    /// Priority: a Mythic outranks completing the game outranks a platinum outranks rarity.
+    /// The Mythic rank is the owner's pick (24 September 2026): when one unlock finishes both
+    /// the original set and everything, the Mythic names the toast.
+    /// </summary>
     public static UnlockCelebrationKind Decide(
-        bool completesGame, string trophyTier, double? rarityPercent)
+        bool completesGame, string trophyTier, double? rarityPercent, bool completesMythic = false)
     {
+        if (completesMythic) return UnlockCelebrationKind.Mythic;
         if (completesGame) return UnlockCelebrationKind.GameComplete;
         if (trophyTier.Equals("platinum", StringComparison.OrdinalIgnoreCase))
             return UnlockCelebrationKind.Platinum;
@@ -69,6 +76,7 @@ public static class UnlockCelebrations
     /// <summary>Replacement toast header for the celebration; empty means a normal toast.</summary>
     public static string Label(UnlockCelebrationKind kind, double? rarityPercent) => kind switch
     {
+        UnlockCelebrationKind.Mythic => "⭐ MYTHIC ACHIEVEMENT EARNED!",
         UnlockCelebrationKind.GameComplete => "🏆 100% COMPLETED!",
         UnlockCelebrationKind.Platinum => "💎 PLATINUM TROPHY EARNED!",
         UnlockCelebrationKind.UltraRare => rarityPercent is { } rarity
