@@ -464,6 +464,7 @@ internal static partial class Program
             ("Re-saving an unchanged credential keeps its stored bytes, so a Save that only re-applies the boxes changes nothing", CheckUnchangedCredentialKeepsItsBytesAsync),
             ("Xbox progress reads the requirement's rule: a par time is lower-is-better and a many-part achievement counts parts met", CheckXboxProgressRuleAsync),
             ("The recap card's all-time tiles shrink to fit rather than run off the card", CheckRecapCardTilesFitAsync),
+            ("A recap card whose name wraps still ends inside the card: the name gives ground until the first-unlock line fits", CheckRecapCardKeepsItsLastLineAsync),
             ("A completion span is bookended honestly, and a platinum ends its own run", CheckUnlockSpanBookendsAsync),
             ("An interrupted session resumes instead of ending", CheckSessionResumeAsync),
             ("A resumed session excludes the time nothing was running", CheckSessionResumeDurationAsync),
@@ -23072,6 +23073,115 @@ internal static partial class Program
                 .TransformBounds(new System.Windows.Rect(0, 0, tiles.ActualWidth, tiles.ActualHeight));
             True(bounds.Right <= 1200 - 52 + 0.5);
             True(bounds.Right > 400 + 52);
+        });
+    }
+
+    // 0.55.31 — owner-reported 24 September 2026 on "Vampire Crawlers: The Turbo Wildcard
+    // from Vampire Survivors": the name wrapped to a second line and the fixed 675px card ran
+    // out at the bottom — "First unlock 16 September 2026" was cut through. The two-line size
+    // ceiling (44px, 2 August 2026) was an ESTIMATE of what the column below could spare, and
+    // the column has grown since (the first-unlock line, the completion chip, the milestone
+    // banner). The template now measures: once filled, the content column is measured at the
+    // card's width and gives ground in order — the name down to 36, the vertical gaps down to
+    // half, the name down to its floor, and only then its second line — until the column fits
+    // the card's height. Proven red during the build: without the fit the first leg's last
+    // line passed the margin (run 1); with the name lever alone the heaviest leg still
+    // overflowed and its banner sat on the divider (run 5).
+    // Deliberate breaks: skip FitToCardHeight in Populate; or skip the gap lever.
+    private static Task CheckRecapCardKeepsItsLastLineAsync()
+    {
+        return RunOnStaAsync(() =>
+        {
+            static AchievementTracker.App.Views.SessionCardTemplate Template()
+            {
+                var template = new AchievementTracker.App.Views.SessionCardTemplate();
+                foreach (var key in new[]
+                {
+                    "BgDark", "BgPanel", "BgItem", "TextPrimary", "TextMuted",
+                    "Accent", "AccentVivid", "CardArtVeil",
+                })
+                {
+                    template.Resources[key] = System.Windows.Media.Brushes.Gray;
+                }
+                return template;
+            }
+
+            static void Layout(AchievementTracker.App.Views.SessionCardTemplate template)
+            {
+                template.Measure(new System.Windows.Size(1200, 675));
+                template.Arrange(new System.Windows.Rect(0, 0, 1200, 675));
+                template.UpdateLayout();
+            }
+
+            static System.Windows.Rect Bounds(
+                System.Windows.FrameworkElement element, System.Windows.FrameworkElement root) =>
+                element.TransformToAncestor(root).TransformBounds(
+                    new System.Windows.Rect(0, 0, element.ActualWidth, element.ActualHeight));
+
+            const double Bottom = 675 - 44;
+            var started = new DateTimeOffset(2026, 9, 24, 19, 0, 0, TimeSpan.Zero);
+            var firstAt = new DateTimeOffset(2026, 9, 16, 20, 0, 0, TimeSpan.Zero);
+            var recap = new SessionRecap("Xbox",
+                "Vampire Crawlers: The Turbo Wildcard from Vampire Survivors",
+                started, started.AddHours(3), 32, 215, 35.4, 55.3)
+            {
+                Duration = TimeSpan.FromMinutes(170),
+            };
+
+            // His card: the name wraps, the first-unlock line must still end inside the
+            // margin, and the ring keeps its full height.
+            var template = Template();
+            template.Populate(new SessionCardData(recap, "Th3 FeeN",
+                new SessionCardLifetime(89, 161, 540, 1000, 214, firstAt), null, false), null);
+            Layout(template);
+            var name = Bounds(template.GameNameText, template);
+            True(name.Height > template.GameNameText.FontSize * 1.5);
+            Equal(System.Windows.Visibility.Visible, template.FirstUnlockText.Visibility);
+            var first = Bounds(template.FirstUnlockText, template);
+            True(first.Bottom <= Bottom + 0.5);
+            True(first.Top > name.Bottom);
+            var ring = Bounds(template.RingHost, template);
+            Equal(196.0, ring.Height);
+            True(ring.Bottom <= Bottom + 0.5);
+            // The ring does not sit ON the divider either (it did on the first cut of the fit).
+            True(Bounds(template.LifetimeDivider, template).Top - ring.Bottom >= 12 - 0.5);
+
+            // The heaviest card the template can draw: the same wrapped name, a milestone
+            // banner under the headline and a completion chip above the last line.
+            var heavy = new SessionCardData(
+                recap with { UnlocksEarned = 104, CompletionAfter = 100, GroupsCompleted = ["Base game"] },
+                "Th3 FeeN",
+                new SessionCardLifetime(161, 161, 1000, 1000, 214, firstAt)
+                {
+                    LastUnlockAt = started.AddHours(3),
+                    UnlockStampsComplete = true,
+                },
+                null, false);
+            template = Template();
+            template.Populate(heavy, null);
+            Layout(template);
+            Equal(System.Windows.Visibility.Visible, template.PlatinumBanner.Visibility);
+            Equal(System.Windows.Visibility.Visible, template.CompletionSpanChip.Visibility);
+            first = Bounds(template.FirstUnlockText, template);
+            True(first.Bottom <= Bottom + 0.5);
+            True(template.GameNameText.FontSize >= AchievementTracker.App.Views.SessionCardTemplate.MinNameFontSize);
+            True(Bounds(template.RingHost, template).Bottom <= Bottom + 0.5);
+            // The gaps tightened rather than the name losing its second line…
+            name = Bounds(template.GameNameText, template);
+            True(name.Height > template.GameNameText.FontSize * 1.5);
+            // …and the session block (the banner is its lowest element) keeps clear of the
+            // divider by at least half the design gap: the spacer has no slack on this card.
+            var banner = Bounds(template.PlatinumBanner, template);
+            var divider = Bounds(template.LifetimeDivider, template);
+            True(divider.Top - banner.Bottom >= 12 - 0.5);
+
+            // A short name is untouched by the fit: the full size, one line, no trimming.
+            template = Template();
+            template.Populate(new SessionCardData(recap with { GameName = "Destiny" }, "Th3 FeeN",
+                new SessionCardLifetime(89, 161, 540, 1000, 214, firstAt), null, false), null);
+            Layout(template);
+            Equal(AchievementTracker.App.Views.SessionCardTemplate.MaxNameFontSize, template.GameNameText.FontSize);
+            True(Bounds(template.FirstUnlockText, template).Bottom <= Bottom + 0.5);
         });
     }
 

@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.30`, 24 September 2026.**
+**Latest build: `0.55.31`, 24 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,15 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.31`) **A recap card with a long game name no longer loses its last line**
+
+  A name that wrapped onto a second line ("Vampire Crawlers: The Turbo Wildcard from
+  Vampire Survivors") pushed the card's content past its bottom edge, cutting the "First
+  unlock" line in half. The card now measures itself once filled and gives ground in order:
+  the name shrinks a little, then the vertical spacing tightens, then the name shrinks
+  further, and only on a card that still cannot fit does the name trim to one line. The
+  session block also keeps a small gap above the divider instead of sitting on it.
 
 - (`0.55.30`) **Housekeeping, no change in behaviour**
 

@@ -46,12 +46,17 @@
             <Image x:Name="ArtImage" Stretch="Uniform" Margin="34" />
         </Grid>
 
-        <Grid Grid.Column="1" Margin="52,44,52,44">
+        <!-- Named so Populate can MEASURE it (FitToCardHeight, 0.55.31): the column's
+             natural height against the card's, with the name giving ground until it fits. -->
+        <Grid x:Name="ContentColumn" Grid.Column="1" Margin="52,44,52,44">
             <!-- The session block is Auto, NOT star, and the slack lives in a spacer row of
                  its own. As a star row it was whatever space the rows above left over, so a
                  game name that wrapped to a second line squeezed it below the ring's 196px
                  and cropped the ring (owner-reported 2 August 2026). Auto means the block
-                 always gets its natural height and any spare space goes to the spacer. -->
+                 always gets its natural height and any spare space goes to the spacer — and
+                 when there is NO spare space the column overflows the card at its BOTTOM
+                 instead, which is what cut the first-unlock line on 24 September 2026. The
+                 measured fit in Populate is what now keeps the column inside the card. -->
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
@@ -65,20 +70,28 @@
             <TextBlock x:Name="AttributionText" Grid.Row="0" FontSize="24"
                        Foreground="{DynamicResource TextMuted}" />
 
-            <!-- The size is chosen in Populate to fit the name in at most two lines; the
+            <!-- The size is chosen in Populate to fit the name in at most two lines, then
+                 shrunk further if the column below still overflows the card (0.55.31); the
                  trimming below is only the last-resort guard for a name that will not fit
                  even at the smallest size. MaxHeight must clear TWO lines at the largest
                  size — set just under it, the block trimmed to one line instead of
-                 wrapping (owner-reported 2 Aug 2026 on "Minecraft: PlayStation®5 Edition"). -->
+                 wrapping (owner-reported 2 Aug 2026 on "Minecraft: PlayStation®5 Edition").
+                 Populate lowers it to ONE line only when the floor size still overflows. -->
             <TextBlock x:Name="GameNameText" Grid.Row="1" FontWeight="SemiBold"
                        Margin="0,10,0,0" TextWrapping="Wrap" MaxHeight="130"
                        TextTrimming="CharacterEllipsis"
                        Foreground="{DynamicResource TextPrimary}" />
 
-            <Border Grid.Row="2" Height="1" Margin="0,26,0,0" HorizontalAlignment="Stretch"
-                    Background="{DynamicResource BgItem}" />
+            <!-- The vertical gaps below are the DESIGN values. FitToCardHeight scales the named
+                 ones down (never below half) on a card that would otherwise overflow, so a
+                 crowded card tightens rather than losing a line (0.55.31). The session block's
+                 bottom margin is the floor of its distance from the divider once the spacer
+                 row has no slack left — without it the ring, or a milestone banner, sat on
+                 the line. -->
+            <Border x:Name="SessionDivider" Grid.Row="2" Height="1" Margin="0,26,0,0"
+                    HorizontalAlignment="Stretch" Background="{DynamicResource BgItem}" />
 
-            <Grid Grid.Row="3" Margin="0,30,0,0" VerticalAlignment="Top">
+            <Grid x:Name="SessionBlock" Grid.Row="3" Margin="0,30,0,24" VerticalAlignment="Top">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
@@ -139,8 +152,8 @@
                 </Grid>
             </Grid>
 
-            <Border Grid.Row="5" Height="1" Margin="0,0,0,26" HorizontalAlignment="Stretch"
-                    Background="{DynamicResource BgItem}" />
+            <Border x:Name="LifetimeDivider" Grid.Row="5" Height="1" Margin="0,0,0,26"
+                    HorizontalAlignment="Stretch" Background="{DynamicResource BgItem}" />
 
             <StackPanel Grid.Row="6">
                 <TextBlock Text="All time" FontSize="22" Margin="0,0,0,14"

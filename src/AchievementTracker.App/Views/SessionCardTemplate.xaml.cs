@@ -64,12 +64,44 @@ public sealed partial class SessionCardTemplate : UserControl
     /// The largest size a name is allowed once it needs a SECOND line.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// The card is a fixed 675px tall and the layout below the name is not compressible —
     /// the ring alone is 196px. A second line at the full 52px cost about 70px and pushed
     /// the session block past the bottom edge, which cropped the ring (owner-reported
     /// 2 August 2026). Wrapping is still allowed; it just has to pay for itself.
+    /// </para>
+    /// <para>
+    /// This is the STARTING point for a wrapped name, not the guarantee. It was chosen as
+    /// an estimate of what the column could spare, and the column grew after it (the
+    /// first-unlock line, the completion chip, the milestone banner) until two lines at 44
+    /// pushed the last line off the card (owner-reported 24 September 2026, "Vampire
+    /// Crawlers: The Turbo Wildcard from Vampire Survivors"). <see cref="FitToCardHeight"/>
+    /// now measures the filled column and shrinks the name until it fits.
+    /// </para>
     /// </remarks>
     public const double MaxWrappedNameFontSize = 44;
+
+    /// <summary>
+    /// The width the content column is measured at: the card less the art panel. The
+    /// column's own margins come off inside the measure, leaving <see cref="NameWidth"/>.
+    /// </summary>
+    public const double ContentColumnWidth = CardWidth - 400;
+
+    /// <summary>
+    /// The name size the fit protects before it starts tightening the gaps: above it, the
+    /// name alone gives ground; below it, the gaps go first, so a crowded card reads as a
+    /// tighter card rather than a small-named one.
+    /// </summary>
+    public const double ComfortableNameFontSize = 36;
+
+    /// <summary>How far the vertical gaps may tighten: half their design values, never less.</summary>
+    public const double MinGapScale = 0.5;
+
+    /// <summary>The name block's MaxHeight as the XAML sets it — two lines at the largest size.</summary>
+    private readonly double _nameMaxHeight;
+
+    /// <summary>The gaps the fit may tighten, with their design margins.</summary>
+    private readonly (FrameworkElement Element, Thickness Design)[] _gaps;
 
     /// <summary>
     /// The headline's width and size range. The width is the content column less the
@@ -163,7 +195,20 @@ public sealed partial class SessionCardTemplate : UserControl
             MaxTextWidth = width,
         }.Height;
 
-    public SessionCardTemplate() => InitializeComponent();
+    public SessionCardTemplate()
+    {
+        InitializeComponent();
+        _nameMaxHeight = GameNameText.MaxHeight;
+        _gaps =
+        [
+            (SessionDivider, SessionDivider.Margin),
+            (SessionBlock, SessionBlock.Margin),
+            (PlatinumBanner, PlatinumBanner.Margin),
+            (LifetimeDivider, LifetimeDivider.Margin),
+            (CompletionSpanChip, CompletionSpanChip.Margin),
+            (FirstUnlockText, FirstUnlockText.Margin),
+        ];
+    }
 
     /// <summary>Fills the template in. Every optional line is removed, never blanked.</summary>
     /// <param name="art">
@@ -234,6 +279,103 @@ public sealed partial class SessionCardTemplate : UserControl
         var firstUnlock = SessionCardText.FirstUnlockText(data.Lifetime);
         FirstUnlockText.Text = firstUnlock ?? "";
         FirstUnlockText.Visibility = firstUnlock is null ? Visibility.Collapsed : Visibility.Visible;
+
+        FitToCardHeight();
+    }
+
+    /// <summary>
+    /// Keeps the filled content column inside the card's height (0.55.31). Four levers, in
+    /// order, each two points or a tenth at a time until the column's natural height fits:
+    /// the name shrinks from the size <see cref="FitGameNameSize"/> chose down to
+    /// <see cref="ComfortableNameFontSize"/>; the vertical gaps tighten down to
+    /// <see cref="MinGapScale"/>; the name goes on down to <see cref="MinNameFontSize"/>; and
+    /// at that floor it gives up its second line rather than the card's last.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Measured rather than budgeted on purpose. The two-line ceiling was a budget, and it
+    /// went stale the moment the column gained a line (owner-reported 24 September 2026:
+    /// the name wrapped, and "First unlock 16 September 2026" was cut through at the bottom
+    /// edge). Measuring the column as filled — banner, chip, first-unlock line and all —
+    /// cannot go stale the same way, because it asks the layout what it needs instead of
+    /// assuming.
+    /// </para>
+    /// <para>
+    /// The column is measured at an unbounded height so its star spacer collapses to nothing
+    /// and the desired height is the content's own; the margins are inside that figure, so
+    /// the comparison is against the whole card height. The template is measured again by
+    /// the renderer afterwards, at the card's real size, which is the layout that ships.
+    /// </para>
+    /// </remarks>
+    private void FitToCardHeight()
+    {
+        GameNameText.MaxHeight = _nameMaxHeight;
+        var gapScale = 1.0;
+        ApplyGapScale(gapScale);
+        while (!ColumnFits())
+        {
+            if (GameNameText.FontSize - 2 >= ComfortableNameFontSize)
+            {
+                GameNameText.FontSize -= 2;
+            }
+            else if (gapScale - 0.1 >= MinGapScale - 0.001)
+            {
+                gapScale = Math.Round(gapScale - 0.1, 1);
+                ApplyGapScale(gapScale);
+            }
+            else if (GameNameText.FontSize - 2 >= MinNameFontSize)
+            {
+                GameNameText.FontSize -= 2;
+            }
+            else
+            {
+                // Everything has given what it can: the second line goes, and the XAML's
+                // trimming ellipsises the one that stays. A trimmed name is a smaller loss
+                // than a cut card.
+                var typeface = new Typeface(
+                    new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+                GameNameText.MaxHeight = SingleLineHeight(typeface, GameNameText.FontSize) + 0.5;
+                return;
+            }
+        }
+    }
+
+    /// <summary>Scales the top and bottom of every tightenable gap; the sides never move.</summary>
+    private void ApplyGapScale(double scale)
+    {
+        foreach (var (element, design) in _gaps)
+        {
+            element.Margin = new Thickness(
+                design.Left, Math.Round(design.Top * scale), design.Right, Math.Round(design.Bottom * scale));
+        }
+    }
+
+    /// <summary>
+    /// Whether the content column, as currently filled and sized, fits the card's height.
+    /// </summary>
+    /// <remarks>
+    /// Invalidated by hand from each changed element up to the column: off-tree there is no
+    /// layout pass to carry a dirty measure up through the panels, so Measure would hand back
+    /// the cached answer and every size would "overflow" identically — the first cut of the
+    /// fit did exactly that and trimmed every wrapped name to one line.
+    /// </remarks>
+    private bool ColumnFits()
+    {
+        InvalidateUpToColumn(GameNameText);
+        foreach (var (element, _) in _gaps) InvalidateUpToColumn(element);
+        ContentColumn.Measure(new Size(ContentColumnWidth, double.PositiveInfinity));
+        return ContentColumn.DesiredSize.Height <= CardHeight + 0.5;
+    }
+
+    private void InvalidateUpToColumn(FrameworkElement element)
+    {
+        DependencyObject? current = element;
+        while (current is UIElement ui)
+        {
+            ui.InvalidateMeasure();
+            if (ReferenceEquals(current, ContentColumn)) return;
+            current = VisualTreeHelper.GetParent(current);
+        }
     }
 
     /// <summary>
