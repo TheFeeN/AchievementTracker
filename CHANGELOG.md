@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.29`, 24 September 2026.**
+**Latest build: `0.55.30`, 24 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,11 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.30`) **Housekeeping, no change in behaviour**
+
+  The in-app what's new now lists the two Mythic builds below (`0.55.28` and `0.55.29`).
+  Nothing else changed in this build.
 
 - (`0.55.29`) **The Mythic achievement's screens, ready for when Xbox switches it on**
 

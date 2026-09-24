@@ -164,6 +164,26 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.55.28–0.55.29 — the two lines the owner approved at the 0.55.30 publish build
+        // (24 September 2026, "Add both lines"); trimmed to the 160-character limit.
+        new ReleaseNote(
+            "0.55.29",
+            new DateOnly(2026, 9, 24),
+            Features:
+            [
+                new NoteItem("Ready for Xbox's Mythic achievement: row star, original-game bar, Required for Mythic filter, card word and toast. Nothing shows until Xbox turns it on.", InTesting: true),
+            ],
+            Fixes: [],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.28",
+            new DateOnly(2026, 9, 24),
+            Features:
+            [
+                new NoteItem("Groundwork for Xbox's Mythic achievement: the app asks Xbox Live for the group data and keeps it. Nothing visible yet.", InTesting: true),
+            ],
+            Fixes: [],
+            Improvements: []),
         // 0.55.22–0.55.26 — the five lines the owner approved at the 0.55.27 publish build
         // (23 September 2026, "Add all five lines"); each build had shipped without one.
         new ReleaseNote(
