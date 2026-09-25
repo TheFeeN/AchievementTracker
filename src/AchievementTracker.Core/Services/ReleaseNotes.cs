@@ -164,6 +164,26 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.55.31–0.55.32 — the two lines the owner approved at the 0.55.33 publish build
+        // (25 September 2026, "add both lines"); trimmed to the 160-character limit.
+        new ReleaseNote(
+            "0.55.32",
+            new DateOnly(2026, 9, 25),
+            Features:
+            [
+                new NoteItem("Start with Windows can wait 1 to 5 minutes before the app starts, idle in the tray, so the rest of your sign-in gets a head start. Manual launches never wait.", InTesting: true),
+            ],
+            Fixes: [],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.31",
+            new DateOnly(2026, 9, 24),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("A recap card with a long game name no longer cuts off its last line: the card measures itself and makes room before trimming anything.", InTesting: true),
+            ],
+            Improvements: []),
         // 0.55.28–0.55.29 — the two lines the owner approved at the 0.55.30 publish build
         // (24 September 2026, "Add both lines"); trimmed to the 160-character limit.
         new ReleaseNote(
