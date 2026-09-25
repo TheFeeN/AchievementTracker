@@ -33,6 +33,7 @@ public static class SettingsChange
         nameof(AppSettings.AccentColor),
         nameof(AppSettings.BackgroundColor),
         nameof(AppSettings.StartWithWindows),
+        nameof(AppSettings.StartupDelayMinutes),
         nameof(AppSettings.CloseToTray),
         nameof(AppSettings.HideUnconfiguredPlatforms),
         nameof(AppSettings.UpdateFolder),

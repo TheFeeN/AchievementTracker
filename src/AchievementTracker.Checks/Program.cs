@@ -455,6 +455,7 @@ internal static partial class Program
             ("The Xbox sorter opens from a header, the game row and the automatic offer, plans from the twin's store list, applies on Confirm and ranks the list", CheckXboxDlcSorterSurfacesAsync),
             ("The achievement lists virtualise their rows when grouped, recycle containers, share one row menu, and time their paints", CheckAchievementListsVirtualiseWhenGroupedAsync),
             ("Start with Windows is a published build's own path under the user's Run key, healed at launch, removed when off, and untouched by a Debug build", CheckStartWithWindowsAsync),
+            ("A start-up delay rides the Run value, is read only from a sign-in launch, waits idle until it ends or the window is asked for, and is chosen under the box", CheckStartupDelayAsync),
             ("The tray icon is added on the window's handle, opens on a click and shows Open, Sync now and Exit; the X hides only while the option is on; a sign-in launch starts hidden", CheckSystemTrayAsync),
             ("The Updates folder offers the newest build there that is newer than this one, from a zip or an unzipped folder, verifies it against SHA256.txt, and hands off to a script that keeps the old exe", CheckUpdateFolderAsync),
             ("Choosing or clearing the Updates folder looks for the Update button at once", CheckUpdateFolderChangeRefreshesOfferAsync),
@@ -19917,7 +19918,7 @@ internal static partial class Program
         // rewrites the published build's choice.
         var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
         var mainViewModel = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"));
-        True(mainViewModel.Contains("WindowsStartup.Apply(_settings.StartWithWindows);", StringComparison.Ordinal));
+        True(mainViewModel.Contains("WindowsStartup.Apply(_settings.StartWithWindows, _settings.StartupDelayMinutes);", StringComparison.Ordinal));
         var settingsXaml = File.ReadAllText(Path.Combine(appRoot, "Views", "SettingsPanel.xaml"));
         Equal(1, System.Text.RegularExpressions.Regex.Matches(settingsXaml, "x:Name=\"StartWithWindowsBox\"").Count);
         True(settingsXaml.Contains("x:Name=\"StartWithWindowsNote\" Visibility=\"Collapsed\"", StringComparison.Ordinal));
@@ -19928,9 +19929,152 @@ internal static partial class Program
         True(settingsCode.Contains("StartWithWindowsBox.IsChecked = settings.StartWithWindows;", StringComparison.Ordinal));
         True(settingsCode.Contains("if (!WindowsStartup.IsPublishedBuild)", StringComparison.Ordinal));
         True(settingsCode.Contains("StartWithWindowsBox.IsEnabled = false;", StringComparison.Ordinal));
-        True(settingsCode.Contains("if (WindowsStartup.IsPublishedBuild)\r\n            _settings.StartWithWindows = StartWithWindowsBox.IsChecked == true;", StringComparison.Ordinal)
-            || settingsCode.Contains("if (WindowsStartup.IsPublishedBuild)\n            _settings.StartWithWindows = StartWithWindowsBox.IsChecked == true;", StringComparison.Ordinal));
+        True(settingsCode.Contains("if (WindowsStartup.IsPublishedBuild)\r\n        {\r\n            _settings.StartWithWindows = StartWithWindowsBox.IsChecked == true;", StringComparison.Ordinal)
+            || settingsCode.Contains("if (WindowsStartup.IsPublishedBuild)\n        {\n            _settings.StartWithWindows = StartWithWindowsBox.IsChecked == true;", StringComparison.Ordinal));
         return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// The start-up delay (0.55.32, owner request 25 September 2026). The minutes ride the
+    /// Run value after the tray switch and heal like the path; only a launch carrying the
+    /// tray switch reads them; the wait runs to its end or is cut short when the window is
+    /// asked for, and either way the start-up follows; the Settings tab offers Off to 5 min
+    /// under the Start with Windows box, enabled only while the box is ticked on a
+    /// published build.
+    /// </summary>
+    private static async Task CheckStartupDelayAsync()
+    {
+        // The setting: default Off, survives a round trip, clamped to the option's range.
+        True(JsonSerializer.Deserialize<AppSettings>("{}")?.StartupDelayMinutes == 0);
+        Equal(3, JsonSerializer.Deserialize<AppSettings>(
+            JsonSerializer.Serialize(new AppSettings { StartupDelayMinutes = 3 }))?.StartupDelayMinutes ?? -1);
+        Equal(0, AppSettings.ClampStartupDelayMinutes(-1));
+        Equal(5, AppSettings.ClampStartupDelayMinutes(9));
+        Equal(4, AppSettings.ClampStartupDelayMinutes(4));
+        True(SettingsChange.AppOnlyFields.Contains(nameof(AppSettings.StartupDelayMinutes)));
+
+        // The Run value: the tray switch alone at Off, the delay switch and its minutes otherwise.
+        const string exe = @"C:\Games\AchievementTracker\AchievementTracker.App.exe";
+        var plain = AchievementTracker.App.WindowsStartup.CommandFor(exe);
+        var delayed = AchievementTracker.App.WindowsStartup.CommandFor(exe, 3);
+        Equal(plain, AchievementTracker.App.WindowsStartup.CommandFor(exe, 0));
+        Equal("\"" + exe + "\" --tray --startup-delay 3", delayed);
+        Equal("\"" + exe + "\" --tray --startup-delay 5", AchievementTracker.App.WindowsStartup.CommandFor(exe, 12));
+        // The heal: a value without the wait is rewritten when a wait is chosen, left alone
+        // when it already matches, and rewritten back to the plain form at Off.
+        var heal = AchievementTracker.App.WindowsStartup.Plan(true, true, plain, exe, 3);
+        Equal(AchievementTracker.App.WindowsStartup.Step.Write, heal.Step);
+        Equal(delayed, heal.Command);
+        Equal(AchievementTracker.App.WindowsStartup.Step.None,
+            AchievementTracker.App.WindowsStartup.Plan(true, true, delayed, exe, 3).Step);
+        var drop = AchievementTracker.App.WindowsStartup.Plan(true, true, delayed, exe, 0);
+        Equal(AchievementTracker.App.WindowsStartup.Step.Write, drop.Step);
+        Equal(plain, drop.Command);
+        Equal(AchievementTracker.App.WindowsStartup.Step.None,
+            AchievementTracker.App.WindowsStartup.Plan(true, false, plain, exe, 3).Step);
+        var saved = AchievementTracker.App.WindowsStartup.Store;
+        try
+        {
+            var store = new MemoryRunValueStore();
+            AchievementTracker.App.WindowsStartup.Store = store;
+            AchievementTracker.App.WindowsStartup.Apply(true, 3, publishedBuild: true, exePath: exe);
+            Equal(delayed, store.Read());
+            AchievementTracker.App.WindowsStartup.Apply(true, 3, publishedBuild: true, exePath: exe);
+            Equal(1, store.Writes);
+            AchievementTracker.App.WindowsStartup.Apply(true, 0, publishedBuild: true, exePath: exe);
+            Equal(plain, store.Read());
+        }
+        finally
+        {
+            AchievementTracker.App.WindowsStartup.Store = saved;
+        }
+
+        // The launch: the minutes are read only beside the tray switch, in either order and
+        // any case, clamped; anything unreadable or a manual launch is no wait at all.
+        Equal(TimeSpan.Zero, AchievementTracker.App.WindowsStartup.StartupDelay(null));
+        Equal(TimeSpan.Zero, AchievementTracker.App.WindowsStartup.StartupDelay(["--tray"]));
+        Equal(TimeSpan.FromMinutes(3), AchievementTracker.App.WindowsStartup.StartupDelay(["--tray", "--startup-delay", "3"]));
+        Equal(TimeSpan.FromMinutes(2), AchievementTracker.App.WindowsStartup.StartupDelay(["--STARTUP-DELAY", "2", "--TRAY"]));
+        Equal(TimeSpan.FromMinutes(5), AchievementTracker.App.WindowsStartup.StartupDelay(["--tray", "--startup-delay", "99"]));
+        Equal(TimeSpan.Zero, AchievementTracker.App.WindowsStartup.StartupDelay(["--startup-delay", "3"]));
+        Equal(TimeSpan.Zero, AchievementTracker.App.WindowsStartup.StartupDelay(["--tray", "--startup-delay", "soon"]));
+        Equal(TimeSpan.Zero, AchievementTracker.App.WindowsStartup.StartupDelay(["--tray", "--startup-delay", "-2"]));
+        Equal(TimeSpan.Zero, AchievementTracker.App.WindowsStartup.StartupDelay(["--tray", "--startup-delay"]));
+
+        // The wait: nothing at Off, the whole delay when nothing interrupts, cut short and
+        // reported as such when the window is asked for, and skipped when the request came
+        // first; it never throws, so the start-up always follows.
+        var calls = new List<TimeSpan>();
+        Task Fake(TimeSpan delay, CancellationToken token)
+        {
+            calls.Add(delay);
+            token.ThrowIfCancellationRequested();
+            return Task.CompletedTask;
+        }
+        True(await AchievementTracker.App.WindowsStartup.WaitAsync(TimeSpan.Zero, CancellationToken.None, Fake));
+        Equal(0, calls.Count);
+        True(await AchievementTracker.App.WindowsStartup.WaitAsync(TimeSpan.FromMinutes(2), CancellationToken.None, Fake));
+        Equal(1, calls.Count);
+        Equal(TimeSpan.FromMinutes(2), calls[0]);
+        using (var cutShort = new CancellationTokenSource())
+        {
+            var pending = new TaskCompletionSource();
+            Task Park(TimeSpan delay, CancellationToken token)
+            {
+                token.Register(() => pending.TrySetCanceled(token));
+                return pending.Task;
+            }
+            var wait = AchievementTracker.App.WindowsStartup.WaitAsync(TimeSpan.FromMinutes(2), cutShort.Token, Park);
+            True(!wait.IsCompleted);
+            cutShort.Cancel();
+            True(!await wait);
+        }
+        using (var already = new CancellationTokenSource())
+        {
+            already.Cancel();
+            calls.Clear();
+            True(!await AchievementTracker.App.WindowsStartup.WaitAsync(TimeSpan.FromMinutes(1), already.Token, Fake));
+            Equal(0, calls.Count);
+        }
+
+        // The wiring: the launch hands the parsed wait to the tray start; the tray start
+        // waits before the one-time initialise; Open from the tray and a second launch both
+        // cut it short; the view model applies the minutes beside the option; the Settings
+        // tab offers six choices under the box, greyed unless the box is ticked on a
+        // published build, and a Save stores the index.
+        var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var app = File.ReadAllText(Path.Combine(appRoot, "App.xaml.cs"));
+        True(app.Contains("window.StartInTray(WindowsStartup.StartupDelay(e.Args));", StringComparison.Ordinal));
+        True(app.Contains("if (window is MainWindow main) main.ShowFromTray();", StringComparison.Ordinal));
+        var mainWindow = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml.cs"));
+        var waitIndex = mainWindow.IndexOf("var waited = await WindowsStartup.WaitAsync(delay, _startupWait.Token);", StringComparison.Ordinal);
+        True(waitIndex > 0);
+        var initAfterWait = mainWindow.IndexOf("await InitializeOnceAsync();", waitIndex, StringComparison.Ordinal);
+        True(initAfterWait > waitIndex);
+        True(initAfterWait < mainWindow.IndexOf("private CancellationTokenSource? _startupWait;", StringComparison.Ordinal));
+        var showFromTray = mainWindow.IndexOf("internal void ShowFromTray()", StringComparison.Ordinal);
+        True(showFromTray > 0);
+        var cancel = mainWindow.IndexOf("_startupWait?.Cancel();", StringComparison.Ordinal);
+        True(cancel > showFromTray && cancel < showFromTray + 200);
+        var mainViewModel = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"));
+        True(mainViewModel.Contains("WindowsStartup.Apply(_settings.StartWithWindows, _settings.StartupDelayMinutes);", StringComparison.Ordinal));
+        var settingsXaml = File.ReadAllText(Path.Combine(appRoot, "Views", "SettingsPanel.xaml"));
+        var box = settingsXaml.IndexOf("x:Name=\"StartupDelayBox\"", StringComparison.Ordinal);
+        True(box > settingsXaml.IndexOf("x:Name=\"StartWithWindowsNote\"", StringComparison.Ordinal));
+        True(box < settingsXaml.IndexOf("x:Name=\"CloseToTrayBox\"", StringComparison.Ordinal));
+        var boxEnd = settingsXaml.IndexOf("</ComboBox>", box, StringComparison.Ordinal);
+        var items = settingsXaml[box..boxEnd];
+        Equal(6, System.Text.RegularExpressions.Regex.Matches(items, "<ComboBoxItem Content=\"").Count);
+        foreach (var label in new[] { "Off", "1 min", "2 min", "3 min", "4 min", "5 min" })
+            True(items.Contains("Content=\"" + label + "\"", StringComparison.Ordinal));
+        True(settingsXaml.Contains("Text=\"Wait before starting\"", StringComparison.Ordinal));
+        True(settingsXaml.Contains("Sits idle in the tray for the wait, then tracks as normal. Manual launches never wait.", StringComparison.Ordinal));
+        var settingsCode = File.ReadAllText(Path.Combine(appRoot, "Views", "SettingsPanel.xaml.cs"));
+        True(settingsCode.Contains("StartupDelayBox.SelectedIndex = AppSettings.ClampStartupDelayMinutes(settings.StartupDelayMinutes);", StringComparison.Ordinal));
+        True(settingsCode.Contains("_settings.StartupDelayMinutes = AppSettings.ClampStartupDelayMinutes(StartupDelayBox.SelectedIndex);", StringComparison.Ordinal));
+        True(settingsCode.Contains("StartupDelayBox.IsEnabled = WindowsStartup.IsPublishedBuild && StartWithWindowsBox.IsChecked == true;", StringComparison.Ordinal));
+        // Wired to both edges of the box and run once at load.
+        Equal(3, System.Text.RegularExpressions.Regex.Matches(settingsCode, "UpdateStartupDelayEnabled\\(\\);").Count);
     }
 
     // 0.55.1 — owner request 17 September 2026: "add the ability for this app to be in the system
@@ -20043,7 +20187,8 @@ internal static partial class Program
         True(mainWindow.Contains("Loaded += async (_, _) => await InitializeOnceAsync();", StringComparison.Ordinal));
         True(mainWindow.Contains("if (_initialised || DataContext is not MainViewModel viewModel) return;", StringComparison.Ordinal));
         var app = File.ReadAllText(Path.Combine(appRoot, "App.xaml.cs"));
-        True(app.Contains("if (WindowsStartup.StartsInTray(e.Args)) window.StartInTray();", StringComparison.Ordinal));
+        // 0.55.32: the tray start takes the sign-in launch's delay along with it.
+        True(app.Contains("if (WindowsStartup.StartsInTray(e.Args)) window.StartInTray(WindowsStartup.StartupDelay(e.Args));", StringComparison.Ordinal));
         True(app.Contains("else window.Show();", StringComparison.Ordinal));
         True(app.Contains("if (MainWindow is MainWindow main) main.RequestExit();", StringComparison.Ordinal));
         var mainViewModel = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"));

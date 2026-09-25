@@ -67,6 +67,21 @@ public sealed class AppSettings
     public bool StartWithWindows { get; set; }
 
     /// <summary>
+    /// How long a sign-in launch waits before the app starts tracking, in whole minutes
+    /// (owner request, 25 September 2026: *"allowing other processes to finish first"*;
+    /// 0 = no wait, at most <see cref="MaxStartupDelayMinutes"/>). Only the launch the Run
+    /// value makes carries the wait; a manual launch never does. The wait spends nothing:
+    /// no window, no cache, no sync, no connection until it ends.
+    /// </summary>
+    public int StartupDelayMinutes { get; set; }
+
+    public const int MaxStartupDelayMinutes = 5;
+
+    /// <summary>The stored value clamped to what the option offers (0 to 5 minutes).</summary>
+    public static int ClampStartupDelayMinutes(int minutes) =>
+        Math.Clamp(minutes, 0, MaxStartupDelayMinutes);
+
+    /// <summary>
     /// Closing the main window hides it to the system tray and keeps the app tracking
     /// (owner request, 17 September 2026; default off, so closing quits as it always did
     /// until the option is chosen). Exit is on the tray icon's menu either way.

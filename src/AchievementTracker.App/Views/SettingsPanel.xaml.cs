@@ -128,6 +128,12 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
             StartWithWindowsBox.IsEnabled = false;
             StartWithWindowsNote.Visibility = Visibility.Visible;
         }
+        // The start-up delay (0.55.32) follows the box: chosen only while it is ticked, and
+        // only on a published build, like the box itself.
+        StartupDelayBox.SelectedIndex = AppSettings.ClampStartupDelayMinutes(settings.StartupDelayMinutes);
+        StartWithWindowsBox.Checked += (_, _) => UpdateStartupDelayEnabled();
+        StartWithWindowsBox.Unchecked += (_, _) => UpdateStartupDelayEnabled();
+        UpdateStartupDelayEnabled();
         CloseToTrayBox.IsChecked = settings.CloseToTray;
         HideUnconfiguredPlatformsBox.IsChecked = settings.HideUnconfiguredPlatforms;
         UpdateFolderBox.Text = settings.UpdateFolder ?? "";
@@ -524,6 +530,11 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
         RefreshUpdateFolderStatus();
         _checkForUpdates?.Invoke();
     }
+
+    /// <summary>The wait can be chosen only while Start with Windows is on, and only where
+    /// the box itself can be changed (a published build).</summary>
+    private void UpdateStartupDelayEnabled() =>
+        StartupDelayBox.IsEnabled = WindowsStartup.IsPublishedBuild && StartWithWindowsBox.IsChecked == true;
 
     private void RefreshUpdateFolderStatus()
     {
@@ -954,7 +965,10 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
         _settings.AutoOpenTrackedGame = AutoOpenTrackedGameBox.IsChecked == true;
         // A Debug save leaves the published build's choice exactly as it was.
         if (WindowsStartup.IsPublishedBuild)
+        {
             _settings.StartWithWindows = StartWithWindowsBox.IsChecked == true;
+            _settings.StartupDelayMinutes = AppSettings.ClampStartupDelayMinutes(StartupDelayBox.SelectedIndex);
+        }
         _settings.CloseToTray = CloseToTrayBox.IsChecked == true;
         _settings.HideUnconfiguredPlatforms = HideUnconfiguredPlatformsBox.IsChecked == true;
         _settings.UpdateFolder = string.IsNullOrWhiteSpace(UpdateFolderBox.Text) ? null : UpdateFolderBox.Text.Trim();

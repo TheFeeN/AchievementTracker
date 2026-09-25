@@ -1,4 +1,6 @@
+using System.Globalization;
 using AchievementTracker.Core.Services;
+using AchievementTracker.Core.Storage;
 using Microsoft.Win32;
 
 namespace AchievementTracker.App;
@@ -42,6 +44,56 @@ internal static class WindowsStartup
     internal static bool StartsInTray(IEnumerable<string>? args) =>
         args is not null && args.Any(static a => string.Equals(a, TrayArgument, StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>
+    /// The start-up delay switch (0.55.32; owner request 25 September 2026: *"a timer which
+    /// will delay it auto starting, allowing other processes to finish first"*). Written into
+    /// the Run value after <see cref="TrayArgument"/> with the minutes as its own argument,
+    /// so an older build ignores both and starts as it always did.
+    /// </summary>
+    internal const string DelayArgument = "--startup-delay";
+
+    /// <summary>
+    /// How long this launch was asked to wait before starting: the minutes after
+    /// <see cref="DelayArgument"/>, clamped to the option's range. Zero when the switch is
+    /// absent, unreadable, or not paired with the tray switch, so only the launch the Run
+    /// value makes ever waits; a manual launch never does.
+    /// </summary>
+    internal static TimeSpan StartupDelay(IEnumerable<string>? args)
+    {
+        if (args is null || !StartsInTray(args)) return TimeSpan.Zero;
+        var list = args.ToList();
+        for (var i = 0; i + 1 < list.Count; i++)
+        {
+            if (!string.Equals(list[i], DelayArgument, StringComparison.OrdinalIgnoreCase)) continue;
+            return int.TryParse(list[i + 1], NumberStyles.None, CultureInfo.InvariantCulture, out var minutes)
+                ? TimeSpan.FromMinutes(AppSettings.ClampStartupDelayMinutes(minutes))
+                : TimeSpan.Zero;
+        }
+        return TimeSpan.Zero;
+    }
+
+    /// <summary>
+    /// The wait itself (0.55.32): the app sits with its window hidden, its cache unopened and
+    /// no service contacted until the delay has passed or something cuts it short (the tray
+    /// icon's Open, a second launch activating this one). Answers true when the whole wait
+    /// ran, false when it was cut short; the startup proceeds either way and never throws.
+    /// The delay function is a seam so the runner can drive it without the clock.
+    /// </summary>
+    internal static async Task<bool> WaitAsync(
+        TimeSpan delay, CancellationToken skip, Func<TimeSpan, CancellationToken, Task>? delayFor = null)
+    {
+        if (delay <= TimeSpan.Zero || skip.IsCancellationRequested) return delay <= TimeSpan.Zero;
+        try
+        {
+            await (delayFor ?? Task.Delay)(delay, skip).ConfigureAwait(true);
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>What the option may do to the Run value on this launch.</summary>
     internal enum Step { None, Write, Remove }
 
@@ -73,23 +125,31 @@ internal static class WindowsStartup
     /// option is off and a value exists, and otherwise leaves the key alone.
     /// </summary>
     internal static (Step Step, string? Command) Plan(
-        bool enabled, bool publishedBuild, string? currentValue, string? exePath)
+        bool enabled, bool publishedBuild, string? currentValue, string? exePath, int delayMinutes = 0)
     {
         if (!publishedBuild) return (Step.None, null);
         if (!enabled) return currentValue is null ? (Step.None, null) : (Step.Remove, null);
         if (string.IsNullOrWhiteSpace(exePath)) return (Step.None, null);
-        var command = CommandFor(exePath);
+        var command = CommandFor(exePath, delayMinutes);
         return string.Equals(currentValue, command, StringComparison.OrdinalIgnoreCase)
             ? (Step.None, null)
             : (Step.Write, command);
     }
 
     /// <summary>
-    /// The Run value's shape: the executable's full path, quoted, then the tray switch. A
-    /// value written by a build before 0.55.1 lacks the switch, so the launch-time heal
-    /// rewrites it once.
+    /// The Run value's shape: the executable's full path, quoted, then the tray switch, then
+    /// (0.55.32) the delay switch and its minutes when a wait is chosen. A value written by a
+    /// build before 0.55.1 lacks the tray switch, and one written before a wait was chosen
+    /// lacks the delay, so the launch-time heal rewrites it once either way; the same heal
+    /// drops the delay again when the choice goes back to Off.
     /// </summary>
-    internal static string CommandFor(string exePath) => $"\"{exePath}\" {TrayArgument}";
+    internal static string CommandFor(string exePath, int delayMinutes = 0)
+    {
+        var minutes = AppSettings.ClampStartupDelayMinutes(delayMinutes);
+        return minutes > 0
+            ? $"\"{exePath}\" {TrayArgument} {DelayArgument} {minutes.ToString(CultureInfo.InvariantCulture)}"
+            : $"\"{exePath}\" {TrayArgument}";
+    }
 
     /// <summary>
     /// Applies the option for this launch: reads the value, plans, and writes or removes only
@@ -97,13 +157,13 @@ internal static class WindowsStartup
     /// diagnostics log, never a crash, because starting with Windows is a convenience and the
     /// app is already running.
     /// </summary>
-    internal static void Apply(bool enabled, bool? publishedBuild = null, string? exePath = null)
+    internal static void Apply(bool enabled, int delayMinutes = 0, bool? publishedBuild = null, string? exePath = null)
     {
         try
         {
             var current = Store.Read();
             var (step, command) = Plan(
-                enabled, publishedBuild ?? IsPublishedBuild, current, exePath ?? Environment.ProcessPath);
+                enabled, publishedBuild ?? IsPublishedBuild, current, exePath ?? Environment.ProcessPath, delayMinutes);
             switch (step)
             {
                 case Step.Write:

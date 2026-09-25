@@ -109,7 +109,7 @@ public partial class App : Application
         _singleInstance.StartListening();
         // A sign-in launch (the Run value carries the switch, 0.55.1) starts hidden in the
         // tray; every other launch opens the window as before.
-        if (WindowsStartup.StartsInTray(e.Args)) window.StartInTray();
+        if (WindowsStartup.StartsInTray(e.Args)) window.StartInTray(WindowsStartup.StartupDelay(e.Args));
         else window.Show();
     }
 
@@ -201,7 +201,10 @@ public partial class App : Application
         if (MainWindow is not { } window) return;
         if (window.WindowState == WindowState.Minimized)
             window.WindowState = WindowState.Normal;
-        if (!window.IsVisible) window.Show();
+        // Through the tray route (0.55.32): a second launch during a start-up delay ends the
+        // wait as well as showing the window.
+        if (window is MainWindow main) main.ShowFromTray();
+        else if (!window.IsVisible) window.Show();
         window.Activate();
         window.Topmost = true;
         window.Topmost = false;

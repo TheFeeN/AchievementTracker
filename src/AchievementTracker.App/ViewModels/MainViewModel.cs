@@ -247,7 +247,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         Views.NotificationWindow.SetNowPlayingEnabled(_settings.ShowNowPlayingToast);
         // Start with Windows (0.54.54) rides the same two moments: startup heals the registered
         // path to this executable, and a Save applies the choice. A Debug build does nothing.
-        WindowsStartup.Apply(_settings.StartWithWindows);
+        WindowsStartup.Apply(_settings.StartWithWindows, _settings.StartupDelayMinutes);
         // The same moments again (0.55.10): startup, a full reload and an app-only Save.
         HideUnconfiguredPlatforms = _settings.HideUnconfiguredPlatforms;
     }

@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.31`, 24 September 2026.**
+**Latest build: `0.55.32`, 25 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,15 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.32`) **Start with Windows can wait before the app starts**
+
+  A new "Wait before starting" choice under Start with Windows (Off, or 1 to 5 minutes,
+  default Off) gives the rest of your sign-in a head start. When Windows starts the app, it
+  sits idle in the tray for that long, with no window, no data opened and no service
+  contacted, and then tracks as normal. Opening the window from the tray icon ends the
+  wait early, and starting the app yourself never waits. Like the box above it, only a
+  published build can change it.
 
 - (`0.55.31`) **A recap card with a long game name no longer loses its last line**
 

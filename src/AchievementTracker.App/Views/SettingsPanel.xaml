@@ -301,6 +301,26 @@
                         <TextBlock x:Name="StartWithWindowsNote" Visibility="Collapsed"
                                    Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" Margin="0,0,0,4"
                                    Text="Only the published build can start with Windows. This is a Debug build, so the option is read-only here." />
+                        <!-- The start-up delay (0.55.32, owner request 25 September 2026; placement B of
+                             three mocks: its own indented line under the box, with a hint). Enabled
+                             only while Start with Windows is ticked on a published build. -->
+                        <StackPanel Orientation="Horizontal" Margin="24,4,0,4">
+                            <TextBlock Text="Wait before starting" Foreground="{DynamicResource TextPrimary}"
+                                       VerticalAlignment="Center" />
+                            <ComboBox x:Name="StartupDelayBox" MinWidth="90" Margin="10,0,0,0"
+                                      AutomationProperties.Name="Wait before starting">
+                                <ComboBoxItem Content="Off" />
+                                <ComboBoxItem Content="1 min" />
+                                <ComboBoxItem Content="2 min" />
+                                <ComboBoxItem Content="3 min" />
+                                <ComboBoxItem Content="4 min" />
+                                <ComboBoxItem Content="5 min" />
+                            </ComboBox>
+                            <TextBlock Style="{StaticResource HelpGlyph}"
+                                       ToolTip="Gives the rest of your sign-in a head start. When Windows starts the app, it waits this long in the tray before opening its data or contacting any service, then tracks as normal. Opening the window from the tray icon ends the wait early. Starting the app yourself never waits." />
+                        </StackPanel>
+                        <TextBlock Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" Margin="24,0,0,4"
+                                   Text="Sits idle in the tray for the wait, then tracks as normal. Manual launches never wait." />
                         <!-- The system tray (0.55.1, owner request 17 September 2026; placement A of
                              three mocks). The icon is always shown while the app runs; this decides
                              what the window's X does. -->

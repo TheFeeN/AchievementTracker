@@ -612,15 +612,39 @@ public partial class MainWindow : Window
     /// placement have one, and the startup runs without the window ever being shown. Anything
     /// the user must see (a recovered file, the welcome) shows the window first.
     /// </summary>
-    internal void StartInTray()
+    internal void StartInTray(TimeSpan delay = default)
     {
         new System.Windows.Interop.WindowInteropHelper(this).EnsureHandle();
-        _ = InitializeOnceAsync();
+        _ = StartInTrayAsync(delay);
     }
+
+    /// <summary>
+    /// The start-up delay (0.55.32, owner request 25 September 2026): a sign-in launch that
+    /// carries a wait sits idle first, no window, no cache, no sync, no connection, so the
+    /// rest of the sign-in gets the machine to itself. The wait ends early when the window is
+    /// asked for (the tray icon's Open, a second launch), so a user who wants the app now is
+    /// not made to wait for it.
+    /// </summary>
+    private async Task StartInTrayAsync(TimeSpan delay)
+    {
+        if (delay > TimeSpan.Zero)
+        {
+            _startupWait = new CancellationTokenSource();
+            var waited = await WindowsStartup.WaitAsync(delay, _startupWait.Token);
+            _startupWait.Dispose();
+            _startupWait = null;
+            DiagnosticLog.Current.WriteNote("Application", "Startup.Delay",
+                waited ? $"Start-up delay of {delay.TotalMinutes:0} min elapsed." : "Start-up delay cut short by a request to show the window.");
+        }
+        await InitializeOnceAsync();
+    }
+
+    private CancellationTokenSource? _startupWait;
 
     /// <summary>Brings the window back from the tray: shown, restored and in front.</summary>
     internal void ShowFromTray()
     {
+        _startupWait?.Cancel();
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         Show();
         Activate();
