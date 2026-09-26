@@ -15,7 +15,7 @@ namespace AchievementTracker.App;
 public partial class MainWindow : Window
 {
     private static readonly TimeSpan CloseTimeout = TimeSpan.FromSeconds(3);
-    private bool _cleanupStarted;
+    private Task<bool>? _cleanup;
     private bool _cleanupFinished;
     private bool _exitRequested;
     private bool _initialised;
@@ -703,6 +703,8 @@ public partial class MainWindow : Window
         viewModel.WelcomeHost = ShowWelcomeAsync;
         // Themed confirm instead of a grey native MessageBox (owner request, 4 August 2026).
         viewModel.UpdateConfirmPresenter = ShowConfirmAsync;
+        // An update restart exits like the tray's Exit (review M11), never by WPF's shutdown.
+        viewModel.ExitRequester = RequestExit;
         // The game recap card (0.54.37): the view model builds it, this window draws it.
         viewModel.GameCardPresenter = card => _ = ShowGameCardAsync(card);
         PreviewKeyDown += (_, e) =>
@@ -874,8 +876,9 @@ public partial class MainWindow : Window
             // session's card while Export silently has nothing to write.
             RefreshShownRecap();
         };
-        // A Windows sign-out or shutdown closes the window for real, never to the tray.
-        if (Application.Current is { } app) app.SessionEnding += (_, _) => _exitRequested = true;
+        // A Windows sign-out or shutdown closes the window for real, never to the tray, and
+        // finishes the cleanup BEFORE WPF's shutdown runs (review M11).
+        if (Application.Current is { } app) app.SessionEnding += (_, _) => FinishCleanupBeforeSessionEnds(viewModel);
         Closed += (_, _) =>
         {
             _trayIcon?.Dispose();
@@ -965,13 +968,37 @@ public partial class MainWindow : Window
         if (viewRunningGame.CanExecute(null)) viewRunningGame.Execute(null);
     }
 
+    /// <summary>The bounded cleanup (M-01), started once whichever exit asks first.</summary>
+    private Task<bool> CleanupOnce(MainViewModel viewModel) =>
+        _cleanup ??= BoundedShutdown.RunAsync(viewModel.DisposeAsync, CloseTimeout);
+
+    /// <summary>
+    /// A Windows sign-out or shutdown (review M11, 26 Sept 2026). WPF calls
+    /// <c>Application.Shutdown</c> straight after this event, which closes the window with its
+    /// cancel ignored and stops the dispatcher, so the deferred close below never gets past its
+    /// first await: no WAL checkpoint, no last-chance Xbox sign-in save. The cleanup is run to
+    /// the end here instead, with the dispatcher still pumping its continuations, and the close
+    /// that follows finds it finished. A cleanup a normal close already started is waited on,
+    /// never run twice.
+    /// </summary>
+    private void FinishCleanupBeforeSessionEnds(MainViewModel viewModel)
+    {
+        _exitRequested = true;
+        if (_cleanupFinished) return;
+        if (!DispatcherPump.WaitFor(CleanupOnce(viewModel), CloseTimeout + TimeSpan.FromSeconds(1)))
+            // The pump was refused or the cleanup overran: at least put the WAL into the main
+            // file, the one step whose loss outlives the process.
+            AchievementTracker.Core.Storage.CacheDb.CloseAllConnections();
+        _cleanupFinished = true;
+    }
+
     private void InstallClosingHandler(MainViewModel viewModel)
     {
         Closing += async (_, e) =>
         {
             if (_cleanupFinished) return;
             e.Cancel = true;
-            if (_cleanupStarted) return;
+            if (_cleanup is not null) return;
             // The X hides to the tray while the option is on and nobody asked to exit
             // (0.55.1); the app keeps tracking and the tray menu's Exit closes for real.
             if (TrayIcon.CloseHides(viewModel.CloseToTray, _exitRequested))
@@ -979,8 +1006,7 @@ public partial class MainWindow : Window
                 Hide();
                 return;
             }
-            _cleanupStarted = true;
-            await BoundedShutdown.RunAsync(viewModel.DisposeAsync, CloseTimeout);
+            await CleanupOnce(viewModel);
             _cleanupFinished = true;
             // If cleanup completed synchronously the await above never yielded, so this line
             // is still inside the original InternalClose frame — calling Close() there throws

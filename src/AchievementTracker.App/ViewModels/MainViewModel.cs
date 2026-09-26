@@ -2044,7 +2044,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             message, "Achievement Tracker", System.Windows.MessageBoxButton.OKCancel,
             System.Windows.MessageBoxImage.Question) == System.Windows.MessageBoxResult.OK);
 
-    /// <summary>Test seam: runs the helper script and shuts the app down.</summary>
+    /// <summary>Test seam: starts the helper script (the exit that follows is <see cref="ExitRequester"/>).</summary>
     internal Action<string>? UpdateRunner { get; set; }
 
     /// <summary>Whether any platform is tracking a game, for the confirm dialog's warning.</summary>
@@ -2150,7 +2150,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                 $"achievementtracker-update-{Environment.ProcessId}.cmd");
             System.IO.File.WriteAllText(script, UpdateFolder.RestartScript(
                 Environment.ProcessId, staged, targetDir, exePath));
-            (UpdateRunner ?? DefaultUpdateRunner)(script);
+            RunUpdateScriptAndExit(script);
         }
         catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException
             or System.IO.InvalidDataException)
@@ -2167,7 +2167,24 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         return (dir.TrimEnd(System.IO.Path.DirectorySeparatorChar), exe);
     }
 
-    private static void DefaultUpdateRunner(string script)
+    /// <summary>
+    /// The app's real exit, set by the window to <c>MainWindow.RequestExit</c>, so an update
+    /// restart runs the same bounded cleanup as the tray's Exit (review M11, 26 Sept 2026).
+    /// WPF's <c>Application.Shutdown</c>, which the runner used to call, closes the window with
+    /// its cancel ignored: the cleanup stopped at its first await (no WAL checkpoint, no Xbox
+    /// sign-in save), and with Close to tray on it never started at all (no away-digest
+    /// watermark). Null only without a window (checks), where WPF's shutdown is the fallback.
+    /// </summary>
+    internal Action? ExitRequester { get; set; }
+
+    /// <summary>Starts the helper script, then exits so the script's wait for this process ends.</summary>
+    private void RunUpdateScriptAndExit(string script)
+    {
+        (UpdateRunner ?? StartUpdateScript)(script);
+        (ExitRequester ?? (() => System.Windows.Application.Current?.Shutdown()))();
+    }
+
+    private static void StartUpdateScript(string script)
     {
         System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
         {
@@ -2177,7 +2194,6 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             CreateNoWindow = true,
             WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden,
         });
-        System.Windows.Application.Current?.Shutdown();
     }
 
 #if DEBUG
@@ -2402,7 +2418,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
 
         // Default runner is separated out so a check can drive the whole command without
         // starting a process or shutting the app down.
-        (UpdateRunner ?? DefaultUpdateRunner)(script);
+        RunUpdateScriptAndExit(script);
 #else
         // A published build offers the Updates folder's build instead (0.55.2).
         await ApplyFolderUpdateAsync().ConfigureAwait(true);

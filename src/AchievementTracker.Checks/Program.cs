@@ -457,6 +457,7 @@ internal static partial class Program
             ("Start with Windows is a published build's own path under the user's Run key, healed at launch, removed when off, and untouched by a Debug build", CheckStartWithWindowsAsync),
             ("A start-up delay rides the Run value, is read only from a sign-in launch, waits idle until it ends or the window is asked for, and is chosen under the box", CheckStartupDelayAsync),
             ("Closing the app before its settings are loaded (the start-up delay) leaves settings.json untouched; after the load it still stamps the watermark", CheckExitBeforeSettingsLoadAsync),
+            ("An update restart exits through the window's own exit, and a Windows sign-out finishes the cleanup before WPF shuts the app down", CheckShutdownPathsFinishTheCleanupAsync),
             ("The tray icon is added on the window's handle, opens on a click and shows Open, Sync now and Exit; the X hides only while the option is on; a sign-in launch starts hidden", CheckSystemTrayAsync),
             ("The Updates folder offers the newest build there that is newer than this one, from a zip or an unzipped folder, verifies it against SHA256.txt, and hands off to a script that keeps the old exe", CheckUpdateFolderAsync),
             ("Choosing or clearing the Updates folder looks for the Update button at once", CheckUpdateFolderChangeRefreshesOfferAsync),
@@ -3231,16 +3232,20 @@ internal static partial class Program
         {
             await using var vm = new MainViewModel();
             var ran = new List<string>();
+            var exits = 0;
             vm.UpdateRunner = path => ran.Add(path);
+            vm.ExitRequester = () => exits++;
 
             vm.StagedUpdateVersion = "0.51.52";
             vm.UpdateConfirmPresenter = _ => Task.FromResult(false);
             await vm.ApplyStagedUpdateCommand.ExecuteAsync(null);
             Equal(0, ran.Count);                       // declined: nothing happens at all
+            Equal(0, exits);
 
             vm.UpdateConfirmPresenter = _ => Task.FromResult(true);
             await vm.ApplyStagedUpdateCommand.ExecuteAsync(null);
             Equal(1, ran.Count);
+            Equal(1, exits);                           // review M11: the app's own exit, once
             True(File.Exists(ran[0]));                 // the helper was actually written…
             var written = await File.ReadAllTextAsync(ran[0]);
             True(written.Contains("PID eq " + Environment.ProcessId, StringComparison.Ordinal));
@@ -19936,6 +19941,71 @@ internal static partial class Program
     }
 
     /// <summary>
+    /// Code review M11 (26 September 2026). Two exits used to end the app through WPF's
+    /// <c>Application.Shutdown</c>, which closes the window with its cancel ignored and stops the
+    /// dispatcher: an update restart (the runner called it) and a Windows sign-out (WPF calls it
+    /// after SessionEnding). The bounded cleanup then stopped at its first await (no WAL
+    /// checkpoint, no last-chance Xbox sign-in save), and with Close to tray on an update never
+    /// started it at all. Now an update exits through the window's RequestExit (the update checks
+    /// count it), and a sign-out runs the cleanup to its end inside SessionEnding with the
+    /// dispatcher still pumping. The pump is proven here on a real dispatcher; the rest is wiring.
+    /// </summary>
+    private static async Task CheckShutdownPathsFinishTheCleanupAsync()
+    {
+        await RunOnDispatcherAsync(() =>
+        {
+            // A task whose continuations need THIS dispatcher finishes inside a synchronous wait
+            // on it. A blocking wait (the break this guards) would sit until the limit instead.
+            var ui = Environment.CurrentManagedThreadId;
+            var resumedOnUi = false;
+            async Task NeedsTheDispatcher()
+            {
+                await Task.Delay(50);
+                resumedOnUi = Environment.CurrentManagedThreadId == ui;
+                await Task.Delay(20);
+            }
+            var work = NeedsTheDispatcher();
+            True(AchievementTracker.App.DispatcherPump.WaitFor(work, TimeSpan.FromSeconds(10)));
+            True(work.IsCompleted);
+            True(resumedOnUi);
+
+            // The limit holds: a task that never ends answers false, promptly.
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            True(!AchievementTracker.App.DispatcherPump.WaitFor(new TaskCompletionSource().Task, TimeSpan.FromMilliseconds(200)));
+            True(clock.Elapsed < TimeSpan.FromSeconds(5));
+            True(AchievementTracker.App.DispatcherPump.WaitFor(Task.CompletedTask, TimeSpan.Zero));
+            return Task.CompletedTask;
+        });
+
+        var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+        var window = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml.cs"));
+        True(window.Contains("viewModel.ExitRequester = RequestExit;", StringComparison.Ordinal));
+        True(window.Contains("app.SessionEnding += (_, _) => FinishCleanupBeforeSessionEnds(viewModel);", StringComparison.Ordinal));
+        // One cleanup, whichever exit asks first; the close and the sign-out share it.
+        True(window.Contains("_cleanup ??= BoundedShutdown.RunAsync(viewModel.DisposeAsync, CloseTimeout);", StringComparison.Ordinal));
+        True(window.Contains("await CleanupOnce(viewModel);", StringComparison.Ordinal));
+        var finish = window.IndexOf("private void FinishCleanupBeforeSessionEnds(MainViewModel viewModel)", StringComparison.Ordinal);
+        True(finish >= 0);
+        var body = window.Substring(finish, window.IndexOf("private void InstallClosingHandler", finish, StringComparison.Ordinal) - finish);
+        True(body.Contains("_exitRequested = true;", StringComparison.Ordinal));
+        True(body.Contains("DispatcherPump.WaitFor(CleanupOnce(viewModel),", StringComparison.Ordinal));
+        True(body.Contains("CacheDb.CloseAllConnections();", StringComparison.Ordinal));
+        True(body.IndexOf("DispatcherPump.WaitFor", StringComparison.Ordinal) < body.IndexOf("_cleanupFinished = true;", StringComparison.Ordinal));
+        // The closing handler lets a finished cleanup through before anything else.
+        var closing = window.IndexOf("Closing += async (_, e) =>", StringComparison.Ordinal);
+        True(closing >= 0);
+        True(window.IndexOf("if (_cleanupFinished) return;", closing, StringComparison.Ordinal)
+            < window.IndexOf("e.Cancel = true;", closing, StringComparison.Ordinal));
+
+        var main = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"));
+        True(!main.Contains("DefaultUpdateRunner", StringComparison.Ordinal));
+        Equal(2, System.Text.RegularExpressions.Regex.Matches(main, @"RunUpdateScriptAndExit\(script\);").Count);
+        // WPF's shutdown survives only as the no-window fallback behind the window's own exit.
+        Equal(1, System.Text.RegularExpressions.Regex.Matches(main, @"Application\.Current\?\.Shutdown\(\)").Count);
+        True(main.Contains("(ExitRequester ?? (() => System.Windows.Application.Current?.Shutdown()))();", StringComparison.Ordinal));
+    }
+
+    /// <summary>
     /// Code review STO-20 (26 September 2026), fixed in 0.55.34. The view model holds an EMPTY
     /// placeholder <see cref="AppSettings"/> until InitializeAsync loads the real file, and the
     /// start-up delay (0.55.32) opened a wait of up to five minutes in which a tray Exit or a
@@ -20238,7 +20308,7 @@ internal static partial class Program
         var mainWindow = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml.cs"));
         True(mainWindow.Contains("new TrayIcon(source, TaskbarIdentity.DisplayName, ShowFromTray, SyncNowFromTray, CheckUpdatesFromTray, RequestExit)", StringComparison.Ordinal));
         True(mainWindow.Contains("if (TrayIcon.CloseHides(viewModel.CloseToTray, _exitRequested))", StringComparison.Ordinal));
-        True(mainWindow.Contains("app.SessionEnding += (_, _) => _exitRequested = true;", StringComparison.Ordinal));
+        True(mainWindow.Contains("app.SessionEnding += (_, _) => FinishCleanupBeforeSessionEnds(viewModel);", StringComparison.Ordinal));
         True(mainWindow.Contains("viewModel.RefreshLibraryCommand, viewModel.Xbox.RefreshLibraryCommand, viewModel.Psn.RefreshLibraryCommand,", StringComparison.Ordinal));
         // 0.55.24: RPCS3's folder rescan joins the tray's Sync now (the fourth platform, in order).
         True(mainWindow.Contains("viewModel.Psn.RefreshLibraryCommand,\r\n            viewModel.Rpcs3.RefreshLibraryCommand,", StringComparison.Ordinal)
@@ -22551,10 +22621,13 @@ internal static partial class Program
 
             // Declined: nothing is unpacked, nothing runs.
             var ran = new List<string>();
+            var exits = 0;
             vm.UpdateRunner = path => ran.Add(path);
+            vm.ExitRequester = () => exits++;
             vm.UpdateConfirmPresenter = _ => Task.FromResult(false);
             await vm.ApplyFolderUpdateAsync();
             Equal(0, ran.Count);
+            Equal(0, exits);
             True(!Directory.Exists(Path.Combine(staging, "0.56.0")));
 
             // Accepted: the zip is unpacked, the hash matches, the script names the staging
@@ -22562,6 +22635,7 @@ internal static partial class Program
             vm.UpdateConfirmPresenter = _ => Task.FromResult(true);
             await vm.ApplyFolderUpdateAsync();
             Equal(1, ran.Count);
+            Equal(1, exits);                           // review M11: the app's own exit, once
             True(File.Exists(Path.Combine(staging, "0.56.0", UpdateFolder.ExeName)));
             True(File.Exists(Path.Combine(staging, "0.56.0", "README.md")));
             var written = await File.ReadAllTextAsync(ran[0]);

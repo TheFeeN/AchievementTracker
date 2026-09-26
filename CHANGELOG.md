@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.34`, 26 September 2026.**
+**Latest build: `0.55.35`, 26 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,14 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.35`) **Updating the app, or signing out of Windows, now shuts it down cleanly**
+
+  The Update button and a Windows sign-out, restart or shutdown used to stop the app before
+  its normal tidy-up finished: recent database writes could be left in a side file, a new
+  Xbox real-time sign-in could miss its last save, and with Close to tray on an update
+  skipped the tidy-up entirely, so the next "While you were away" list repeated unlocks you
+  had already seen. Both now finish the same tidy-up as choosing Exit from the tray.
 
 - (`0.55.34`) **Closing the app during the start-up wait no longer erases your settings**
 
