@@ -164,6 +164,125 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.55.34–0.55.46 — the thirteen lines the owner approved at the 0.55.47 publish build
+        // (26 September 2026, "Use these"): the STO-20 fix and the code-review fixes.
+        new ReleaseNote(
+            "0.55.46",
+            new DateOnly(2026, 9, 26),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("Pausing Xbox auto-sync now keeps real-time unlock pop-ups working, with no OpenXBL requests.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.45",
+            new DateOnly(2026, 9, 26),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("Saving Settings as the Xbox real-time connection opened could leave Xbox tracking stuck until a restart. Fixed.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.44",
+            new DateOnly(2026, 9, 26),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("Xbox real-time unlocks back off when the connection keeps dropping, and the Mythic star can no longer be lost to a late answer.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.43",
+            new DateOnly(2026, 9, 26),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("One Steam game refused as \"not public\" no longer stops Steam tracking for every game.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.42",
+            new DateOnly(2026, 9, 26),
+            Features: [],
+            Fixes: [],
+            Improvements:
+            [
+                new NoteItem("Xbox apps with no achievements stop being checked after three empty answers, saving the OpenXBL allowance.", InTesting: true),
+            ]),
+        new ReleaseNote(
+            "0.55.41",
+            new DateOnly(2026, 9, 26),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("The Changes history no longer records a hidden achievement's description going blank and back as a change.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.40",
+            new DateOnly(2026, 9, 26),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("Steam local mode: the first play of a game on a PC records old achievements quietly instead of popping each one up.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.39",
+            new DateOnly(2026, 9, 26),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("Steam local mode no longer cuts a game's total to what your PC lists, so a game can't look complete early.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.38",
+            new DateOnly(2026, 9, 26),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("A Steam game with an unknown count reads \"? / 45\" on its recap cards, never \"0 / 45\" with a ring.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.37",
+            new DateOnly(2026, 9, 26),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("A Steam unlock now moves its game's count even when that game isn't open in the app, so its recap counts it.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.36",
+            new DateOnly(2026, 9, 26),
+            Features: [],
+            Fixes: [],
+            Improvements:
+            [
+                new NoteItem("The Recap tab stays quick however many sessions you've played: it builds only the card on screen.", InTesting: true),
+            ]),
+        new ReleaseNote(
+            "0.55.35",
+            new DateOnly(2026, 9, 26),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("Updating through the Update button, or signing out of Windows, now finishes the app's tidy-up so nothing is left half-saved.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.34",
+            new DateOnly(2026, 9, 26),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("Exiting from the tray, or Windows signing out, during the start-up wait no longer erases your saved settings and accounts.", InTesting: true),
+            ],
+            Improvements: []),
         // 0.55.31–0.55.32 — the two lines the owner approved at the 0.55.33 publish build
         // (25 September 2026, "add both lines"); trimmed to the 160-character limit.
         new ReleaseNote(
