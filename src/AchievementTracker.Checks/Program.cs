@@ -14950,12 +14950,27 @@ internal static partial class Program
         Directory.Delete(dir, true);
     }
 
-    private static async Task WaitUntilAsync(Func<bool> condition)
+    private static Task WaitUntilAsync(Func<bool> condition,
+        [System.Runtime.CompilerServices.CallerLineNumber] int line = 0) =>
+        WaitUntilAsync(condition, TimeSpan.FromSeconds(2), line);
+
+    /// <summary>The same wait with its own limit: the RPCS3 watcher check waits on real file IO
+    /// and timed out under suite load at two seconds (26 Sept 2026, thirteen sightings).</summary>
+    private static async Task WaitUntilAsync(Func<bool> condition, TimeSpan limit,
+        [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)
     {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-        while (!condition())
+        using var timeout = new CancellationTokenSource(limit);
+        try
         {
-            await Task.Delay(10, timeout.Token);
+            while (!condition())
+            {
+                await Task.Delay(10, timeout.Token);
+            }
+        }
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested)
+        {
+            // Name the wait: "A task was canceled" alone never said which one (the RPCS3 check).
+            throw new TimeoutException($"The awaited condition at line {line} did not hold within {limit.TotalSeconds:0} s.");
         }
     }
 
@@ -20902,12 +20917,12 @@ internal static partial class Program
                 Earned(setFolder, (0, true, tick, tick), (1, true, tick, tick));
                 File.SetLastWriteTimeUtc(Path.Combine(setFolder, "TROPUSR.DAT"), DateTime.UtcNow.AddSeconds(5));
                 watcher.SweepOnce();
-                await WaitUntilAsync(() => earned.Count == 1);
+                await WaitUntilAsync(() => earned.Count == 1, TimeSpan.FromSeconds(10));
                 True(earned.TryPeek(out var first) && first!.Trophy.Name == "Second" && first.Set.NpCommId == "NPWR00501_00");
                 watcher.SweepOnce();
                 watcher.Schedule(setFolder);
-                await WaitUntilAsync(() => stored.Count >= 2);
-                Equal(1, earned.Count);                                                  // never twice
+                await WaitUntilAsync(() => stored.Count >= 2, TimeSpan.FromSeconds(10));
+                True(earned.Count == 1);                                                  // never twice
                 // Folders that are not sets are never read.
                 watcher.Schedule(Path.Combine(root, "_TROPSYS_"));
 
@@ -20921,11 +20936,11 @@ internal static partial class Program
                 File.WriteAllBytes(Path.Combine(killzone, "TROPCONF.SFM"), Rpcs3ConfBytes(xml.Replace("Wolverine Trophies", "Killzone 2 Trophies", StringComparison.Ordinal)));
                 Earned(killzone, (0, false, 0, 0), (1, false, 0, 0));
                 watcher.SweepOnce();
-                await WaitUntilAsync(() => linked.Count == 2);
+                await WaitUntilAsync(() => linked.Count == 2, TimeSpan.FromSeconds(10));
                 var rows = cache.GetRpcs3Games(profile).ToDictionary(g => g.NpCommId);
                 Equal("Killzone®2", rows["NPWR00153_00"].DisplayName);
                 Equal("BCES00081", rows["NPWR00153_00"].Serial);
-                Equal(1, earned.Count);                                                  // a first-seen set announces nothing
+                True(earned.Count == 1);                                                  // a first-seen set announces nothing
                 watcher.PollPresenceOnce();
                 Equal(2, linked.Count);                                                  // already linked: not re-announced
 
@@ -20964,11 +20979,11 @@ internal static partial class Program
                 var game = vm.Games.Single(g => g.NpCommId == "NPWR00501_00");
                 Equal("X-Men Origins: Wolverine", game.Name);                               // named from the stored link
                 vm.SelectedGame = game;
-                Equal(1, vm.UnlockedCount);
+                True(vm.UnlockedCount == 1);
 
                 Earned(setFolder, (0, true, tick, tick), (1, true, 0, 0));    // the gold one, undated, completes the set
                 made!.Schedule(setFolder);
-                await WaitUntilAsync(() => toasts.Count == 1);
+                await WaitUntilAsync(() => toasts.Count == 1, TimeSpan.FromSeconds(10));
                 Equal(2, vm.UnlockedCount);                                                 // the open list repainted
                 Equal(2, game.EarnedTotal);
                 True(ReferenceEquals(game, vm.SelectedGame));
@@ -20984,7 +20999,7 @@ internal static partial class Program
                 Equal("🏆 100% COMPLETED!", toast.Celebration);                            // the row already counted it
                 Equal("Trophy earned: Second!", vm.StatusMessage);
                 vm.AddUnreadUnlock("NPWR00501_00");
-                Equal(1, game.UnreadUnlockCount);
+                True(game.UnreadUnlockCount == 1);
 
                 windowTitle = "FPS: 30 | Vulkan | x | X-Men Origins: Wolverine [BLES00150]";
                 made.PollPresenceOnce();
@@ -20992,15 +21007,15 @@ internal static partial class Program
                 Equal("Now playing: X-Men Origins: Wolverine", vm.CurrentlyPlayingText);
                 // 0.55.18: the now-playing toast fires once per session, and its click, like the
                 // banner's "View", selects the running game's row and clears the library search.
-                Equal(1, nowPlaying.Count);
+                True(nowPlaying.Count == 1);
                 Equal(("X-Men Origins: Wolverine", "RPCS3"), (nowPlaying[0].Name, nowPlaying[0].Detail));
                 made.PollPresenceOnce();
                 vm.RefreshRowsFromCache();                                                    // re-announces the same presence
-                Equal(1, nowPlaying.Count);
+                True(nowPlaying.Count == 1);
                 vm.SelectedGame = null;
                 vm.SearchText = "nothing matches this";
                 nowPlaying[0].Open();
-                Equal(1, viewRequests);
+                True(viewRequests == 1);
                 vm.ViewRunningGameCommand.Execute(null);
                 True(ReferenceEquals(game, vm.SelectedGame));
                 Equal("", vm.SearchText);
@@ -21029,8 +21044,8 @@ internal static partial class Program
                 True(made!.PresencePrimed.Wait(TimeSpan.FromSeconds(10)));
                 Earned(setFolder, (0, true, tick, tick), (1, true, tick, tick));
                 made!.Schedule(setFolder);
-                await WaitUntilAsync(() => quiet.Count == 1);
-                Equal(1, toasts.Count);
+                await WaitUntilAsync(() => quiet.Count == 1, TimeSpan.FromSeconds(10));
+                True(toasts.Count == 1);
                 // Turning RPCS3 off stops the watcher: a later write is nobody's business.
                 await vm.ReconfigureAsync(new AppSettings(), cache);
                 True(!vm.IsGameRunning);
