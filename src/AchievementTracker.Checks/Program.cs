@@ -18279,6 +18279,20 @@ internal static partial class Program
                 await clock.PumpAsync();
                 Equal(1, confirmed.Count);
 
+                // Review M2 (26 Sept 2026): Steam's local files leave out locked hidden
+                // achievements, so a poll's list can be SHORTER than the game. It must never
+                // become the stored total: "two" vanishing from the file must not turn this
+                // 1 / 2 game into a fake 1 / 1.
+                Equal(2, cache.GetGameSyncInfo(account)[appId].Total ?? -1);
+                File.WriteAllText(appCache,
+                    """{"a":[{"strID":"one","bAchieved":true,"rtUnlocked":1700000000,"strName":"One"}]}""");
+                File.SetLastWriteTimeUtc(appCache, DateTime.UtcNow.AddSeconds(10));
+                await clock.PumpAsync();
+                await clock.PumpAsync();
+                var counts = cache.GetGameSyncInfo(account)[appId];
+                Equal(1, counts.Unlocked);
+                Equal(2, counts.Total ?? -1);
+
                 // The privacy-walled endpoints were never touched at any point.
                 Equal(0, handler.PlayerRequestCount);
                 Equal(0, handler.CommunityRequestCount);

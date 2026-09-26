@@ -347,7 +347,8 @@ public sealed class UnlockWatcher : IAsyncDisposable
                             forcePoll = false;
                             lastPoll = now;
                             var state = await _provider.GetPlayerStateAsync(id, ct).ConfigureAwait(false);
-                            _provider.Cache.UpdatePlayerState(_steamId64, id, state);
+                            // Local mode's list leaves out locked hidden achievements: never a total (M2).
+                            _provider.Cache.UpdatePlayerState(_steamId64, id, state, isComplete: !_provider.LocalMode);
                             _provisionalUnlocks.Confirm(id, state);
                             // A successful poll is a genuine live fetch — safe to advance freshness.
                             StateRefreshed?.Invoke(id, state, DataProvenance.Live);
@@ -454,7 +455,8 @@ public sealed class UnlockWatcher : IAsyncDisposable
 
                     var pendingState = await _provider.GetPlayerStateAsync(pendingApp, ct)
                         .ConfigureAwait(false);
-                    _provider.Cache.UpdatePlayerState(_steamId64, pendingApp, pendingState);
+                    _provider.Cache.UpdatePlayerState(_steamId64, pendingApp, pendingState,
+                        isComplete: !_provider.LocalMode);
                     _provisionalUnlocks.Confirm(pendingApp, pendingState);
                     StateRefreshed?.Invoke(pendingApp, pendingState, DataProvenance.Live);
                 }

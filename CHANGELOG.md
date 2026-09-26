@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.38`, 26 September 2026.**
+**Latest build: `0.55.39`, 26 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,14 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.39`) **Steam local mode no longer shrinks a game's total while you play**
+
+  Steam's own files on your PC leave out hidden achievements you have not earned yet. In
+  local mode the app used that shorter list as the game's total while the game ran, so a
+  game could read 44 / 44 and count as complete when it really had 50. The total now stays
+  at the game's real count. A game already showing a shrunken total corrects itself the
+  next time you play it or open it.
 
 - (`0.55.38`) **A Steam game the app has no count for is never shown as zero**
 

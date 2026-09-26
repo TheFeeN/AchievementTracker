@@ -276,11 +276,22 @@ public sealed partial class CacheDb
         if (recorded > 0) ContentChangesRecorded?.Invoke("Steam", steamGameKey, recorded);
     }
 
-    public void UpdatePlayerState(string accountId, uint appId, IEnumerable<PlayerAchievement> state)
+    /// <summary>
+    /// Stores a player-state answer. <paramref name="isComplete"/> says whether the list names
+    /// EVERY achievement the game has: only then may its length replace the stored total.
+    /// </summary>
+    /// <remarks>
+    /// Steam local mode's list is not (review M2, 26 Sept 2026): the client's files leave out
+    /// locked hidden achievements, so the watcher's every poll used to cut the schema's 50 down
+    /// to the 44 listed, and a player holding all 44 read 44 / 44, a completion that was never
+    /// earned, which the library walk then skipped as finished for good.
+    /// </remarks>
+    public void UpdatePlayerState(string accountId, uint appId, IEnumerable<PlayerAchievement> state,
+        bool isComplete = true)
     {
         using var conn = Open();
         using var tx = conn.BeginTransaction();
-        WritePlayerState(conn, accountId, appId, state, isComplete: true);
+        WritePlayerState(conn, accountId, appId, state, isComplete);
         tx.Commit();
     }
 
