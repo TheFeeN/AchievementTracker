@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.40`, 26 September 2026.**
+**Latest build: `0.55.41`, 26 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,13 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.41`) **No more false "description changed" entries in Changes**
+
+  A hidden achievement's description can come from two places that disagree about showing
+  it, one leaving it blank and one giving the real text, so the Changes history kept
+  recording "description changed" for nothing. A description going blank or coming back
+  from blank no longer counts; only real text changing to different text does.
 
 - (`0.55.40`) **Steam local mode: the first play of a game on a PC no longer announces old achievements**
 

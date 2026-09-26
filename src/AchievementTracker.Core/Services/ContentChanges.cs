@@ -72,6 +72,12 @@ public static class ContentChangeDetector
         foreach (var (key, text) in current)
         {
             if (!priorByKey.TryGetValue(key, out var was)) continue;
+            // Only text changing to different text is a change (review M15, owner decision D6,
+            // 26 Sept 2026). A hidden achievement's description flips between blank and filled
+            // whenever two sources disagree about hiding it (Steam's schema leaves it blank, the
+            // player data fills it), which recorded false "description changed" entries.
+            if (string.IsNullOrWhiteSpace(was.Text.Description) || string.IsNullOrWhiteSpace(text.Description))
+                continue;
             if (!string.Equals(was.Text.Description, text.Description, StringComparison.Ordinal))
                 results.Add(new DetectedContentChange(ContentChangeKinds.Described, key, text.Name, was.Text.Description, text.Description));
         }

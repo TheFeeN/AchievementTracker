@@ -22257,6 +22257,27 @@ internal static partial class Program
         Equal(new DetectedContentChange("removed", "C", "Beta Tester", "Beta Tester", "earned"), diff[3]);
         Equal(0, ContentChangeDetector.Diff(current, current, new HashSet<string>()).Count);
 
+        // Review M15, owner decision D6 (26 Sept 2026): a description going blank or coming back
+        // from blank is not a change (a hidden achievement flips between Steam's blank schema
+        // text and the player data's real text); only text to different text is. Break: drop
+        // the blank test in Diff.
+        var hidden = new Dictionary<string, ContentItemText>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["H"] = new("Secret", ""),
+            ["J"] = new("Other secret", "The real text"),
+            ["K"] = new("Plain", "Old text"),
+        };
+        var flipped = new Dictionary<string, ContentItemText>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["H"] = new("Secret", "The real text"),
+            ["J"] = new("Other secret", "  "),
+            ["K"] = new("Plain", "New text"),
+        };
+        var flips = ContentChangeDetector.Diff(hidden, flipped, new HashSet<string>());
+        Equal(1, flips.Count);
+        Equal(new DetectedContentChange("described", "K", "Plain", "Old text", "New text"), flips[0]);
+        Equal(1, ContentChangeDetector.Diff(flipped, hidden, new HashSet<string>()).Count);
+
         // The wording, and the grouping of additions observed together.
         var when = DateTimeOffset.FromUnixTimeSeconds(1_800_000_000);
         var stored = new List<ContentChange>
