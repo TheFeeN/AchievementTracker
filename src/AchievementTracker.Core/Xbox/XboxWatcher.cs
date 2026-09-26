@@ -20,6 +20,23 @@ public sealed class XboxWatcher : IAsyncDisposable
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
     private readonly Func<string, bool> _rtaCovered;
     private readonly Func<bool> _rtaConnected;
+
+    /// <summary>
+    /// Consecutive empty answers before a title with no known achievements stops being checked
+    /// (review M13, owner decision D7, 26 Sept 2026). Three, not one: OpenXBL has answered empty
+    /// for a real game three times running before (Destiny, 1 August 2026), and a real game
+    /// with a known total is never given up at all.
+    /// </summary>
+    internal const int EmptyAnswersBeforeGivingUp = 3;
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> _emptyAnswers =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _noAchievementTitles =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>True once a title has been given up as having no achievements, for this run.</summary>
+    public bool HasGivenUpOn(string titleId) => _noAchievementTitles.ContainsKey(titleId);
     private readonly Func<bool> _presenceRtaHealthy;
     private readonly Func<bool> _titlePresenceCovered;
     private CancellationTokenSource? _cts;
@@ -519,6 +536,7 @@ public sealed class XboxWatcher : IAsyncDisposable
                 foreach (var (titleId, watch) in activeTitles.ToList())
                 {
                     if (IsPaused) break;
+                    if (HasGivenUpOn(titleId)) continue;
                     if (_utcNow() - watch.LastPoll < EffectiveInterval(titleId, perTitleInterval)) continue;
                     watch.LastPoll = _utcNow();
                     if (await TryRefreshTitleAsync(titleId, watch.KnownUnlocked,
@@ -533,6 +551,7 @@ public sealed class XboxWatcher : IAsyncDisposable
                 {
                     if (IsPaused) break;
                     finalRefreshes.Remove(endedTitle);
+                    if (HasGivenUpOn(endedTitle)) continue;
                     var endedKnown = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     var hasBaseline = SeedKnownUnlocked(endedTitle, endedKnown);
                     // Isolated too: a quit game's final catch-up refresh failing must not take
@@ -652,7 +671,12 @@ public sealed class XboxWatcher : IAsyncDisposable
         var expectedTotal = _cache.GetXboxAchTotal(_xuid, titleId);
         var snapshot = await _source.GetAchievementsAsync(_xuid, titleId, expectedTotal, ct)
             .ConfigureAwait(false);
-        if (snapshot.Defs.Count == 0) return false;
+        if (snapshot.Defs.Count == 0)
+        {
+            NoteEmptyAnswer(titleId, expectedTotal);
+            return false;
+        }
+        _emptyAnswers.TryRemove(titleId, out _);
 
         _cache.SaveXboxSnapshot(_xuid, snapshot);
         StateRefreshed?.Invoke(snapshot);
@@ -676,6 +700,23 @@ public sealed class XboxWatcher : IAsyncDisposable
             AchievementUnlocked?.Invoke(titleId, def, unlockedAt);
         }
         return true;
+    }
+
+    /// <summary>
+    /// An app with no achievements in the foreground (a media app, a Steam game run through the
+    /// Xbox PC app) cost three OpenXBL calls a minute for as long as it ran: the modern list is
+    /// empty, so the Xbox 360 detour runs too, and nothing ever marked the title done. After
+    /// <see cref="EmptyAnswersBeforeGivingUp"/> empty answers in a row for a title the library
+    /// knows no achievements for, it is not checked again this run. Now playing and its
+    /// session are untouched; only the achievement checks stop.
+    /// </summary>
+    private void NoteEmptyAnswer(string titleId, int expectedTotal)
+    {
+        if (expectedTotal > 0) return;
+        var empties = _emptyAnswers.AddOrUpdate(titleId, 1, (_, n) => n + 1);
+        if (empties < EmptyAnswersBeforeGivingUp || !_noAchievementTitles.TryAdd(titleId, 0)) return;
+        _diagnostics.WriteNote("Xbox", "Watcher.NoAchievements",
+            $"{titleId}: {empties} empty answers in a row; not checked again this run.");
     }
 
     // Sessions on a hidden device type — or on a companion-app title — are dropped before they

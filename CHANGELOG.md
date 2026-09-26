@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.41`, 26 September 2026.**
+**Latest build: `0.55.42`, 26 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,14 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.42`) **Xbox apps with no achievements stop using up the OpenXBL allowance**
+
+  An app with no achievements running on Xbox or the Xbox PC app (a video app, or a Steam game
+  started through the Xbox app) was checked for achievements every minute for as long as it
+  ran, at three OpenXBL requests each time. After three empty answers in a row the app now
+  stops checking it until it restarts. "Now playing" and the session still work. A game the
+  app knows has achievements is never given up on.
 
 - (`0.55.41`) **No more false "description changed" entries in Changes**
 

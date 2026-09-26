@@ -196,6 +196,7 @@ internal static partial class Program
             ("PSN cancellation does not consume a pending checkpoint", CheckPsnCancelledCheckpointRestartAsync),
             ("Xbox cache is isolated by XUID", CheckAccountScopedCacheAsync),
             ("Watcher suppresses historical unlocks and detects new ones", CheckWatcherBaselineAsync),
+            ("An Xbox app with no achievements stops being checked after three empty answers; a game with a known total never does", CheckXboxAchievementlessTitleGivenUpAsync),
             ("Paused watcher makes no automatic requests", CheckWatcherPauseAsync),
             ("Single-instance owner receives activation and can be reacquired", CheckSingleInstanceCoordinatorAsync),
             ("Rapid selection cancels stale operations on every platform", CheckSelectionCancellationGuardAsync),
@@ -1710,6 +1711,48 @@ internal static partial class Program
             source.CurrentSnapshot = SnapshotWithSecondUnlock("title");
             await WaitUntilAsync(() => Volatile.Read(ref notifications) == 1);
             Equal(1, notifications);
+        });
+    }
+
+    /// <summary>
+    /// Code review M13, owner decision D7 (26 September 2026). A foreground app with no
+    /// achievements cost three OpenXBL calls a minute for as long as it ran, and nothing ever
+    /// marked it done. Three empty answers in a row for a title the library knows no
+    /// achievements for now end its checks for the run; a title with a known total (a real
+    /// game whose answer wobbled empty) is never given up.
+    /// Deliberate break: NoteEmptyAnswer never gives up.
+    /// </summary>
+    private static async Task CheckXboxAchievementlessTitleGivenUpAsync()
+    {
+        var options = new XboxWatcherOptions(
+            TimeSpan.FromMilliseconds(5), TimeSpan.FromMilliseconds(10),
+            TimeSpan.FromMilliseconds(20), TimeSpan.FromMilliseconds(10), TimeSpan.FromSeconds(1));
+
+        // A media app: no library total, every answer empty.
+        await WithCacheAsync(async cache =>
+        {
+            var source = new FakeXboxSource
+            {
+                CurrentPresence = new XboxPresence(true, [new XboxActiveTitle("media", "Media App", "XboxSeries")]),
+                CurrentSnapshot = new XboxSnapshot("media", [], new Dictionary<string, XboxAchievementState>(), DateTimeOffset.UtcNow),
+            };
+            await using var watcher = new XboxWatcher(source, cache, "account", () => 0, options);
+            watcher.Start();
+            await WaitUntilAsync(() => watcher.HasGivenUpOn("media"));
+            Equal(XboxWatcher.EmptyAnswersBeforeGivingUp, Volatile.Read(ref source.AchievementCalls));
+            await Task.Delay(300);                                   // many more ticks
+            Equal(XboxWatcher.EmptyAnswersBeforeGivingUp, Volatile.Read(ref source.AchievementCalls));
+        });
+
+        // A real game the library knows 50 achievements for, answering empty: never given up.
+        await WithCacheAsync(async cache =>
+        {
+            cache.UpsertXboxGames("account", [new XboxGame("title", "Game", null, null, 1, 50, 10, 1000)]);
+            var source = new FakeXboxSource();                       // "title", empty answers
+            await using var watcher = new XboxWatcher(source, cache, "account", () => 0, options);
+            watcher.Start();
+            await WaitUntilAsync(() => Volatile.Read(ref source.AchievementCalls) > XboxWatcher.EmptyAnswersBeforeGivingUp + 2);
+            True(!watcher.HasGivenUpOn("title"));
         });
     }
 
