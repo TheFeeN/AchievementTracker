@@ -532,6 +532,7 @@ internal static partial class Program
             ("Steam local mode builds its snapshot without the player endpoint", CheckSteamLocalModeProviderAsync),
             ("The local-mode library walk fills counts and leaves unknown rows honest", CheckSteamLocalModeSyncWalkAsync),
             ("A local-mode unlock is authoritative, with no provisional caveat", CheckSteamLocalModeWatcherAuthoritativeAsync),
+            ("A local-mode game's first play on this PC reveals old unlocks silently and still announces a new one", CheckSteamLocalFirstPlayRevealIsSilentAsync),
             ("An unknown-state row reads ? / N and is never downgraded from known counts", CheckSteamLocalUnknownRowPresentationAsync),
             ("The All filter orders by players and leaves progress-first to Locked", CheckAllFilterOrdersByPlayersAsync),
             ("Account completion is its own column, to two decimals, with the hover on the bar alone", CheckAccountOverviewCompletionColumnAsync),
@@ -18296,6 +18297,65 @@ internal static partial class Program
                 // The privacy-walled endpoints were never touched at any point.
                 Equal(0, handler.PlayerRequestCount);
                 Equal(0, handler.CommunityRequestCount);
+            });
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// Code review M16, owner decision D2 (26 September 2026: "record silently"). A local-mode
+    /// game never played on this PC has no local data; when it starts, Steam writes the
+    /// account's stats and every achievement earned elsewhere looked brand new. Those are now
+    /// skipped (no toast, no history); one earned after the game was seen is still announced.
+    /// Deliberate break: IsLocalReveal always false.
+    /// </summary>
+    private static async Task CheckSteamLocalFirstPlayRevealIsSilentAsync()
+    {
+        const string account = "76561198000000001";
+        const uint appId = 42;
+        var dir = WriteLocalSteamFixture(out var paths, oneAchieved: false);
+        var appCache = Path.Combine(dir, "librarycache", "42.json");
+        File.Delete(appCache);                                   // never played on this PC
+        try
+        {
+            await WithCacheAsync(async cache =>
+            {
+                cache.UpsertOwnedGames(account, [new OwnedGame(appId, "Game", 0, null)]);
+                var handler = new SteamFixtureHandler(playerUnlocked: false);
+                var provisional = new SteamProvisionalUnlocks();
+                var provider = new SteamAchievementProvider(
+                    new SteamWebApiClient(new HttpClient(handler), "key"), cache, account,
+                    provisional, new SteamLocalSource(account, _ => paths));
+                var options = new UnlockWatcherOptions(
+                    TimeSpan.FromSeconds(1), TimeSpan.Zero, TimeSpan.FromHours(1),
+                    TimeSpan.FromHours(1), TimeSpan.FromSeconds(1), LocalReadAttempts: 200);
+                using var clock = new DeterministicWatcherClock();
+                await using var watcher = new UnlockWatcher(
+                    provider, () => 3600, account, provisional, runningAppId: () => appId,
+                    options: options, locateLocalFiles: _ => paths,
+                    utcNow: clock.UtcNow, delay: clock.DelayAsync);
+                var raised = new System.Collections.Concurrent.ConcurrentQueue<string>();
+                watcher.AchievementUnlocked += u => raised.Enqueue(u.Def.ApiName);
+                watcher.AchievementProvisionallyUnlocked += u => raised.Enqueue("provisional:" + u.Def.ApiName);
+                watcher.Start();
+                await clock.WaitParkedAsync();
+
+                // Steam writes the account's stats: "one" was earned in 2023 elsewhere, "two"
+                // an hour after the game was seen, i.e. just now.
+                var justNow = clock.UtcNow().AddHours(1).ToUnixTimeSeconds();
+                File.WriteAllText(appCache,
+                    "{\"a\":[{\"strID\":\"one\",\"bAchieved\":true,\"rtUnlocked\":1700000000,\"strName\":\"One\"},"
+                    + "{\"strID\":\"two\",\"bAchieved\":true,\"rtUnlocked\":" + justNow + ",\"strName\":\"Two\"}]}");
+                File.SetLastWriteTimeUtc(appCache, DateTime.UtcNow.AddSeconds(5));
+                for (var i = 0; i < 4; i++) await clock.PumpAsync();
+
+                True(raised.SequenceEqual(["two"]));                  // only the live one
+                True(cache.RecordUnlock(account, appId, "one", DateTimeOffset.UtcNow));   // no history
+                True(!cache.RecordUnlock(account, appId, "two", DateTimeOffset.UtcNow));  // recorded
+                Equal(2, cache.GetGameSyncInfo(account)[appId].Unlocked);  // both reach the row
             });
         }
         finally

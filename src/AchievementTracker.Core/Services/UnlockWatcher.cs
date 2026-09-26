@@ -179,6 +179,10 @@ public sealed class UnlockWatcher : IAsyncDisposable
         long lastLogLength = -1;
         var pendingLocalReads = 0;
         IReadOnlyDictionary<(string StatId, int Bit), string>? statsSchema = null;
+        // Local mode's first play of a game on this PC (review M16, owner decision D2): see
+        // IsLocalReveal. Set per game session; null everywhere else.
+        DateTimeOffset gameSeenAt = default;
+        DateTimeOffset? localRevealBefore = null;
 
         while (!ct.IsCancellationRequested)
         {
@@ -201,6 +205,8 @@ public sealed class UnlockWatcher : IAsyncDisposable
                     lastLogLength = -1;
                     pendingLocalReads = 0;
                     statsSchema = null;
+                    gameSeenAt = _utcNow();
+                    localRevealBefore = null;
                     RunningGameChanged?.Invoke(appId);
                 }
 
@@ -243,6 +249,12 @@ public sealed class UnlockWatcher : IAsyncDisposable
                             if (a.ProgressCurrent is { } current && a.ProgressTarget is { } target)
                                 knownProgress[a.ApiName] = (current, target);
                         }
+                        // Nothing known locally for this game yet ("? / N"): Steam writes the
+                        // account's stats once the game starts, and what it reveals then was
+                        // earned long ago, not now.
+                        localRevealBefore = _provider.LocalMode && snapshot.PlayerState.Count == 0
+                            ? gameSeenAt
+                            : null;
                         lastPoll = _utcNow();
                         // The full snapshot just attempted the same Community page scrape, so the
                         // automatic progress loop can start from its normal cooldown.
@@ -325,7 +337,7 @@ public sealed class UnlockWatcher : IAsyncDisposable
                                 pendingLocalReads--;
                                 RaiseProvisionalUnlocks(
                                     id, snapshot, unlockedBaseline, provisional, paths,
-                                    accountId, statsSchema);
+                                    accountId, statsSchema, localRevealBefore);
                             }
 
                             var logLength = SafeLength(paths.StatsLogPath);
@@ -357,6 +369,7 @@ public sealed class UnlockWatcher : IAsyncDisposable
                             {
                                 if (!a.Unlocked || unlockedBaseline.Contains(a.ApiName)) continue;
                                 unlockedBaseline.Add(a.ApiName);
+                                if (IsLocalReveal(localRevealBefore, a.UnlockTime)) continue;
                                 var unlockedAt = a.UnlockTime ?? DateTimeOffset.Now;
                                 var isNewUnlock = _provider.Cache.RecordUnlock(
                                     _steamId64, id, a.ApiName, unlockedAt);
@@ -497,7 +510,8 @@ public sealed class UnlockWatcher : IAsyncDisposable
         HashSet<string> provisional,
         LocalSteamPaths paths,
         long? accountId,
-        IReadOnlyDictionary<(string StatId, int Bit), string>? statsSchema)
+        IReadOnlyDictionary<(string StatId, int Bit), string>? statsSchema,
+        DateTimeOffset? localRevealBefore = null)
     {
         foreach (var local in LocalSteamFiles.ParseAppCache(paths.AppCachePath(appId)))
         {
@@ -507,6 +521,7 @@ public sealed class UnlockWatcher : IAsyncDisposable
             {
                 continue;
             }
+            if (IsLocalReveal(localRevealBefore, local.UnlockedAt)) continue;
 
             var def = FindDef(snapshot, local.ApiName);
             // The local cache carries real text (even for hidden achievements)
@@ -532,6 +547,7 @@ public sealed class UnlockWatcher : IAsyncDisposable
         {
             if (unlockedBaseline.Contains(unlock.ApiName) || !provisional.Add(unlock.ApiName))
                 continue;
+            if (IsLocalReveal(localRevealBefore, unlock.UnlockedAt)) continue;
 
             RecordAndRaiseProvisional(
                 appId, unlock.ApiName, FindDef(snapshot, unlock.ApiName),
@@ -589,6 +605,23 @@ public sealed class UnlockWatcher : IAsyncDisposable
         AchievementProvisionallyUnlocked?.Invoke(
             new UnlockedAchievement(appId, def, unlockedAt));
     }
+
+    /// <summary>
+    /// True for an unlock that Steam's local files reveal on the first play of a game on this
+    /// PC, stamped before the game was even running (review M16, owner decision D2, 26 Sept
+    /// 2026: "record silently").
+    /// </summary>
+    /// <remarks>
+    /// A local-mode game that has never been played here has no local data ("? / N"). When it
+    /// starts, Steam writes the account's stats, and every achievement earned elsewhere looked
+    /// new: a burst of toasts, unread badges, possibly a false "100% COMPLETED". Those are
+    /// skipped here: no toast, no unread count, no celebration, and no unlock history either
+    /// (local files never seed history, the 0.54.16 rule). They still reach the row through the
+    /// poll's player state. An unlock stamped after the game was seen is live and announced as
+    /// usual, and one with no stamp counts as live.
+    /// </remarks>
+    private static bool IsLocalReveal(DateTimeOffset? revealBefore, DateTimeOffset? unlockedAt) =>
+        revealBefore is { } cut && unlockedAt is { } at && at < cut;
 
     private static AchievementDef FindDef(GameAchievementSnapshot snapshot, string apiName) =>
         snapshot.Defs.FirstOrDefault(d => string.Equals(d.ApiName, apiName, StringComparison.OrdinalIgnoreCase))
