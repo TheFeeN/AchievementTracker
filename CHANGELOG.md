@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.36`, 26 September 2026.**
+**Latest build: `0.55.37`, 26 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,13 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.37`) **A Steam game's count updates even when it is not the game you have open**
+
+  An achievement Steam confirmed for a game that was not open in the app did not move that
+  game's count in the library list, so its session recap could say nothing was earned.
+  This mostly affected Steam local mode, and setups where the app cannot read Steam's own
+  files. The count now moves for every game.
 
 - (`0.55.36`) **The Recap tab stays quick however many sessions you have played**
 

@@ -3544,7 +3544,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         var celebration = RecordSteamUnlock(unlock);
         UnlockToastPresenter(unlock, false, celebration);
         // No row advance here: the poll that detected this unlock raises StateRefreshed in
-        // the same cycle, whose monotonic SetCounts is the row's designed reconciler.
+        // the same cycle, and AdvanceSteamRow is the row's reconciler for every game (M3).
     }
 
     /// <summary>
@@ -3860,6 +3860,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     internal void OnStateRefreshed(uint appId, IReadOnlyList<PlayerAchievement> state, DataProvenance provenance)
     {
         if (provenance == DataProvenance.Live) MarkSteamAchievementsRefreshed();
+        AdvanceSteamRow(appId, state);
         if (SelectedGame?.AppId != appId) return;
 
         // Keep the latest state even while a foreground load is rebuilding the
@@ -3873,14 +3874,28 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             RecalculateCounts();
             AchievementsView.Refresh();
         }
+    }
 
-        // Keep the library row monotonic while Steam's Web API catches up.
-        if (state.Count > 0 && Games.FirstOrDefault(g => g.AppId == appId) is { } game)
-        {
-            var unlocked = Math.Max(game.AchievementUnlocked ?? 0, state.Count(a => a.Unlocked));
-            var total = Math.Max(game.AchievementTotal ?? 0, state.Count);
-            game.SetCounts(unlocked, total);
-        }
+    /// <summary>
+    /// Keeps the library row monotonic while Steam's Web API catches up, for EVERY game the
+    /// state is about, open or not (review M3, 26 Sept 2026).
+    /// </summary>
+    /// <remarks>
+    /// This ran only for the selected game, after the list's own early returns, while
+    /// OnAchievementUnlocked relies on it as the row's reconciler. So a confirmed unlock on a
+    /// running game that was not open never reached the row, and the session recap, which
+    /// reads the row, stored "nothing earned" for good. In local mode and in API mode without
+    /// Steam's local files every unlock takes that path. A row whose unlocked count is unknown
+    /// ("? / N") is only learned here while its game is open, as before: learning it mid-session
+    /// for an unopened game would hand the recap a 0 baseline (review M4, its own fix).
+    /// </remarks>
+    private void AdvanceSteamRow(uint appId, IReadOnlyList<PlayerAchievement> state)
+    {
+        if (state.Count == 0 || Games.FirstOrDefault(g => g.AppId == appId) is not { } game) return;
+        if (game.AchievementUnlocked is null && SelectedGame?.AppId != appId) return;
+        var unlocked = Math.Max(game.AchievementUnlocked ?? 0, state.Count(a => a.Unlocked));
+        var total = Math.Max(game.AchievementTotal ?? 0, state.Count);
+        game.SetCounts(unlocked, total);
     }
 
     /// <summary>

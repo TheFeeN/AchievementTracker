@@ -501,6 +501,7 @@ internal static partial class Program
             ("Every platform client records outcomes at its HTTP boundary for the outage dot", CheckServiceOutageClientRecordingAsync),
             ("An unlock retires its stored pin in every record funnel", CheckUnlockRetiresStoredPinAsync),
             ("An unlocked Steam row sheds its pin at load and at the live moment", CheckAutoUnpinSteamAsync),
+            ("A Steam unlock advances its game's library row whether or not that game is open", CheckSteamRowFollowsUnopenedGameAsync),
             ("An unlocked Xbox row sheds its pin at load and at the live moment", CheckAutoUnpinXboxAsync),
             ("An earned PlayStation trophy sheds its pin at load and at the live moment", CheckAutoUnpinPsnAsync),
             ("A presence channel that cannot connect is visible in diagnostics", CheckPresenceConnectFailuresAreLoggedAsync),
@@ -5937,6 +5938,45 @@ internal static partial class Program
     // drop the OnProvisionalUnlock clear (the row keeps its pin beside its own
     // "unlocked" state until the next full load); drop the
     // ApplySteamStateToVisibleList clear (same symptom on the poll route).
+    /// <summary>
+    /// Code review M3 (26 September 2026). A confirmed Steam unlock reaches the library row
+    /// only through the state refresh that carries it, and that refresh updated the row only
+    /// for the game open in the pane. A session on a game that was not open therefore ended
+    /// with the row unchanged, and its recap, which reads the row, stored "nothing earned".
+    /// Deliberate break: move the row update back behind the selected-game return.
+    /// </summary>
+    private static Task CheckSteamRowFollowsUnopenedGameAsync() => RunOnDispatcherAsync(async () =>
+    {
+        var main = new MainViewModel();
+        main.UnlockToastPresenter = static (_, _, _) => { };
+        var running = new GameItemViewModel(new OwnedGame(440, "Portal", 90, null));
+        running.SetCounts(1, 3);
+        var unknown = new GameItemViewModel(new OwnedGame(620, "Portal 2", 90, null));
+        unknown.SetTotalOnly(5);
+        main.Games.Add(running);
+        main.Games.Add(unknown);
+        True(main.SelectedGame is null);
+        static PlayerAchievement A(string name, bool unlocked) =>
+            new(name, unlocked, unlocked ? DateTimeOffset.UtcNow : null);
+
+        main.OnStateRefreshed(440, [A("A1", true), A("A2", true), A("A3", false)],
+            Core.Providers.DataProvenance.Live);
+        Equal(2, running.AchievementUnlocked ?? -1);
+        Equal(3, running.AchievementTotal ?? -1);
+
+        // A lagging answer never takes the row back.
+        main.OnStateRefreshed(440, [A("A1", true), A("A2", false), A("A3", false)],
+            Core.Providers.DataProvenance.Live);
+        Equal(2, running.AchievementUnlocked ?? -1);
+
+        // An unknown count ("? / N") is not learned for an unopened game (review M4's ground).
+        main.OnStateRefreshed(620, [A("B1", true)], Core.Providers.DataProvenance.Live);
+        True(unknown.AchievementUnlocked is null);
+        Equal(5, unknown.AchievementTotal ?? -1);
+
+        await main.DisposeAsync();
+    });
+
     private static Task CheckAutoUnpinSteamAsync() => RunOnDispatcherAsync(async () =>
     {
         await WithCacheAsync(async cache =>
