@@ -6709,6 +6709,53 @@ internal static partial class Program
             var message = await paused.Task.WaitAsync(TimeSpan.FromSeconds(5));
             True(message.Length > 0);
         });
+
+        // Leg 3 — review M5 (26 Sept 2026): ONE game refused as "not public" on a public
+        // profile (bug SDHJ9Z) must not stop the watcher for every game. Break: stop on
+        // StopsAutomaticSync again.
+        await WithCacheAsync(async cache =>
+        {
+            const string account = "76561198000000001";
+            const uint appId = 42;
+            const uint otherAppId = 43;
+            var def = new AchievementDef("one", "One", "", false, "", "");
+            cache.UpsertOwnedGames(account, [
+                new OwnedGame(appId, "Game", 0, null),
+                new OwnedGame(otherAppId, "Other Game", 0, null)]);
+            cache.SaveSnapshot(account, new GameAchievementSnapshot(
+                appId, [def],
+                new Dictionary<string, PlayerAchievement> { ["one"] = new("one", true, DateTimeOffset.UtcNow.AddMinutes(-5)) },
+                new Dictionary<string, double>(), DateTimeOffset.UtcNow));
+            var handler = new SteamFixtureHandler(playerUnlocked: false) { PrivacyFailsForAppId = appId };
+            var provider = new SteamAchievementProvider(
+                new SteamWebApiClient(new HttpClient(handler), "key"), cache, account);
+
+            var running = appId;
+            using var clock = new DeterministicWatcherClock();
+            await using var watcher = new UnlockWatcher(
+                provider, () => 3600, account,
+                runningAppId: () => Volatile.Read(ref running),
+                locateLocalFiles: _ => null,
+                utcNow: clock.UtcNow, delay: clock.DelayAsync);
+
+            DataProvenance? provenance = null;
+            var paused = false;
+            var seenGames = new List<uint?>();
+            watcher.StateRefreshed += (_, _, p) => provenance = p;
+            watcher.StatusChanged += s =>
+            {
+                if (s.Contains("paused until Settings", StringComparison.OrdinalIgnoreCase)) paused = true;
+            };
+            watcher.RunningGameChanged += id => seenGames.Add(id);
+            watcher.Start();
+
+            await clock.WaitParkedAsync();
+            Equal(DataProvenance.CacheFallback, provenance);   // the refusal really was hit
+            True(!paused);
+            Volatile.Write(ref running, otherAppId);
+            await clock.PumpAsync();
+            True(seenGames.Contains(otherAppId));               // still watching every game
+        });
     }
 
     // D-M02: a genuinely live first snapshot must be labelled Live so the UI can advance freshness.

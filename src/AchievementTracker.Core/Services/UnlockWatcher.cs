@@ -235,7 +235,15 @@ public sealed class UnlockWatcher : IAsyncDisposable
                             // the rest of the session, under a message blaming the owner's
                             // settings. Anything short of a configuration fault now falls through
                             // to the cached snapshot and keeps polling.
-                            if (result.Failure is { StopsAutomaticSync: true })
+                            // Review M5 (26 Sept 2026): Privacy is NOT account-wide on Steam
+                            // either. Steam refuses a single app with 403 "not public" on a
+                            // public profile (bug SDHJ9Z), and stopping here ended unlock
+                            // detection for every game until a restart, the same shape
+                            // CR-14 fixed for the soft failure. The library walk corroborates
+                            // privacy before generalising; the watcher cannot, so it keeps
+                            // going on the cached snapshot and a genuinely private profile
+                            // keeps backing off and saying so. Only a rejected key stops it.
+                            if (result.Failure is { Kind: ApiFailureKind.Authentication })
                             {
                                 StatusChanged?.Invoke(
                                     $"Steam watcher paused until Settings are corrected: {result.Failure.Message}");

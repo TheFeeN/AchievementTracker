@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.42`, 26 September 2026.**
+**Latest build: `0.55.43`, 26 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,13 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.43`) **One Steam game refused as "not public" no longer stops tracking for every game**
+
+  Steam sometimes refuses a single game as "not public" even on a public profile. If that
+  happened when a game started, Steam unlock pop-ups, "Now playing" and session tracking
+  stopped for every game until the app restarted, with a message blaming your settings. The
+  app now carries on; only a rejected Steam key stops it.
 
 - (`0.55.42`) **Xbox apps with no achievements stop using up the OpenXBL allowance**
 
