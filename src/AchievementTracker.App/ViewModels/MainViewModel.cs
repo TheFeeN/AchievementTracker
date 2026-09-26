@@ -19,6 +19,9 @@ namespace AchievementTracker.App.ViewModels;
 public partial class MainViewModel : ObservableObject, IAsyncDisposable, IContentGroupSummarySource
 {
     private AppSettings _settings = new();
+    // The placeholder above, kept so SettingsLoaded can tell it from the real file's contents
+    // (0.55.34, code review STO-20). Assigned in the constructor, before anything can replace it.
+    private readonly AppSettings _unloadedSettings;
     private CacheDb? _cache;
     private SteamWebApiClient? _client;
     private SteamAchievementProvider? _provider;
@@ -44,6 +47,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
 
     public MainViewModel()
     {
+        _unloadedSettings = _settings;
         GamesView = CollectionViewSource.GetDefaultView(Games);
         GamesView.Filter = o => IsGameVisible((GameItemViewModel)o);
         // Most recently played first; games with no achievement support sink to
@@ -480,6 +484,18 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             (appId, apiName) => cache.ClearSteamProvisionalUnlock(account, appId, apiName);
     }
 
+    /// <summary>
+    /// False until the real settings replace the constructor's placeholder: in
+    /// <see cref="InitializeAsync"/>, or through a check seam. Anything that WRITES settings
+    /// must not run while this is false, because the placeholder is an empty
+    /// <see cref="AppSettings"/> and saving it erases the file (code review STO-20,
+    /// 26 September 2026, fixed in 0.55.34). The case that found it: a close that lands before
+    /// InitializeAsync (a tray Exit or a Windows sign-out during the start-up delay) made
+    /// <see cref="DisposeAsync"/> save the placeholder over settings.json, every key, token and
+    /// account gone, and the next launch's own save then overwrote the .bak as well.
+    /// </summary>
+    internal bool SettingsLoaded => !ReferenceEquals(_settings, _unloadedSettings);
+
     public async Task InitializeAsync()
     {
         _foregroundLoad.CancelCurrent();
@@ -584,11 +600,14 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         // The away-digest watermark (0.50.7): everything earned while the app
         // was OPEN was observable live, so the next launch's "while you were
         // away" window starts here. Fail-soft — a save failure must never
-        // block shutdown.
+        // block shutdown. Never before the load (STO-20, see SettingsLoaded).
         try
         {
-            _settings.LastSeenUnlockAt = DateTimeOffset.Now;
-            SettingsStore.Save(_settings);
+            if (SettingsLoaded)
+            {
+                _settings.LastSeenUnlockAt = DateTimeOffset.Now;
+                SettingsStore.Save(_settings);
+            }
         }
         catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
         {

@@ -456,6 +456,7 @@ internal static partial class Program
             ("The achievement lists virtualise their rows when grouped, recycle containers, share one row menu, and time their paints", CheckAchievementListsVirtualiseWhenGroupedAsync),
             ("Start with Windows is a published build's own path under the user's Run key, healed at launch, removed when off, and untouched by a Debug build", CheckStartWithWindowsAsync),
             ("A start-up delay rides the Run value, is read only from a sign-in launch, waits idle until it ends or the window is asked for, and is chosen under the box", CheckStartupDelayAsync),
+            ("Closing the app before its settings are loaded (the start-up delay) leaves settings.json untouched; after the load it still stamps the watermark", CheckExitBeforeSettingsLoadAsync),
             ("The tray icon is added on the window's handle, opens on a click and shows Open, Sync now and Exit; the X hides only while the option is on; a sign-in launch starts hidden", CheckSystemTrayAsync),
             ("The Updates folder offers the newest build there that is newer than this one, from a zip or an unzipped folder, verifies it against SHA256.txt, and hands off to a script that keeps the old exe", CheckUpdateFolderAsync),
             ("Choosing or clearing the Updates folder looks for the Update button at once", CheckUpdateFolderChangeRefreshesOfferAsync),
@@ -19932,6 +19933,64 @@ internal static partial class Program
         True(settingsCode.Contains("if (WindowsStartup.IsPublishedBuild)\r\n        {\r\n            _settings.StartWithWindows = StartWithWindowsBox.IsChecked == true;", StringComparison.Ordinal)
             || settingsCode.Contains("if (WindowsStartup.IsPublishedBuild)\n        {\n            _settings.StartWithWindows = StartWithWindowsBox.IsChecked == true;", StringComparison.Ordinal));
         return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// Code review STO-20 (26 September 2026), fixed in 0.55.34. The view model holds an EMPTY
+    /// placeholder <see cref="AppSettings"/> until InitializeAsync loads the real file, and the
+    /// start-up delay (0.55.32) opened a wait of up to five minutes in which a tray Exit or a
+    /// Windows sign-out ran DisposeAsync first. Its watermark save wrote the placeholder over
+    /// settings.json and the next launch's save overwrote the .bak: every credential lost.
+    /// Driven through the real DisposeAsync against the (quarantined) real settings path, both
+    /// ways: before the load the file is byte-for-byte untouched; after it the watermark lands.
+    /// </summary>
+    private static async Task CheckExitBeforeSettingsLoadAsync()
+    {
+        var path = AppPaths.SettingsPath;
+        var backup = path + ".bak";
+        var heldMain = File.Exists(path) ? await File.ReadAllBytesAsync(path) : null;
+        var heldBackup = File.Exists(backup) ? await File.ReadAllBytesAsync(backup) : null;
+        try
+        {
+            SettingsStore.Save(new AppSettings
+            {
+                SteamId64 = "76561190000000001",
+                XboxXuid = "2533270000000001",
+                BackupFolder = @"C:\stand-in\backups",
+            });
+            var before = Convert.ToHexString(await File.ReadAllBytesAsync(path));
+
+            // Closed before the load (the start-up delay): nothing is written at all.
+            var early = new MainViewModel();
+            True(!early.SettingsLoaded);
+            await early.DisposeAsync();
+            Equal(before, Convert.ToHexString(await File.ReadAllBytesAsync(path)));
+            var kept = SettingsStore.Load();
+            Equal("76561190000000001", kept.SteamId64);
+            Equal("2533270000000001", kept.XboxXuid);
+            True(kept.LastSeenUnlockAt is null);
+
+            // Closed after the load: the away-digest watermark still lands, on the real settings.
+            var loaded = new MainViewModel();
+            loaded.ConfigureSettingsForChecks(SettingsStore.Load());
+            True(loaded.SettingsLoaded);
+            await loaded.DisposeAsync();
+            var after = SettingsStore.Load();
+            True(after.LastSeenUnlockAt is not null);
+            Equal("76561190000000001", after.SteamId64);
+            Equal(@"C:\stand-in\backups", after.BackupFolder);
+        }
+        finally
+        {
+            Restore(path, heldMain);
+            Restore(backup, heldBackup);
+        }
+
+        static void Restore(string file, byte[]? bytes)
+        {
+            if (bytes is not null) File.WriteAllBytes(file, bytes);
+            else if (File.Exists(file)) File.Delete(file);
+        }
     }
 
     /// <summary>
