@@ -561,6 +561,7 @@ internal static partial class Program
             ("Xbox achievement groups parse from the contract-6 shape: today's empty rows are not live data, the first BaseGame group wins, and the fetch policy re-asks on a live load or a stale stamp", CheckXboxAchievementGroupParserAsync),
             ("The app's own Xbox Live achievements call sends contract 6 with the sign-in's header, pages with the completion block kept, re-mints once on a 401 and classifies refusals", CheckXboxLiveAchievementsClientAsync),
             ("Schema v23 stores a title's group fetch stamp, groups and memberships, replaced whole on every save, and hands back the first BaseGame group", CheckXboxGroupStorageAsync),
+            ("Only the newest group fetch for a title may save, and an unlock that should complete the Mythic asks the server once more", CheckXboxGroupFetchOrderAsync),
             ("OpenXBL's paged achievements keep a completion block and the snapshot carries the groups, while a group-less response leaves it null", CheckOpenXblCarriesCompletionAsync),
             ("Opening an Xbox game records its group data: the direct call runs only with the real-time sign-in and only when the policy says so, OpenXBL's live groups are saved either way, and the switch-on line is logged", CheckXboxGroupFetchWiringAsync),
             ("The Mythic surfaces read the server's group only: the row star, the header's second bar, the Required for Mythic filter, the toast rule, and a fresh report re-applies to both", CheckXboxMythicSurfacesAsync),
@@ -12729,6 +12730,17 @@ internal static partial class Program
         Equal(TimeSpan.FromSeconds(10), paced[1]);  // refused again, ladder climbs
         Equal(TimeSpan.FromSeconds(5), paced[2]);   // 90 s of uptime IS success: reset
         Equal(TimeSpan.FromSeconds(10), paced[3]);  // an instant drop is NOT: keep climbing
+
+        // Review XBX-11 (26 Sept 2026): the ACHIEVEMENT socket spends too (every Connected
+        // reconciles active titles through OpenXBL), so it carries the same rule. The rule's
+        // behaviour is proven above; this pins it to that socket's own construction.
+        var vm = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
+            "src", "AchievementTracker.App", "ViewModels", "XboxViewModel.cs"));
+        var achievementSocket = vm.IndexOf("_rtaConnection = new RtaConnection(", StringComparison.Ordinal);
+        var socketEnd = vm.IndexOf("_rtaWatcher = new XboxRtaWatcher(", achievementSocket, StringComparison.Ordinal);
+        True(achievementSocket >= 0 && socketEnd > achievementSocket);
+        True(vm[achievementSocket..socketEnd].Contains(
+            "MinimumStableUptime = TimeSpan.FromSeconds(60)", StringComparison.Ordinal));
     }
 
     private static async Task CheckRtaAuthRequiredStopsAsync()
@@ -24125,6 +24137,44 @@ internal static partial class Program
 
     // Deliberate breaks, one at a time: StartGroupFetch never called (leg 1 has no stamp);
     // the policy ignored (leg 1's re-open asks twice); the OpenXBL save dropped (leg 2).
+    /// <summary>
+    /// Code review M14 / XBX-01 (26 September 2026, latent until Microsoft switches groups on).
+    /// A burst of unlocks started several group fetches for one title and the LAST TO FINISH
+    /// won, even one issued before the final unlock; with no follow-up, the Mythic star could
+    /// stay missing for seven days. Now the newest-ISSUED fetch owns the answer and a Mythic-
+    /// completing unlock asks once more after a pause. The ordering is proven on the gate; the
+    /// view model's use of it is pinned to StartGroupFetch's own body.
+    /// Deliberate break: IsNewest always true.
+    /// </summary>
+    private static Task CheckXboxGroupFetchOrderAsync()
+    {
+        var gate = new XboxGroupFetchGate();
+        var early = gate.Issue("t1");            // issued before the final unlock
+        var late = gate.Issue("t1");             // issued after it
+        var other = gate.Issue("t2");
+        True(!gate.IsNewest("t1", early));       // finishing last no longer wins
+        True(gate.IsNewest("t1", late));
+        True(gate.IsNewest("T1", late));         // title ids compare like everywhere else
+        True(gate.IsNewest("t2", other));        // titles never block each other
+        True(!gate.IsNewest("t3", 1));
+
+        var vm = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
+            "src", "AchievementTracker.App", "ViewModels", "XboxViewModel.cs"));
+        var start = vm.IndexOf("private void StartGroupFetch(", StringComparison.Ordinal);
+        var end = vm.IndexOf("private void ApplyGroupReport(", start, StringComparison.Ordinal);
+        True(start >= 0 && end > start);
+        var body = vm[start..end];
+        var issue = body.IndexOf("_groupFetchGate.Issue(titleId);", StringComparison.Ordinal);
+        var ask = body.IndexOf("await source.GetGroupsAsync(accountId, titleId)", StringComparison.Ordinal);
+        var guard = body.IndexOf("if (!_groupFetchGate.IsNewest(titleId, generation)) return;\r\n                cache.SaveXboxGroupReport", StringComparison.Ordinal);
+        if (guard < 0)
+            guard = body.IndexOf("if (!_groupFetchGate.IsNewest(titleId, generation)) return;\n                cache.SaveXboxGroupReport", StringComparison.Ordinal);
+        True(issue >= 0 && ask > issue && guard > ask);           // issued, asked, then gated save
+        True(body.Contains("await Task.Delay(GroupRefetchDelay)", StringComparison.Ordinal));
+        True(vm.Contains("StartGroupFetch(xuid, titleId, live: true, null, retryIfIncomplete: completesMythic);", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
     private static Task CheckXboxGroupFetchWiringAsync() => RunOnDispatcherAsync(async () =>
     {
         const string Xuid = "12345"; // must match the scripted XSTS xid: the identity guard is real

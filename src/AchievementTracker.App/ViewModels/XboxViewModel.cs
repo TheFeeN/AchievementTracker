@@ -33,6 +33,15 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
     // Titles whose group fetch already failed this process: the failure is logged once, and
     // a broken endpoint cannot write a warning per pane open.
     private readonly HashSet<string> _groupFetchFailed = new(StringComparer.OrdinalIgnoreCase);
+
+    // Review M14 (26 Sept 2026): the newest-issued group fetch per title owns the answer.
+    private readonly XboxGroupFetchGate _groupFetchGate = new();
+
+    /// <summary>
+    /// How long an unlock that should complete the Mythic waits before asking the server once
+    /// more, when the first answer still says "not complete" (review M14). A seam for checks.
+    /// </summary>
+    internal TimeSpan GroupRefetchDelay { get; set; } = TimeSpan.FromSeconds(30);
     private RtaConnection? _rtaConnection;
     private XboxRtaWatcher? _rtaWatcher;
     private RtaConnection? _presenceRtaConnection;
@@ -730,7 +739,8 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
     /// only owner-visible product is the diagnostics line that says the server has switched
     /// the feature on. Nothing here touches a row, a badge or a status line by decision.
     /// </summary>
-    private void StartGroupFetch(string accountId, string titleId, bool live, XboxGroupReport? viaOpenXbl)
+    private void StartGroupFetch(string accountId, string titleId, bool live, XboxGroupReport? viaOpenXbl,
+        bool retryIfIncomplete = false)
     {
         var cache = _cache;
         var source = _groupSource;
@@ -761,7 +771,21 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
                 if (!XboxGroupFetchPolicy.ShouldFetch(stamp?.FetchedAt, DateTimeOffset.UtcNow, live))
                     return;
 
+                // Review M14: only the newest-issued fetch saves and shows; an older one that
+                // finishes late would otherwise overwrite the fresher answer.
+                var generation = _groupFetchGate.Issue(titleId);
                 var report = await source.GetGroupsAsync(accountId, titleId).ConfigureAwait(false);
+                // The unlock that should complete the Mythic may land before the server's own
+                // verdict does: ask once more after a pause rather than wait seven days.
+                if (retryIfIncomplete && report.BaseGame is { IsComplete: false }
+                    && _groupFetchGate.IsNewest(titleId, generation))
+                {
+                    await Task.Delay(GroupRefetchDelay).ConfigureAwait(false);
+                    if (!_groupFetchGate.IsNewest(titleId, generation)) return;
+                    generation = _groupFetchGate.Issue(titleId);
+                    report = await source.GetGroupsAsync(accountId, titleId).ConfigureAwait(false);
+                }
+                if (!_groupFetchGate.IsNewest(titleId, generation)) return;
                 cache.SaveXboxGroupReport(accountId, report);
                 if (report.SwitchOnNote() is { } note)
                     DiagnosticLog.Current.WriteNote("Xbox", "Achievements.Groups", note);
@@ -859,7 +883,12 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
                 token, XboxRtaTokenPersistence.TryPersistRotatedToken(_settings, token)));
         _rtaConnection = new RtaConnection(
             _rtaAuth.GetAuthHeaderAsync, invalidateAuth: _rtaAuth.InvalidateAuthHeader,
-            socketFactory: AchievementSocketFactory);
+            socketFactory: AchievementSocketFactory,
+            // Review XBX-11 (26 Sept 2026): the socket itself is free, but every Connected
+            // reconciles each active title through OpenXBL, so a socket that handshakes and
+            // then dies used to reset the ladder and pay that reconcile every 5 s. The
+            // presence socket's U-BACKOFF rule now applies here too.
+            options: RtaConnectionOptions.Default with { MinimumStableUptime = TimeSpan.FromSeconds(60) });
         _rtaWatcher = new XboxRtaWatcher(_rtaConnection, _client!, _cache!, _settings.XboxXuid!,
             utcNow: AchievementNow);
 
@@ -2583,7 +2612,8 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
                 // follow the server's own verdict within seconds.
                 var baseGame = _cache.GetXboxBaseGameGroup(xuid, titleId);
                 completesMythic = XboxMythic.Completes(baseGame, def.Id);
-                if (baseGame is not null) StartGroupFetch(xuid, titleId, live: true, null);
+                if (baseGame is not null)
+                    StartGroupFetch(xuid, titleId, live: true, null, retryIfIncomplete: completesMythic);
 
                 var unlockedNow = _cache.CountXboxUnlockedIncluding(xuid, titleId, def.Id);
                 // The persisted total, not the row's: a push can arrive before the library

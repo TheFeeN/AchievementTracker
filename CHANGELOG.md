@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.43`, 26 September 2026.**
+**Latest build: `0.55.44`, 26 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,16 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.44`) **Two Xbox fixes: steadier real-time reconnects, and the Mythic star can't be lost to a late answer**
+
+  If the Xbox real-time unlock connection kept dropping just after connecting, the app
+  retried every few seconds and re-checked the running game through OpenXBL each time; it
+  now backs off the way the presence connection already does. And when several achievements
+  unlock at once, the Mythic check could let an older answer overwrite a newer one, leaving
+  the Mythic star missing for up to a week; the newest answer now always wins, and an unlock
+  that should complete the Mythic asks Xbox once more if the first answer is not ready yet.
+  (Mythic is not switched on by Microsoft yet.)
 
 - (`0.55.43`) **One Steam game refused as "not public" no longer stops tracking for every game**
 
