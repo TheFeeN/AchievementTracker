@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.45`, 26 September 2026.**
+**Latest build: `0.55.46`, 26 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,13 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.46`) **Pausing Xbox auto-sync keeps real-time unlocks working**
+
+  Pausing Xbox auto-sync (to stop using the OpenXBL allowance) also quietly stopped
+  real-time unlock pop-ups, while the tooltip still said they were connected. They now keep
+  working while paused, using only Xbox's own free push connection and no OpenXBL requests.
+  A game already running when you pause is picked up the next time it starts or stops.
 
 - (`0.55.45`) **Saving Settings can no longer leave Xbox tracking stuck**
 

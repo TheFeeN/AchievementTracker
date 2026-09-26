@@ -108,6 +108,14 @@ public sealed class XboxRtaWatcher
     /// </remarks>
     public event Action<string>? CoverageChanged;
 
+    /// <summary>
+    /// True while Xbox auto-sync is paused (review XBX-19, owner decision D8, 26 Sept 2026):
+    /// pushed unlocks still toast and record, but no OpenXBL catch-up runs, on subscribe,
+    /// reconnect, Resync or after an unlock. Pausing is the owner's "stop spending" lever;
+    /// real-time unlocks are free and keep working.
+    /// </summary>
+    public bool ReconcileSuspended { get; set; }
+
     public int TrackedTitleCount
     {
         get
@@ -527,6 +535,7 @@ public sealed class XboxRtaWatcher
 
     private async Task ReconcileTitleAsync(string titleId, CancellationToken ct)
     {
+        if (ReconcileSuspended) return;
         // Reconciles are automatic catch-up traffic: they yield the shared
         // OpenXBL budget to interactive requests (0.49.14).
         using var _ = XboxRequestLanes.EnterBackground();

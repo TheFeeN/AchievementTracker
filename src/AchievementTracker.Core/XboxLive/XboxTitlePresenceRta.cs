@@ -69,6 +69,13 @@ public sealed class XboxTitlePresenceRta
     /// <summary>A subscribed title started or ended: run one confirm poll now.</summary>
     public event Action? PokeRequested;
 
+    /// <summary>
+    /// A subscribed title started (true) or ended (false). While Xbox auto-sync is paused no
+    /// presence is polled, so this is what tells the real-time unlock watcher which games are
+    /// running (review XBX-19, owner decision D8).
+    /// </summary>
+    public event Action<bool, string>? TransitionObserved;
+
     /// <summary>How many titles currently hold a live presence subscription — the
     /// tooltip's honest "recent games connected" figure (0.52.25).</summary>
     public int SubscribedCount
@@ -145,7 +152,9 @@ public sealed class XboxTitlePresenceRta
         {
             if (!_bySubscription.ContainsKey(subscriptionId)) return;
         }
-        if (TryParseTransition(payload) is not null) PokeRequested?.Invoke();
+        if (TryParseTransition(payload) is not { } transition) return;
+        PokeRequested?.Invoke();
+        TransitionObserved?.Invoke(transition.Started, transition.TitleId);
     }
 
     /// <summary>

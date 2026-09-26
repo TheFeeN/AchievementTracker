@@ -936,6 +936,29 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         _rtaConnection.AuthRequired += message => RunOnUi(() => ConnectionAlert = message);
         // The existing 1/min presence poll drives the subscription set (decision 1).
         _watcher!.PresenceChanged += p => ObserveRta(watcher.NotifyPresenceAsync(p));
+        // Review XBX-19, owner decision D8 (26 Sept 2026): pausing auto-sync stops OpenXBL
+        // traffic, not real-time unlocks. A paused watcher polls no presence, so the RTA
+        // watcher used to learn no titles at all while the tooltip still said "connected".
+        // The per-title presence pushes (free, on this socket's own sign-in) now tell it which
+        // games run, and its OpenXBL catch-ups are off. A game already running when the pause
+        // began joins at its next start or stop.
+        watcher.ReconcileSuspended = IsAutoSyncPaused;
+        if (IsAutoSyncPaused)
+        {
+            var running = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            titlePresence.TransitionObserved += (started, titleId) =>
+            {
+                XboxPresence presence;
+                lock (running)
+                {
+                    if (started) running.Add(titleId);
+                    else running.Remove(titleId);
+                    presence = new XboxPresence(true,
+                        [.. running.Select(id => new XboxActiveTitle(id, null, null))]);
+                }
+                ObserveRta(watcher.NotifyPresenceAsync(presence));
+            };
+        }
         _rtaConnection.Start();
     }
 

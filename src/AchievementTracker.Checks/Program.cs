@@ -128,6 +128,7 @@ internal static partial class Program
             ("RTA reconnect resubscribes and reconciles missed unlocks", CheckRtaWatcherReconnectReconcileAsync),
             ("A bare Resync frame dispatches a loss signal, not protocol drift", CheckRtaResyncDispatchAsync),
             ("A Resync loss signal reconciles active titles once per window", CheckRtaResyncReconcileAsync),
+            ("While Xbox auto-sync is paused, real-time unlocks keep their subscriptions and spend nothing on OpenXBL", CheckRtaPausedSpendsNothingAsync),
             ("OpenXBL mints the RTA connect nonce through the recorded boundary", CheckOpenXblRtaNonceAsync),
             ("Ticket-mode RTA connects mint per cycle with no auth header", CheckRtaTicketConnectAsync),
             ("A planned RTA rotation reconnects immediately without backoff", CheckRtaSessionRotationAsync),
@@ -8769,6 +8770,49 @@ internal static partial class Program
         Equal(0, connection.UnparseableFrames);
     }
 
+    /// <summary>
+    /// Code review XBX-19, owner decision D8 (26 September 2026): pausing Xbox auto-sync stops
+    /// OpenXBL traffic, not real-time unlocks. The paused pane feeds the RTA watcher from the
+    /// free per-title presence pushes (TransitionObserved, asserted in the per-title presence
+    /// check) and turns its OpenXBL catch-ups off. Deliberate breaks: ignore ReconcileSuspended;
+    /// drop the paused wiring.
+    /// </summary>
+    private static async Task CheckRtaPausedSpendsNothingAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            var subscriber = new FakeRtaSubscriber();
+            var source = new FakeXboxSource();
+            var watcher = new XboxRtaWatcher(subscriber, source, cache, "u") { ReconcileSuspended = true };
+
+            // A game starts while paused: it subscribes (unlocks can arrive) but no OpenXBL call.
+            await watcher.NotifyPresenceAsync(new XboxPresence(true, [new XboxActiveTitle("777", null, null)]));
+            Equal(1, subscriber.Subscriptions.Count);
+            await watcher.HandleConnectedAsync();                 // a reconnect: still nothing spent
+            Equal(0, Volatile.Read(ref source.AchievementCalls));
+            True(watcher.IsSubscribed("777"));
+
+            // Unpaused, the same reconnect catches up through OpenXBL as before.
+            watcher.ReconcileSuspended = false;
+            await watcher.HandleConnectedAsync();
+            Equal(1, Volatile.Read(ref source.AchievementCalls));
+        });
+
+        // The pane's wiring, scoped to ConfigureRta.
+        var vm = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
+            "src", "AchievementTracker.App", "ViewModels", "XboxViewModel.cs"));
+        var start = vm.IndexOf("private void ConfigureRta()", StringComparison.Ordinal);
+        var end = vm.IndexOf("_rtaConnection.Start();", start, StringComparison.Ordinal);
+        True(start >= 0 && end > start);
+        var body = vm[start..end];
+        True(body.Contains("watcher.ReconcileSuspended = IsAutoSyncPaused;", StringComparison.Ordinal));
+        True(body.Contains("titlePresence.TransitionObserved += (started, titleId) =>", StringComparison.Ordinal));
+        // The branch itself, not just its text: a dead "false &&" condition must not pass.
+        var branch = body.Replace("\r\n", "\n", StringComparison.Ordinal);
+        True(branch.Contains("        if (IsAutoSyncPaused)\n        {\n            var running", StringComparison.Ordinal));
+        True(body.Contains("ObserveRta(watcher.NotifyPresenceAsync(presence));", StringComparison.Ordinal));
+    }
+
     private static async Task CheckRtaResyncReconcileAsync()
     {
         await WithCacheAsync(async cache =>
@@ -12214,6 +12258,9 @@ internal static partial class Program
             jitterSample: () => 0);
         var titlePresence = new XboxTitlePresenceRta(connection, "123456", () => recent);
         titlePresence.PokeRequested += () => Interlocked.Increment(ref pokes);
+        // XBX-19 (26 Sept 2026): the same events name the transition for a paused pane.
+        var transitions = new ConcurrentQueue<(bool Started, string TitleId)>();
+        titlePresence.TransitionObserved += (started, titleId) => transitions.Enqueue((started, titleId));
         connection.Connected += () =>
         {
             var n = Interlocked.Increment(ref connects);
@@ -12245,6 +12292,7 @@ internal static partial class Program
         first.Deliver("""[3,99,"ended:111"]""");
         await Task.Delay(100);
         Equal(2, Volatile.Read(ref pokes));
+        True(transitions.SequenceEqual([(false, "111"), (true, "222")]));   // junk and foreign ids name nothing
 
         // A newly ACTIVE title joins the set live and its events poke.
         var notify = titlePresence.NotifyPresenceAsync(new XboxPresence(true, [
