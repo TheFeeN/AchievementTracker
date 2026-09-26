@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.37`, 26 September 2026.**
+**Latest build: `0.55.38`, 26 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,14 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.38`) **A Steam game the app has no count for is never shown as zero**
+
+  In Steam local mode, a game never played on this PC reads "? / 45" in the library. Its
+  recap card and Game recap card showed "0 / 45" with a 0% ring instead; they now read
+  "? / 45" ("? of 45" on the Game recap) with no ring. And a session on such a game no
+  longer counts every achievement you had earned before as earned in that session once the
+  real count arrives.
 
 - (`0.55.37`) **A Steam game's count updates even when it is not the game you have open**
 

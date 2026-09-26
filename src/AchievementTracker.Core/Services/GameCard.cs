@@ -104,7 +104,7 @@ public static class GameCardRing
     {
         ArgumentNullException.ThrowIfNull(data);
         var lifetime = data.Lifetime;
-        if (lifetime.Total <= 0 || data.CompletionIsLowerBound)
+        if (lifetime.Total <= 0 || data.CompletionIsLowerBound || !lifetime.UnlockedKnown)
             return new SessionCardRingArcs(false, 0, 0, null, null);
 
         var countComplete = lifetime.Unlocked >= lifetime.Total;
@@ -147,6 +147,9 @@ public static class GameCardText
         var lifetime = data.Lifetime;
         if (lifetime.Total <= 0)
             return string.Create(CultureInfo.InvariantCulture, $"{lifetime.Unlocked:N0}");
+        // An unknown count is not a zero (review M4, D4).
+        if (!lifetime.UnlockedKnown)
+            return string.Create(CultureInfo.InvariantCulture, $"? of {lifetime.Total:N0}");
         var suffix = data.CompletionIsLowerBound ? "+" : "";
         return string.Create(CultureInfo.InvariantCulture,
             $"{lifetime.Unlocked:N0} of {lifetime.Total:N0}{suffix}");

@@ -49,6 +49,15 @@ public sealed record SessionCardLifetime(
     /// <see cref="SessionCardText.CompletionSpanText"/>.
     /// </remarks>
     public bool UnlockStampsComplete { get; init; }
+
+    /// <summary>
+    /// False when the game's unlocked count is not known (a Steam local-mode row reading
+    /// "? / N": the game has never been played on this PC). <see cref="Unlocked"/> is then 0
+    /// only because it must hold something, and no card may draw or claim it: the tile reads
+    /// "? / N" and no ring is drawn (review M4, owner decision D4, 26 Sept 2026).
+    /// </summary>
+    /// <remarks>Defaults to true, so every caller that knows its count is unchanged.</remarks>
+    public bool UnlockedKnown { get; init; } = true;
 }
 
 /// <summary>
@@ -220,7 +229,7 @@ public static class SessionCardRing
     public static SessionCardRingArcs For(SessionCardData data)
     {
         ArgumentNullException.ThrowIfNull(data);
-        if (data.Lifetime.Total <= 0 || data.CompletionIsLowerBound)
+        if (data.Lifetime.Total <= 0 || data.CompletionIsLowerBound || !data.Lifetime.UnlockedKnown)
             return new SessionCardRingArcs(false, 0, 0, null, null);
 
         var after = Clamp01(data.Recap.CompletionAfter / 100.0);
@@ -376,6 +385,9 @@ public static class SessionCardText
     {
         ArgumentNullException.ThrowIfNull(data);
         if (data.Lifetime.Total <= 0) return null;
+        // An unknown count reads "? / 45", the library row's own wording (review M4, D4).
+        if (!data.Lifetime.UnlockedKnown)
+            return string.Create(CultureInfo.InvariantCulture, $"? / {data.Lifetime.Total:N0}");
         var suffix = data.CompletionIsLowerBound ? "+" : "";
         return string.Create(CultureInfo.InvariantCulture,
             $"{data.Lifetime.Unlocked:N0} / {data.Lifetime.Total:N0}{suffix}");
@@ -531,7 +543,7 @@ public static class SessionCardText
             return Xbox.XboxMythic.CompletionWord;
         if (PlatformTerms.SaysTrophy(platform) && platinumDefined)
             return platinumHeld ? "Platinum" : null;
-        if (completionIsLowerBound) return null;
+        if (completionIsLowerBound || !lifetime.UnlockedKnown) return null;
         return lifetime.Total > 0 && lifetime.Unlocked >= lifetime.Total ? "100%" : null;
     }
 

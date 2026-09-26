@@ -3234,6 +3234,8 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
 
     internal SessionCardData BuildSessionCardForChecks(SessionRecap recap) => BuildSessionCard(recap);
 
+    internal SessionSnapshot? SnapshotForChecks(string platform, string gameKey) => SnapshotFor(platform, gameKey);
+
     /// <summary>The game recap card for a library row, as the pane's button builds it (0.54.37).</summary>
     internal GameCardData BuildGameCard(string platform, string? gameKey, string gameName)
     {
@@ -3304,6 +3306,8 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                     {
                         LastUnlockAt = span?.LastAt,
                         UnlockStampsComplete = span?.StampsComplete ?? false,
+                        // "? / N" (local mode, never played here) is not "0 / N" (review M4).
+                        UnlockedKnown = steamRow is not { AchievementUnlocked: null },
                     },
                     // Steam's stored icon is 32x32 — unusable at card scale. The store's
                     // portrait box comes free from the app id (0.51.16).
@@ -3511,10 +3515,12 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         switch (platform)
         {
             case "Steam":
+                // An unknown unlocked count ("? / N") is no snapshot at all, never a 0: the
+                // recorder then adopts its baseline the moment the real count is learned, so
+                // the recap cannot claim every earlier unlock as this session's (review M4).
                 return uint.TryParse(gameKey, out var appId)
-                    && Games.FirstOrDefault(g => g.AppId == appId) is { } steamRow
-                    ? new SessionSnapshot(
-                        steamRow.AchievementUnlocked ?? 0, steamRow.AchievementTotal ?? 0, null)
+                    && Games.FirstOrDefault(g => g.AppId == appId) is { AchievementUnlocked: { } unlocked } steamRow
+                    ? new SessionSnapshot(unlocked, steamRow.AchievementTotal ?? 0, null)
                     : null;
             case "Xbox":
                 return Xbox.Games.FirstOrDefault(g =>
@@ -3886,13 +3892,12 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     /// running game that was not open never reached the row, and the session recap, which
     /// reads the row, stored "nothing earned" for good. In local mode and in API mode without
     /// Steam's local files every unlock takes that path. A row whose unlocked count is unknown
-    /// ("? / N") is only learned here while its game is open, as before: learning it mid-session
-    /// for an unopened game would hand the recap a 0 baseline (review M4, its own fix).
+    /// ("? / N") is learned here too (review M4): an unknown count gives the session recorder
+    /// no snapshot, so its baseline is adopted from the count learned here, never a 0.
     /// </remarks>
     private void AdvanceSteamRow(uint appId, IReadOnlyList<PlayerAchievement> state)
     {
         if (state.Count == 0 || Games.FirstOrDefault(g => g.AppId == appId) is not { } game) return;
-        if (game.AchievementUnlocked is null && SelectedGame?.AppId != appId) return;
         var unlocked = Math.Max(game.AchievementUnlocked ?? 0, state.Count(a => a.Unlocked));
         var total = Math.Max(game.AchievementTotal ?? 0, state.Count);
         game.SetCounts(unlocked, total);

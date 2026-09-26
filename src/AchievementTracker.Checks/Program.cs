@@ -502,6 +502,7 @@ internal static partial class Program
             ("An unlock retires its stored pin in every record funnel", CheckUnlockRetiresStoredPinAsync),
             ("An unlocked Steam row sheds its pin at load and at the live moment", CheckAutoUnpinSteamAsync),
             ("A Steam unlock advances its game's library row whether or not that game is open", CheckSteamRowFollowsUnopenedGameAsync),
+            ("An unknown Steam count reads '? / N' on the cards with no ring, and gives the session no baseline until it is learned", CheckUnknownSteamCountIsNeverZeroAsync),
             ("An unlocked Xbox row sheds its pin at load and at the live moment", CheckAutoUnpinXboxAsync),
             ("An earned PlayStation trophy sheds its pin at load and at the live moment", CheckAutoUnpinPsnAsync),
             ("A presence channel that cannot connect is visible in diagnostics", CheckPresenceConnectFailuresAreLoggedAsync),
@@ -5969,10 +5970,75 @@ internal static partial class Program
             Core.Providers.DataProvenance.Live);
         Equal(2, running.AchievementUnlocked ?? -1);
 
-        // An unknown count ("? / N") is not learned for an unopened game (review M4's ground).
+        // An unknown count ("? / N") is learned too, since review M4 made that safe for the recap.
         main.OnStateRefreshed(620, [A("B1", true)], Core.Providers.DataProvenance.Live);
-        True(unknown.AchievementUnlocked is null);
+        Equal(1, unknown.AchievementUnlocked ?? -1);
         Equal(5, unknown.AchievementTotal ?? -1);
+
+        await main.DisposeAsync();
+    });
+
+    /// <summary>
+    /// Code review M4 (26 September 2026; recorded unfixed on 29 August). A Steam row whose
+    /// unlocked count is unknown ("? / N", local mode, never played on this PC) became 0 in
+    /// two places. The cards drew "0 / N" with a 0% ring, the fabricated 0-of-N; owner
+    /// decision D4: "? / 45", no ring, no percent. And the session baseline stuck at 0, so
+    /// once the real count arrived mid-session the recap claimed every earlier unlock as this
+    /// session's; now an unknown count is no snapshot, and the baseline is adopted late.
+    /// Deliberate breaks, one at a time: SnapshotFor back to "?? 0"; the ring's UnlockedKnown test.
+    /// </summary>
+    private static Task CheckUnknownSteamCountIsNeverZeroAsync() => RunOnDispatcherAsync(async () =>
+    {
+        // The card layer.
+        var t0 = DateTimeOffset.FromUnixTimeSeconds(1_787_000_000);
+        var recap = new SessionRecap("Steam", "Hades II", t0, t0.AddHours(1), 2, null, 0, 0) { GameKey = "620" };
+        var unknownLifetime = new SessionCardLifetime(0, 45, null, null, 60, null) { UnlockedKnown = false };
+        var card = new SessionCardData(recap, null, unknownLifetime, null, false);
+        True(!SessionCardRing.For(card).Shown);
+        Equal("? / 45", SessionCardText.LifetimeUnlockedText(card));
+        True(SessionCardText.CompletionLabel("Steam", false, false, false, unknownLifetime) is null);
+        var gameCard = new GameCardData("Steam", "Hades II", null, unknownLifetime, null, false, t0);
+        True(!GameCardRing.For(gameCard).Shown);
+        Equal("? of 45", GameCardText.CountText(gameCard));
+        // A known count is untouched.
+        var known = new SessionCardData(recap, null, new SessionCardLifetime(9, 45, null, null, 60, null), null, false);
+        Equal("9 / 45", SessionCardText.LifetimeUnlockedText(known));
+
+        // The view model: the card and the session snapshot for an unknown row.
+        var main = new MainViewModel();
+        main.UnlockToastPresenter = static (_, _, _) => { };
+        var row = new GameItemViewModel(new OwnedGame(620, "Hades II", 60, null));
+        row.SetTotalOnly(45);
+        main.Games.Add(row);
+        var built = main.BuildSessionCardForChecks(recap);
+        True(!built.Lifetime.UnlockedKnown);
+        True(!SessionCardRing.For(built).Shown);
+        Equal("? / 45", SessionCardText.LifetimeUnlockedText(built));
+        True(main.SnapshotForChecks("Steam", "620") is null);
+
+        // The count is learned (first play here): the snapshot is real from then on.
+        main.OnStateRefreshed(620,
+            [new PlayerAchievement("B1", true, DateTimeOffset.UtcNow), new PlayerAchievement("B2", false, null)],
+            Core.Providers.DataProvenance.Live);
+        var snapshot = main.SnapshotForChecks("Steam", "620");
+        True(snapshot is not null);
+        Equal(1, snapshot!.Unlocked);
+        Equal(45, snapshot.Total);
+        True(main.BuildSessionCardForChecks(recap).Lifetime.UnlockedKnown);
+
+        // And the recorder the snapshot feeds: a session that starts on an unknown count
+        // counts only what is earned after the count is learned.
+        var recorder = new SessionRecorder();
+        SessionSnapshot? current = null;
+        True(recorder.Observe("Steam", "620", "Hades II", _ => current, t0, TimeSpan.FromMinutes(5)) is null);
+        current = new SessionSnapshot(30, 45, null);          // learned: 30 earned long ago
+        True(recorder.Observe("Steam", "620", "Hades II", _ => current, t0.AddMinutes(10), TimeSpan.FromMinutes(5)) is null);
+        current = new SessionSnapshot(32, 45, null);          // two earned this session
+        True(recorder.Observe("Steam", null, null, _ => current, t0.AddMinutes(40), TimeSpan.FromMinutes(5)) is null);
+        var ended = recorder.Observe("Steam", null, null, _ => current,
+            t0.AddMinutes(40) + TimeSpan.FromMinutes(5) + TimeSpan.FromSeconds(1), TimeSpan.FromMinutes(5));
+        True(ended is not null);
+        Equal(2, ended!.UnlocksEarned);
 
         await main.DisposeAsync();
     });
