@@ -111,6 +111,7 @@ internal static partial class Program
             ("RTA frames build and parse the probe-verified wire shapes", CheckRtaFramesProtocolAsync),
             ("RTA subscribe acks correlate by sequence out of order", CheckRtaSubscribeCorrelationAsync),
             ("RTA shutdown aborts the socket instead of cancelling receive", CheckRtaShutdownAbortsSocketAsync),
+            ("RTA disposal that lands between the handshake and the socket's publication still ends the loop", CheckRtaDisposeDuringHandshakeAsync),
             ("RTA reconnect backs off with jitter and resets on success", CheckRtaReconnectBackoffAsync),
             ("A metered RTA route bounds its nonce spend until a connection proves stable",
                 CheckRtaMeteredBackoffNeedsStableUptimeAsync),
@@ -8719,6 +8720,31 @@ internal static partial class Program
         True(RtaFrames.TryParse("[9]") is null);
         True(RtaFrames.TryParse("[]") is null);
         return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// Code review XBX-14 (26 September 2026). DisposeAsync cancels, aborts whatever socket is
+    /// published, then awaits the loop. A disposal landing after the handshake completed but
+    /// before the loop published the socket aborted nothing, and the loop went on to park in a
+    /// receive that ignores cancellation: DisposeAsync never returned, and a Settings save left
+    /// Xbox tracking stopped. The fake socket disposes the connection from INSIDE its handshake,
+    /// which is exactly that gap. Deliberate break: drop the post-handshake cancellation check.
+    /// </summary>
+    private static async Task CheckRtaDisposeDuringHandshakeAsync()
+    {
+        var socket = new FakeRtaSocket();
+        var connected = false;
+        Task? disposal = null;
+        var connection = new RtaConnection(
+            _ => Task.FromResult("XBL3.0 x=U;T"),
+            socketFactory: () => socket,
+            delay: (_, ct) => Task.Delay(Timeout.InfiniteTimeSpan, ct));
+        connection.Connected += () => connected = true;
+        socket.OnConnect = () => disposal = connection.DisposeAsync().AsTask();
+        connection.Start();
+        await WaitUntilAsync(() => disposal is not null, TimeSpan.FromSeconds(10));
+        await disposal!.WaitAsync(TimeSpan.FromSeconds(5));   // hung for good before the fix
+        True(!connected);                                      // no handlers ran on a dead cycle
     }
 
     private static async Task CheckRtaResyncDispatchAsync()

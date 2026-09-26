@@ -495,6 +495,13 @@ public sealed class RtaConnection : IAsyncDisposable, IRtaSubscriber
                     throw; // unreachable — the filter never handles
                 }
                 _socket = socket;
+                // Review XBX-14 (26 Sept 2026): a disposal that landed after the handshake
+                // but before the line above read _socket as null and aborted nothing, and the
+                // receive below ignores cancellation, so DisposeAsync waited on it for good
+                // (a Settings save then left Xbox tracking stopped). DisposeAsync cancels
+                // before it reads _socket, so checking here closes the gap: the finally
+                // disposes this socket.
+                ct.ThrowIfCancellationRequested();
                 connectedAt = _monotonic();
                 // A completed handshake resets the ladder ONLY where a cycle is free
                 // (MinimumStableUptime = 0, the XSTS achievement socket — unchanged). Where
