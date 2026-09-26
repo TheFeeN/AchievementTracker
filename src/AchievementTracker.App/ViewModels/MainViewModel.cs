@@ -2987,12 +2987,28 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             // the picker VIEW — newest per game, retention-shaped — which since the
             // 4 September 2026 rework only arms the tab dot; the Recap tab itself lists
             // the FULL store, refreshed here every time through the same decoration.
-            (Core.Services.SessionCardData Card, bool Seen) Decorate(Core.Services.StoredRecap e) => (
-                BuildSessionCard(SessionRecapDecoration.WithCurrentGroupNames(
-                    SessionRecapDecoration.WithCurrentName(
-                        e.Recap, ResolveRecapName(e.Recap.Platform, e.Recap.GameKey)),
-                    ResolveRecapBatchLabels(e.Recap.Platform, e.Recap.GameKey))),
-                e.Seen);
+            // STM-08 (26 Sept 2026): the name is resolved through one index per refresh, and
+            // the CARD is built only when shown (RecapEntry), never for every stored session.
+            var names = RecapNameIndex();
+            string? ResolveRecapName(string platform, string? gameKey) => names(platform, gameKey);
+            Core.Services.SessionCardData BuildCard(Core.Services.SessionRecap recap)
+            {
+                RecapCardsBuiltForChecks++;
+                return BuildSessionCard(SessionRecapDecoration.WithCurrentGroupNames(
+                    recap, ResolveRecapBatchLabels(recap.Platform, recap.GameKey)));
+            }
+            var entries = new Dictionary<string, RecapEntry>(StringComparer.Ordinal);
+            RecapEntry Decorate(Core.Services.StoredRecap e)
+            {
+                var identity = RecapIdentity.For(e.Recap);
+                if (!entries.TryGetValue(identity, out var entry))
+                {
+                    entry = new RecapEntry(SessionRecapDecoration.WithCurrentName(
+                        e.Recap, ResolveRecapName(e.Recap.Platform, e.Recap.GameKey)), e.Seen, BuildCard);
+                    entries[identity] = entry;
+                }
+                return entry;
+            }
             var stored = cache.LoadRecaps();
             Stats.SetRecapHistory(
                 [.. Core.Services.RecapPicker.View(stored).Select(Decorate)]);
@@ -3015,20 +3031,35 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             ? cache.GetXboxContentBatchLabels(_settings.XboxXuid, gameKey)
             : null;
 
-    /// <summary>The current library name for a stored recap's key, or null when the key
-    /// resolves to no loaded row (the stored name then stands).</summary>
-    private string? ResolveRecapName(string platform, string? gameKey) => gameKey is null
-        ? null
-        : platform switch
-        {
-            "Steam" => uint.TryParse(gameKey, out var appId)
-                ? Games.FirstOrDefault(g => g.AppId == appId)?.Name
-                : null,
-            "Xbox" => Xbox.Games.FirstOrDefault(g =>
-                g.TitleId.Equals(gameKey, StringComparison.OrdinalIgnoreCase))?.Name,
-            _ => Psn.Games.FirstOrDefault(g =>
-                g.NpCommunicationId.Equals(gameKey, StringComparison.OrdinalIgnoreCase))?.Name,
-        };
+    /// <summary>
+    /// The current library name for a stored recap's key, or null when the key resolves to no
+    /// loaded row (the stored name then stands). One index per refresh (STM-08): the old
+    /// per-recap scan walked the whole library, about 1,000 Xbox rows, for every stored session.
+    /// The first row with a key wins, as the scan's FirstOrDefault did.
+    /// </summary>
+    private Func<string, string?, string?> RecapNameIndex()
+    {
+        var steam = new Dictionary<uint, string>();
+        foreach (var game in Games) steam.TryAdd(game.AppId, game.Name);
+        var xbox = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var game in Xbox.Games) xbox.TryAdd(game.TitleId, game.Name);
+        var psn = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var game in Psn.Games) psn.TryAdd(game.NpCommunicationId, game.Name);
+        return (platform, gameKey) => gameKey is null
+            ? null
+            : platform switch
+            {
+                "Steam" => uint.TryParse(gameKey, out var appId) && steam.TryGetValue(appId, out var s) ? s : null,
+                "Xbox" => xbox.TryGetValue(gameKey, out var x) ? x : null,
+                _ => psn.TryGetValue(gameKey, out var p) ? p : null,
+            };
+    }
+
+    /// <summary>Test seam (STM-08): how many recap cards the refreshes have built.</summary>
+    internal int RecapCardsBuiltForChecks { get; private set; }
+
+    /// <summary>Test seam: one Recap tab refresh from the cache, as a library load runs it.</summary>
+    internal void RefreshRecapHistoryForChecks() => RefreshRecapHistory();
 
     /// <summary>
     /// One-time startup sweep (0.52.11): a companion-app session recorded before the

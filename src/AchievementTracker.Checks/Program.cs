@@ -463,6 +463,7 @@ internal static partial class Program
             ("Choosing or clearing the Updates folder looks for the Update button at once", CheckUpdateFolderChangeRefreshesOfferAsync),
             ("Check for updates now, from the tray or Settings, says what it found and opens the window only for a newer build", CheckManualUpdateCheckAsync),
             ("A stored recap filed under a presence id moves to its library key only where exactly one row carries its name", CheckRecapKeyMigrationAsync),
+            ("A Recap tab refresh builds only the card on screen, and a click builds only the card it shows", CheckRecapRefreshBuildsOnlyTheShownCardAsync),
             ("A Save that changed only app settings keeps the platforms as they were, and any platform field still reconfigures", CheckAppOnlySettingsSaveKeepsPlatformsAsync),
             ("Re-saving an unchanged credential keeps its stored bytes, so a Save that only re-applies the boxes changes nothing", CheckUnchangedCredentialKeepsItsBytesAsync),
             ("Xbox progress reads the requirement's rule: a par time is lower-is-better and a many-part achievement counts parts met", CheckXboxProgressRuleAsync),
@@ -2052,9 +2053,12 @@ internal static partial class Program
             "src", "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
         var renderAt = mainVm.IndexOf("private void RefreshRecapHistory()", StringComparison.Ordinal);
         True(renderAt >= 0);
+        // Scoped to the method's own body (0.55.36: its end, not a character window, since the
+        // lazy card build grew the method).
+        var renderEnd = mainVm.IndexOf("\n    private ", renderAt, StringComparison.Ordinal);
         var chainAt = mainVm.IndexOf(
             "SessionRecapDecoration.WithCurrentGroupNames(", renderAt, StringComparison.Ordinal);
-        True(chainAt >= 0 && chainAt - renderAt < 1400);
+        True(chainAt >= 0 && chainAt < renderEnd);
         var resolverAt = mainVm.IndexOf(
             "private IReadOnlyList<string>? ResolveRecapBatchLabels(", StringComparison.Ordinal);
         True(resolverAt >= 0);
@@ -6629,11 +6633,13 @@ internal static partial class Program
         True(refresh >= 0);
         // (Window widened at 0.52.12, when the group-label repair chained around this one
         // and its comment block grew the method's preamble.)
+        // (0.55.36: scoped to the method's end rather than a character window.)
+        var refreshEnd = vm.IndexOf("\n    private ", refresh, StringComparison.Ordinal);
         var repair = vm.IndexOf("SessionRecapDecoration.WithCurrentName(", refresh, StringComparison.Ordinal);
-        True(repair >= 0 && repair - refresh < 1600);
+        True(repair >= 0 && repair < refreshEnd);
         var resolve = vm.IndexOf("ResolveRecapName(e.Recap.Platform, e.Recap.GameKey)",
             refresh, StringComparison.Ordinal);
-        True(resolve >= 0 && resolve - refresh < 1600);
+        True(resolve >= 0 && resolve < refreshEnd);
         return Task.CompletedTask;
     }
 
@@ -6997,13 +7003,15 @@ internal static partial class Program
             "src", "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
         var historyAt = mainVm.IndexOf("private void RefreshRecapHistory()", StringComparison.Ordinal);
         True(historyAt >= 0);
+        // (0.55.36: scoped to the method's end rather than a character window.)
+        var historyEnd = mainVm.IndexOf("\n    private ", historyAt, StringComparison.Ordinal);
         var viewAt = mainVm.IndexOf(
             "RecapPicker.View(stored).Select(Decorate)", historyAt, StringComparison.Ordinal);
-        True(viewAt >= 0 && viewAt - historyAt < 2000);
+        True(viewAt >= 0 && viewAt < historyEnd);
         var loaderAt = mainVm.IndexOf(
             "Stats.SetArchive([.. stored.Select(Decorate)]);",
             historyAt, StringComparison.Ordinal);
-        True(loaderAt >= 0 && loaderAt - historyAt < 2000);
+        True(loaderAt >= 0 && loaderAt < historyEnd);
         return Task.CompletedTask;
     }
 
@@ -22902,6 +22910,59 @@ internal static partial class Program
         True(mainViewModel.Contains("Psn.LibrarySynced = MigrateThenHealRecaps;", StringComparison.Ordinal));
         True(mainViewModel.Contains("        await TimedInitAsync(platform, initializer);\n        MigrateThenHealRecaps();\n", StringComparison.Ordinal));
         Equal(2, System.Text.RegularExpressions.Regex.Matches(mainViewModel, @"MigrateRecapKeys\(\)").Count);
+    }
+
+    /// <summary>
+    /// Code review STM-08 (26 September 2026, found by three reviewers). Every Recap tab refresh
+    /// built a card for EVERY stored session (library row, unlock span, platinum) on the UI
+    /// thread, several times a launch, and retention has been unlimited since v16. The lists
+    /// need only names and times, so a refresh now builds the one card on screen and a click
+    /// builds the one it shows. The name repair still reaches every listed game.
+    /// Deliberate break: build every entry's card in the refresh.
+    /// </summary>
+    private static async Task CheckRecapRefreshBuildsOnlyTheShownCardAsync()
+    {
+        await WithCacheAsync(cache => RunOnStaAsync(() =>
+        {
+            var vm = new MainViewModel();
+            vm.NowPlayingToastPresenter = static (_, _, _, _) => { };
+            vm.Xbox.NowPlayingToastPresenter = static (_, _, _, _) => { };
+            vm.ConfigureCacheForChecks(cache);
+
+            // A long history: 60 sessions of 20 games across three platforms, plus the newest,
+            // an Xbox session stored under a name the library has since replaced.
+            string[] platforms = ["Steam", "Xbox", "PlayStation"];
+            var t0 = DateTimeOffset.FromUnixTimeSeconds(1_787_000_000);
+            for (var i = 0; i < 60; i++)
+            {
+                cache.SaveRecap(new SessionRecap(platforms[i % 20 % 3], $"Game {i % 20}",
+                    t0.AddHours(i), t0.AddHours(i).AddMinutes(30), 1, null, 0, 10) { GameKey = $"k{i % 20}" });
+            }
+            cache.SaveRecap(new SessionRecap("Xbox", "Zuma (old name)",
+                t0.AddHours(100), t0.AddHours(100).AddMinutes(30), 2, 20, 0, 10) { GameKey = "lib-zuma" });
+            vm.Xbox.OnPresenceChanged(new XboxPresence(true, [new XboxActiveTitle("lib-zuma", "Zuma", "Xbox360")]));
+            vm.Xbox.OnStateRefreshed(UnlistedSnapshot("lib-zuma", unlocked: 1));
+
+            var built = vm.RecapCardsBuiltForChecks;
+            vm.RefreshRecapHistoryForChecks();
+            Equal(built + 1, vm.RecapCardsBuiltForChecks);      // the shown card, and only it
+            Equal(21, vm.Stats.ArchiveGames.Count);
+            Equal("Zuma", vm.Stats.ArchiveGames[0].Name);         // the repair reaches the list
+            Equal("Zuma", vm.Stats.LastSessionCard!.Recap.GameName);
+
+            // A click builds the card it shows; showing it again builds nothing.
+            True(vm.Stats.SelectArchiveGame(vm.Stats.ArchiveGames.Single(g => g.Name == "Game 5")));
+            Equal(built + 2, vm.RecapCardsBuiltForChecks);
+            Equal("Game 5", vm.Stats.LastSessionCard!.Recap.GameName);
+            var shown = vm.Stats.ArchiveDays.SelectMany(d => d.Sessions).Single(s => s.IsSelected);
+            True(!vm.Stats.SelectArchiveSession(shown.Identity));
+            Equal(built + 2, vm.RecapCardsBuiltForChecks);
+
+            // The next refresh rebuilds the shown card once (the heal), still nothing else.
+            vm.RefreshRecapHistoryForChecks();
+            Equal(built + 3, vm.RecapCardsBuiltForChecks);
+            Equal("Game 5", vm.Stats.LastSessionCard!.Recap.GameName);
+        }));
     }
 
     // 0.54.55 — owner report 15 September 2026 on the 0.54.54 publish build: "that save and then

@@ -52,28 +52,68 @@ public sealed record CalendarCellViewModel(CalendarCell Cell)
 }
 
 /// <summary>
+/// One stored session as the Recap tab holds it: the decorated facts the lists draw, and
+/// the CARD, built only when something asks for it (review STM-08, 26 Sept 2026).
+/// </summary>
+/// <remarks>
+/// A card reads the library row, the unlock span and the platinum, and every refresh used
+/// to build one for EVERY stored session on the UI thread, several times a launch, while
+/// retention has been unlimited since v16: a cost that grew with every evening played. The
+/// lists need only the session's name, platform and times, so now only the card on screen
+/// is built, once per entry.
+/// </remarks>
+public sealed class RecapEntry
+{
+    private readonly Func<SessionRecap, SessionCardData> _build;
+    private SessionCardData? _card;
+
+    public RecapEntry(SessionRecap recap, bool seen, Func<SessionRecap, SessionCardData> build)
+    {
+        ArgumentNullException.ThrowIfNull(recap);
+        ArgumentNullException.ThrowIfNull(build);
+        Recap = recap;
+        Identity = RecapIdentity.For(recap);
+        Seen = seen;
+        _build = build;
+    }
+
+    /// <summary>An entry around a card that already exists.</summary>
+    public RecapEntry(SessionCardData card, bool seen)
+        : this((card ?? throw new ArgumentNullException(nameof(card))).Recap, seen, _ => card) => _card = card;
+
+    public SessionRecap Recap { get; }
+
+    public string Identity { get; }
+
+    public bool Seen { get; set; }
+
+    public SessionCardData Card => _card ??= _build(Recap);
+}
+
+/// <summary>
 /// One entry in the Recap tab's history strip (owner request, 2 August 2026: "can we keep
 /// like 3 as a backup?").
 /// </summary>
 public sealed partial class RecapHistoryItemViewModel : ObservableObject
 {
-    public RecapHistoryItemViewModel(SessionCardData card, bool seen)
+    private readonly RecapEntry _entry;
+
+    public RecapHistoryItemViewModel(RecapEntry entry)
     {
-        ArgumentNullException.ThrowIfNull(card);
-        Card = card;
-        Identity = RecapIdentity.For(card.Recap);
-        Unseen = !seen;
+        ArgumentNullException.ThrowIfNull(entry);
+        _entry = entry;
+        Unseen = !entry.Seen;
     }
 
-    public SessionCardData Card { get; }
+    public SessionCardData Card => _entry.Card;
 
-    public string Identity { get; }
+    public string Identity => _entry.Identity;
 
-    public string Title => Card.Recap.GameName;
+    public string Title => _entry.Recap.GameName;
 
     /// <summary>Platform and when — enough to tell two entries apart at a glance.</summary>
     public string Subtitle =>
-        $"{Card.Recap.Platform} · {SessionRecapWhen.Describe(Card.Recap.EndedAt, DateTimeOffset.Now)}";
+        $"{_entry.Recap.Platform} · {SessionRecapWhen.Describe(_entry.Recap.EndedAt, DateTimeOffset.Now)}";
 
     /// <summary>Drives this entry's own unseen mark; the tab dot is the OR of them all.</summary>
     [ObservableProperty]
@@ -130,23 +170,25 @@ public sealed record RecapArchiveDayViewModel(
 /// <summary>One archived session; selecting it shows its card in the usual card area.</summary>
 public sealed partial class RecapArchiveSessionViewModel : ObservableObject
 {
-    public RecapArchiveSessionViewModel(SessionCardData card, bool seen)
+    private readonly RecapEntry _entry;
+
+    public RecapArchiveSessionViewModel(RecapEntry entry)
     {
-        ArgumentNullException.ThrowIfNull(card);
-        Card = card;
-        Identity = RecapIdentity.For(card.Recap);
-        Unseen = !seen;
+        ArgumentNullException.ThrowIfNull(entry);
+        _entry = entry;
+        Unseen = !entry.Seen;
     }
 
-    public SessionCardData Card { get; }
+    /// <summary>Built on first read: only a session that is actually shown pays for its card.</summary>
+    public SessionCardData Card => _entry.Card;
 
-    public string Identity { get; }
+    public string Identity => _entry.Identity;
 
     public string TimeLabel =>
-        $"{Card.Recap.StartedAt.LocalDateTime:HH\\:mm}–{Card.Recap.EndedAt.LocalDateTime:HH\\:mm}";
+        $"{_entry.Recap.StartedAt.LocalDateTime:HH\\:mm}–{_entry.Recap.EndedAt.LocalDateTime:HH\\:mm}";
 
     public string Summary =>
-        $"{Card.Recap.UnlocksEarned} unlock{(Card.Recap.UnlocksEarned == 1 ? "" : "s")}";
+        $"{_entry.Recap.UnlocksEarned} unlock{(_entry.Recap.UnlocksEarned == 1 ? "" : "s")}";
 
     [ObservableProperty]
     private bool unseen;
@@ -314,14 +356,19 @@ public sealed partial class StatsViewModel : ObservableObject
     public ObservableCollection<RecapHistoryItemViewModel> RecapHistory { get; } = [];
 
     /// <summary>Rebuilds the recent set; the dot follows.</summary>
-    public void SetRecapHistory(IReadOnlyList<(SessionCardData Card, bool Seen)> entries)
+    public void SetRecapHistory(IReadOnlyList<RecapEntry> entries)
     {
         ArgumentNullException.ThrowIfNull(entries);
         RecapHistory.Clear();
-        foreach (var (card, seen) in entries)
-            RecapHistory.Add(new RecapHistoryItemViewModel(card, seen));
+        foreach (var entry in entries)
+            RecapHistory.Add(new RecapHistoryItemViewModel(entry));
         RefreshUnseenRecap();
     }
+
+    /// <summary>The recent set from cards that already exist.</summary>
+    public void SetRecapHistory(IReadOnlyList<(SessionCardData Card, bool Seen)> entries) =>
+        SetRecapHistory([.. (entries ?? throw new ArgumentNullException(nameof(entries)))
+            .Select(e => new RecapEntry(e.Card, e.Seen))]);
 
     /// <summary>The tab dot is on while ANY recent card has not been looked at.</summary>
     private void RefreshUnseenRecap() => HasUnseenRecap = RecapHistory.Any(e => e.Unseen);
@@ -370,12 +417,11 @@ public sealed partial class StatsViewModel : ObservableObject
                     session.Unseen = false;
                     changed = true;
                 }
-        for (var i = 0; i < _archiveEntries.Count; i++)
+        foreach (var entry in _archiveEntries)
         {
-            var entry = _archiveEntries[i];
-            if (!entry.Seen && string.Equals(RecapIdentity.For(entry.Card.Recap), identity, StringComparison.Ordinal))
+            if (!entry.Seen && string.Equals(entry.Identity, identity, StringComparison.Ordinal))
             {
-                _archiveEntries[i] = (entry.Card, true);
+                entry.Seen = true;
                 changed = true;
             }
         }
@@ -410,7 +456,7 @@ public sealed partial class StatsViewModel : ObservableObject
 
     public ObservableCollection<RecapArchiveDayViewModel> ArchiveDays { get; } = [];
 
-    private List<(SessionCardData Card, bool Seen)> _archiveEntries = [];
+    private List<RecapEntry> _archiveEntries = [];
 
     private string? ShownIdentity => LastSessionCard is { } shown ? RecapIdentity.For(shown.Recap) : null;
 
@@ -428,34 +474,40 @@ public sealed partial class StatsViewModel : ObservableObject
     /// rule: on a page that lists every session, the new row lighting up at the top is
     /// not a silent swap. Nothing shown yet (startup) selects the newest session.
     /// </remarks>
-    public void SetArchive(IReadOnlyList<(SessionCardData Card, bool Seen)> entries)
+    public void SetArchive(IReadOnlyList<RecapEntry> entries)
     {
         ArgumentNullException.ThrowIfNull(entries);
-        _archiveEntries = [.. entries.OrderByDescending(e => e.Card.Recap.EndedAt)];
+        _archiveEntries = [.. entries.OrderByDescending(e => e.Recap.EndedAt)];
         var shownIdentity = ShownIdentity;
         var shown = _archiveEntries.FirstOrDefault(e =>
             shownIdentity is not null
-            && string.Equals(RecapIdentity.For(e.Card.Recap), shownIdentity, StringComparison.Ordinal));
-        if (shown.Card is null && shownIdentity is null) shown = _archiveEntries.FirstOrDefault();
-        if (shown.Card is not null) LastSessionCard = shown.Card;
+            && string.Equals(e.Identity, shownIdentity, StringComparison.Ordinal));
+        if (shown is null && shownIdentity is null) shown = _archiveEntries.FirstOrDefault();
+        // The one card this refresh builds (STM-08).
+        if (shown is not null) LastSessionCard = shown.Card;
         // The lists follow the card: its game first, else whatever was chosen, else the newest.
         RebuildArchiveGames(
-            shown.Card is { } card ? RecapIdentity.GameOf(card.Recap) : SelectedArchiveGame?.GameId);
+            shown is not null ? RecapIdentity.GameOf(shown.Recap) : SelectedArchiveGame?.GameId);
     }
+
+    /// <summary>The archive from cards that already exist.</summary>
+    public void SetArchive(IReadOnlyList<(SessionCardData Card, bool Seen)> entries) =>
+        SetArchive([.. (entries ?? throw new ArgumentNullException(nameof(entries)))
+            .Select(e => new RecapEntry(e.Card, e.Seen))]);
 
     private void RebuildArchiveGames(string? preferredGameId)
     {
         ArchiveGames.Clear();
         foreach (var game in _archiveEntries
             .Where(e => SelectedArchivePlatform == "All"
-                || string.Equals(e.Card.Recap.Platform, SelectedArchivePlatform, StringComparison.Ordinal))
-            .GroupBy(e => RecapIdentity.GameOf(e.Card.Recap), StringComparer.Ordinal)
+                || string.Equals(e.Recap.Platform, SelectedArchivePlatform, StringComparison.Ordinal))
+            .GroupBy(e => RecapIdentity.GameOf(e.Recap), StringComparer.Ordinal)
             .Select(g => new RecapArchiveGameViewModel(
                 g.Key,
                 // The newest session carries the freshest decorated name.
-                g.First().Card.Recap.GameName,
-                g.First().Card.Recap.Platform,
-                g.First().Card.Recap.EndedAt))
+                g.First().Recap.GameName,
+                g.First().Recap.Platform,
+                g.First().Recap.EndedAt))
             .OrderByDescending(g => g.NewestEndedAt))
         {
             ArchiveGames.Add(game);
@@ -470,11 +522,12 @@ public sealed partial class StatsViewModel : ObservableObject
     /// <summary>A game wears a dot while ANY of its sessions has not been looked at.</summary>
     private void RefreshGameDots()
     {
+        var unseenGames = _archiveEntries
+            .Where(e => !e.Seen)
+            .Select(e => RecapIdentity.GameOf(e.Recap))
+            .ToHashSet(StringComparer.Ordinal);
         foreach (var game in ArchiveGames)
-        {
-            game.Unseen = _archiveEntries.Any(e => !e.Seen
-                && string.Equals(RecapIdentity.GameOf(e.Card.Recap), game.GameId, StringComparison.Ordinal));
-        }
+            game.Unseen = unseenGames.Contains(game.GameId);
     }
 
     partial void OnSelectedArchiveGameChanged(RecapArchiveGameViewModel? value)
@@ -491,18 +544,17 @@ public sealed partial class StatsViewModel : ObservableObject
         var shownIdentity = ShownIdentity;
         var sessions = _archiveEntries
             .Where(e => string.Equals(
-                RecapIdentity.GameOf(e.Card.Recap), game.GameId, StringComparison.Ordinal))
+                RecapIdentity.GameOf(e.Recap), game.GameId, StringComparison.Ordinal))
             .ToList();
-        foreach (var day in sessions.GroupBy(e => e.Card.Recap.EndedAt.LocalDateTime.Date))
+        foreach (var day in sessions.GroupBy(e => e.Recap.EndedAt.LocalDateTime.Date))
         {
             ArchiveDays.Add(new RecapArchiveDayViewModel(
                 day.Key.ToString("ddd d MMM yyyy", System.Globalization.CultureInfo.CurrentCulture)
                     .ToUpperInvariant(),
                 [.. day.Select(e =>
-                    new RecapArchiveSessionViewModel(e.Card, e.Seen)
+                    new RecapArchiveSessionViewModel(e)
                     {
-                        IsSelected = string.Equals(e.Card is { } c ? RecapIdentity.For(c.Recap) : null,
-                            shownIdentity, StringComparison.Ordinal),
+                        IsSelected = string.Equals(e.Identity, shownIdentity, StringComparison.Ordinal),
                     })]));
         }
     }
