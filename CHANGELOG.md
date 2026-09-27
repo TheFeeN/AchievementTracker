@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.70`, 27 September 2026.**
+**Latest build: `0.55.71`, 27 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,12 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.71`) **An odd DLC date from the Steam store can no longer close the app**
+
+  If the Steam store sent a DLC release date outside the calendar (a garbled value), opening
+  the DLC sorter from a menu could close the app. The date is now treated as unknown and
+  the DLC is still listed.
 
 - (`0.55.70`) **Housekeeping: a Steam artwork check logs every failure**
 

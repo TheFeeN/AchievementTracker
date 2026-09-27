@@ -92,6 +92,14 @@ public sealed class SteamStoreCatalog(HttpClient http)
     /// lookup keeps behaving exactly as it did.
     /// </para>
     /// </remarks>
+    // STM-17 (code review 26 September 2026): FromUnixTimeSeconds throws outside years 1 to 9999,
+    // and that ArgumentOutOfRangeException is not fail-soft, so one odd store date escaped the DLC
+    // lookup and closed the app from the sorter menu. A date the calendar cannot hold is no date.
+    internal static DateTimeOffset? ReleaseDate(long unixSeconds) =>
+        unixSeconds < DateTimeOffset.MinValue.ToUnixTimeSeconds() || unixSeconds > DateTimeOffset.MaxValue.ToUnixTimeSeconds()
+            ? null
+            : DateTimeOffset.FromUnixTimeSeconds(unixSeconds);
+
     private static bool IsFailSoft(Exception ex) =>
         ex is HttpRequestException or TaskCanceledException or JsonException
             or InvalidOperationException or KeyNotFoundException;
@@ -245,11 +253,11 @@ public sealed class SteamStoreCatalog(HttpClient http)
                 if (steamAt.ValueKind == JsonValueKind.String
                     && long.TryParse(steamAt.GetString(), NumberStyles.None, CultureInfo.InvariantCulture, out var unixText))
                 {
-                    released = DateTimeOffset.FromUnixTimeSeconds(unixText);
+                    released = ReleaseDate(unixText);
                 }
                 else if (steamAt.ValueKind == JsonValueKind.Number && steamAt.TryGetInt64(out var unix))
                 {
-                    released = DateTimeOffset.FromUnixTimeSeconds(unix);
+                    released = ReleaseDate(unix);
                 }
             }
             list.Add(new StoreDlc(id, DisplayName.Clean(rawName), released));

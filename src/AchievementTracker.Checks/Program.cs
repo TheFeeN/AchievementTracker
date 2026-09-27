@@ -19864,6 +19864,19 @@ internal static partial class Program
         Equal(null, await throttled.GetDlcListAsync(1285190));
         var none = new SteamStoreCatalog(new HttpClient(new StaticJsonHandler("""{"status":1,"dlc":[]}""")));
         Equal(0, (await none.GetDlcListAsync(1285190))!.Count);
+        // STM-17 (code review 26 September 2026): a date past year 9999 (text) or before year 1
+        // (number) used to throw ArgumentOutOfRangeException out of the lookup and close the app
+        // from the sorter menu. It is no date; the entry is kept. Break: FromUnixTimeSeconds again.
+        var odd = new SteamStoreCatalog(new HttpClient(new StaticJsonHandler("""
+            {"status":1,"dlc":[
+              {"id":1,"name":"Far future","release_date":{"steam":"999999999999"}},
+              {"id":2,"name":"Before time","release_date":{"steam":-99999999999999}},
+              {"id":3,"name":"Real","release_date":{"steam":"1772064000"}}]}
+            """)));
+        var oddList = (await odd.GetDlcListAsync(1285190))!;
+        Equal(3, oddList.Count);
+        True(oddList[0].Released is null && oddList[1].Released is null);
+        Equal(1772064000L, oddList[2].Released!.Value.ToUnixTimeSeconds());
 
         await WithCacheAsync(async cache =>
         {
