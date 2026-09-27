@@ -36,9 +36,38 @@ public sealed partial class ContentChangeHistoryViewModel : ObservableObject
     [ObservableProperty]
     private string heading = ContentChangeText.Heading(saysTrophy: false);
 
+    // Code review M7 (STM-14 + STO-14): each pane loads the history when a game is selected,
+    // which is BEFORE the live fetch that detects the changes, and nothing re-read it after, so
+    // the Changes button could not appear on the first view of a changed game (item 171 looked
+    // broken). The history now listens for the store's own "changes recorded" and re-reads when
+    // they are for the game it shows. Badge only: this repaints the button, never a toast.
+    private readonly SynchronizationContext? _ui = SynchronizationContext.Current;
+    private CacheDb? _watched;
+
+    private void Watch(CacheDb? cache)
+    {
+        if (ReferenceEquals(cache, _watched)) return;
+        if (_watched is not null) _watched.ContentChangesRecorded -= OnChangesRecorded;
+        _watched = cache;
+        if (cache is not null) cache.ContentChangesRecorded += OnChangesRecorded;
+    }
+
+    // Raised after the saving transaction commits, on whatever thread saved; the re-read and the
+    // repaint happen on the thread that made this view model (the UI thread in the app).
+    private void OnChangesRecorded(string platform, string gameKey, int count)
+    {
+        if (_ui is null)
+        {
+            if (IsShowing(platform, gameKey)) Reload();
+            return;
+        }
+        _ui.Post(_ => { if (IsShowing(platform, gameKey)) Reload(); }, null);
+    }
+
     /// <summary>Reads the game's changes from the cache (a small, indexed read) and repaints.</summary>
     public void Load(CacheDb? cache, string platform, string? account, string? gameKey)
     {
+        Watch(cache);
         _cache = cache;
         _platform = platform;
         _account = account;

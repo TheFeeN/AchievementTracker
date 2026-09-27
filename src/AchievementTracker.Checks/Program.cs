@@ -22599,6 +22599,26 @@ internal static partial class Program
             history.Load(cache, "Steam", null, "42");
             True(!history.HasEntries);
 
+            // 0.55.57 (review M7): the pane loads the history BEFORE the live fetch that detects
+            // the changes; the button must appear when that fetch records them, with no reselect.
+            cache.UpsertXboxGames("xuid", [new XboxGame("t9", "Grown", null, null, 0, 1, 0, 100)]);
+            cache.SaveXboxSnapshot("xuid", new XboxSnapshot("t9", [XDef("1", "First", "a")],
+                new Dictionary<string, XboxAchievementState>(), t0));
+            history.Load(cache, "Xbox", "xuid", "t9");                 // the selection, first
+            True(!history.HasEntries);
+            cache.SaveXboxSnapshot("xuid", new XboxSnapshot("t9", [XDef("1", "First", "a"), XDef("2", "Second", "b")],
+                new Dictionary<string, XboxAchievementState>(), t0.AddDays(1)));   // the live fetch, after
+            True(history.HasEntries);
+            Equal("Changes (1)", history.ButtonText);
+            // Another game's change leaves the shown history alone.
+            cache.UpsertXboxGames("xuid", [new XboxGame("t8", "Other", null, null, 0, 1, 0, 100)]);
+            cache.SaveXboxSnapshot("xuid", new XboxSnapshot("t8", [XDef("1", "First", "a")],
+                new Dictionary<string, XboxAchievementState>(), t0));
+            cache.SaveXboxSnapshot("xuid", new XboxSnapshot("t8", [XDef("1", "First", "a"), XDef("3", "Third", "c")],
+                new Dictionary<string, XboxAchievementState>(), t0.AddDays(1)));
+            Equal("Changes (1)", history.ButtonText);
+            Equal(1, history.Lines.Count);
+
             // Schema v22: a v21 cache gains the table and keeps its rows.
             static object Scalar(SqliteConnection connection, string sql)
             {
