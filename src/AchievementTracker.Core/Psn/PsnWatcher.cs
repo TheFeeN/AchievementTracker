@@ -201,7 +201,14 @@ public sealed class PsnWatcher : IAsyncDisposable
     /// Consecutive sign-in refusals before the renewal prompt rises (the 0.52.9
     /// two-strike idiom applied to auth: one blip is not an expiry).
     /// </summary>
-    private const int AuthFailureThreshold = 2;
+    public const int AuthFailureThreshold = 2;
+
+    /// <summary>
+    /// Raised on EVERY authenticated success (code review M8): the pane's own loads keep a
+    /// refusal streak too, and a banner they raised must clear when the sign-in is seen to work,
+    /// which <see cref="AuthRecovered"/> (the watcher's own streak only) cannot tell them.
+    /// </summary>
+    public event Action? AuthConfirmed;
 
     private int _authStrikes;
 
@@ -733,6 +740,7 @@ public sealed class PsnWatcher : IAsyncDisposable
     /// </summary>
     private void NoteAuthenticatedSuccess()
     {
+        AuthConfirmed?.Invoke();
         if (_authStrikes == 0) return;
         _authStrikes = 0;
         if (!AuthFailed) return;

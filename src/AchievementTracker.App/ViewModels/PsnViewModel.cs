@@ -397,6 +397,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
         }
         IsAutoSyncPaused = _settings.PsnAutoSyncPaused;
         ConnectionAlert = ""; // a fresh (re)configuration clears the renewal reminder
+        _loadRefusals.Succeeded();
         _client?.Dispose(); // the client owns its authenticator's gate
         _client = new PsnClient(App.Http, new PsnAuthenticator(npsso));
         OnlineId = _settings.PsnOnlineId ?? "";
@@ -428,6 +429,12 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
         // raised it (the watcher above or a load's ShowAuthenticationReminder;
         // this pane's ConnectionAlert carries nothing else). 0.52.10.
         _watcher.AuthRecovered += () => RunOnUi(() => ConnectionAlert = "");
+        // M8: every success, not only the end of the watcher's own streak; checked off the UI
+        // thread first so an ordinary poll with nothing to clear costs no UI hop.
+        _watcher.AuthConfirmed += () =>
+        {
+            if (_loadRefusals.Any || HasConnectionAlert) RunOnUi(OnSignInWorked);
+        };
         _watcher.SetPaused(IsAutoSyncPaused);
         _watcher.Start();
     }
@@ -594,6 +601,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
             await RefreshAccountSummaryAsync(operation.Token);
             if (!operation.IsCurrent) return;
             MarkAccountRefreshed();
+            OnSignInWorked();
             StatusMessage = LoadedSummaryLine();
             DiagnosticLog.Current.WritePerf("PlayStation", "Library.Sync", perf.Elapsed, $"{Games.Count} titles");
         }
@@ -743,6 +751,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
                 {
                     snapshot = await _client.GetTrophiesAsync(
                         game.NpCommunicationId, game.NpServiceName, operation.Token);
+                    OnSignInWorked();
                     if (!operation.IsCurrent) return;
                     if (snapshot.Defs.Count > 0)
                     {
@@ -855,10 +864,22 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
         }
     }
 
+    // Code review M8 (approved default): this pane's loads follow the watcher's two-refusal
+    // rule, and any sign-in seen to work (a load here, or any watcher poll) clears the banner.
+    private readonly SignInRefusalStreak _loadRefusals = new(PsnWatcher.AuthFailureThreshold);
+
     private void ShowAuthenticationReminder(PsnApiException ex)
     {
-        if (ex.Unauthorized)
+        if (ex.Unauthorized && _loadRefusals.Refused())
             ConnectionAlert = PsnApiException.AuthRequiredMessage(ex.Message);
+    }
+
+    /// <summary>The saved NPSSO just worked: any refusal streak is over, and so is the banner
+    /// (this pane's ConnectionAlert carries nothing but the renewal guidance).</summary>
+    private void OnSignInWorked()
+    {
+        _loadRefusals.Succeeded();
+        ConnectionAlert = "";
     }
 
     /// <summary>

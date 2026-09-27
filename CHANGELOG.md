@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.58`, 27 September 2026.**
+**Latest build: `0.55.59`, 27 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,14 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.59`) **No false "PlayStation connection expired" banner**
+
+  Sony sometimes turns down a perfectly good sign-in once. If that happened while the app
+  was loading your PlayStation library or a game's trophies, the amber "your NPSSO token is
+  no longer valid" banner came up and stayed for the whole session, even though everything
+  kept syncing. Now it takes two refusals in a row, the same rule the background checks
+  already used, and the banner goes away as soon as a sign-in works.
 
 - (`0.55.58`) **The recap card on screen updates when its details arrive**
 

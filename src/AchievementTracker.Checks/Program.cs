@@ -8323,14 +8323,18 @@ internal static partial class Program
             var source = new AuthFlappyPsnSource(updated) { AuthFailuresRemaining = int.MaxValue };
             await using var watcher = new PsnWatcher(source, cache, "acct", () => 0,
                 FastLaneOptions());
+            var confirmations = 0;
             watcher.AuthRequired += _ => Interlocked.Increment(ref prompts);
             watcher.AuthRecovered += () => Interlocked.Increment(ref recoveries);
+            watcher.AuthConfirmed += () => Interlocked.Increment(ref confirmations);
             watcher.TitlesRefreshed += _ => Interlocked.Increment(ref titleBatches);
             watcher.Start();
 
             await WaitUntilAsync(() => Volatile.Read(ref prompts) == 1);
+            Equal(0, Volatile.Read(ref confirmations));           // no sign-in has worked yet
             Volatile.Write(ref source.AuthFailuresRemaining, 0); // Sony answers again
             await WaitUntilAsync(() => Volatile.Read(ref recoveries) == 1);
+            True(Volatile.Read(ref confirmations) >= 1);           // 0.55.59 (M8): every success says so
             True(!watcher.AuthFailed);
             // Full resumption, not just a cleared flag: the activity poll runs again.
             await WaitUntilAsync(() => Volatile.Read(ref titleBatches) >= 1);
@@ -8344,6 +8348,24 @@ internal static partial class Program
             True(vm.Contains(
                 "_watcher.AuthRecovered += () => RunOnUi(() => ConnectionAlert = \"\");",
                 StringComparison.Ordinal));
+
+            // 0.55.59 (review M8, approved default): the pane's OWN loads follow the same
+            // two-refusal rule, and any sign-in seen to work clears the banner. The rule is the
+            // streak (driven here); the pane's use of it is pinned (the pane has no client seam).
+            var streak = new SignInRefusalStreak(PsnWatcher.AuthFailureThreshold);
+            True(!streak.Any);
+            True(!streak.Refused());          // one refusal: evidence, not a verdict
+            True(streak.Any);
+            True(streak.Refused());           // two: the prompt
+            streak.Succeeded();
+            True(!streak.Any);
+            True(!streak.Refused());          // a new streak starts from one
+            var text = vm.Replace("\r\n", "\n", StringComparison.Ordinal);
+            True(text.Contains("if (ex.Unauthorized && _loadRefusals.Refused())", StringComparison.Ordinal));
+            True(text.Contains("_watcher.AuthConfirmed += () =>", StringComparison.Ordinal));
+            True(text.Contains("if (_loadRefusals.Any || HasConnectionAlert) RunOnUi(OnSignInWorked);", StringComparison.Ordinal));
+            True(text.Contains("MarkAccountRefreshed();\n            OnSignInWorked();", StringComparison.Ordinal));
+            True(text.Contains("game.NpCommunicationId, game.NpServiceName, operation.Token);\n                    OnSignInWorked();", StringComparison.Ordinal));
         });
     }
 
