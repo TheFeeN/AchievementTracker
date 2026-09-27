@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.51`, 27 September 2026.**
+**Latest build: `0.55.52`, 27 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,12 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.52`) **A damaged Steam stats file can no longer crash the app**
+
+  If one of Steam's own achievement stats files on this PC was damaged (for example
+  filled with zeros after a crash), the app could close every time that game started. It
+  now treats such a file as unreadable and carries on.
 
 - (`0.55.51`) **Achievements earned while the app was closed no longer pop up**
 

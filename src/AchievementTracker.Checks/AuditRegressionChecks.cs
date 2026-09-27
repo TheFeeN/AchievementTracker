@@ -6967,6 +6967,13 @@ internal static partial class Program
                 Path.Combine(dir, "missing.bin")).Count);
             Equal(0, UserGameStatsFiles.ReadAchievedAchievements(
                 statsPath, new Dictionary<(string, int), string>()).Count);
+
+            // 0.55.52 (review M17): a zero-filled or corrupt file (two zero bytes open one level)
+            // is "no data", not a stack overflow. Without the depth cap this leg kills the runner.
+            File.WriteAllBytes(statsPath, new byte[256 * 1024]);
+            Equal(0, UserGameStatsFiles.ReadAchievedAchievements(statsPath, map).Count);
+            File.WriteAllBytes(schemaPath, new byte[256 * 1024]);
+            Equal(0, UserGameStatsFiles.ReadSchemaAchievementMap(schemaPath).Count);
             return Task.CompletedTask;
         }
         finally

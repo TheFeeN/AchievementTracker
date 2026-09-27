@@ -107,6 +107,9 @@ public static class UserGameStatsFiles
             Children?.Find(c => string.Equals(c.Key, key, StringComparison.OrdinalIgnoreCase));
     }
 
+    /// <summary>Deepest object nesting read before a file is treated as unreadable (M17).</summary>
+    internal const int MaxDepth = 64;
+
     private static List<KvNode>? ParseFile(string path)
     {
         try
@@ -118,7 +121,7 @@ public static class UserGameStatsFiles
             stream.CopyTo(buffer);
             var bytes = buffer.ToArray();
             var pos = 0;
-            return ReadChildren(bytes, ref pos, topLevel: true);
+            return ReadChildren(bytes, ref pos, topLevel: true, depth: 0);
         }
         catch (Exception)
         {
@@ -129,7 +132,7 @@ public static class UserGameStatsFiles
     // Reads sibling nodes until an end byte (inside an object) or end-of-data (top
     // level). Returns null on any structural surprise — the format is undocumented,
     // so a partial mis-parse must never masquerade as data.
-    private static List<KvNode>? ReadChildren(byte[] bytes, ref int pos, bool topLevel)
+    private static List<KvNode>? ReadChildren(byte[] bytes, ref int pos, bool topLevel, int depth)
     {
         var children = new List<KvNode>();
         while (true)
@@ -146,7 +149,11 @@ public static class UserGameStatsFiles
             switch (type)
             {
                 case KvObject:
-                    if (ReadChildren(bytes, ref pos, topLevel: false) is not { } nested) return null;
+                    // Code review M17: two zero bytes open one level, so a zero-filled or corrupt
+                    // file recursed until the stack overflowed, which no catch can stop and which
+                    // killed the app each time that game started. Real files nest a handful deep.
+                    if (depth >= MaxDepth) return null;
+                    if (ReadChildren(bytes, ref pos, topLevel: false, depth + 1) is not { } nested) return null;
                     children.Add(new KvNode { Key = key, Children = nested });
                     break;
                 case KvString:
