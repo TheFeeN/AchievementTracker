@@ -1624,12 +1624,25 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     }
 
 
-    /// <summary>Toast click: show this Steam game (mirrors ViewRunningGame's shape).</summary>
-    internal void ShowGameByAppId(uint appId)
+    /// <summary>Toast click: show this Steam game (mirrors ViewRunningGame's shape).
+    /// STM-12 (code review 26 September 2026): the "click to sort" toast for the game already open
+    /// did nothing, because selecting the selected game raises no change and the open load had
+    /// checked for the offer BEFORE its own fetch created the batch. It now asks the cache and
+    /// opens the sorter the way a fresh open would.</summary>
+    internal Task ShowGameByAppId(uint appId)
     {
-        if (Games.FirstOrDefault(g => g.AppId == appId) is not { } game) return;
+        if (Games.FirstOrDefault(g => g.AppId == appId) is not { } game) return Task.CompletedTask;
         SearchText = "";
+        if (ReferenceEquals(SelectedGame, game)) return OfferPendingDlcSortAsync(game);
         SelectedGame = game;
+        return Task.CompletedTask;
+    }
+
+    private async Task OfferPendingDlcSortAsync(GameItemViewModel game)
+    {
+        if (_cache is not { } cache || _settings.SteamId64 is not { } account) return;
+        var pending = await Task.Run(() => cache.HasPendingSteamSortOffer(account, game.AppId));
+        if (pending && ReferenceEquals(SelectedGame, game)) await SortDlcAsync(game, null, automatic: true);
     }
 
     /// <summary>

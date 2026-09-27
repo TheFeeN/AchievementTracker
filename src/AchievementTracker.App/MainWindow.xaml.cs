@@ -832,12 +832,12 @@ public partial class MainWindow : Window
             if (platform == "xbox")
             {
                 PlatformTabs.SelectedItem = XboxTab;
-                viewModel.Xbox.ShowGameByTitleId(titleKey);
+                _ = viewModel.Xbox.ShowGameByTitleId(titleKey);
             }
             else if (uint.TryParse(titleKey, out var appId))
             {
                 PlatformTabs.SelectedItem = SteamTab;
-                viewModel.ShowGameByAppId(appId);
+                _ = viewModel.ShowGameByAppId(appId);
             }
         };
 

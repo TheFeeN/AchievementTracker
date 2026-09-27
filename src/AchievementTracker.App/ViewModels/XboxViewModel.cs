@@ -1420,13 +1420,23 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         Games.FirstOrDefault(g => g.TitleId.Equals(titleId, StringComparison.OrdinalIgnoreCase))?.Name;
 
     /// <summary>Toast click: show this Xbox title (mirrors ViewRunningGame's shape).</summary>
-    internal void ShowGameByTitleId(string titleId)
+    internal Task ShowGameByTitleId(string titleId)
     {
         if (Games.FirstOrDefault(g =>
                 g.TitleId.Equals(titleId, StringComparison.OrdinalIgnoreCase)) is not { } game)
-            return;
+            return Task.CompletedTask;
         SearchText = "";
+        // STM-12's Xbox twin: the toast for the game already open opens the pending sorter offer.
+        if (ReferenceEquals(SelectedGame, game)) return OfferPendingDlcSortAsync(game);
         SelectedGame = game;
+        return Task.CompletedTask;
+    }
+
+    private async Task OfferPendingDlcSortAsync(XboxGameItemViewModel game)
+    {
+        if (_cache is not { } cache || _settings.XboxXuid is not { } account) return;
+        var pending = await Task.Run(() => cache.HasPendingXboxSortOffer(account, game.TitleId));
+        if (pending && ReferenceEquals(SelectedGame, game)) await SortDlcAsync(game, null, automatic: true);
     }
 
     [RelayCommand]

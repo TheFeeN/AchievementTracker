@@ -454,6 +454,7 @@ internal static partial class Program
             ("A themed dropdown's closed box shows the entry, not its type name", CheckComboBoxClosedBoxShowsDisplayMemberAsync),
             ("The DLC sorter's offer survives X and Not now, and settles on Confirm, Don't ask, or a rename", CheckDlcSortOfferSettlesAsync),
             ("A store that does not answer opens no sorter and is logged, and the session keeps the store's answers", CheckDlcSorterStoreFailureAsync),
+            ("The sort toast for the game already open opens the sorter", CheckSortToastForTheOpenGameAsync),
             ("An Xbox delta batch records its window, and a confirmed Xbox sort moves rows, reuses labels, prunes emptied batches and ranks the groups", CheckXboxDlcSortCacheApplyAsync),
             ("An Xbox title's Steam twin is the unique name match in the library, else in the store's search, and ambiguity finds nothing", CheckSteamSiblingLookupAsync),
             ("The Xbox sorter opens from a header, the game row and the automatic offer, plans from the twin's store list, applies on Confirm and ranks the list", CheckXboxDlcSorterSurfacesAsync),
@@ -19759,6 +19760,60 @@ internal static partial class Program
     // store lists no DLC for still opens with the intro saying so, and the answers that DO arrive
     // are kept for the session, so a second opening (after X, or after the first try failed)
     // asks the store for nothing.
+    // Code review STM-12 (26 September 2026). The "click to sort" toast selected its game; for the
+    // game already open that raised no change, and the open load had checked for the offer before
+    // its own fetch created the batch, so the click did nothing. Deliberate break: select only.
+    private static async Task CheckSortToastForTheOpenGameAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            var settings = new AppSettings { SteamId64 = "76561190000000000" };
+            var main = new MainViewModel();
+            main.UnlockToastPresenter = static (_, _, _) => { };
+            main.ConfigureSteamForChecks(settings, cache,
+                new Core.Steam.SteamWebApiClient(new HttpClient(new StaticJsonHandler("{}")), "key"));
+            static GameAchievementSnapshot Snapshot(DateTimeOffset at, params string[] names) => new(381210,
+                [.. names.Select(n => new AchievementDef(n, n, "", false, "", ""))],
+                new Dictionary<string, PlayerAchievement>(StringComparer.OrdinalIgnoreCase),
+                new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase), at);
+            var game = new GameItemViewModel(new OwnedGame(381210, "Dead by Daylight", 0, null));
+            var other = new GameItemViewModel(new OwnedGame(440, "Portal", 0, null));
+            main.Games.Add(game);
+            main.Games.Add(other);
+            cache.UpsertOwnedGames(settings.SteamId64!, [new OwnedGame(381210, "Dead by Daylight", 0, null)]);
+            var t0 = DateTimeOffset.FromUnixTimeSeconds(1_700_000_000);
+            cache.SaveSnapshot(settings.SteamId64!, Snapshot(t0, "base_1", "base_2"));
+
+            var opened = 0;
+            main.StoreDlcListFetcher = _ => Task.FromResult<IReadOnlyList<StoreDlc>?>([]);
+            main.StoreBlurbFetcher = _ => Task.FromResult<string?>(null);
+            main.DlcSortPresenter = _ => { opened++; return false; };
+
+            // The game is open; nothing is owed yet, so the toast click opens nothing.
+            main.SelectedGame = game;
+            await main.ShowGameByAppId(381210);
+            Equal(0, opened);
+
+            // The open pane's own fetch creates a batch (the offer is born pending); the toast
+            // for it now opens the sorter.
+            cache.SaveSnapshot(settings.SteamId64!, Snapshot(t0.AddDays(30), "base_1", "base_2", "adept", "choir"));
+            await main.ShowGameByAppId(381210);
+            Equal(1, opened);
+            True(ReferenceEquals(main.SelectedGame, game));
+
+            // A toast for another game only selects it (its open does the rest).
+            await main.ShowGameByAppId(440);
+            Equal(1, opened);
+            True(ReferenceEquals(main.SelectedGame, other));
+        });
+
+        // The Xbox twin, by source (its pane needs a live-shaped setup this check does not build).
+        var xbox = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App",
+            "ViewModels", "XboxViewModel.cs"));
+        True(xbox.Contains("if (ReferenceEquals(SelectedGame, game)) return OfferPendingDlcSortAsync(game);", StringComparison.Ordinal));
+        True(xbox.Contains("cache.HasPendingXboxSortOffer(account, game.TitleId)", StringComparison.Ordinal));
+    }
+
     private static async Task CheckDlcSorterStoreFailureAsync()
     {
         // The catalogue: a 503 and an HTML throttle page are null; an empty list is a list.
