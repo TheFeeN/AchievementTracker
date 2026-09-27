@@ -474,6 +474,7 @@ internal static partial class Program
             ("A settings save that hits a locked file keeps the panel open with its edits instead of closing the app", CheckLockedSettingsSaveKeepsThePanelOpenAsync),
             ("A sign-in launch whose start-up fails shows the window and the normal error dialog instead of sitting silent in the tray", CheckFailedTrayStartSurfacesAsync),
             ("Restore backup exits the app for real, even with Close to tray on, so the restore applies", CheckRestoreBackupExitsForRealAsync),
+            ("RPCS3 on a folder not readable yet keeps looking every minute, and any rescan that finds it starts tracking, once", CheckRpcs3WaitsForItsFolderAsync),
             ("Re-saving an unchanged credential keeps its stored bytes, so a Save that only re-applies the boxes changes nothing", CheckUnchangedCredentialKeepsItsBytesAsync),
             ("Xbox progress reads the requirement's rule: a par time is lower-is-better and a many-part achievement counts parts met", CheckXboxProgressRuleAsync),
             ("The recap card's all-time tiles shrink to fit rather than run off the card", CheckRecapCardTilesFitAsync),
@@ -23656,6 +23657,89 @@ internal static partial class Program
             return pid;
         }
     }
+
+    // 0.55.63 — code review M18, owner decision D11 (A): a folder that could not be read when RPCS3
+    // tracking should start (a USB or network drive not mounted yet at a sign-in launch) left the
+    // watcher unstarted all day, and nothing (Rescan, the tray's Sync) ever started it. Now the
+    // pane looks again every minute, quietly, and any rescan that finds the folder starts it; it
+    // never starts a second one.
+    private static Task CheckRpcs3WaitsForItsFolderAsync() => RunOnDispatcherAsync(async () =>
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        var install = Path.Combine(dir, "not-mounted-yet");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var cache = new CacheDb(Path.Combine(dir, "cache.db"));
+            var made = 0;
+            var waits = new List<CancellationToken>();
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var vm = new Rpcs3ViewModel
+            {
+                WatcherFactory = (c, folder, p) =>
+                {
+                    made++;
+                    return new Rpcs3Watcher(c, folder, p, windowTitle: static () => null);
+                },
+                UnlockToastPresenter = static (_, _) => { },
+                FolderRetryDelay = (_, ct) => { waits.Add(ct); return release.Task.WaitAsync(ct); },
+            };
+
+            await vm.InitializeAsync(new AppSettings { Rpcs3Folder = install }, cache);
+            Equal(0, made);                                   // nothing to watch yet
+            await WaitForConditionAsync(() => waits.Count == 1, "the first wait for the folder");
+
+            // The drive arrives; a Rescan (or the tray's Sync) that finds it starts tracking.
+            Directory.CreateDirectory(Path.Combine(install, "dev_hdd0", "home", "00000001", "trophy"));
+            File.WriteAllBytes(Path.Combine(install, "rpcs3.exe"), []);
+            await vm.RescanAsync();
+            Equal(1, made);
+            // The minute's look then finds a watcher running and ends without a second one.
+            release.SetResult();
+            await Task.Delay(100);
+            Equal(1, made);
+
+            // Configured on a folder that is not there: the wait runs, and a shutdown ends it.
+            var vm2 = new Rpcs3ViewModel
+            {
+                WatcherFactory = (c, folder, p) =>
+                {
+                    made++;
+                    return new Rpcs3Watcher(c, folder, p, windowTitle: static () => null);
+                },
+                UnlockToastPresenter = static (_, _) => { },
+                FolderRetryDelay = (_, ct) => { waits.Add(ct); return Task.Delay(Timeout.InfiniteTimeSpan, ct); },
+            };
+            await vm2.InitializeAsync(new AppSettings { Rpcs3Folder = Path.Combine(dir, "gone") }, cache);
+            await WaitForConditionAsync(() => waits.Count == 2, "the second pane's wait");
+            await vm2.DisposeAsync();
+            True(waits[1].IsCancellationRequested);
+            Equal(1, made);
+
+            // Configured on a folder that IS readable: the configure's rescan starts the watcher
+            // and configure's own start is a no-op, so exactly one watcher, and no wait.
+            var vm3 = new Rpcs3ViewModel
+            {
+                WatcherFactory = (c, folder, p) =>
+                {
+                    made++;
+                    return new Rpcs3Watcher(c, folder, p, windowTitle: static () => null);
+                },
+                UnlockToastPresenter = static (_, _) => { },
+                FolderRetryDelay = (_, ct) => { waits.Add(ct); return Task.Delay(Timeout.InfiniteTimeSpan, ct); },
+            };
+            await vm3.InitializeAsync(new AppSettings { Rpcs3Folder = install }, cache);
+            Equal(2, made);
+            Equal(2, waits.Count);
+            await vm3.DisposeAsync();
+            await vm.DisposeAsync();
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            TryDeleteDirectory(dir);
+        }
+    });
 
     // 0.55.62 — code review M21: "Restore backup" stages the restore for the next start and
     // closes the app, but a plain Window.Close() is exactly what Close to tray turns into a hide,

@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.62`, 27 September 2026.**
+**Latest build: `0.55.63`, 27 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,14 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.63`) **RPCS3 tracking starts once its drive is ready**
+
+  If your RPCS3 folder is on a drive that is not ready when the app starts (a USB or
+  network drive, for example, when the app starts with Windows), RPCS3 tracking never
+  started that day: no pop-ups, no now playing, no sessions. The app now checks again
+  quietly every minute and starts tracking as soon as the folder can be read, and a
+  Rescan or Sync that finds it starts tracking straight away.
 
 - (`0.55.62`) **Restore backup closes the app properly**
 

@@ -73,6 +73,16 @@ public partial class Rpcs3ViewModel : ObservableObject, IContentGroupSummarySour
     /// </summary>
     internal Func<Rpcs3LinkPrompt, Rpcs3GameLink?> LinkPresenter { get; set; } = Views.Rpcs3LinkWindow.Prompt;
 
+    /// <summary>
+    /// The wait between looks for an RPCS3 folder that could not be read at start-up (code
+    /// review M18, owner decision D11: quietly, every minute, until it can). A seam for checks.
+    /// </summary>
+    internal Func<TimeSpan, CancellationToken, Task> FolderRetryDelay { get; set; } = Task.Delay;
+
+    internal static readonly TimeSpan FolderRetryInterval = TimeSpan.FromMinutes(1);
+
+    private CancellationTokenSource? _folderWait;
+
     /// <summary>How often a running game re-reports itself, so its banked time survives an app close.</summary>
     internal static readonly TimeSpan SessionHeartbeat = TimeSpan.FromSeconds(30);
 
@@ -244,6 +254,9 @@ public partial class Rpcs3ViewModel : ObservableObject, IContentGroupSummarySour
         }
         await RescanAsync();
         StartWatcher();
+        // M18 / D11: a drive not ready yet (a USB or network drive at a Start-with-Windows
+        // launch) used to mean no RPCS3 pop-ups, now-playing or sessions all day. Keep looking.
+        if (_watcher is null) WaitForFolder();
     }
 
     /// <summary>
@@ -252,6 +265,9 @@ public partial class Rpcs3ViewModel : ObservableObject, IContentGroupSummarySour
     /// </summary>
     private void StartWatcher()
     {
+        // Idempotent: a rescan that finds the folder now starts tracking too (M18), and
+        // configure's own call must not start a second watcher on top of it.
+        if (_watcher is not null) return;
         if (_cache is not { } cache || _settings.Rpcs3Folder is not { Length: > 0 } folder) return;
         if (!Rpcs3Install.IsInstallFolder(folder)) return;
         var watcher = WatcherFactory(cache, folder, Profile);
@@ -270,8 +286,43 @@ public partial class Rpcs3ViewModel : ObservableObject, IContentGroupSummarySour
         watcher.Start();
     }
 
+    /// <summary>
+    /// Looks for the RPCS3 folder every <see cref="FolderRetryInterval"/> until it can be read,
+    /// then rescans (which starts the watcher). Quiet: the status line already says the folder
+    /// could not be read. Ends on a reconfigure or shutdown.
+    /// </summary>
+    private void WaitForFolder()
+    {
+        _folderWait?.Cancel();
+        var wait = _folderWait = new CancellationTokenSource();
+        var folder = _settings.Rpcs3Folder;
+        _ = LoopAsync(wait.Token);
+
+        async Task LoopAsync(CancellationToken ct)
+        {
+            try
+            {
+                while (!ct.IsCancellationRequested && _watcher is null)
+                {
+                    await FolderRetryDelay(FolderRetryInterval, ct);
+                    if (ct.IsCancellationRequested) return;
+                    var ready = await Task.Run(() => Rpcs3Install.IsInstallFolder(folder), ct);
+                    if (ct.IsCancellationRequested || !ready) continue;
+                    DiagnosticLog.Current.WriteNote("RPCS3", "Watcher.FolderReady",
+                        "The RPCS3 folder can be read now; tracking starts.");
+                    await RescanAsync();
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+            }
+        }
+    }
+
     private async Task StopWatcherAsync()
     {
+        _folderWait?.Cancel();
+        _folderWait = null;
         if (_watcher is not { } watcher) return;
         _watcher = null;
         await watcher.DisposeAsync();
@@ -564,6 +615,9 @@ public partial class Rpcs3ViewModel : ObservableObject, IContentGroupSummarySour
                 _lastRescan = DateTimeOffset.UtcNow;
                 UpdateRefreshText();
                 LibrarySynced?.Invoke();   // the recap cards re-render from these rows
+                // M18: a folder that was not readable when tracking should have started (and a
+                // Rescan or the tray's Sync that finds it) starts tracking now. No-op if running.
+                StartWatcher();
             }
             StatusMessage = result switch
             {
