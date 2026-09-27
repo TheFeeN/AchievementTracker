@@ -23353,8 +23353,14 @@ internal static partial class Program
             vm.Xbox.OnPresenceChanged(new XboxPresence(true, [new XboxActiveTitle("lib-zuma", "Zuma", "Xbox360")]));
             vm.Xbox.OnStateRefreshed(UnlistedSnapshot("lib-zuma", unlocked: 1));
 
+            // 0.55.58 (review M22): a refresh that REPLACES the shown card for the same session
+            // tells the window, which redraws it; the first card and a click are not that.
+            var replaced = 0;
+            vm.Stats.ShownCardReplaced += () => replaced++;
+
             var built = vm.RecapCardsBuiltForChecks;
             vm.RefreshRecapHistoryForChecks();
+            Equal(0, replaced);                                  // nothing was shown before
             Equal(built + 1, vm.RecapCardsBuiltForChecks);      // the shown card, and only it
             Equal(21, vm.Stats.ArchiveGames.Count);
             Equal("Zuma", vm.Stats.ArchiveGames[0].Name);         // the repair reaches the list
@@ -23368,11 +23374,25 @@ internal static partial class Program
             True(!vm.Stats.SelectArchiveSession(shown.Identity));
             Equal(built + 2, vm.RecapCardsBuiltForChecks);
 
+            Equal(0, replaced);                                  // a click shows another session
+
             // The next refresh rebuilds the shown card once (the heal), still nothing else.
+            var drawn = vm.Stats.LastSessionCard;
             vm.RefreshRecapHistoryForChecks();
             Equal(built + 3, vm.RecapCardsBuiltForChecks);
             Equal("Game 5", vm.Stats.LastSessionCard!.Recap.GameName);
+            Equal(1, replaced);                                  // the heal is announced
+            True(MainWindow.NeedsRender(drawn, vm.Stats.LastSessionCard!));   // and the drawn one is stale
+            True(!MainWindow.NeedsRender(vm.Stats.LastSessionCard, vm.Stats.LastSessionCard!));
+            True(MainWindow.NeedsRender(null, vm.Stats.LastSessionCard!));
         }));
+
+        // The window: any drawn card used to block a redraw; now only the same card does, and
+        // the heal event asks for one.
+        var window = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App", "MainWindow.xaml.cs"));
+        True(!window.Contains("if (_recapRenderInFlight || _shownRecap is not null) return;", StringComparison.Ordinal));
+        True(window.Contains("if (!NeedsRender(_shownRecap?.Card, card)) return;", StringComparison.Ordinal));
+        True(window.Contains("viewModel.Stats.ShownCardReplaced += RefreshShownRecap;", StringComparison.Ordinal));
     }
 
     // 0.54.55 — owner report 15 September 2026 on the 0.54.54 publish build: "that save and then

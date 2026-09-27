@@ -275,13 +275,14 @@ public partial class MainWindow : Window
     /// </remarks>
     private void RefreshShownRecap()
     {
-        if (_recapRenderInFlight || _shownRecap is not null) return;
+        if (_recapRenderInFlight) return;
         if (!ReferenceEquals(PlatformTabs.SelectedItem, RecapTab)) return;
         if (DataContext is not ViewModels.MainViewModel vm ||
             vm.Stats.LastSessionCard is not { } card)
         {
             return;
         }
+        if (!NeedsRender(_shownRecap?.Card, card)) return;
 
         _recapRenderInFlight = true;
         _ = ShowRecapCardAsync(card, canSave: true)
@@ -295,6 +296,17 @@ public partial class MainWindow : Window
                 }
             }, TaskScheduler.FromCurrentSynchronizationContext());
     }
+
+    /// <summary>
+    /// Whether the Recap tab must draw <paramref name="wanted"/>: nothing drawn yet, or the drawn
+    /// card is not that object (code review M22, 0.55.58). Until then ANY card on screen blocked a
+    /// redraw, so a healed card (a new object for the same session) never replaced the stale one
+    /// and Export wrote the stale bitmap. By reference on purpose: the card record holds a list,
+    /// so value equality cannot say whether a rebuilt card differs, and a rebuild is exactly the
+    /// case that must redraw.
+    /// </summary>
+    internal static bool NeedsRender(Core.Services.SessionCardData? drawn, Core.Services.SessionCardData wanted) =>
+        !ReferenceEquals(drawn, wanted);
 
     /// <summary>
     /// Renders a card onto the Recap tab (owner decision, 2 August 2026: the card is present
@@ -881,6 +893,10 @@ public partial class MainWindow : Window
             var resolved = tabsByKey[viewModel.ResolveSelectedTab(selected)];
             if (!ReferenceEquals(resolved, PlatformTabs.SelectedItem)) PlatformTabs.SelectedItem = resolved;
         };
+
+        // A heal replaces the shown card's data; the tab redraws it (review M22). Only while the
+        // Recap tab is up (RefreshShownRecap checks); otherwise the next visit draws the new one.
+        viewModel.Stats.ShownCardReplaced += RefreshShownRecap;
 
         // A new card always replaces whatever the tab was showing — including a temporary
         // sample — so the tab can never present a stale card as the latest session.

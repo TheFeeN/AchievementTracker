@@ -334,6 +334,14 @@ public sealed partial class StatsViewModel : ObservableObject
     /// </summary>
     public event Action<SessionCardData>? LastSessionArrived;
 
+    /// <summary>
+    /// Raised when an archive refresh replaces the SHOWN card with a rebuilt one for the same
+    /// session (a heal: the library's real name, art or counts arriving late). Code review M22:
+    /// nothing told the window, so a card drawn before the heal stayed on screen, and Export
+    /// and Copy wrote that stale bitmap, until another row was clicked.
+    /// </summary>
+    public event Action? ShownCardReplaced;
+
     public void SetLastSession(SessionCardData card)
     {
         ArgumentNullException.ThrowIfNull(card);
@@ -484,7 +492,13 @@ public sealed partial class StatsViewModel : ObservableObject
             && string.Equals(e.Identity, shownIdentity, StringComparison.Ordinal));
         if (shown is null && shownIdentity is null) shown = _archiveEntries.FirstOrDefault();
         // The one card this refresh builds (STM-08).
+        var before = LastSessionCard;
         if (shown is not null) LastSessionCard = shown.Card;
+        if (before is not null && LastSessionCard is not null && !ReferenceEquals(before, LastSessionCard)
+            && string.Equals(RecapIdentity.For(before.Recap), shownIdentity, StringComparison.Ordinal))
+        {
+            ShownCardReplaced?.Invoke();
+        }
         // The lists follow the card: its game first, else whatever was chosen, else the newest.
         RebuildArchiveGames(
             shown is not null ? RecapIdentity.GameOf(shown.Recap) : SelectedArchiveGame?.GameId);
