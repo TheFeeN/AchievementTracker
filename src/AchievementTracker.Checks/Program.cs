@@ -455,6 +455,7 @@ internal static partial class Program
             ("The DLC sorter's offer survives X and Not now, and settles on Confirm, Don't ask, or a rename", CheckDlcSortOfferSettlesAsync),
             ("A store that does not answer opens no sorter and is logged, and the session keeps the store's answers", CheckDlcSorterStoreFailureAsync),
             ("The sort toast for the game already open opens the sorter", CheckSortToastForTheOpenGameAsync),
+            ("A Steam art probe that fails with anything is logged, not lost", CheckArtProbeLogsEveryFailureAsync),
             ("An Xbox delta batch records its window, and a confirmed Xbox sort moves rows, reuses labels, prunes emptied batches and ranks the groups", CheckXboxDlcSortCacheApplyAsync),
             ("An Xbox title's Steam twin is the unique name match in the library, else in the store's search, and ambiguity finds nothing", CheckSteamSiblingLookupAsync),
             ("The Xbox sorter opens from a header, the game row and the automatic offer, plans from the twin's store list, applies on Confirm and ranks the list", CheckXboxDlcSorterSurfacesAsync),
@@ -15141,10 +15142,30 @@ internal static partial class Program
         finally { DeleteCheckDirectory(dir); }
     }
 
+    // Cleanup, not an assertion. A check that drives a real view model can finish while one of its
+    // background tasks still holds the cache file for a moment after the dispose (27 September
+    // 2026: the Mythic group-fetch check failed once in a full run with "cache.db is being used by
+    // another process", passed 30 of 30 alone). Retry for up to two seconds, then leave the temp
+    // folder rather than fail a check whose assertions all passed.
     private static void DeleteCheckDirectory(string dir)
     {
-        SqliteConnection.ClearAllPools();
-        Directory.Delete(dir, true);
+        for (var attempt = 0; ; attempt++)
+        {
+            SqliteConnection.ClearAllPools();
+            try
+            {
+                Directory.Delete(dir, true);
+                return;
+            }
+            catch (IOException) when (attempt < 20)
+            {
+                Thread.Sleep(100);
+            }
+            catch (IOException)
+            {
+                return;
+            }
+        }
     }
 
     private static Task WaitUntilAsync(Func<bool> condition,
@@ -19812,6 +19833,25 @@ internal static partial class Program
             "ViewModels", "XboxViewModel.cs"));
         True(xbox.Contains("if (ReferenceEquals(SelectedGame, game)) return OfferPendingDlcSortAsync(game);", StringComparison.Ordinal));
         True(xbox.Contains("cache.HasPendingXboxSortOffer(account, game.TitleId)", StringComparison.Ordinal));
+    }
+
+    // Code review STM-15 (26 September 2026): the fire-and-forget art probe caught only
+    // SteamApiException, so a SqliteException from the save (or anything else) vanished into an
+    // unobserved task. Deliberate break: catch SteamApiException only again.
+    private static async Task CheckArtProbeLogsEveryFailureAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            var settings = new AppSettings { SteamId64 = "76561190000000000" };
+            var main = new MainViewModel();
+            main.ConfigureSteamForChecks(settings, cache, new Core.Steam.SteamWebApiClient(
+                new HttpClient(new PsnResponseHandler(() => throw new Microsoft.Data.Sqlite.SqliteException("database is locked", 5))), "key"));
+            var events = Path.Combine(DiagnosticLog.Current.DirectoryPath, "events.ndjson");
+            var before = File.Exists(events) ? File.ReadAllText(events) : "";
+            await main.ProbeSelectedArtAsync(440);        // must not throw
+            var after = File.ReadAllText(events);
+            True(after.Length > before.Length && after[before.Length..].Contains("\"Art.Probe\"", StringComparison.Ordinal));
+        });
     }
 
     private static async Task CheckDlcSorterStoreFailureAsync()

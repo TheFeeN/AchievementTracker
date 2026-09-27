@@ -1706,7 +1706,13 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         _ = ProbeSelectedArtAsync(game.AppId);
     }
 
-    private async Task ProbeSelectedArtAsync(uint appId)
+    // STM-15 (code review 26 September 2026): this caught only SteamApiException, but the save at
+    // the end of the provider path can throw SqliteException (busy beyond the timeout while the
+    // walk writes), and anything else vanished into an unobserved task with no diagnostics line.
+    // The sibling fire-and-forget (RefreshSteamPlaytimeAsync) catches everything for that reason.
+    [SuppressMessage("Design", "CA1031", Justification =
+        "A fire-and-forget probe: every failure is logged, and the next probe retries.")]
+    internal async Task ProbeSelectedArtAsync(uint appId)
     {
         try
         {
@@ -1715,7 +1721,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             await _provider!.GetGameAchievementsAsync(appId);
             RunOnUi(TryAdoptSelectedArt);
         }
-        catch (SteamApiException ex)
+        catch (Exception ex)
         {
             DiagnosticLog.Current.WriteException(
                 "Steam", "Art.Probe", ex, severity: "Warning");

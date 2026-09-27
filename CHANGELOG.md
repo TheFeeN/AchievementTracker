@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.69`, 27 September 2026.**
+**Latest build: `0.55.70`, 27 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,12 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.70`) **Housekeeping: a Steam artwork check logs every failure**
+
+  When the app re-checks a Steam game whose icons have not arrived yet, a database error
+  during that check used to vanish without a trace. It is now written to the diagnostics
+  log like every other failure. Nothing you would see changes.
 
 - (`0.55.69`) **The "click to sort" pop-up works for the game already open**
 
