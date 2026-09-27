@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.73`, 27 September 2026.**
+**Latest build: `0.55.74`, 27 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,14 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.74`) **DLC names are no longer borrowed from a sequel**
+
+  The app names a game's DLC groups from the same game on PlayStation or Steam when you own
+  it there. It used to accept any name that contained the other, so "Doom" could take its
+  DLC names from "DOOM Eternal", or "Hitman" from "HITMAN 3". Now the names may differ only
+  by edition words, such as "Complete Edition", "Remastered", "Director's Cut", "PS5" or a
+  year.
 
 - (`0.55.73`) **The DLC sorter opens faster on big games**
 

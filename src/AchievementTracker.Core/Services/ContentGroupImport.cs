@@ -21,8 +21,9 @@ public static class ContentGroupImport
 
     /// <summary>
     /// The unique PSN library sibling for a game name, or null. Exact
-    /// normalized equality wins; otherwise a UNIQUE containment in either
-    /// direction ("Minecraft" ↔ "Minecraft: PlayStation®5 Edition"); two or
+    /// normalized equality wins; otherwise a UNIQUE name that differs only by
+    /// edition words (D13: "Minecraft" ↔ "Minecraft: PlayStation®5 Edition",
+    /// never "Doom" ↔ "DOOM Eternal"); two or
     /// more candidates mean nothing is chosen. Same-name PS4/PS5 duplicates
     /// count as one candidate — whichever row has grouped defs gets used by
     /// the caller, so preferring the one with more defined trophies is enough.
@@ -39,8 +40,7 @@ public static class ContentGroupImport
             var candidate = NormalizeName(game.Name);
             if (candidate.Length == 0) continue;
             if (candidate.Equals(target, StringComparison.Ordinal)) exact.Add(game);
-            else if (candidate.Contains(target, StringComparison.Ordinal) ||
-                     target.Contains(candidate, StringComparison.Ordinal))
+            else if (IsEditionOf(gameName, game.Name))
                 containing.Add(game);
         }
 
@@ -173,4 +173,59 @@ public static class ContentGroupImport
     /// which survives ™/®, punctuation, and casing differences between services.</summary>
     internal static string NormalizeName(string? value) =>
         string.Concat((value ?? "").Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant));
+
+    /// <summary>
+    /// True when one name is the other plus EDITION words only (D13, code review 26 September
+    /// 2026, STM-24): "Minecraft" and "Minecraft: PlayStation®5 Edition", "Sea of Thieves" and
+    /// "Sea of Thieves: 2025 Edition". A plain containment also matched a SEQUEL ("Doom" in
+    /// "DOOM Eternal", "Hitman" in "HITMAN 3"), which borrowed the sequel's DLC names.
+    /// </summary>
+    public static bool IsEditionOf(string? a, string? b)
+    {
+        var left = NameWords(a);
+        var right = NameWords(b);
+        if (left.Count == 0 || right.Count == 0) return false;
+        var (small, big) = left.Count <= right.Count ? (left, right) : (right, left);
+        for (var start = 0; start + small.Count <= big.Count; start++)
+        {
+            if (!big.Skip(start).Take(small.Count).SequenceEqual(small, StringComparer.Ordinal)) continue;
+            if (big.Take(start).Concat(big.Skip(start + small.Count)).All(IsEditionWord)) return true;
+        }
+        return false;
+    }
+
+    private static readonly HashSet<string> EditionWords = new(StringComparer.Ordinal)
+    {
+        "edition", "remastered", "remaster", "definitive", "deluxe", "complete", "game", "of", "the",
+        "year", "goty", "director", "directors", "s", "cut", "standard", "ultimate", "gold", "enhanced",
+        "anniversary", "digital", "special", "premium", "legendary", "hd", "ps4", "ps5", "playstation4",
+        "playstation5", "trophies", "trophy", "and", "version",
+    };
+
+    // A four-digit year counts ("2025 Edition"); any other number is a sequel or a different game.
+    private static bool IsEditionWord(string word) =>
+        EditionWords.Contains(word)
+        || (word.Length == 4 && word.All(char.IsAsciiDigit) && (word.StartsWith("19", StringComparison.Ordinal) || word.StartsWith("20", StringComparison.Ordinal)));
+
+    private static List<string> NameWords(string? value)
+    {
+        var words = new List<string>();
+        var current = new System.Text.StringBuilder();
+        foreach (var c in value ?? "")
+        {
+            if (char.IsLetterOrDigit(c)) current.Append(char.ToLowerInvariant(c));
+            else if (current.Length > 0) { words.Add(current.ToString()); current.Clear(); }
+        }
+        if (current.Length > 0) words.Add(current.ToString());
+        // "PlayStation 5" / "PS 5" is the platform, one edition word.
+        for (var i = words.Count - 2; i >= 0; i--)
+        {
+            if (words[i] is "playstation" or "ps" && words[i + 1] is "4" or "5")
+            {
+                words[i] = "playstation" + words[i + 1];
+                words.RemoveAt(i + 1);
+            }
+        }
+        return words;
+    }
 }

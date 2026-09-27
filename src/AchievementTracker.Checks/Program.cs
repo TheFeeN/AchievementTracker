@@ -14437,6 +14437,26 @@ internal static partial class Program
         Equal("NPWR1_00", ContentGroupImport.FindPsnSibling("Minecraft", library)!.NpCommunicationId);
         True(ContentGroupImport.FindPsnSibling("Gran Turismo", library) is null); // two containers
         True(ContentGroupImport.FindPsnSibling("Elden Ring", library) is null);
+        // D13 (code review STM-24, 26 September 2026): a sequel is not a sibling; only edition words
+        // may differ. Break: plain containment again.
+        var sequels = new List<AchievementTracker.Core.Psn.PsnGame>
+        {
+            PsnTitle("NPWR5_00", "DOOM Eternal"),
+            PsnTitle("NPWR6_00", "HITMAN 3"),
+            PsnTitle("NPWR7_00", "Assassin's Creed II"),
+            PsnTitle("NPWR8_00", "The Witcher 3: Wild Hunt - Complete Edition"),
+            PsnTitle("NPWR9_00", "Sea of Thieves: 2025 Edition"),
+        };
+        True(ContentGroupImport.FindPsnSibling("Doom", sequels) is null);
+        True(ContentGroupImport.FindPsnSibling("Hitman", sequels) is null);
+        True(ContentGroupImport.FindPsnSibling("Assassin's Creed", sequels) is null);
+        Equal("NPWR8_00", ContentGroupImport.FindPsnSibling("The Witcher 3: Wild Hunt", sequels)!.NpCommunicationId);
+        Equal("NPWR9_00", ContentGroupImport.FindPsnSibling("Sea of Thieves", sequels)!.NpCommunicationId);
+        True(ContentGroupImport.IsEditionOf("Minecraft", "Minecraft: PS5 Edition"));
+        True(ContentGroupImport.IsEditionOf("Death Stranding Director's Cut", "DEATH STRANDING"));
+        True(ContentGroupImport.IsEditionOf("Fallout 4 Game of the Year Edition", "Fallout 4"));
+        True(!ContentGroupImport.IsEditionOf("Minecraft", "Minecraft Dungeons"));
+        True(!ContentGroupImport.IsEditionOf("Fallout 4", "Fallout 3"));
 
         // Trophy matching: ™/® survive normalization, the platinum and base
         // group never import, duplicate names need the description tie-break.
@@ -20108,13 +20128,19 @@ internal static partial class Program
         Equal(400u, SteamSibling.FindInLibrary("Portal", library));                                  // exact beats containment
         Equal(null, SteamSibling.FindInLibrary("Minecraft", library));                               // two containments: nobody
         Equal(null, SteamSibling.FindInLibrary("Gears of War 4", library));
+        // D13: the same edition-word rule; a sequel is not a twin.
+        Equal(null, SteamSibling.FindInLibrary("Doom", [new(782330, "DOOM Eternal", 0, null)]));
         Equal(null, SteamSibling.FindInLibrary("", library));
         Equal(null, SteamSibling.FindInLibrary("Portal", []));
         // The same app listed twice is one candidate; two apps under one name are none.
         Equal(400u, SteamSibling.FindInLibrary("Portal", [new(400, "Portal", 0, null), new(400, "Portal", 5, null)]));
         Equal(null, SteamSibling.FindInLibrary("Portal", [new(400, "Portal", 0, null), new(401, "Portal", 0, null)]));
-        Equal(null, SteamSibling.FindInLibrary("Sea of Thieves",
+        // D13 (27 September 2026): "Season Pass" is not an edition, so it is no candidate and the
+        // edition is the one twin (this line expected nobody under the plain containment rule).
+        Equal(1u, SteamSibling.FindInLibrary("Sea of Thieves",
             [new(1, "Sea of Thieves: 2025 Edition", 0, null), new(2, "Sea of Thieves Season Pass", 0, null)]));
+        Equal(null, SteamSibling.FindInLibrary("Sea of Thieves",
+            [new(1, "Sea of Thieves: 2025 Edition", 0, null), new(2, "Sea of Thieves Deluxe Edition", 0, null)]));
 
         // The store's search: apps only, numeric ids, cleaned names; the twin picked the same way.
         const string json = """{"total":5,"items":[{"type":"app","name":"  Gears 5 ","id":1097840},{"type":"app","name":"Gears Tactics","id":1184050},{"type":"bundle","name":"Gears of War 4","id":77},{"type":"app","name":"No id"},{"type":"app","id":5,"name":""}]}""";
