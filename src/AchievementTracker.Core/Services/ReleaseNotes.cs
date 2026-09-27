@@ -164,6 +164,80 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.55.67–0.55.74 — the eight lines the owner approved at the 0.55.75 publish build
+        // (27 September 2026, "Use these"): the code review's easy tier, first part.
+        new ReleaseNote(
+            "0.55.74",
+            new DateOnly(2026, 9, 27),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("DLC group names are no longer borrowed from a sequel, only from the same game or an edition of it.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.73",
+            new DateOnly(2026, 9, 27),
+            Features: [],
+            Fixes: [],
+            Improvements:
+            [
+                new NoteItem("The DLC sorter opens faster on games with lots of DLC.", InTesting: true),
+            ]),
+        new ReleaseNote(
+            "0.55.72",
+            new DateOnly(2026, 9, 27),
+            Features: [],
+            Fixes: [],
+            Improvements:
+            [
+                new NoteItem("The DLC sorter checks the store for new DLC once a day while the app stays open.", InTesting: true),
+            ]),
+        new ReleaseNote(
+            "0.55.71",
+            new DateOnly(2026, 9, 27),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("An odd DLC date from the Steam store can no longer close the app.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.70",
+            new DateOnly(2026, 9, 27),
+            Features: [],
+            Fixes: [],
+            Improvements:
+            [
+                new NoteItem("A failed Steam artwork re-check is now logged instead of lost.", InTesting: true),
+            ]),
+        new ReleaseNote(
+            "0.55.69",
+            new DateOnly(2026, 9, 27),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("The \"click to sort\" pop-up opens the DLC sorter for the game you already have open.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.68",
+            new DateOnly(2026, 9, 27),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("RPCS3 now counts in Mark all read, the update warning and recap card names.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.67",
+            new DateOnly(2026, 9, 27),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("One game Steam refuses no longer stops the background achievement check or shows the private-profile message.", InTesting: true),
+            ],
+            Improvements: []),
         // 0.55.48–0.55.65 — the eighteen lines the owner approved at the 0.55.66 publish build
         // (27 September 2026, "Use these"): the code review's hard and medium tiers and the RPCS3 race.
         new ReleaseNote(
