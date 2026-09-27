@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.49`, 27 September 2026.**
+**Latest build: `0.55.50`, 27 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,13 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.50`) **No early "Mythic" pop-up when a game has grown**
+
+  The "MYTHIC ACHIEVEMENT EARNED!" pop-up is decided from Xbox's list of the game's
+  original achievements, which the app refreshes about once a week. If a game update added
+  achievements since then, the pop-up could fire one achievement too early. It now waits
+  in that case, and the Mythic star and card still follow Xbox's own answer a moment later.
 
 - (`0.55.49`) **The Xbox sign-in stays good after a Settings save or closing the app**
 

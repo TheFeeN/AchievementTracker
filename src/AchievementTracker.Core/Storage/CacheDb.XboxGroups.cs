@@ -177,6 +177,40 @@ public sealed partial class CacheDb
     }
 
     /// <summary>
+    /// The achievement ids the app has recorded as ADDED to a title since its group data was
+    /// last fetched, from the content-change history (code review XBX-03). The Mythic toast's
+    /// staleness evidence: see <see cref="XboxMythic.Completes"/>. Change keys are
+    /// "{scid}:{id}", so the id is what follows the last colon. Empty when nothing was added or
+    /// the title has no fetch stamp.
+    /// </summary>
+    public IReadOnlyList<string> GetXboxAchievementsAddedSinceGroupFetch(string? accountId, string titleId)
+    {
+        var ids = new List<string>();
+        if (string.IsNullOrEmpty(accountId) || string.IsNullOrEmpty(titleId)) return ids;
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        // At or after the fetch second: a same-second addition counts as possibly unseen, the
+        // side that can only withhold a toast.
+        cmd.CommandText = """
+            SELECT c.item_key
+            FROM content_changes c
+            JOIN xbox_group_fetches f ON f.account_id = c.account_id AND f.title_id = c.game_key
+            WHERE c.platform = 'Xbox' AND c.account_id = $account AND c.game_key = $title
+              AND c.kind = $added AND c.observed_at >= f.fetched_at
+            """;
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$title", titleId);
+        cmd.Parameters.AddWithValue("$added", Services.ContentChangeKinds.Added);
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            var key = reader.GetString(0);
+            ids.Add(key[(key.LastIndexOf(':') + 1)..]);
+        }
+        return ids;
+    }
+
+    /// <summary>
     /// The stored BaseGame group for a title (the first in server order), or null when the
     /// server has sent none. The ONLY read a Mythic surface may build on.
     /// </summary>

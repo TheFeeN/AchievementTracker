@@ -45,12 +45,24 @@ public static class XboxMythic
     /// this miss, never fire early. Under-fire, never false-fire: the app's standing rule for
     /// every celebration. The badge and the card wait for the server's own <c>isComplete</c>
     /// on the re-fetch the unlock triggers.
+    /// <para>
+    /// Stale MEMBERSHIP is the other way a stored group can be wrong, and it errs the other
+    /// way (code review XBX-03, 27 September 2026): if a title update added achievements to
+    /// the BaseGame group after the group was fetched (a cached open re-fetches only weekly),
+    /// the stored list is short and the last OLD member would read as the last of all.
+    /// <paramref name="addedSinceFetch"/> is the achievement ids the app has seen added to the
+    /// title since that fetch; any one the stored group does not list could be a new member,
+    /// so the early toast is withheld. It may equally be add-on content: that costs only the
+    /// early toast, and the re-fetch still brings the server's verdict.
+    /// </para>
     /// </remarks>
-    public static bool Completes(XboxAchievementGroup? baseGame, string justUnlockedId)
+    public static bool Completes(
+        XboxAchievementGroup? baseGame, string justUnlockedId, IEnumerable<string>? addedSinceFetch = null)
     {
         if (baseGame is null || string.IsNullOrEmpty(justUnlockedId)) return false;
         if (baseGame.IsComplete) return false; // already awarded: nothing to announce
         if (!baseGame.Contains(justUnlockedId)) return false;
+        if (addedSinceFetch is not null && addedSinceFetch.Any(id => !baseGame.Contains(id))) return false;
         var unlocked = new HashSet<string>(baseGame.UnlockedAchievementIds, StringComparer.OrdinalIgnoreCase)
         {
             justUnlockedId,

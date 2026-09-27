@@ -2683,7 +2683,11 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
                 // group at all, the unlock also triggers a re-fetch so the star and the card
                 // follow the server's own verdict within seconds.
                 var baseGame = _cache.GetXboxBaseGameGroup(xuid, titleId);
-                completesMythic = XboxMythic.Completes(baseGame, def.Id);
+                // XBX-03: achievements added since the group was fetched may be new members.
+                var addedSinceFetch = baseGame is null
+                    ? null
+                    : _cache.GetXboxAchievementsAddedSinceGroupFetch(xuid, titleId);
+                completesMythic = XboxMythic.Completes(baseGame, def.Id, addedSinceFetch);
                 if (baseGame is not null)
                     StartGroupFetch(xuid, titleId, live: true, null, retryIfIncomplete: completesMythic);
 

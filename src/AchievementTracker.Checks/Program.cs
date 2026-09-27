@@ -569,6 +569,7 @@ internal static partial class Program
             ("Opening an Xbox game records its group data: the direct call runs only with the real-time sign-in and only when the policy says so, OpenXBL's live groups are saved either way, and the switch-on line is logged", CheckXboxGroupFetchWiringAsync),
             ("A Mythic group fetch ends with its sign-in: cancelled, waited for while a refresh finishes, never saved after, and its 401 does not rotate the Microsoft token", CheckXboxGroupFetchEndsWithItsSignInAsync),
             ("The Mythic surfaces read the server's group only: the row star, the header's second bar, the Required for Mythic filter, the toast rule, and a fresh report re-applies to both", CheckXboxMythicSurfacesAsync),
+            ("A Mythic toast is withheld when achievements were added since the group was fetched, so a grown base game cannot announce early", CheckXboxMythicStaleMembershipAsync),
         };
 
         foreach (var check in checks)
@@ -24649,6 +24650,50 @@ internal static partial class Program
     // every one fed by the STORED server group. Deliberate breaks, one at a time: the filter
     // predicate returning true with no group (leg 2's count); ApplyGroupReport not touching the
     // row (leg 3); Completes ignoring IsComplete (leg 1).
+    // 0.55.50 — code review XBX-03: the early Mythic toast trusted the stored group's
+    // membership, which a cached open refreshes only weekly. A title update that grew the
+    // BaseGame group in between made the last OLD member read as the last of all: a Mythic the
+    // server had not awarded. An achievement recorded as added since the fetch, and not in the
+    // stored group, now withholds the early toast (under-fire; the re-fetch brings the verdict).
+    private static Task CheckXboxMythicStaleMembershipAsync() => WithCacheAsync(cache =>
+    {
+        // The pure rule.
+        var stored = new XboxAchievementGroup("g1", "BaseGame", ["1", "2", "3"], ["1", "2"], false, null);
+        True(XboxMythic.Completes(stored, "3"));
+        True(XboxMythic.Completes(stored, "3", []));
+        True(XboxMythic.Completes(stored, "3", ["2"]));        // added but already a known member
+        True(!XboxMythic.Completes(stored, "3", ["4"]));       // possibly a new member: withheld
+        True(!XboxMythic.Completes(stored, "3", ["2", "4"]));
+
+        // The evidence, from the real save path: a definition save that adds an achievement
+        // records it (key "scid:id"); the read returns the ids added at or after the fetch.
+        cache.UpsertXboxGames("xuid", [new XboxGame("t1", "Xbox Game", null, null, 0, 3, 0, 300)]);
+        static XboxAchievementDef Def(string id) => new(id, "scid", "A" + id, "d" + id, "", false, "", 100, 2.5);
+        var t0 = DateTimeOffset.UtcNow.AddDays(-2);
+        cache.SaveXboxSnapshot("xuid", new XboxSnapshot("t1", [Def("1"), Def("2"), Def("3")],
+            new Dictionary<string, XboxAchievementState>(), t0));
+        cache.SaveXboxGroupReport("xuid", GroupReport("t1", XboxGroupReport.SourceXboxLive,
+            DateTimeOffset.UtcNow.AddHours(-1), stored));
+        Equal(0, cache.GetXboxAchievementsAddedSinceGroupFetch("xuid", "t1").Count);
+        cache.SaveXboxSnapshot("xuid", new XboxSnapshot("t1", [Def("1"), Def("2"), Def("3"), Def("4")],
+            new Dictionary<string, XboxAchievementState>(), t0.AddDays(1)));
+        var added = cache.GetXboxAchievementsAddedSinceGroupFetch("xuid", "t1");
+        True(added.SequenceEqual(["4"]));
+        True(!XboxMythic.Completes(cache.GetXboxBaseGameGroup("xuid", "t1"), "3", added));
+
+        // A fetch AFTER the addition (a fresher group, which lists 4 if it is a member) clears it.
+        cache.SaveXboxGroupReport("xuid", GroupReport("t1", XboxGroupReport.SourceXboxLive,
+            DateTimeOffset.UtcNow.AddHours(1),
+            new XboxAchievementGroup("g1", "BaseGame", ["1", "2", "3", "4"], ["1", "2", "4"], false, null)));
+        Equal(0, cache.GetXboxAchievementsAddedSinceGroupFetch("xuid", "t1").Count);
+        True(XboxMythic.Completes(cache.GetXboxBaseGameGroup("xuid", "t1"), "3",
+            cache.GetXboxAchievementsAddedSinceGroupFetch("xuid", "t1")));
+        // Other titles and accounts never count.
+        Equal(0, cache.GetXboxAchievementsAddedSinceGroupFetch("other", "t1").Count);
+        Equal(0, cache.GetXboxAchievementsAddedSinceGroupFetch("xuid", "t2").Count);
+        return Task.CompletedTask;
+    });
+
     private static Task CheckXboxMythicSurfacesAsync() => RunOnDispatcherAsync(async () =>
     {
         // Leg 1: the pure rules.
@@ -24671,7 +24716,7 @@ internal static partial class Program
         var root = FindRepositoryRoot();
         var xboxVm = File.ReadAllText(Path.Combine(root, "src", "AchievementTracker.App", "ViewModels", "XboxViewModel.cs"));
         True(xboxVm.Contains("UnlockCelebrations.Decide(completesGame, \"\", def.RarityPercent, completesMythic)", StringComparison.Ordinal));
-        True(xboxVm.Contains("completesMythic = XboxMythic.Completes(baseGame, def.Id);", StringComparison.Ordinal));
+        True(xboxVm.Contains("completesMythic = XboxMythic.Completes(baseGame, def.Id, addedSinceFetch);", StringComparison.Ordinal));
         var mainVm = File.ReadAllText(Path.Combine(root, "src", "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
         True(mainVm.Contains("MythicHeld = xboxRow?.HasMythic ?? false,", StringComparison.Ordinal));
         var mainXaml = File.ReadAllText(Path.Combine(root, "src", "AchievementTracker.App", "MainWindow.xaml"));
