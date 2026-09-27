@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.48`, 27 September 2026.**
+**Latest build: `0.55.49`, 27 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,14 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.49`) **The Xbox sign-in stays good after a Settings save or closing the app**
+
+  The background check for Xbox "Mythic" group data now stops with the Xbox real-time
+  sign-in it uses. Before, it could keep running through a Settings save or the app
+  closing, and in a narrow timing leave the sign-in needing a reconnect or write to the
+  cache after the app had closed it. It also no longer renews your Microsoft sign-in
+  every time that service turns a request down.
 
 - (`0.55.48`) **No pause when the app starts or when Settings are saved**
 

@@ -148,6 +148,20 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
     internal Task? LastGroupFetch { get; private set; }
 
     /// <summary>
+    /// Code review XBX-13 (27 September 2026): the group fetches in flight, and the token that
+    /// ends them with the real-time sign-in they ride on. <see cref="DisposeRtaAsync"/> cancels
+    /// the token (the Xbox request and the Mythic re-fetch pause stop, and nothing is saved
+    /// after it) and waits up to <see cref="GroupFetchDrainTimeout"/> for them, so a sign-in
+    /// refresh already under way finishes and its rotated token is saved before a new sign-in
+    /// is built from settings, and no fetch writes the cache after shutdown closed it.
+    /// </summary>
+    private readonly HashSet<Task> _groupFetches = [];
+    private CancellationTokenSource _groupFetchCts = new();
+
+    /// <summary>How long a dispose waits for in-flight group fetches. A seam for checks.</summary>
+    internal TimeSpan GroupFetchDrainTimeout { get; set; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>
     /// Test seam: the achievement RTA watcher's clock. Null means production. A check needs this
     /// to reach the Resync path at all — a <c>[4]</c> frame within <c>ResyncSuppression</c> of a
     /// (re)connect is absorbed BY DESIGN, so without a movable clock a Resync check would pass
@@ -754,11 +768,12 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
             else ui.Post(_ => action(), null);
         }
 
-        LastGroupFetch = Task.Run(async () =>
+        var ct = _groupFetchCts.Token;
+        var fetch = Task.Run(async () =>
         {
             try
             {
-                if (viaOpenXbl is { HasLiveData: true })
+                if (viaOpenXbl is { HasLiveData: true } && !ct.IsCancellationRequested)
                 {
                     cache.SaveXboxGroupReport(accountId, viaOpenXbl);
                     if (viaOpenXbl.SwitchOnNote() is { } openXblNote)
@@ -774,22 +789,27 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
                 // Review M14: only the newest-issued fetch saves and shows; an older one that
                 // finishes late would otherwise overwrite the fresher answer.
                 var generation = _groupFetchGate.Issue(titleId);
-                var report = await source.GetGroupsAsync(accountId, titleId).ConfigureAwait(false);
+                var report = await source.GetGroupsAsync(accountId, titleId, ct).ConfigureAwait(false);
                 // The unlock that should complete the Mythic may land before the server's own
                 // verdict does: ask once more after a pause rather than wait seven days.
                 if (retryIfIncomplete && report.BaseGame is { IsComplete: false }
                     && _groupFetchGate.IsNewest(titleId, generation))
                 {
-                    await Task.Delay(GroupRefetchDelay).ConfigureAwait(false);
+                    await Task.Delay(GroupRefetchDelay, ct).ConfigureAwait(false);
                     if (!_groupFetchGate.IsNewest(titleId, generation)) return;
                     generation = _groupFetchGate.Issue(titleId);
-                    report = await source.GetGroupsAsync(accountId, titleId).ConfigureAwait(false);
+                    report = await source.GetGroupsAsync(accountId, titleId, ct).ConfigureAwait(false);
                 }
-                if (!_groupFetchGate.IsNewest(titleId, generation)) return;
+                // A source that answered anyway after its sign-in ended saves nothing (XBX-13).
+                if (ct.IsCancellationRequested || !_groupFetchGate.IsNewest(titleId, generation)) return;
                 cache.SaveXboxGroupReport(accountId, report);
                 if (report.SwitchOnNote() is { } note)
                     DiagnosticLog.Current.WriteNote("Xbox", "Achievements.Groups", note);
                 OnUi(() => ApplyGroupReport(titleId, report));
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                // The sign-in it rode on ended (a Settings save or shutdown); the next open asks.
             }
             catch (Exception ex) when (ex is XboxApiException or ObjectDisposedException or XboxLiveAuthException)
             {
@@ -801,6 +821,27 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
                 DiagnosticLog.Current.WriteException("Xbox", "Achievements.Groups.Fetch", ex, severity: "Warning");
             }
         });
+        lock (_groupFetches) _groupFetches.Add(fetch);
+        _ = fetch.ContinueWith(done => { lock (_groupFetches) _groupFetches.Remove(done); },
+            CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        LastGroupFetch = fetch;
+    }
+
+    /// <summary>
+    /// Ends the group fetches of the sign-in being torn down (XBX-13): cancel, then wait a
+    /// bounded time for them. A fetch that outlives the wait still saves nothing, because it
+    /// checks the cancelled token before every cache write.
+    /// </summary>
+    private async Task EndGroupFetchesAsync()
+    {
+        var cts = _groupFetchCts;
+        _groupFetchCts = new CancellationTokenSource();
+        await cts.CancelAsync();
+        Task[] running;
+        lock (_groupFetches) running = [.. _groupFetches];
+        if (running.Length > 0)
+            await Task.WhenAny(Task.WhenAll(running), Task.Delay(GroupFetchDrainTimeout));
+        cts.Dispose();
     }
 
     /// <summary>
@@ -868,9 +909,14 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         _rtaAuth = AchievementAuthFactory is { } authFactory
             ? authFactory(refreshToken)
             : new XboxLiveAuth(refreshToken, expectedXuid: _settings.XboxXuid);
+        // XBX-13: the group client's header mint is never cancelled (a sign-in refresh abandoned
+        // mid-POST can lose a rotated refresh token; DisposeRtaAsync waits for it instead), and
+        // its 401 re-mints only the Xbox tokens, never the rotating MSA one.
+        var groupAuth = _rtaAuth;
         _groupSource = GroupSourceFactory is { } groupFactory
             ? groupFactory(_rtaAuth)
-            : new XboxLiveAchievementsClient(_rtaAuth.GetAuthHeaderAsync, _rtaAuth.InvalidateAuthHeader);
+            : new XboxLiveAchievementsClient(
+                _ => groupAuth.GetAuthHeaderAsync(CancellationToken.None), groupAuth.InvalidateServiceTokens);
         // Microsoft rotates refresh tokens; the newest one must be the saved one or the next
         // silent resume fails and nags for a reconnect. RTA-2 (0.51.61): this subscriber is
         // invoked SYNCHRONOUSLY from the auth chain — RunOnUi uses Dispatcher.Invoke, which
@@ -1021,6 +1067,9 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
 
     private async Task DisposeRtaAsync()
     {
+        // First (XBX-13): a group fetch still refreshing the sign-in finishes, and its rotated
+        // token is saved, before the retry below and before any new sign-in reads settings.
+        await EndGroupFetchesAsync();
         // The last chance to persist a rotated token before the process ends — the case that
         // otherwise costs a reconnect. Worst case ~200 ms (three attempts, 100 ms apart), well
         // inside MainWindow's three-second bounded cleanup.

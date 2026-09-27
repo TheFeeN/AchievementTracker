@@ -235,6 +235,21 @@ public sealed class XboxLiveAuth : IDisposable
         _accessExpires = DateTimeOffset.MinValue;
     }
 
+    /// <summary>
+    /// The lighter 401 recovery for a service call made with a header the socket is also using
+    /// (code review XBX-13, 27 September 2026): re-mints the user and XSTS tokens from the
+    /// access token already held, and does NOT refresh the MSA access token. A full refresh
+    /// rotates the refresh token and writes settings.json, which the achievement-group client's
+    /// 401s did on every pane open while the endpoint refused. If the access token itself was
+    /// rejected, the user-token mint fails, the (fail-soft) caller reports it, and the access
+    /// token's own expiry refreshes it as usual.
+    /// </summary>
+    public void InvalidateServiceTokens()
+    {
+        _authExpires = DateTimeOffset.MinValue;
+        _userExpires = DateTimeOffset.MinValue;
+    }
+
     public void Dispose() => _gate.Dispose();
 
     private async Task RefreshAccessTokenAsync(CancellationToken ct)

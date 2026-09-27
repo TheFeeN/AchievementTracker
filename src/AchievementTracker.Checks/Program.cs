@@ -567,6 +567,7 @@ internal static partial class Program
             ("Only the newest group fetch for a title may save, and an unlock that should complete the Mythic asks the server once more", CheckXboxGroupFetchOrderAsync),
             ("OpenXBL's paged achievements keep a completion block and the snapshot carries the groups, while a group-less response leaves it null", CheckOpenXblCarriesCompletionAsync),
             ("Opening an Xbox game records its group data: the direct call runs only with the real-time sign-in and only when the policy says so, OpenXBL's live groups are saved either way, and the switch-on line is logged", CheckXboxGroupFetchWiringAsync),
+            ("A Mythic group fetch ends with its sign-in: cancelled, waited for while a refresh finishes, never saved after, and its 401 does not rotate the Microsoft token", CheckXboxGroupFetchEndsWithItsSignInAsync),
             ("The Mythic surfaces read the server's group only: the row star, the header's second bar, the Required for Mythic filter, the toast rule, and a fresh report re-applies to both", CheckXboxMythicSurfacesAsync),
         };
 
@@ -24331,12 +24332,14 @@ internal static partial class Program
         True(start >= 0 && end > start);
         var body = vm[start..end];
         var issue = body.IndexOf("_groupFetchGate.Issue(titleId);", StringComparison.Ordinal);
-        var ask = body.IndexOf("await source.GetGroupsAsync(accountId, titleId)", StringComparison.Ordinal);
-        var guard = body.IndexOf("if (!_groupFetchGate.IsNewest(titleId, generation)) return;\r\n                cache.SaveXboxGroupReport", StringComparison.Ordinal);
+        var ask = body.IndexOf("await source.GetGroupsAsync(accountId, titleId, ct)", StringComparison.Ordinal);
+        // 0.55.49 (XBX-13): the same gate also refuses a save after the sign-in ended.
+        const string gatedSave = "if (ct.IsCancellationRequested || !_groupFetchGate.IsNewest(titleId, generation)) return;";
+        var guard = body.IndexOf(gatedSave + "\r\n                cache.SaveXboxGroupReport", StringComparison.Ordinal);
         if (guard < 0)
-            guard = body.IndexOf("if (!_groupFetchGate.IsNewest(titleId, generation)) return;\n                cache.SaveXboxGroupReport", StringComparison.Ordinal);
+            guard = body.IndexOf(gatedSave + "\n                cache.SaveXboxGroupReport", StringComparison.Ordinal);
         True(issue >= 0 && ask > issue && guard > ask);           // issued, asked, then gated save
-        True(body.Contains("await Task.Delay(GroupRefetchDelay)", StringComparison.Ordinal));
+        True(body.Contains("await Task.Delay(GroupRefetchDelay, ct)", StringComparison.Ordinal));
         True(vm.Contains("StartGroupFetch(xuid, titleId, live: true, null, retryIfIncomplete: completesMythic);", StringComparison.Ordinal));
         return Task.CompletedTask;
     }
@@ -24484,6 +24487,162 @@ internal static partial class Program
             await WaitForConditionAsync(() => xbox.LastGroupFetch is { IsCompleted: true }, "the no-op fetch task");
             True(cache.TryGetXboxGroupFetch(Xuid, "t1") is null);
         });
+    });
+
+    // 0.55.49 — code review XBX-13: a group fetch outlived the real-time sign-in it rode on. It
+    // took no token, so a Settings save or shutdown left it running: a sign-in refresh it had
+    // started could rotate the refresh token after the new sign-in was built from the old one,
+    // and a late answer wrote the cache after shutdown had closed it. And its 401 re-mint
+    // refreshed the MSA token (a rotation and a settings write) every time. Now the fetch is
+    // cancelled with the sign-in, the dispose waits (bounded) for one already under way, nothing
+    // is saved after the cancel, and the 401 re-mints only the Xbox tokens.
+    private static Task CheckXboxGroupFetchEndsWithItsSignInAsync() => RunOnDispatcherAsync(async () =>
+    {
+        const string Xuid = "12345"; // must match the scripted XSTS xid: the identity guard is real
+        const string PlainAchievements = """
+            {"content":{"achievements":[
+              {"id":"1","serviceConfigId":"scid","name":"One","progressState":"Achieved",
+               "progression":{"timeUnlocked":"2026-09-01T10:00:00Z"},"isSecret":false,
+               "description":"d","lockedDescription":"l","rewards":[{"type":"Gamerscore","value":"10"}]}],
+              "pagingInfo":{"continuationToken":null,"totalRecords":1}},"code":200}
+            """;
+        static PathRoutedJsonHandler OpenXbl() => new(path =>
+            path.Contains("rta", StringComparison.OrdinalIgnoreCase)
+                ? """{"content":{"nonce":"NONCE-1"},"code":200}"""
+                : path.Contains("presence", StringComparison.OrdinalIgnoreCase)
+                    ? """{"content":[{"state":"Offline","devices":[]}],"code":200}"""
+                    : path.Contains("/x360/", StringComparison.OrdinalIgnoreCase)
+                        ? """{"content":{"achievements":[]},"code":200}"""
+                        : path.Contains("achievements", StringComparison.OrdinalIgnoreCase)
+                            ? PlainAchievements
+                            : """{"content":{"titles":[]},"code":200}""");
+        static XboxLiveResponseHandler ScriptedSignIn()
+        {
+            var notAfter = DateTimeOffset.UtcNow.AddHours(8).ToString("o");
+            return new XboxLiveResponseHandler(
+                (HttpStatusCode.OK, """{"expires_in":3600,"access_token":"FAKE-ACCESS","refresh_token":"NEW-REFRESH"}"""),
+                (HttpStatusCode.OK, $$$"""{"NotAfter":"{{{notAfter}}}","Token":"FAKE-USER-TOKEN","DisplayClaims":{"xui":[{"uhs":"FAKEUHS"}]}}"""),
+                (HttpStatusCode.OK, $$$"""{"NotAfter":"{{{notAfter}}}","Token":"FAKE-XSTS","DisplayClaims":{"xui":[{"xid":"12345","uhs":"FAKEUHS"}]}}"""));
+        }
+        var report = GroupReport("t1", XboxGroupReport.SourceXboxLive, DateTimeOffset.UtcNow,
+            new XboxAchievementGroup("g1", "BaseGame", ["1", "2"], ["1"], false, null));
+
+        // One pane load whose group call answers however `answer` says; the pane is disposed
+        // (the shutdown path; a Settings save runs the same DisposeRtaAsync) while it is in flight.
+        async Task<(TimeSpan DisposeTook, bool FetchDoneAtReturn, bool TokenCancelled, bool Saved)> Run(
+            Func<CancellationToken, Task<XboxGroupReport>> answer, TimeSpan drain, Func<Task>? afterDispose = null)
+        {
+            (TimeSpan, bool, bool, bool) result = default;
+            await WithCacheAsync(async cache =>
+            {
+                var settings = new AppSettings { XboxXuid = Xuid, XboxGamertag = "Tester", XboxRtaEnabled = true, XboxAutoSyncPaused = true };
+                SettingsStore.SetXboxApiKey(settings, "key");
+                SettingsStore.SetXboxLiveRefreshToken(settings, "OLD-REFRESH");
+                var authHandler = ScriptedSignIn();
+                var achievementSocket = new FakeRtaSocket();
+                var presenceSocket = new FakeRtaSocket();
+                using var acks = new CancellationTokenSource();
+                StartAutoAck(achievementSocket, acks.Token);
+                StartAutoAck(presenceSocket, acks.Token, firstId: 5000);
+                var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                CancellationToken seen = default;
+                var source = new DelegateGroupSource(ct =>
+                {
+                    seen = ct;
+                    entered.TrySetResult();
+                    return answer(ct);
+                });
+                var xbox = new XboxViewModel
+                {
+                    ClientFactory = _ => new OpenXblClient(new HttpClient(OpenXbl()), "key",
+                        new XboxRequestScheduler(burstCapacity: 1000, requestsPerHour: 1_000_000)),
+                    PresenceSocketFactory = () => presenceSocket,
+                    AchievementSocketFactory = () => achievementSocket,
+                    AchievementAuthFactory = token => new XboxLiveAuth(token, expectedXuid: Xuid, http: new HttpClient(authHandler)),
+                    GroupSourceFactory = _ => source,
+                    NowPlayingToastPresenter = static (_, _, _, _) => { },
+                    GroupFetchDrainTimeout = drain,
+                };
+                await xbox.InitializeAsync(settings, cache);
+                var game = new XboxGameItemViewModel(new XboxGame("t1", "Grouped", null, null, 1, 1, 10, 10));
+                xbox.Games.Add(game);
+                xbox.SelectedGame = game;
+                await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                var fetch = xbox.LastGroupFetch!;
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                await xbox.DisposeAsync();
+                var took = watch.Elapsed;
+                var doneAtReturn = fetch.IsCompleted;
+                if (afterDispose is not null) await afterDispose();
+                await fetch.WaitAsync(TimeSpan.FromSeconds(10));
+                result = (took, doneAtReturn, seen.IsCancellationRequested,
+                    cache.TryGetXboxGroupFetch(Xuid, "t1") is not null);
+            });
+            return result;
+        }
+
+        // Leg 1: a call that honours its token stops at once; the dispose does not sit out the
+        // drain, and nothing is saved.
+        var stops = await Run(async ct =>
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            return report;
+        }, drain: TimeSpan.FromSeconds(5));
+        True(stops.TokenCancelled);
+        True(stops.FetchDoneAtReturn);
+        True(stops.DisposeTook < TimeSpan.FromSeconds(3));
+        True(!stops.Saved);
+
+        // Leg 2: a call already past the point of cancelling (a sign-in refresh finishing) is
+        // WAITED FOR, so its rotated token is saved before anything rebuilds the sign-in, and
+        // its answer, arriving after the cancel, is not saved.
+        var finishes = await Run(async _ =>
+        {
+            await Task.Delay(400);
+            return report;
+        }, drain: TimeSpan.FromSeconds(5));
+        True(finishes.FetchDoneAtReturn);
+        True(finishes.DisposeTook >= TimeSpan.FromMilliseconds(250));
+        True(!finishes.Saved);
+
+        // Leg 3: one that hangs past the drain does not hold the dispose, and when it does answer
+        // it still saves nothing.
+        var release = new TaskCompletionSource<XboxGroupReport>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var hangs = await Run(_ => release.Task, drain: TimeSpan.FromMilliseconds(200),
+            afterDispose: () => { release.SetResult(report); return Task.CompletedTask; });
+        True(!hangs.FetchDoneAtReturn);
+        True(hangs.DisposeTook < TimeSpan.FromSeconds(3));
+        True(!hangs.Saved);
+
+        // The 401 recovery: re-mints the user and XSTS tokens from the access token held, with no
+        // second MSA refresh (no rotation, no settings write).
+        var handler = new XboxLiveResponseHandler(
+            (HttpStatusCode.OK, """{"expires_in":3600,"access_token":"FAKE-ACCESS","refresh_token":"NEW-REFRESH"}"""),
+            (HttpStatusCode.OK, $$$"""{"NotAfter":"{{{DateTimeOffset.UtcNow.AddHours(8):o}}}","Token":"U1","DisplayClaims":{"xui":[{"uhs":"FAKEUHS"}]}}"""),
+            (HttpStatusCode.OK, $$$"""{"NotAfter":"{{{DateTimeOffset.UtcNow.AddHours(8):o}}}","Token":"X1","DisplayClaims":{"xui":[{"xid":"12345","uhs":"FAKEUHS"}]}}"""),
+            (HttpStatusCode.OK, $$$"""{"NotAfter":"{{{DateTimeOffset.UtcNow.AddHours(8):o}}}","Token":"U2","DisplayClaims":{"xui":[{"uhs":"FAKEUHS"}]}}"""),
+            (HttpStatusCode.OK, $$$"""{"NotAfter":"{{{DateTimeOffset.UtcNow.AddHours(8):o}}}","Token":"X2","DisplayClaims":{"xui":[{"xid":"12345","uhs":"FAKEUHS"}]}}"""));
+        using var auth = new XboxLiveAuth("OLD-REFRESH", expectedXuid: Xuid, http: new HttpClient(handler));
+        var rotations = 0;
+        auth.RefreshTokenUpdated += _ => rotations++;
+        True((await auth.GetAuthHeaderAsync()).EndsWith("X1", StringComparison.Ordinal));
+        auth.InvalidateServiceTokens();
+        True((await auth.GetAuthHeaderAsync()).EndsWith("X2", StringComparison.Ordinal));
+        Equal(5, handler.Requests.Count);
+        Equal(1, handler.Requests.Count(r => r.Uri.Contains("oauth20_token", StringComparison.Ordinal)));
+        Equal(1, rotations);
+
+        // The production wiring (the seam hands checks the raw auth): the client's mint is never
+        // cancelled, its 401 uses the lighter recovery, and the dispose ends fetches first.
+        var xboxVm = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App",
+            "ViewModels", "XboxViewModel.cs"));
+        True(xboxVm.Contains(
+            "_ => groupAuth.GetAuthHeaderAsync(CancellationToken.None), groupAuth.InvalidateServiceTokens);",
+            StringComparison.Ordinal));
+        var dispose = xboxVm.IndexOf("private async Task DisposeRtaAsync()", StringComparison.Ordinal);
+        var end = xboxVm.IndexOf("await EndGroupFetchesAsync();", dispose, StringComparison.Ordinal);
+        var authGone = xboxVm.IndexOf("_rtaAuth?.Dispose();", dispose, StringComparison.Ordinal);
+        True(dispose > 0 && end > dispose && authGone > end);
     });
 
     // 0.55.29 — the five Mythic surfaces (owner picks from two mock rounds, 24 September 2026),
@@ -24825,6 +24984,13 @@ internal sealed class RecordingJsonHandler(
             response.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(delay);
         return Task.FromResult(response);
     }
+}
+
+/// <summary>An <see cref="IXboxGroupSource"/> whose answer the check controls, token included.</summary>
+internal sealed class DelegateGroupSource(Func<CancellationToken, Task<XboxGroupReport>> answer) : IXboxGroupSource
+{
+    public Task<XboxGroupReport> GetGroupsAsync(string xuid, string titleId, CancellationToken ct = default) =>
+        answer(ct);
 }
 
 /// <summary>A scripted <see cref="IXboxGroupSource"/>: records the titles asked and answers one report.</summary>
