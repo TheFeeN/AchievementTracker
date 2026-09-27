@@ -4789,7 +4789,7 @@ internal static partial class Program
         // out of Settings without Save must not lose it or leave the weekly backup unarmed.
         var choose = settingsView.IndexOf("ChooseBackupFolderButton_Click", StringComparison.Ordinal);
         var persist = settingsView.IndexOf("_settings.BackupFolder = dialog.FolderName;", StringComparison.Ordinal);
-        var persistSave = settingsView.IndexOf("SettingsStore.Save(_settings);", choose, StringComparison.Ordinal);
+        var persistSave = settingsView.IndexOf("if (!TrySaveSettings()) return;", choose, StringComparison.Ordinal); // M23: a guarded save
         True(choose >= 0 && persist > choose && persistSave > persist);
         var settingsXaml = await File.ReadAllTextAsync(Path.Combine(
             root, "src", "AchievementTracker.App", "Views", "SettingsPanel.xaml"));

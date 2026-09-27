@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.52`, 27 September 2026.**
+**Latest build: `0.55.53`, 27 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,13 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.53`) **Saving Settings while the file is in use no longer closes the app**
+
+  If another program (an antivirus scan or a backup, for example) had the settings file
+  open at the moment you saved, the whole app closed. Now Settings stays open with your
+  changes and says so, and you can press Save again. A new Xbox real-time sign-in is kept
+  until that save works, instead of being lost.
 
 - (`0.55.52`) **A damaged Steam stats file can no longer crash the app**
 

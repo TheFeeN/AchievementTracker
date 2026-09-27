@@ -416,7 +416,7 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
         // without Save — "Back up now" working implies it stuck, and the weekly auto-backup
         // never arms until the folder is persisted. Save it the moment it is chosen.
         _settings.BackupFolder = dialog.FolderName;
-        SettingsStore.Save(_settings);
+        if (!TrySaveSettings()) return;
         BackupStatusText.Text = "Backup folder saved.";
     }
 
@@ -434,7 +434,7 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
         if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;
         ScreenshotFolderBox.Text = dialog.FolderName;
         _settings.ScreenshotFolder = dialog.FolderName;
-        SettingsStore.Save(_settings);
+        if (!TrySaveSettings()) return;
         BackupStatusText.Text = "Screenshot folder saved.";
     }
 
@@ -507,7 +507,7 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
         if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;
         UpdateFolderBox.Text = dialog.FolderName;
         _settings.UpdateFolder = dialog.FolderName;
-        SettingsStore.Save(_settings);
+        if (!TrySaveSettings()) return;
         RefreshUpdateFolderStatus();
         _updateFolderChanged?.Invoke();
     }
@@ -516,7 +516,7 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
     {
         UpdateFolderBox.Text = "";
         _settings.UpdateFolder = null;
-        SettingsStore.Save(_settings);
+        if (!TrySaveSettings()) return;
         RefreshUpdateFolderStatus();
         _updateFolderChanged?.Invoke();
     }
@@ -550,7 +550,7 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
     {
         ScreenshotFolderBox.Text = "";
         _settings.ScreenshotFolder = null;
-        SettingsStore.Save(_settings);
+        if (!TrySaveSettings()) return;
         BackupStatusText.Text = "Screenshot folder cleared. Exports will ask where to save.";
     }
 
@@ -574,7 +574,7 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
             // survive backing out of Settings without Save. The weekly clock
             // (LastAutoBackupAt) is deliberately not advanced by a manual backup.
             _settings.LastManualBackupAt = DateTimeOffset.Now;
-            SettingsStore.Save(_settings);
+            if (!TrySaveSettings()) return;
             LastBackupText.Text = DataBackup.DescribeLastBackup(
                 _settings.LastAutoBackupAt, _settings.LastManualBackupAt);
         }
@@ -722,7 +722,7 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
         }
 
         CommitLocalFields();
-        SettingsStore.Save(_settings);
+        if (!TrySaveSettings()) return;
         HasSaved = true;
         _savedAccent = _settings.AccentColor ?? ThemeManager.DefaultAccent;
         _savedBackground = _settings.BackgroundColor ?? ThemeManager.DefaultBackground;
@@ -790,7 +790,7 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
             ApplyPsnConnection(npsso, selectedTab == 3, psnAccount);
 
             CommitLocalFields();
-            SettingsStore.Save(_settings);
+            if (!TrySaveSettings()) return;
             _savedAccent = _settings.AccentColor ?? ThemeManager.DefaultAccent;
             _savedBackground = _settings.BackgroundColor ?? ThemeManager.DefaultBackground;
             HasSaved = true;
@@ -1043,7 +1043,17 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
         // succeeds — backing out of Settings without Save must not discard it. HasSaved
         // makes the main window reconfigure on close so the connection starts now.
         PlatformSetup.ApplyXboxRealtime(_settings, dialog.RefreshToken);
-        SettingsStore.Save(_settings);
+        if (!TrySaveSettings())
+        {
+            // D18: the sign-in is held here (the panel edits the live settings object) and
+            // written by the next successful Save. HasSaved stays false on purpose: the reload
+            // it triggers re-reads settings.json, which would drop the unsaved sign-in.
+            UpdateXboxRtaStatus();
+            XboxRtaStatusText.Text =
+                "Signed in, but not saved yet because the settings file is in use. " +
+                "Press Save to keep it.";
+            return;
+        }
         HasSaved = true;
         UpdateXboxRtaStatus();
         XboxRtaStatusText.Text =
@@ -1058,9 +1068,23 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
         // the amber reconnect banner is only for a sign-in that disappears on its own.
         _settings.XboxLiveRefreshTokenProtected = null;
         _settings.XboxRtaWasConnected = false;
-        SettingsStore.Save(_settings);
+        if (!TrySaveSettings()) return;
         HasSaved = true;
         UpdateXboxRtaStatus();
+    }
+
+    /// <summary>
+    /// Every save this panel makes (code review M23, owner decision D18). A settings file held
+    /// by another program used to throw out of these handlers into the fatal handler and close
+    /// the app; now the panel stays open with its edits and says so, and Save can be pressed
+    /// again. Callers stop on false: nothing after a failed save may claim it was saved.
+    /// </summary>
+    private bool TrySaveSettings()
+    {
+        if (SettingsStore.TrySave(_settings)) return true;
+        ErrorText.Foreground = (System.Windows.Media.Brush)FindResource("TextError");
+        ErrorText.Text = SettingsStore.SaveBlockedMessage;
+        return false;
     }
 
     private void SetBusy(bool busy)

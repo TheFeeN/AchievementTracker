@@ -519,6 +519,35 @@ public static class SettingsStore
     public static void Save(AppSettings settings) => Save(settings, AppPaths.SettingsPath);
 
     /// <summary>
+    /// What a Settings screen says when <see cref="TrySave(AppSettings)"/> fails (owner-approved
+    /// wording, code review M23 / decision D18, 26 September 2026).
+    /// </summary>
+    public const string SaveBlockedMessage =
+        "Your settings couldn't be saved because another program is using the file. " +
+        "Your changes are still here. Try Save again in a moment.";
+
+    /// <summary>
+    /// <see cref="Save(AppSettings)"/> for a screen that can tell the user and let them retry
+    /// (M23): false when the file stayed locked or unwritable through the retries, instead of
+    /// an exception that reached the fatal handler and closed the app. The failure is already
+    /// logged by <see cref="Save(AppSettings, string)"/>; the edits stay in memory.
+    /// </summary>
+    public static bool TrySave(AppSettings settings) => TrySave(settings, AppPaths.SettingsPath);
+
+    public static bool TrySave(AppSettings settings, string path)
+    {
+        try
+        {
+            Save(settings, path);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Atomic save to an explicit path (test seam): serialize to path.tmp,
     /// flush to disk, then swap it in. The previous good file survives as
     /// path.bak, so a crash mid-save can never lose both copies.

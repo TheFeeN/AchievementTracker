@@ -469,6 +469,7 @@ internal static partial class Program
             ("A Recap tab refresh builds only the card on screen, and a click builds only the card it shows", CheckRecapRefreshBuildsOnlyTheShownCardAsync),
             ("A Save that changed only app settings keeps the platforms as they were, and any platform field still reconfigures", CheckAppOnlySettingsSaveKeepsPlatformsAsync),
             ("The cache opens once, off the UI thread, and a settings reload keeps it while still adopting a legacy Steam cache", CheckSettingsReloadKeepsTheOpenCacheAsync),
+            ("A settings save that hits a locked file keeps the panel open with its edits instead of closing the app", CheckLockedSettingsSaveKeepsThePanelOpenAsync),
             ("Re-saving an unchanged credential keeps its stored bytes, so a Save that only re-applies the boxes changes nothing", CheckUnchangedCredentialKeepsItsBytesAsync),
             ("Xbox progress reads the requirement's rule: a par time is lower-is-better and a many-part achievement counts parts met", CheckXboxProgressRuleAsync),
             ("The recap card's all-time tiles shrink to fit rather than run off the card", CheckRecapCardTilesFitAsync),
@@ -16046,7 +16047,7 @@ internal static partial class Program
             .Contains("FindResource(\"RareGold\")", StringComparison.Ordinal));
         foreach (var (file, expected) in new[]
                  {
-                     (Path.Combine("Views", "SettingsPanel.xaml.cs"), 3),
+                     (Path.Combine("Views", "SettingsPanel.xaml.cs"), 4), // +1 the M23 save notice (0.55.53)
                      (Path.Combine("Views", "XboxLiveConnectWindow.xaml.cs"), 2),
                  })
         {
@@ -23106,7 +23107,7 @@ internal static partial class Program
 
         // Both handlers, and AFTER the save and the status line: the host reads the saved folder.
         const string tail =
-            "        SettingsStore.Save(_settings);\n" +
+            "        if (!TrySaveSettings()) return;\n" + // M23 (0.55.53): the guarded save
             "        RefreshUpdateFolderStatus();\n" +
             "        _updateFolderChanged?.Invoke();\n";
         True(settingsCode.Contains("        _settings.UpdateFolder = dialog.FolderName;\n" + tail, StringComparison.Ordinal));
@@ -23456,6 +23457,59 @@ internal static partial class Program
         True(main.Contains("Xbox.AdoptSettings(settings);", StringComparison.Ordinal));
         True(main.Contains("Psn.AdoptSettings(settings);", StringComparison.Ordinal));
     });
+
+    // 0.55.53 — code review M23, owner decision D18: every Settings handler called
+    // SettingsStore.Save with no catch, and Save rethrows after its three retries, so a settings
+    // file held by another program (antivirus, a backup) closed the whole app through the fatal
+    // handler; after a Microsoft device-code sign-in that also lost the new sign-in. Now: a
+    // failed save returns false, the panel keeps its edits and says so, and nothing after a
+    // failed save claims it saved. The panel cannot be built headlessly (StaticResource), so its
+    // half is pinned by source; the store half is driven on a really locked file.
+    private static Task CheckLockedSettingsSaveKeepsThePanelOpenAsync()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var path = Path.Combine(dir, "settings.json");
+        try
+        {
+            SettingsStore.Save(new AppSettings { UnlockBannerSeconds = 10 }, path);
+            var before = File.ReadAllText(path);
+            using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                True(!SettingsStore.TrySave(new AppSettings { UnlockBannerSeconds = 25 }, path)); // no throw
+            }
+            Equal(before, File.ReadAllText(path));                                                // untouched
+            True(SettingsStore.TrySave(new AppSettings { UnlockBannerSeconds = 25 }, path));        // Save again
+            True(File.ReadAllText(path).Contains("25", StringComparison.Ordinal));
+        }
+        finally
+        {
+            DeleteCheckDirectory(dir);
+        }
+
+        Equal("Your settings couldn't be saved because another program is using the file. " +
+              "Your changes are still here. Try Save again in a moment.", SettingsStore.SaveBlockedMessage);
+
+        var panel = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App",
+            "Views", "SettingsPanel.xaml.cs")).Replace("\r\n", "\n", StringComparison.Ordinal);
+        True(!panel.Contains("SettingsStore.Save(", StringComparison.Ordinal));      // no raw save left
+        Equal(10, panel.Split("if (!TrySaveSettings())").Length - 1);                // every handler guarded
+        var helper = panel.IndexOf("private bool TrySaveSettings()", StringComparison.Ordinal);
+        True(helper > 0 && panel.IndexOf("ErrorText.Text = SettingsStore.SaveBlockedMessage;", helper, StringComparison.Ordinal) > helper);
+        // Test & Save closes the drawer only after a save that worked.
+        var testSave = panel.IndexOf("private async void SaveButton_Click", StringComparison.Ordinal);
+        var guard = panel.IndexOf("if (!TrySaveSettings()) return;", testSave, StringComparison.Ordinal);
+        var close = panel.IndexOf("CloseRequested?.Invoke(true);", testSave, StringComparison.Ordinal);
+        True(testSave > 0 && guard > testSave && close > guard);
+        // The Xbox sign-in: a failed save returns BEFORE HasSaved (whose reload re-reads the file
+        // and would drop the unsaved sign-in), and says the sign-in is waiting for Save.
+        var connect = panel.IndexOf("private void XboxRtaConnectButton_Click", StringComparison.Ordinal);
+        var connectGuard = panel.IndexOf("if (!TrySaveSettings())", connect, StringComparison.Ordinal);
+        var held = panel.IndexOf("Press Save to keep it.", connect, StringComparison.Ordinal);
+        var saved = panel.IndexOf("HasSaved = true;", connect, StringComparison.Ordinal);
+        True(connect > 0 && connectGuard > connect && held > connectGuard && saved > held);
+        return Task.CompletedTask;
+    }
 
     // 0.55.48 — code review STM-09 + STO-10: opening the cache runs two quick_checks and a
     // verified backup copy (300 to 550 ms on the owner's 23 MB cache, measured 27 September
