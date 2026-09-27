@@ -464,6 +464,7 @@ internal static partial class Program
             ("An update restart exits through the window's own exit, and a Windows sign-out finishes the cleanup before WPF shuts the app down", CheckShutdownPathsFinishTheCleanupAsync),
             ("The tray icon is added on the window's handle, opens on a click and shows Open, Sync now and Exit; the X hides only while the option is on; a sign-in launch starts hidden", CheckSystemTrayAsync),
             ("The Updates folder offers the newest build there that is newer than this one, from a zip or an unzipped folder, verifies it against SHA256.txt, and hands off to a script that keeps the old exe", CheckUpdateFolderAsync),
+            ("The update script copies only the new exe, onto the running exe's own name, keeps the old one aside, touches nothing else, and gives up after a bounded retry", CheckUpdateScriptCopiesOnlyTheExeAsync),
             ("Choosing or clearing the Updates folder looks for the Update button at once", CheckUpdateFolderChangeRefreshesOfferAsync),
             ("Check for updates now, from the tray or Settings, says what it found and opens the window only for a newer build", CheckManualUpdateCheckAsync),
             ("A stored recap filed under a presence id moves to its library key only where exactly one row carries its name", CheckRecapKeyMigrationAsync),
@@ -22941,13 +22942,18 @@ internal static partial class Program
         True(UpdateFolder.Describe(here, [c], "0.55.3").Contains("0.55.1 (older than this build)", StringComparison.Ordinal));
 
         // The script: waits for THIS process, keeps the exe aside (not the whole folder, which
-        // may be the user's Downloads), copies the staged files in, restores on failure,
-        // relaunches the exe, deletes itself.
-        var script = UpdateFolder.RestartScript(4242, @"C:\stage\0.56.0", @"C:\apps\at", @"C:\apps\at\AchievementTracker.App.exe");
+        // may be the user's Downloads), copies ONLY the new exe onto the running exe's own name
+        // (0.55.56, D14/D15), restores on failure, relaunches the exe, deletes itself.
+        var script = UpdateFolder.RestartScript(4242, @"C:\stage\0.56.0", @"C:\apps\at\AchievementTracker.App.exe");
         True(script.Contains("PID eq 4242", StringComparison.Ordinal));
         True(script.Contains(@"copy /Y ""C:\apps\at\AchievementTracker.App.exe"" ""C:\apps\at\AchievementTracker.App.exe.pre-update""", StringComparison.Ordinal));
-        True(script.Contains(@"robocopy ""C:\stage\0.56.0"" ""C:\apps\at"" /E", StringComparison.Ordinal));
+        True(script.Contains(@"copy /Y ""C:\stage\0.56.0\AchievementTracker.App.exe"" ""C:\apps\at\AchievementTracker.App.exe""", StringComparison.Ordinal));
+        True(!script.Contains("robocopy", StringComparison.Ordinal));
         True(!script.Contains("/MIR", StringComparison.Ordinal));
+        // A renamed exe is updated under its own name, never beside it.
+        var renamed = UpdateFolder.RestartScript(4242, @"C:\stage\0.56.0", @"C:\apps\at\Achievement Tracker.exe");
+        True(renamed.Contains(@"copy /Y ""C:\stage\0.56.0\AchievementTracker.App.exe"" ""C:\apps\at\Achievement Tracker.exe""", StringComparison.Ordinal));
+        True(renamed.Contains(@"start """" ""C:\apps\at\Achievement Tracker.exe""", StringComparison.Ordinal));
         True(script.Contains(@"start """" ""C:\apps\at\AchievementTracker.App.exe""", StringComparison.Ordinal));
         True(script.Contains("del \"%~f0\"", StringComparison.Ordinal));
 
@@ -22980,8 +22986,13 @@ internal static partial class Program
             var older = Path.Combine(root, "old");
             Directory.CreateDirectory(older);
             await File.WriteAllBytesAsync(Path.Combine(older, UpdateFolder.ExeName), exeBytes);
+            // An exe extracted straight into the folder itself is NOT a build (0.55.56, D14): it
+            // would be the newest here, and it is never offered.
+            await File.WriteAllBytesAsync(Path.Combine(root, UpdateFolder.ExeName), exeBytes);
             string? Reader(string path) => path.StartsWith(unzipped, StringComparison.OrdinalIgnoreCase) ? "0.55.9.0"
-                : path.StartsWith(older, StringComparison.OrdinalIgnoreCase) ? "0.55.1.0" : null;
+                : path.StartsWith(older, StringComparison.OrdinalIgnoreCase) ? "0.55.1.0"
+                : string.Equals(path, Path.Combine(root, UpdateFolder.ExeName), StringComparison.OrdinalIgnoreCase) ? "0.58.0.0"
+                : null;
 
             var found = UpdateFolder.Scan(root, Reader);
             True(found.Select(f => f.Version).OrderBy(v => v, StringComparer.Ordinal).SequenceEqual(["0.55.1", "0.55.9", "0.56.0"]));
@@ -23054,7 +23065,7 @@ internal static partial class Program
             await vm.ApplyFolderUpdateAsync();
             Equal(2, ran.Count);
             written = await File.ReadAllTextAsync(ran[1]);
-            True(written.Contains("robocopy \"" + unzipped + "\"", StringComparison.Ordinal));
+            True(written.Contains("copy /Y \"" + Path.Combine(unzipped, UpdateFolder.ExeName) + "\"", StringComparison.Ordinal));
             File.Delete(ran[1]);
 
             // No folder: no offer, and the command is inert.
@@ -23459,6 +23470,98 @@ internal static partial class Program
         True(main.Contains("Xbox.AdoptSettings(settings);", StringComparison.Ordinal));
         True(main.Contains("Psn.AdoptSettings(settings);", StringComparison.Ordinal));
     });
+
+    // 0.55.56 — code review M10 + STO-07 + STO-02, owner decisions D14 and D15 (both A): the
+    // update script robocopied the whole staged folder (for an unzipped build that could be the
+    // user's Downloads) into the app's folder, overwriting same-named files there, and a renamed
+    // exe relaunched its old self forever. It now copies ONLY the new exe, onto the running exe's
+    // own name, with a bounded retry (robocopy's million retries left a hidden window going for
+    // good on an unwritable folder, STO-03). This RUNS the generated script with cmd.exe on
+    // scratch files, the one way to catch a batch mistake; the launch line becomes a no-op so a
+    // check never starts anything.
+    private static async Task CheckUpdateScriptCopiesOnlyTheExeAsync()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks", "upd-" + Guid.NewGuid().ToString("N"));
+        var app = Path.Combine(root, "my apps");                 // a space, as a real folder may have
+        var stage = Path.Combine(root, "stage");
+        Directory.CreateDirectory(app);
+        Directory.CreateDirectory(stage);
+        var exe = Path.Combine(app, "Achievement Tracker.exe");  // renamed by its owner
+        var readme = Path.Combine(app, "README.md");            // someone else's file beside it
+        try
+        {
+            await File.WriteAllTextAsync(exe, "OLD");
+            await File.WriteAllTextAsync(readme, "not ours");
+            await File.WriteAllTextAsync(Path.Combine(stage, UpdateFolder.ExeName), "NEW");
+            await File.WriteAllTextAsync(Path.Combine(stage, "README.md"), "release readme");
+
+            await RunScriptAsync("ok");
+            Equal("NEW", await File.ReadAllTextAsync(exe));                  // updated under its own name
+            Equal("OLD", await File.ReadAllTextAsync(exe + ".pre-update"));  // the old one kept aside
+            Equal("not ours", await File.ReadAllTextAsync(readme));          // nothing else touched
+            True(!File.Exists(Path.Combine(app, UpdateFolder.ExeName)));     // no second exe beside it
+
+            // An exe that cannot be written: the script gives up after its bounded attempts
+            // (it ends), and the exe is what it was.
+            await File.WriteAllTextAsync(exe, "STILL OLD");
+            using (new FileStream(exe, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                await RunScriptAsync("locked");
+            }
+            Equal("STILL OLD", await File.ReadAllTextAsync(exe));
+        }
+        finally
+        {
+            TryDeleteDirectory(root);
+        }
+
+        static bool IsRunning(int pid)
+        {
+            try { using var p = System.Diagnostics.Process.GetProcessById(pid); return true; }
+            catch (ArgumentException) { return false; }
+        }
+
+        async Task RunScriptAsync(string name)
+        {
+            // A process id nothing is using, so the script's wait for the app to exit ends at once.
+            var text = UpdateFolder.RestartScript(DeadPid(), stage, exe);
+            var launch = "start \"\" \"" + exe + "\"";
+            True(text.Contains(launch, StringComparison.Ordinal));
+            text = text.Replace(launch, "rem the check never launches anything", StringComparison.Ordinal);
+            var scriptPath = Path.Combine(root, name + ".cmd");
+            await File.WriteAllTextAsync(scriptPath, text);
+            using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "cmd.exe",
+                Arguments = "/c \"\"" + scriptPath + "\"\"",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            })!;
+            _ = process.StandardOutput.ReadToEndAsync();
+            _ = process.StandardError.ReadToEndAsync();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+            try
+            {
+                await process.WaitForExitAsync(timeout.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                process.Kill(entireProcessTree: true);
+                throw new InvalidOperationException("The update script did not finish: its retry is not bounded.");
+            }
+            True(!File.Exists(scriptPath));   // it deletes itself
+        }
+
+        int DeadPid()
+        {
+            var pid = 999_999;
+            while (IsRunning(pid)) pid--;
+            return pid;
+        }
+    }
 
     // 0.55.55 — code review M20, owner decision D17 (A): a Start-with-Windows launch discarded its
     // start-up task, so a start-up that threw left a tray icon doing nothing, silently. It now

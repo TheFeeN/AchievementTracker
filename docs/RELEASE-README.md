@@ -152,9 +152,10 @@ New builds are published at
 folder you download new builds to. The app looks there when it starts, every ten
 minutes, and whenever you press **Check now** there or **Check for updates** on
 the tray icon's menu, and when it finds a newer build (the zip as downloaded, or one you
-have unzipped) an **Update** button appears at the top of the window. Click it and
-the app checks the download against its SHA256.txt, keeps a copy of the old
-`.exe` beside it as `.pre-update`, swaps in the new files and restarts itself.
+have unzipped into its own folder inside it) an **Update** button appears at the top of
+the window. Click it and the app checks the download against its SHA256.txt, keeps a copy
+of the old `.exe` beside it as `.pre-update`, replaces only the `.exe` (under whatever name
+yours has) and restarts itself.
 Nothing is fetched from the internet; it only looks in that one folder.
 
 Otherwise, updating is just **replacing the file**:

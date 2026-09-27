@@ -15,7 +15,7 @@ namespace AchievementTracker.Core.Services;
 /// <para>
 /// <b>What counts as a build there</b> (his choice of three): the zip as GitHub hands it out
 /// (<c>0.56.0.zip</c>, the version read from the name, and it must hold the exe at its root) or
-/// an already-unzipped folder, either the chosen folder itself or one level down, holding
+/// an already-unzipped folder one level down (never the chosen folder itself, 0.55.56), holding
 /// <c>AchievementTracker.App.exe</c> (the version read from the file header). Versions compare on
 /// their first three parts only: the exe header always carries a fourth, the zip name never
 /// does, and <see cref="Version"/> would otherwise call <c>0.55.2</c> older than <c>0.55.2.0</c>.
@@ -24,7 +24,10 @@ namespace AchievementTracker.Core.Services;
 /// <b>Why the swap script backs up one file, not the folder.</b> The Debug button mirrors its
 /// whole bin folder aside, which is fine for a build output. A release user may have put the
 /// exe in Downloads next to everything else they own, so this script copies only the app's own
-/// exe aside as <c>.pre-update</c> and copies only the staged files in.
+/// exe aside as <c>.pre-update</c>, and (0.55.56, code review M10/STO-07/STO-02, owner decisions
+/// D14 and D15) copies in ONLY the new exe, onto the running exe's own name. The release is a
+/// single file; copying the staged folder used to overwrite same-named files beside the exe
+/// (a README in Downloads), and a renamed exe relaunched its old self forever.
 /// </para>
 /// <para>
 /// Published builds only: a Debug build keeps offering the promoted <c>staged-build/</c> and
@@ -92,7 +95,7 @@ public static class UpdateFolder
 
     /// <summary>
     /// Everything in the folder that is a build: zips named for a version that hold the exe,
-    /// the folder itself if it holds the exe, and each immediate subfolder that does. Fail-soft
+    /// and each immediate subfolder that does (never the folder itself, 0.55.56). Fail-soft
     /// throughout: an unreadable entry is skipped, an absent folder is empty.
     /// </summary>
     /// <param name="exeVersionReader">Reads a version from an exe path (the file header in the
@@ -108,7 +111,10 @@ public static class UpdateFolder
                 var version = ZipVersion(zip);
                 if (version is not null && ZipHoldsApp(zip)) found.Add(new Candidate(version, zip, IsZip: true));
             }
-            AddExtracted(folder);
+            // Not the folder itself (code review M10, owner decision D14): an exe extracted
+            // straight into a busy Downloads folder is not a build, and when the copy took the
+            // whole folder it poured everything there into the app's folder. Zips and one level
+            // of subfolders only.
             foreach (var sub in Directory.EnumerateDirectories(folder)) AddExtracted(sub);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -209,13 +215,22 @@ public static class UpdateFolder
             : "The downloaded build does not match its SHA256.txt, so it was not applied. Download it again.";
     }
 
+    /// <summary>How many times the script tries the copy before restoring (an antivirus scan can
+    /// hold a freshly written exe for a moment). Bounded, unlike robocopy's default of a million
+    /// retries, which left a hidden window retrying for good on a folder it could not write
+    /// (code review STO-03).</summary>
+    public const int CopyAttempts = 5;
+
     /// <summary>
     /// The helper script: wait for this process to exit, copy the app's own exe aside, copy the
-    /// staged files in, restore the exe if the copy failed, relaunch, delete itself.
+    /// staged <see cref="ExeName"/> onto the running exe's path (whatever it is called), try a
+    /// few times, restore the exe if every attempt failed, relaunch, delete itself.
     /// </summary>
-    public static string RestartScript(int processId, string stagedDir, string targetDir, string exePath)
+    public static string RestartScript(int processId, string stagedDir, string exePath)
     {
         var pid = processId.ToString(CultureInfo.InvariantCulture);
+        var stagedExe = System.IO.Path.Combine(stagedDir, ExeName);
+        var attempts = CopyAttempts.ToString(CultureInfo.InvariantCulture);
         return $"""
             @echo off
             rem Written by Achievement Tracker to apply an update. Deletes itself when done.
@@ -226,11 +241,18 @@ public static class UpdateFolder
                 goto waitloop
             )
             copy /Y "{exePath}" "{exePath}.pre-update" >nul
-            robocopy "{stagedDir}" "{targetDir}" /E /NFL /NDL /NJH /NJS /NP >nul
-            if errorlevel 8 (
-                echo The update could not be copied. Restoring the previous build.
-                copy /Y "{exePath}.pre-update" "{exePath}" >nul
-            )
+            set tries=0
+            :copyloop
+            copy /Y "{stagedExe}" "{exePath}" >nul
+            if not errorlevel 1 goto launch
+            set /a tries+=1
+            if %tries% geq {attempts} goto restore
+            timeout /t 2 /nobreak >nul
+            goto copyloop
+            :restore
+            echo The update could not be copied. Restoring the previous build.
+            copy /Y "{exePath}.pre-update" "{exePath}" >nul
+            :launch
             start "" "{exePath}"
             del "%~f0"
             """;

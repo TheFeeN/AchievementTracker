@@ -2188,11 +2188,13 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                 DiagnosticLog.Current.WriteNote("Application", "Update.Verify", problem);
                 return;
             }
-            var (targetDir, exePath) = UpdateTargetForChecks ?? DefaultUpdateTarget();
+            // Only the exe, onto the running exe's own name (0.55.56, D14/D15): the folder is not
+            // copied, so nothing beside the exe is overwritten and a renamed exe really updates.
+            var (_, exePath) = UpdateTargetForChecks ?? DefaultUpdateTarget();
             var script = System.IO.Path.Combine(System.IO.Path.GetTempPath(),
                 $"achievementtracker-update-{Environment.ProcessId}.cmd");
             System.IO.File.WriteAllText(script, UpdateFolder.RestartScript(
-                Environment.ProcessId, staged, targetDir, exePath));
+                Environment.ProcessId, staged, exePath));
             RunUpdateScriptAndExit(script);
         }
         catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException

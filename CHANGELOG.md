@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.55`, 27 September 2026.**
+**Latest build: `0.55.56`, 27 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,16 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.56`) **Updating copies only the app, never anything else**
+
+  Applying an update now replaces only the app's own exe, keeping its current name, and
+  never copies other files into its folder. Before, an update could copy everything from
+  the download (a README, a licence, or with an unzipped download even a whole Downloads
+  folder) over files of the same name next to the app, and an exe you had renamed was never
+  actually updated. An exe unzipped straight into the Updates folder itself is no longer
+  offered as an update; unzip into its own folder, or leave the zip as it is. If the copy
+  cannot be made, the app gives up after a few tries and reopens the previous version.
 
 - (`0.55.55`) **A start with Windows that fails now says so**
 
