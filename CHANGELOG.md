@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.61`, 27 September 2026.**
+**Latest build: `0.55.62`, 27 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,12 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.62`) **Restore backup closes the app properly**
+
+  With "Close to tray" on, choosing Restore backup in Settings only hid the window, so the
+  app carried on with the old data and the restore waited until you next quit it. The app
+  now exits for real, and the restore applies when you open it again.
 
 - (`0.55.61`) **RPCS3 trophy pictures are read only from your RPCS3 folder**
 

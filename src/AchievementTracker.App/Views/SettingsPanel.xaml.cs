@@ -633,7 +633,11 @@ public partial class SettingsPanel : System.Windows.Controls.UserControl
         }
 
         BackupStatusText.Text = "Restore staged. Closing…";
-        Window.GetWindow(this)?.Close();
+        // A real exit (code review M21): the restore applies at the NEXT start, and with Close to
+        // tray on a plain Close only hid the window, so the app kept running on the old data and
+        // the staged restore waited for whenever the app happened to be quit.
+        if (Window.GetWindow(this) is MainWindow main) main.RequestExit();
+        else Window.GetWindow(this)?.Close();
     }
 
     [SuppressMessage("Design", "CA1031", Justification =

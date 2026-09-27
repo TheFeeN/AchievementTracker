@@ -473,6 +473,7 @@ internal static partial class Program
             ("The cache opens once, off the UI thread, and a settings reload keeps it while still adopting a legacy Steam cache", CheckSettingsReloadKeepsTheOpenCacheAsync),
             ("A settings save that hits a locked file keeps the panel open with its edits instead of closing the app", CheckLockedSettingsSaveKeepsThePanelOpenAsync),
             ("A sign-in launch whose start-up fails shows the window and the normal error dialog instead of sitting silent in the tray", CheckFailedTrayStartSurfacesAsync),
+            ("Restore backup exits the app for real, even with Close to tray on, so the restore applies", CheckRestoreBackupExitsForRealAsync),
             ("Re-saving an unchanged credential keeps its stored bytes, so a Save that only re-applies the boxes changes nothing", CheckUnchangedCredentialKeepsItsBytesAsync),
             ("Xbox progress reads the requirement's rule: a par time is lower-is-better and a many-part achievement counts parts met", CheckXboxProgressRuleAsync),
             ("The recap card's all-time tiles shrink to fit rather than run off the card", CheckRecapCardTilesFitAsync),
@@ -23654,6 +23655,28 @@ internal static partial class Program
             while (IsRunning(pid)) pid--;
             return pid;
         }
+    }
+
+    // 0.55.62 — code review M21: "Restore backup" stages the restore for the next start and
+    // closes the app, but a plain Window.Close() is exactly what Close to tray turns into a hide,
+    // so the app kept running on the old data. It now exits the way the tray's Exit does
+    // (RequestExit, a real exit whatever the close-to-tray setting). The panel cannot be built
+    // headlessly; RequestExit's own behaviour is driven by the tray and shutdown checks.
+    private static Task CheckRestoreBackupExitsForRealAsync()
+    {
+        var panel = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App",
+            "Views", "SettingsPanel.xaml.cs"));
+        var start = panel.IndexOf("private async void RestoreBackupButton_Click", StringComparison.Ordinal);
+        if (start < 0) start = panel.IndexOf("RestoreBackupButton_Click(", StringComparison.Ordinal);
+        True(start > 0);
+        var staged = panel.IndexOf("DataBackup.StageRestore(dialog.FileName);", start, StringComparison.Ordinal);
+        var exit = panel.IndexOf("if (Window.GetWindow(this) is MainWindow main) main.RequestExit();", start, StringComparison.Ordinal);
+        True(staged > start && exit > staged);
+        var end = panel.IndexOf("\n    }", exit, StringComparison.Ordinal);
+        True(end > exit);
+        // The plain close survives only as the fallback for a panel hosted by some other window.
+        True(panel[exit..end].Contains("else Window.GetWindow(this)?.Close();", StringComparison.Ordinal));
+        return Task.CompletedTask;
     }
 
     // 0.55.55 — code review M20, owner decision D17 (A): a Start-with-Windows launch discarded its
