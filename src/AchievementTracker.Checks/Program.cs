@@ -285,6 +285,7 @@ internal static partial class Program
             ("A degraded Xbox title re-fetches once per session, not every open", CheckXboxDegradedRefetchThrottledAsync),
             ("The Xbox load path never moves a row's unlocked count backwards", CheckXboxLoadPathRowMonotonicAsync),
             ("A settings restore still reaches the owner after the startup load", CheckSettingsRestoreWarningSurvivesFirstLoadAsync),
+            ("A missing settings file beside a good backup is restored from it, once, with a notice", CheckMissingSettingsRestoredFromBackupAsync),
             ("A stale PlayStation page never lowers a row's trophy counts", CheckPsnStalePageNeverLowersRowCountsAsync),
             ("A stale PlayStation page never lowers the account trophy totals", CheckPsnStalePageNeverLowersAccountTotalsAsync),
             ("Steam completion ignores unlocks whose definition is gone", CheckSteamCompletionIgnoresOrphanUnlocksAsync),

@@ -463,7 +463,21 @@ public static class SettingsStore
     {
         warning = null;
         if (TryRead(path) is { } settings) return settings;
-        if (!File.Exists(path)) return new AppSettings();
+        if (!File.Exists(path))
+        {
+            // Code review M12, owner decision D16 (A): a MISSING file beside a readable .bak is
+            // not a first run (a first run has neither). It was a silent full reset, every key,
+            // token and account gone, with everything still sitting in the backup. Restore it,
+            // durably, and say so once. With no usable backup it is a first run, as before.
+            if (TryRead(path + ".bak") is { } kept)
+            {
+                TryCopy(path + ".bak", path);
+                warning = MissingRestoredMessage;
+                Remember(warning);
+                return kept;
+            }
+            return new AppSettings();
+        }
 
         // The main file exists but is unreadable/corrupt. Keep the evidence,
         // then fall back to the last known-good copy from an atomic save.
@@ -487,6 +501,10 @@ public static class SettingsStore
         Remember(warning);
         return new AppSettings();
     }
+
+    /// <summary>The one notice for a missing settings file restored from its backup (D16 wording).</summary>
+    public const string MissingRestoredMessage =
+        "Your settings file was missing, so it was restored from its backup.";
 
     private static string? _rememberedWarning;
 

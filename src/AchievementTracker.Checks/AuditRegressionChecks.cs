@@ -1531,6 +1531,49 @@ internal static partial class Program
     // MainWindow's "settings recovered" MessageBox, commented "Rare but must be unmissable", could
     // therefore never appear. Note the asymmetry the fix must preserve: the no-usable-backup branch
     // does not rewrite the file, so its warning always did re-derive.
+    // 0.55.54 — code review M12, owner decision D16 (A): a MISSING settings.json beside a readable
+    // settings.json.bak was treated as a first run, a silent full reset with everything still in
+    // the backup. It is restored from the backup, durably, with one notice; a real first run (no
+    // file, no usable backup) is unchanged.
+    private static Task CheckMissingSettingsRestoredFromBackupAsync()
+    {
+        SettingsStore.TakeRememberedWarning();
+        var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(dir, "settings.json");
+        try
+        {
+            Directory.CreateDirectory(dir);
+            // A real first run: nothing at all.
+            Equal(null, SettingsStore.Load(path, out var fresh).PersonaName);
+            Equal(null, fresh);
+
+            SettingsStore.Save(new AppSettings { PersonaName = "One" }, path);
+            SettingsStore.Save(new AppSettings { PersonaName = "Two" }, path); // One is now the .bak
+            File.Delete(path);
+
+            var restored = SettingsStore.Load(path, out var warning);
+            Equal("One", restored.PersonaName);
+            Equal(SettingsStore.MissingRestoredMessage, warning);
+            Equal("Your settings file was missing, so it was restored from its backup.", warning);
+            True(File.Exists(path));                                 // durable: written back now
+            Equal("One", SettingsStore.Load(path, out var second).PersonaName);
+            Equal(null, second);                                     // told once
+            Equal(SettingsStore.MissingRestoredMessage, SettingsStore.TakeRememberedWarning());
+            Equal(null, SettingsStore.TakeRememberedWarning());
+
+            // No usable backup beside the missing file: still a first run, no notice.
+            File.Delete(path);
+            File.WriteAllText(path + ".bak", "{ not json");
+            Equal(null, SettingsStore.Load(path, out var none).PersonaName);
+            Equal(null, none);
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { /* best effort */ }
+        }
+        return Task.CompletedTask;
+    }
+
     private static Task CheckSettingsRestoreWarningSurvivesFirstLoadAsync()
     {
         SettingsStore.TakeRememberedWarning(); // drain anything an earlier check left behind
