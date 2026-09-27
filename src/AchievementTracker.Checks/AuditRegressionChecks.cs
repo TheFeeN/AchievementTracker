@@ -6037,15 +6037,18 @@ internal static partial class Program
             True(!blocked);
         });
 
-        // ARM 2 — a refusal with NOTHING corroborating it still stops automatic sync.
+        // ARM 2 — a genuinely private profile (every app refused) still stops automatic sync.
+        // STM-07 (code review 26 September 2026): it now takes PrivacyCorroborationLimit refusals
+        // with no success, not one, so the walk stops on the third game of five.
         await WithCacheAsync(async cache =>
         {
             const string account = "76561198000000001";
             cache.UpsertOwnedGames(account, [
-                new OwnedGame(2, "Steam refuses this one", 0, null),
-                new OwnedGame(1, "Never reached", 0, null)]);
+                new OwnedGame(1, "Refused", 0, null), new OwnedGame(2, "Refused", 0, null),
+                new OwnedGame(3, "Refused", 0, null), new OwnedGame(4, "Never reached", 0, null),
+                new OwnedGame(5, "Never reached", 0, null)]);
 
-            var handler = new SteamFixtureHandler(playerUnlocked: false) { PrivacyFailsForAppId = 2 };
+            var handler = new SteamFixtureHandler(playerUnlocked: false) { PrivacyFailsForAll = true };
             string? paused = null;
             await using var sync = new LibrarySyncService(
                 new SteamWebApiClient(new HttpClient(handler), "key"), cache, account,
@@ -6053,14 +6056,64 @@ internal static partial class Program
             sync.Paused += reason => paused = reason;
             var blocked = false;
             sync.PrivacyBlocked += () => blocked = true;
-            sync.Start([2, 1]);
+            sync.Start([1, 2, 3, 4, 5]);
             await WaitUntilAsync(() => !sync.IsRunning);
 
-            // The walk stopped on the first game — the second was never asked for.
-            Equal(1, handler.PlayerRequestCount);
+            Equal(LibrarySyncService.PrivacyCorroborationLimit, handler.PlayerRequestCount);
             True(paused is not null && paused.Contains("not public", StringComparison.OrdinalIgnoreCase));
             // 0.55.3: and it says so through the event the persistent banner hangs on, because
             // the Paused line lives in a status bar the next message overwrites.
+            True(blocked);
+        });
+
+        // ARM 3 — STM-07 itself: the refused app is FIRST in the batch on a public profile. The
+        // walk used to stop right there with the banner; now the next game's success proves the
+        // profile public, the walk carries on, and the refused app is queued like any per-game
+        // failure (it comes back in the tally as failed, not as "checked").
+        await WithCacheAsync(async cache =>
+        {
+            const string account = "76561198000000001";
+            cache.UpsertOwnedGames(account, [
+                new OwnedGame(2, "Steam refuses this one", 0, null),
+                new OwnedGame(1, "Reads fine", 0, null),
+                new OwnedGame(3, "Also reads fine", 0, null)]);
+
+            var handler = new SteamFixtureHandler(playerUnlocked: false) { PrivacyFailsForAppId = 2 };
+            string? paused = null;
+            (int ok, int failed, int total)? finished = null;
+            await using var sync = new LibrarySyncService(
+                new SteamWebApiClient(new HttpClient(handler), "key"), cache, account,
+                new LibrarySyncOptions(TimeSpan.Zero, TimeSpan.Zero, 3) { MaxResumeAttempts = 0 });
+            sync.Paused += reason => paused = reason;
+            sync.Finished += (ok, failed, total) => finished = (ok, failed, total);
+            var blocked = false;
+            sync.PrivacyBlocked += () => blocked = true;
+            sync.Start([2, 1, 3]);
+            await WaitUntilAsync(() => !sync.IsRunning);
+
+            Equal(3, handler.PlayerRequestCount);
+            True(!blocked);
+            True(paused is null || !paused.Contains("not public", StringComparison.OrdinalIgnoreCase));
+            True(finished is (2, 1, 3));
+        });
+
+        // ARM 4 — a one-game batch refused with nothing else to try is still a verdict: nothing
+        // could corroborate it, which is exactly the old uncorroborated case.
+        await WithCacheAsync(async cache =>
+        {
+            const string account = "76561198000000001";
+            cache.UpsertOwnedGames(account, [new OwnedGame(2, "Steam refuses this one", 0, null)]);
+
+            var handler = new SteamFixtureHandler(playerUnlocked: false) { PrivacyFailsForAppId = 2 };
+            await using var sync = new LibrarySyncService(
+                new SteamWebApiClient(new HttpClient(handler), "key"), cache, account,
+                new LibrarySyncOptions(TimeSpan.Zero, TimeSpan.Zero, 3) { MaxResumeAttempts = 0 });
+            var blocked = false;
+            sync.PrivacyBlocked += () => blocked = true;
+            sync.Start([2]);
+            await WaitUntilAsync(() => !sync.IsRunning);
+
+            Equal(1, handler.PlayerRequestCount);
             True(blocked);
         });
     }
@@ -10504,6 +10557,9 @@ internal sealed class SteamFixtureHandler(bool playerUnlocked) : HttpMessageHand
     // 0 disables it (no real appid is 0).
     public volatile uint PrivacyFailsForAppId;
 
+    // A genuinely private profile: Steam refuses EVERY app (STM-07's other half).
+    public volatile bool PrivacyFailsForAll;
+
     protected override Task<HttpResponseMessage> SendAsync(
         HttpRequestMessage request, CancellationToken cancellationToken)
     {
@@ -10538,7 +10594,7 @@ internal sealed class SteamFixtureHandler(bool playerUnlocked) : HttpMessageHand
         else if (path.Contains("GetPlayerAchievements", StringComparison.OrdinalIgnoreCase))
         {
             Interlocked.Increment(ref PlayerRequestCount);
-            if (PrivacyFailsForAppId != 0 &&
+            if (PrivacyFailsForAll || PrivacyFailsForAppId != 0 &&
                 request.RequestUri?.Query.Contains(
                     $"appid={PrivacyFailsForAppId}", StringComparison.OrdinalIgnoreCase) == true)
             {

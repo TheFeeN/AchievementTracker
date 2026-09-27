@@ -221,6 +221,12 @@ public sealed class LibrarySyncService : IAsyncDisposable
         // Games this pass has successfully read. This is the CORROBORATION that separates a
         // per-app 403 from a genuinely private profile — see the privacy arm in the catch below.
         var succeeded = 0;
+        // Privacy refusals seen before any success (STM-07). One is not yet a verdict: Steam can
+        // refuse a single app on a public profile, and that app can sit at the head of the batch.
+        // These games are held while the walk tries the next ones; a success releases them as
+        // per-game failures, and PrivacyCorroborationLimit of them with none in between is a
+        // private profile.
+        var heldPrivacy = new List<uint>();
         for (var index = 0; index < appIds.Count; index++)
         {
             if (ct.IsCancellationRequested)
@@ -288,6 +294,7 @@ public sealed class LibrarySyncService : IAsyncDisposable
                     .ConfigureAwait(false);
                 consecutiveFailures = 0;
                 succeeded++;
+                ReleaseHeldPrivacy(heldPrivacy, retry);
                 var unlocked = state.Count(a => a.Unlocked);
                 var totalForEvent = state.Count;
                 if (state.Count > 0)
@@ -399,6 +406,27 @@ public sealed class LibrarySyncService : IAsyncDisposable
                 // (IsNoStatsError reading a request answer as a fact about the GAME). The fix
                 // is the same every time: corroborate before generalising.
                 var privacyIsPerGame = ex.Kind == ApiFailureKind.Privacy && succeeded > 0;
+                // STM-07 (code review 26 September 2026): "a success earlier in THIS pass" made
+                // the corroboration depend on batch order, so one per-app 403 at the head of the
+                // batch stopped the walk and raised the private-profile banner on a public
+                // profile. An uncorroborated refusal is now held while the walk tries the next
+                // game; it becomes a verdict only after PrivacyCorroborationLimit refusals with no
+                // success, or on the batch's last game (a private profile refuses every app).
+                if (ex.Kind == ApiFailureKind.Privacy && !privacyIsPerGame &&
+                    heldPrivacy.Count + 1 < PrivacyCorroborationLimit && index + 1 < appIds.Count)
+                {
+                    _cache.MarkSyncAttempt(_steamId64, appId);
+                    heldPrivacy.Add(appId);
+                    lastError = ex.Message;
+                    done++;
+                    ProgressChanged?.Invoke(done, appIds.Count);
+                    try { await Task.Delay(ex.RetryAfter ?? _options.ErrorSpacing, ct).ConfigureAwait(false); }
+                    catch (OperationCanceledException)
+                    {
+                        return new PassResult(PassOutcome.HardStop, retry, lastError, maxRetryAfter);
+                    }
+                    continue;
+                }
                 if (ex.StopsAutomaticSync && !privacyIsPerGame)
                 {
                     // Genuinely account-wide: no other game can succeed until the owner fixes
@@ -444,6 +472,7 @@ public sealed class LibrarySyncService : IAsyncDisposable
                     // Everything after the current game was never attempted, so it
                     // belongs in the retry batch alongside the games that just failed.
                     for (var j = index + 1; j < appIds.Count; j++) retry.Add(appIds[j]);
+                    retry.AddRange(heldPrivacy);
                     return new PassResult(PassOutcome.CircuitOpen, retry, lastError, maxRetryAfter);
                 }
                 spacing = ex.RetryAfter ?? _options.ErrorSpacing;
@@ -457,7 +486,26 @@ public sealed class LibrarySyncService : IAsyncDisposable
                 return new PassResult(PassOutcome.HardStop, retry, lastError, maxRetryAfter);
             }
         }
+        // Held refusals never met a success or a verdict (the pass ended on some other failure):
+        // they are still unchecked, so they ride the retry batch.
+        retry.AddRange(heldPrivacy);
         return new PassResult(PassOutcome.Completed, retry, lastError, maxRetryAfter);
+    }
+
+    /// <summary>How many privacy refusals with no success in between make a private profile
+    /// (STM-07). A private profile refuses every app, so the cost of waiting is two calls.</summary>
+    internal const int PrivacyCorroborationLimit = 3;
+
+    // A success proves the profile is public, so every held refusal was about its own app:
+    // it joins the per-game arm's bookkeeping (failure mark for the auto-skip, and a retry).
+    private void ReleaseHeldPrivacy(List<uint> held, List<uint> retry)
+    {
+        foreach (var appId in held)
+        {
+            _cache.MarkSyncFailure(_steamId64, appId);
+            retry.Add(appId);
+        }
+        held.Clear();
     }
 
     /// <summary>
