@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.50`, 27 September 2026.**
+**Latest build: `0.55.51`, 27 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,13 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.51`) **Achievements earned while the app was closed no longer pop up**
+
+  An achievement or trophy found when the app starts, earned more than 15 minutes earlier,
+  no longer shows a pop-up, plays the sound or brings the window forward, on any platform.
+  It still appears in the unlock history, the unread count and the game's badge. Before,
+  only the small banner inside the app followed this rule.
 
 - (`0.55.50`) **No early "Mythic" pop-up when a game has grown**
 

@@ -3345,21 +3345,48 @@ internal static partial class Program
         // A skewed or future stamp announces rather than being silently swallowed.
         True(UnlockRecency.ShouldInterrupt(now.AddMinutes(5), now));
 
-        await using var vm = new MainViewModel();
+        // 0.55.51 (review M1, owner decision D1): the TOAST, its ping and the raise obey the rule
+        // too. They live behind the one funnel every platform uses; the seam records what passes.
+        var toasts = new List<string>();
+        AchievementTracker.App.Views.NotificationWindow.UnlockPresenterForChecks = (unlock, _, _) => toasts.Add(unlock.Def.DisplayName);
+        try
+        {
+            await using var vm = new MainViewModel();
 
-        // Earned moments ago: interrupting is the whole point.
-        var live = new XboxAchievementDef("1", "scid", "The Life Exotic", "", "", false, "", 25, null);
-        vm.Xbox.OnAchievementUnlocked("t1", live, DateTimeOffset.Now.AddSeconds(-30));
-        True(vm.IsUnlockBannerVisible);
-        Equal(1, vm.RecentUnlockCount);
+            // Earned moments ago: interrupting is the whole point.
+            var live = new XboxAchievementDef("1", "scid", "The Life Exotic", "", "", false, "", 25, null);
+            vm.Xbox.OnAchievementUnlocked("t1", live, DateTimeOffset.Now.AddSeconds(-30));
+            True(vm.IsUnlockBannerVisible);
+            Equal(1, vm.RecentUnlockCount);
+            True(toasts.SequenceEqual(["The Life Exotic"]));
 
-        vm.IsUnlockBannerVisible = false;
+            vm.IsUnlockBannerVisible = false;
 
-        // Earned while the app was closed, and found by the launch sync.
-        var stale = new XboxAchievementDef("2", "scid", "Sepiks Prime", "", "", false, "", 25, null);
-        vm.Xbox.OnAchievementUnlocked("t1", stale, DateTimeOffset.Now.AddMinutes(-20));
-        True(!vm.IsUnlockBannerVisible);   // no interruption…
-        Equal(2, vm.RecentUnlockCount);    // …but it is still recorded, not lost
+            // Earned while the app was closed, and found by the launch sync.
+            var stale = new XboxAchievementDef("2", "scid", "Sepiks Prime", "", "", false, "", 25, null);
+            vm.Xbox.OnAchievementUnlocked("t1", stale, DateTimeOffset.Now.AddMinutes(-20));
+            True(!vm.IsUnlockBannerVisible);   // no interruption…
+            Equal(2, vm.RecentUnlockCount);    // …but it is still recorded, not lost
+            Equal(1, toasts.Count);            // and no toast, ping or raise either
+
+            // Steam's own chain (the default presenter, through the same funnel): stale is quiet.
+            static UnlockedAchievement Steam(string name, DateTimeOffset at) =>
+                new(10, new AchievementDef(name, name, "", false, "", ""), at);
+            vm.OnProvisionalUnlock(Steam("Old news", DateTimeOffset.Now.AddHours(-2)));
+            Equal(1, toasts.Count);
+            vm.OnProvisionalUnlock(Steam("Just now", DateTimeOffset.Now.AddSeconds(-5)));
+            Equal("Just now", toasts[^1]);
+
+            // The funnel itself, every platform's route (RPCS3's default presenter is it too).
+            AchievementTracker.App.Views.NotificationWindow.ShowUnlock(Steam("Stale", DateTimeOffset.Now.AddMinutes(-15)));
+            Equal(2, toasts.Count);
+            AchievementTracker.App.Views.NotificationWindow.ShowUnlock(Steam("Fresh", DateTimeOffset.Now.AddMinutes(-14)));
+            Equal("Fresh", toasts[^1]);
+        }
+        finally
+        {
+            AchievementTracker.App.Views.NotificationWindow.UnlockPresenterForChecks = null;
+        }
     }
 
     private static async Task CheckStagedRestoreIsAllOrNothingAsync()

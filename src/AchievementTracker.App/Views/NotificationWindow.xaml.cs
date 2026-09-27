@@ -108,9 +108,26 @@ public partial class NotificationWindow : Window
         new NotificationWindow(current, other, iconUrl, _position, choose).Show();
     }
 
+    /// <summary>
+    /// Test seam: when set, an unlock that passes the age gate goes here instead of the ping,
+    /// the raise and the window. Production never sets it.
+    /// </summary>
+    internal static Action<UnlockedAchievement, bool, string>? UnlockPresenterForChecks { get; set; }
+
     public static void ShowUnlock(UnlockedAchievement unlock, bool provisional = false,
         string celebration = "")
     {
+        // Code review M1, owner decision D1 (26 September 2026): an unlock older than the
+        // interrupt window (earned while the app was closed, found by the launch sync) gets no
+        // toast, no ping and no raise. 0.51.51 had put the rule on the in-app banner only, so
+        // all four platforms still popped up. Here it covers every platform at once; the unlock
+        // is still recorded, in the feed, the unread count and the badge.
+        if (!UnlockRecency.ShouldInterrupt(unlock.UnlockTime, DateTimeOffset.Now)) return;
+        if (UnlockPresenterForChecks is { } forChecks)
+        {
+            forChecks(unlock, provisional, celebration);
+            return;
+        }
         // Every platform's unlock notification funnels through here, so the ping and the
         // no-focus window raise are hooked once and inherit the existing exactly-once
         // notification guarantee. A celebration restyles the toast only (owner design,
