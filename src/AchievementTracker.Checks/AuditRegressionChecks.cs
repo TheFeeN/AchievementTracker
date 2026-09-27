@@ -100,6 +100,11 @@ internal static partial class Program
             second.TrophyEarned += (_, _, _) => Interlocked.Increment(ref notifications);
             second.Start();
             await WaitUntilAsync(() => Volatile.Read(ref notifications) == 1);
+            // The watcher raises TrophyEarned INSIDE the title refresh and commits the checkpoint
+            // after it returns, so reading at the event raced the commit (the recorded 600 s
+            // "flake", 27 September 2026: always exactly old vs new). Wait for the commit itself.
+            await WaitUntilAsync(() => cache.GetPsnActivityCheckpoints("acct")["NPWR1_00"].ToUnixTimeSeconds()
+                == newUpdated.ToUnixTimeSeconds());
             Equal(newUpdated.ToUnixTimeSeconds(),
                 cache.GetPsnActivityCheckpoints("acct")["NPWR1_00"].ToUnixTimeSeconds());
         });
@@ -133,6 +138,11 @@ internal static partial class Program
             second.TrophyEarned += (_, _, _) => Interlocked.Increment(ref notifications);
             second.Start();
             await WaitUntilAsync(() => Volatile.Read(ref notifications) == 1);
+            // The watcher raises TrophyEarned INSIDE the title refresh and commits the checkpoint
+            // after it returns, so reading at the event raced the commit (the recorded 600 s
+            // "flake", 27 September 2026: always exactly old vs new). Wait for the commit itself.
+            await WaitUntilAsync(() => cache.GetPsnActivityCheckpoints("acct")["NPWR1_00"].ToUnixTimeSeconds()
+                == newUpdated.ToUnixTimeSeconds());
             Equal(newUpdated.ToUnixTimeSeconds(),
                 cache.GetPsnActivityCheckpoints("acct")["NPWR1_00"].ToUnixTimeSeconds());
         });

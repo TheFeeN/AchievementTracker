@@ -39,6 +39,17 @@ public sealed class Rpcs3Watcher : IAsyncDisposable
     private readonly Func<string?> _windowTitle;
     private readonly Dictionary<string, Rpcs3GameLink> _pendingLinks = new(StringComparer.OrdinalIgnoreCase);
     private Rpcs3Presence? _presence;
+
+    /// <summary>
+    /// Reads in a row without a game before a running game counts as stopped (code review M19,
+    /// approved default: the Xbox and PlayStation rule). The title read is whichever RPCS3 window
+    /// is on top, so clicking RPCS3's own main window mid-game gave one title with no game in it,
+    /// and that single read ended the session: a split session, a provisional recap mid-game and
+    /// a second "now playing" toast. A switch straight to ANOTHER game still counts at once.
+    /// </summary>
+    internal const int ReadsWithoutGameToStop = 2;
+
+    private int _readsWithoutGame;
     private FileSystemWatcher? _files;
     private Task? _sweep;
     private Task? _presenceLoop;
@@ -118,6 +129,12 @@ public sealed class Rpcs3Watcher : IAsyncDisposable
             Rpcs3Presence? previous;
             lock (_gate)
             {
+                if (presence is null && _presence is not null
+                    && ++_readsWithoutGame < ReadsWithoutGameToStop)
+                {
+                    return; // not yet: one read without the game is not a stop
+                }
+                _readsWithoutGame = 0;
                 previous = _presence;
                 changed = presence != _presence;
                 _presence = presence;

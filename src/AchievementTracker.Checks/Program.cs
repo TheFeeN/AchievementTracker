@@ -21112,6 +21112,8 @@ internal static partial class Program
                 watcher.PollPresenceOnce();
                 title = "RPCS3 0.0.42-20028 Alpha | master";
                 watcher.PollPresenceOnce();
+                True(presences.Count == 1);                 // 0.55.64 (M19): one idle read is not a stop
+                watcher.PollPresenceOnce();
                 // The Start loop's own first look reported nothing, because null is where it began.
                 True(presences.SequenceEqual([new Rpcs3Presence("X-Men Origins: Wolverine", "BLES00150"), null]));
             }
@@ -21183,6 +21185,10 @@ internal static partial class Program
                 Equal("", vm.SearchText);
                 windowTitle = null;
                 made.PollPresenceOnce();
+                // 0.55.64 (review M19): ONE read without the game (RPCS3's own window on top) is
+                // not a stop; the second in a row is.
+                True(vm.IsGameRunning);
+                made.PollPresenceOnce();
                 True(!vm.IsGameRunning && vm.CurrentlyPlayingText.Length == 0);
                 // A game with no linked set: the banner lights, "View" says so and stays put, and
                 // the toast is a new session's.
@@ -21196,6 +21202,7 @@ internal static partial class Program
                 True(vm.StatusMessage.StartsWith("Some Other Game has no linked trophy set yet", StringComparison.Ordinal));
                 windowTitle = null;
                 made.PollPresenceOnce();
+                made.PollPresenceOnce(); // a stop takes two reads without the game (M19)
                 True(!vm.IsGameRunning);
 
                 // Pop-ups off: the feed and the rows still know; only the interruption is withheld.
@@ -21828,6 +21835,7 @@ internal static partial class Program
                     "BLES00150=2026-09-21T23:10:00", "BCES00081=2026-09-21T21:07:26");   // RPCS3 writes at the stop
                 title = null;
                 watcher.PollPresenceOnce();
+                watcher.PollPresenceOnce(); // a stop takes two reads without the game (M19)
                 await WaitUntilAsync(() => Volatile.Read(ref updates) == 1);
                 Equal(75, cache.GetRpcs3Games(profile).Single(g => g.NpCommId == "NPWR00501_00").PlaytimeMinutes!.Value);
                 watcher.PollPresenceOnce();                                         // still nothing playing: no read
@@ -21878,6 +21886,7 @@ internal static partial class Program
                 Record("[Playtime]", "BLES00150=7200000", "BCES00081=2400000");
                 windowTitle = null;
                 made.PollPresenceOnce();
+                made.PollPresenceOnce(); // a stop takes two reads without the game (M19)
                 await WaitUntilAsync(() => game.PlaytimeMinutes == 120);
                 Equal("2 h total", vm.SelectedGameHoursLine);
                 await vm.DisposeAsync();
@@ -22014,6 +22023,7 @@ internal static partial class Program
                 Equal(("NPWR00501_00", null), observed[1]);
                 windowTitle = null;
                 made.PollPresenceOnce();
+                made.PollPresenceOnce(); // a stop takes two reads without the game (M19)
                 Equal(3, observed.Count);
                 Equal((null, null), observed[2]);
                 vm.HeartbeatSession(now.AddMinutes(5));

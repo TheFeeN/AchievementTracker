@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.63`, 27 September 2026.**
+**Latest build: `0.55.64`, 27 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,14 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.64`) **Clicking RPCS3's own window no longer ends your session**
+
+  The app knows which RPCS3 game is running from the title of RPCS3's window on top.
+  Clicking RPCS3's main window during a game briefly showed no game, and that single look
+  ended the session: a split session, a recap card mid-game and a second "now playing"
+  pop-up. It now takes two looks in a row without the game, the same as Xbox and
+  PlayStation, before a session ends.
 
 - (`0.55.63`) **RPCS3 tracking starts once its drive is ready**
 
