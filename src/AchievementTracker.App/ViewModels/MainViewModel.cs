@@ -2092,9 +2092,11 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     /// <summary>Test seam: starts the helper script (the exit that follows is <see cref="ExitRequester"/>).</summary>
     internal Action<string>? UpdateRunner { get; set; }
 
-    /// <summary>Whether any platform is tracking a game, for the confirm dialog's warning.</summary>
-    private bool IsTrackingAGame() =>
-        IsGameRunning || Xbox.IsGameRunning || Psn.IsGameRunning;
+    /// <summary>Whether any platform is tracking a game, for the confirm dialog's warning.
+    /// STM-10 (code review 26 September 2026): RPCS3 was missing, so an update could restart the
+    /// app mid RPCS3 session without the warning.</summary>
+    internal bool IsTrackingAGame() =>
+        IsGameRunning || Xbox.IsGameRunning || Psn.IsGameRunning || Rpcs3.IsGameRunning;
 
     /// <summary>
     /// Looks for a build newer than this one: the promoted staged build in Debug, the Updates
@@ -3092,12 +3094,22 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         foreach (var game in Xbox.Games) xbox.TryAdd(game.TitleId, game.Name);
         var psn = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var game in Psn.Games) psn.TryAdd(game.NpCommunicationId, game.Name);
+        // STM-11 (code review 26 September 2026): RPCS3 fell into the PlayStation arm, so a PS3
+        // set also on PSN took the PSN row's name and an RPCS3-only game never got the late-name
+        // repair. A session is keyed by the set's NPWR id once linked, by the disc serial before.
+        var rpcs3 = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var game in Rpcs3.Games)
+        {
+            rpcs3.TryAdd(game.NpCommId, game.Name);
+            if (game.Serial is { } serial) rpcs3.TryAdd(serial, game.Name);
+        }
         return (platform, gameKey) => gameKey is null
             ? null
             : platform switch
             {
                 "Steam" => uint.TryParse(gameKey, out var appId) && steam.TryGetValue(appId, out var s) ? s : null,
                 "Xbox" => xbox.TryGetValue(gameKey, out var x) ? x : null,
+                "RPCS3" => rpcs3.TryGetValue(gameKey, out var r) ? r : null,
                 _ => psn.TryGetValue(gameKey, out var p) ? p : null,
             };
     }
@@ -3774,6 +3786,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         foreach (var game in Xbox.Games)
             game.ClearUnreadUnlocks();
         foreach (var game in Psn.Games)
+            game.ClearUnreadUnlocks();
+        // STM-10: RPCS3 rows take unread badges too (RecordInAppUnlock) and kept them.
+        foreach (var game in Rpcs3.Games)
             game.ClearUnreadUnlocks();
 
         RecentUnlockCount = 0;

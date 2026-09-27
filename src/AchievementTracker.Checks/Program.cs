@@ -469,6 +469,7 @@ internal static partial class Program
             ("Check for updates now, from the tray or Settings, says what it found and opens the window only for a newer build", CheckManualUpdateCheckAsync),
             ("A stored recap filed under a presence id moves to its library key only where exactly one row carries its name", CheckRecapKeyMigrationAsync),
             ("A Recap tab refresh builds only the card on screen, and a click builds only the card it shows", CheckRecapRefreshBuildsOnlyTheShownCardAsync),
+            ("RPCS3 joins Mark all read, the update's playing warning and the recap name repair", CheckRpcs3JoinsTheMainViewModelSwitchesAsync),
             ("A Save that changed only app settings keeps the platforms as they were, and any platform field still reconfigures", CheckAppOnlySettingsSaveKeepsPlatformsAsync),
             ("The cache opens once, off the UI thread, and a settings reload keeps it while still adopting a legacy Steam cache", CheckSettingsReloadKeepsTheOpenCacheAsync),
             ("A settings save that hits a locked file keeps the panel open with its edits instead of closing the app", CheckLockedSettingsSaveKeepsThePanelOpenAsync),
@@ -23428,6 +23429,53 @@ internal static partial class Program
     /// builds the one it shows. The name repair still reaches every listed game.
     /// Deliberate break: build every entry's card in the refresh.
     /// </summary>
+    private static async Task CheckRpcs3JoinsTheMainViewModelSwitchesAsync()
+    {
+        // Code review STM-10 and STM-11 (26 September 2026): RPCS3 was added by extending each
+        // platform switch by hand, and three in MainViewModel were missed. Deliberate breaks:
+        // drop RPCS3 from each one.
+        await WithCacheAsync(cache => RunOnStaAsync(() =>
+        {
+            var vm = new MainViewModel();
+            vm.NowPlayingToastPresenter = static (_, _, _, _) => { };
+            vm.ConfigureCacheForChecks(cache);
+
+            // The same NPWR id on PSN (a PS3 game owned there too) under a different name.
+            var none = new Rpcs3TrophyCounts(0, 0, 0, 0);
+            var rpcs3 = new Rpcs3GameItemViewModel(new Rpcs3Game(
+                "NPWR00501_00", "Wolverine Trophies", "BLES00150", "X-Men Origins: Wolverine",
+                "01.00", null, none, new Rpcs3TrophyCounts(10, 3, 1, 0), null, null), null);
+            vm.Rpcs3.Games.Add(rpcs3);
+            vm.Psn.Games.Add(new PsnGameItemViewModel(new PsnGame(
+                "NPWR00501_00", "trophy", "PSN's name for it", null, "PS3", null, 0,
+                PsnTrophyCounts.Zero, new PsnTrophyCounts(10, 3, 1, 0))));
+
+            // STM-10: Mark all read clears RPCS3 badges too.
+            rpcs3.AddUnreadUnlock();
+            rpcs3.AddUnreadUnlock();
+            vm.ClearRecentUnlocksCommand.Execute(null);
+            True(!rpcs3.HasUnreadUnlocks);
+
+            // STM-10: an RPCS3 session is "tracking a game" for the update confirm's warning.
+            True(!vm.IsTrackingAGame());
+            vm.Rpcs3.IsGameRunning = true;
+            True(vm.IsTrackingAGame());
+            vm.Rpcs3.IsGameRunning = false;
+
+            // STM-11: a recap stored under the serial (before the link) and one under the set id
+            // both take the RPCS3 row's current name, never the PSN row's.
+            var t0 = DateTimeOffset.FromUnixTimeSeconds(1_787_000_000);
+            cache.SaveRecap(new SessionRecap("RPCS3", "BLES00150", t0, t0.AddMinutes(30), 1, null, 0, 14)
+                { GameKey = "BLES00150" });
+            cache.SaveRecap(new SessionRecap("RPCS3", "Wolverine Trophies", t0.AddHours(1), t0.AddHours(1).AddMinutes(30), 1, null, 0, 14)
+                { GameKey = "NPWR00501_00" });
+            vm.RefreshRecapHistoryForChecks();
+            var names = vm.Stats.ArchiveGames.Select(g => g.Name).ToList();
+            Equal(2, names.Count);
+            True(names.All(n => n == "X-Men Origins: Wolverine"));
+        }));
+    }
+
     private static async Task CheckRecapRefreshBuildsOnlyTheShownCardAsync()
     {
         await WithCacheAsync(cache => RunOnStaAsync(() =>
