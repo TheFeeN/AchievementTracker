@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.71`, 27 September 2026.**
+**Latest build: `0.55.72`, 27 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,13 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.72`) **The DLC sorter learns of new DLC while the app stays open**
+
+  The DLC sorter asks the Steam store which DLC a game has, and kept that answer for as
+  long as the app ran. With the app living in the tray for days, a DLC released after the
+  first look was never offered. The list is now asked for again once it is a day old; if
+  the store does not answer, the sorter uses the list it already had.
 
 - (`0.55.71`) **An odd DLC date from the Steam store can no longer close the app**
 

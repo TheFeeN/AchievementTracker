@@ -29,7 +29,15 @@ internal sealed class DlcStoreLookup
     /// <summary>How many DLC blurbs one sorting session may fetch; older entries match by name only.</summary>
     internal const int MaxBlurbLookups = 24;
 
-    private readonly Dictionary<uint, IReadOnlyList<StoreDlc>> _lists = [];
+    /// <summary>How long a kept DLC list is trusted (STM-18, code review 26 September 2026, the
+    /// approved default): the app lives in the tray for days, and a list kept for the whole run
+    /// never learned of a DLC released after the first opening.</summary>
+    internal static readonly TimeSpan ListLifetime = TimeSpan.FromHours(24);
+
+    /// <summary>Test seam: the clock the list's age is read from.</summary>
+    internal Func<DateTimeOffset> Now { get; set; } = () => DateTimeOffset.UtcNow;
+
+    private readonly Dictionary<uint, (IReadOnlyList<StoreDlc> List, DateTimeOffset At)> _lists = [];
     private readonly Dictionary<uint, string> _blurbs = [];
 
     /// <summary>
@@ -40,16 +48,25 @@ internal sealed class DlcStoreLookup
     /// </summary>
     internal async Task<IReadOnlyList<StoreDlc>?> ListAsync(uint appId, string platform)
     {
-        if (_lists.TryGetValue(appId, out var kept)) return kept;
+        var hasKept = _lists.TryGetValue(appId, out var kept);
+        if (hasKept && Now() - kept.At < ListLifetime) return kept.List;
         var store = await ListFetcher(appId);
         if (store is null)
         {
+            if (hasKept)
+            {
+                // An old list beats a blank sorter (the 0.54.46 reason the list is kept at all).
+                DiagnosticLog.Current.WriteNote(platform, "Store.DlcList",
+                    "The store's DLC list did not arrive, so the sorter used the list from its last answer.",
+                    severity: "Warning");
+                return kept.List;
+            }
             DiagnosticLog.Current.WriteNote(platform, "Store.DlcList",
                 "The store's DLC list did not arrive, so the sorter did not open; the next opening asks again.",
                 severity: "Warning");
             return null;
         }
-        _lists[appId] = store;
+        _lists[appId] = (store, Now());
         return store;
     }
 

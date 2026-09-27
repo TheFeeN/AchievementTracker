@@ -19938,6 +19938,29 @@ internal static partial class Program
             True(shown!.Intro.Contains("lists no DLC", StringComparison.Ordinal));
             Equal(0, shown.Others.Count);
         });
+
+        // STM-18 (code review 26 September 2026, approved default): the kept list expires after
+        // 24 hours, so a tray-resident app learns of a new DLC; a store that does not answer then
+        // still gets the old list rather than a blank sorter. Break: never expire.
+        var lookup = new DlcStoreLookup();
+        var clock = DateTimeOffset.UtcNow;
+        lookup.Now = () => clock;
+        var calls = 0;
+        var first = new StoreDlc(1, "First DLC", null);
+        IReadOnlyList<StoreDlc>? reply = [first];
+        lookup.ListFetcher = _ => { calls++; return Task.FromResult<IReadOnlyList<StoreDlc>?>(reply); };
+        Equal(1, (await lookup.ListAsync(7, "Steam"))!.Count);
+        clock += TimeSpan.FromHours(23);
+        reply = [first, new StoreDlc(2, "Second DLC", null)];
+        Equal(1, (await lookup.ListAsync(7, "Steam"))!.Count);   // still inside the day: no call
+        Equal(1, calls);
+        clock += TimeSpan.FromHours(2);
+        Equal(2, (await lookup.ListAsync(7, "Steam"))!.Count);   // a day old: asked again
+        Equal(2, calls);
+        clock += TimeSpan.FromHours(25);
+        reply = null;
+        Equal(2, (await lookup.ListAsync(7, "Steam"))!.Count);   // no answer: the old list
+        Equal(3, calls);
     }
 
     // 0.54.52 — the DLC sorter's Xbox stage, the cache half. The records said the Xbox batch
