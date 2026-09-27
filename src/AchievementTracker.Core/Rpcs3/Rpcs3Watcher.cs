@@ -50,6 +50,23 @@ public sealed class Rpcs3Watcher : IAsyncDisposable
     internal const int ReadsWithoutGameToStop = 2;
 
     private int _readsWithoutGame;
+
+    // Reads of trophy files, one at a time, and every one of them known to DisposeAsync
+    // (27 September 2026, found chasing the RPCS3 check's flake). A read takes the file as it is
+    // at that moment and then SAVES it ("the files are the truth": it overwrites). Two reads could
+    // overlap (the file watcher and the sweep, or the check's own trigger), and a disposed watcher's
+    // read could still be running when its replacement had started. Either way an OLDER read could
+    // commit after a newer one: the trophy went back to unearned, and the next read announced it
+    // AGAIN; or an old read marked it earned first, and the real one then announced nothing.
+    private readonly SemaphoreSlim _readGate = new(1, 1);
+    private readonly HashSet<Task> _reads = [];
+
+    /// <summary>
+    /// The one read of one set: parse the files, save, report what is newly earned. A seam so a
+    /// check can make a read slow on purpose; production never replaces it.
+    /// </summary>
+    internal Func<CacheDb, string, string, IReadOnlyList<Rpcs3NewUnlock>?> ReadOne { get; set; } = Rpcs3LibrarySync.RunOne;
+
     private FileSystemWatcher? _files;
     private Task? _sweep;
     private Task? _presenceLoop;
@@ -290,6 +307,8 @@ public sealed class Rpcs3Watcher : IAsyncDisposable
     /// </summary>
     internal void Schedule(string setFolder)
     {
+        // A file event queued before the watcher was disposed must not start a read after it.
+        if (_stop.IsCancellationRequested) return;
         var name = Path.GetFileName(setFolder);
         if (name.Length == 0 || name.StartsWith('_')) return;
         int generation;
@@ -299,11 +318,12 @@ public sealed class Rpcs3Watcher : IAsyncDisposable
             generation = current + 1;
             _pendingGeneration[name] = generation;
         }
-        _ = Task.Run(async () =>
+        var token = _stop.Token;
+        var read = Task.Run(async () =>
         {
             try
             {
-                await _delay(Settle, _stop.Token).ConfigureAwait(false);
+                await _delay(Settle, token).ConfigureAwait(false);
                 lock (_gate)
                 {
                     if (_pendingGeneration.GetValueOrDefault(name) != generation) return;
@@ -315,17 +335,34 @@ public sealed class Rpcs3Watcher : IAsyncDisposable
             {
             }
         });
+        lock (_reads) _reads.Add(read);
+        _ = read.ContinueWith(done => { lock (_reads) _reads.Remove(done); },
+            CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }
 
     private void ReadSet(string setFolder)
     {
+        _readGate.Wait();
+        try
+        {
+            ReadSetInOrder(setFolder);
+        }
+        finally
+        {
+            _readGate.Release();
+        }
+    }
+
+    private void ReadSetInOrder(string setFolder)
+    {
+        // Checked again inside the gate: a read that waited for another may find the watcher gone.
         if (_stop.IsCancellationRequested) return;
         try
         {
             var name = Path.GetFileName(setFolder);
             var userFile = Path.Combine(setFolder, Rpcs3TrophyReader.UserFileName);
             var written = File.Exists(userFile) ? File.GetLastWriteTimeUtc(userFile) : DateTime.MinValue;
-            var unlocks = Rpcs3LibrarySync.RunOne(_cache, _profile, setFolder);
+            var unlocks = ReadOne(_cache, _profile, setFolder);
             // Null = not readable right now (RPCS3 midway through a write). The write time is
             // deliberately NOT recorded, so the next event or the next sweep tries again.
             if (unlocks is null) return;
@@ -409,6 +446,12 @@ public sealed class Rpcs3Watcher : IAsyncDisposable
             try { await loop.ConfigureAwait(false); }
             catch (OperationCanceledException) { }
         }
+        // Every read this watcher started ends before it is gone: one already saving finishes,
+        // one not yet started sees the stop and does nothing, so nothing of ours lands after the
+        // replacement watcher's rescan.
+        Task[] reads;
+        lock (_reads) reads = [.. _reads];
+        await Task.WhenAll(reads).ConfigureAwait(false);
         _stop.Dispose();
     }
 }

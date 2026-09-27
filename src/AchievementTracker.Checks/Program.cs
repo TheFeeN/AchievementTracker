@@ -29,7 +29,7 @@ internal static partial class Program
     {
         // The rehearsal mode must keep the REAL AppPaths so its refuse-the-live-cache guard
         // compares against the genuine path; it never runs checks.
-        if (args.Length > 0) return RunCacheMigrationRehearsal(args);
+        if (args.Length > 0 && args[0] != "--only") return RunCacheMigrationRehearsal(args);
 
         // Owner-data quarantine (21 July 2026 incident): every AppPaths-derived location —
         // settings.json included — is redirected for the whole runner process BEFORE any
@@ -475,6 +475,7 @@ internal static partial class Program
             ("A sign-in launch whose start-up fails shows the window and the normal error dialog instead of sitting silent in the tray", CheckFailedTrayStartSurfacesAsync),
             ("Restore backup exits the app for real, even with Close to tray on, so the restore applies", CheckRestoreBackupExitsForRealAsync),
             ("RPCS3 on a folder not readable yet keeps looking every minute, and any rescan that finds it starts tracking, once", CheckRpcs3WaitsForItsFolderAsync),
+            ("RPCS3 trophy reads run one at a time, and a stopped watcher finishes its reads before it is gone, so an older read never overwrites a newer one", CheckRpcs3ReadsInOrderAsync),
             ("Re-saving an unchanged credential keeps its stored bytes, so a Save that only re-applies the boxes changes nothing", CheckUnchangedCredentialKeepsItsBytesAsync),
             ("Xbox progress reads the requirement's rule: a par time is lower-is-better and a many-part achievement counts parts met", CheckXboxProgressRuleAsync),
             ("The recap card's all-time tiles shrink to fit rather than run off the card", CheckRecapCardTilesFitAsync),
@@ -577,6 +578,38 @@ internal static partial class Program
             ("The Mythic surfaces read the server's group only: the row star, the header's second bar, the Required for Mythic filter, the toast rule, and a fresh report re-applies to both", CheckXboxMythicSurfacesAsync),
             ("A Mythic toast is withheld when achievements were added since the group was fetched, so a grown base game cannot announce early", CheckXboxMythicStaleMembershipAsync),
         };
+
+        // One check (or a few) by name, optionally many times over (27 September 2026): chasing a
+        // flake by re-running the whole suite cost minutes a try. Same quarantine as a full run.
+        //   dotnet AchievementTracker.Checks.dll --only "RPCS3 notices" --repeat 50
+        if (args is ["--only", var only, ..])
+        {
+            var repeat = args is [_, _, "--repeat", var times] && int.TryParse(times, out var r) && r > 0 ? r : 1;
+            var chosen = checks.Where(c => c.Name.Contains(only, StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (chosen.Length == 0)
+            {
+                Console.Error.WriteLine($"No check name contains \"{only}\".");
+                return 2;
+            }
+            var failures = 0;
+            for (var round = 1; round <= repeat; round++)
+            {
+                foreach (var check in chosen)
+                {
+                    try
+                    {
+                        await check.Run();
+                    }
+                    catch (Exception ex)
+                    {
+                        failures++;
+                        Console.Error.WriteLine($"FAIL  #{round} {check.Name}: {ex.Message}");
+                    }
+                }
+            }
+            Console.WriteLine($"{(repeat * chosen.Length) - failures}/{repeat * chosen.Length} runs passed ({chosen.Length} check(s) x {repeat}).");
+            return failures == 0 ? 0 : 1;
+        }
 
         foreach (var check in checks)
         {
@@ -23750,6 +23783,81 @@ internal static partial class Program
             TryDeleteDirectory(dir);
         }
     });
+
+    // 0.55.65 — the RPCS3 check's long-standing "flake" was a real race (found 27 September 2026
+    // with --only/--repeat: 24 of 40 runs failed alone). A read takes the trophy file as it is and
+    // then OVERWRITES the stored set with it. Reads could overlap within one watcher, and a disposed
+    // watcher's read could still be saving after its replacement started, so an OLDER read could
+    // commit after a newer one: the trophy went back to unearned and was announced twice, or was
+    // marked earned by the old read and never announced. Reads now run one at a time, and a
+    // watcher's dispose waits for every read it started. A slow read is made on purpose here.
+    private static async Task CheckRpcs3ReadsInOrderAsync()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var cache = new CacheDb(Path.Combine(dir, "cache.db"));
+            var install = Path.Combine(dir, "rpcs3");
+            var root = Rpcs3Install.TrophyRoot(install, "00000001");
+            static Task Immediate(TimeSpan _, CancellationToken ct) =>
+                ct.IsCancellationRequested ? Task.FromCanceled(ct) : Task.CompletedTask;
+
+            var inside = 0;
+            var most = 0;
+            var calls = 0;
+            var entered = new SemaphoreSlim(0);
+            var release = new ManualResetEventSlim(false);
+            var watcher = new Rpcs3Watcher(cache, install, "00000001", Immediate, static () => null)
+            {
+                ReadOne = (_, _, _) =>
+                {
+                    var now = Interlocked.Increment(ref inside);
+                    InterlockedMax(ref most, now);
+                    Interlocked.Increment(ref calls);
+                    entered.Release();
+                    release.Wait(TimeSpan.FromSeconds(10));
+                    Interlocked.Decrement(ref inside);
+                    return [];
+                },
+            };
+
+            // Two sets at once: the second read waits for the first rather than overlapping it.
+            watcher.Schedule(Path.Combine(root, "NPWR00001_00"));
+            True(await entered.WaitAsync(TimeSpan.FromSeconds(10)));
+            watcher.Schedule(Path.Combine(root, "NPWR00002_00"));
+            True(!await entered.WaitAsync(TimeSpan.FromMilliseconds(300)));   // not while the first runs
+            release.Set();
+            True(await entered.WaitAsync(TimeSpan.FromSeconds(10)));
+            await WaitUntilAsync(() => Volatile.Read(ref inside) == 0);
+            Equal(1, Volatile.Read(ref most));
+
+            // A dispose waits for a read already under way, and nothing reads after it.
+            release.Reset();
+            watcher.Schedule(Path.Combine(root, "NPWR00003_00"));
+            True(await entered.WaitAsync(TimeSpan.FromSeconds(10)));
+            var disposing = watcher.DisposeAsync().AsTask();
+            await Task.Delay(300);
+            True(!disposing.IsCompleted);                                     // still saving: it waits
+            release.Set();
+            await disposing.WaitAsync(TimeSpan.FromSeconds(10));
+            var before = Volatile.Read(ref calls);
+            watcher.Schedule(Path.Combine(root, "NPWR00004_00"));
+            await Task.Delay(200);
+            Equal(before, Volatile.Read(ref calls));
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            TryDeleteDirectory(dir);
+        }
+
+        static void InterlockedMax(ref int target, int value)
+        {
+            int seen;
+            do { seen = Volatile.Read(ref target); } while (value > seen && Interlocked.CompareExchange(ref target, value, seen) != seen);
+        }
+    }
 
     // 0.55.62 — code review M21: "Restore backup" stages the restore for the next start and
     // closes the app, but a plain Window.Close() is exactly what Close to tray turns into a hide,

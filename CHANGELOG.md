@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.64`, 27 September 2026.**
+**Latest build: `0.55.65`, 27 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,14 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.65`) **RPCS3 trophies are announced exactly once**
+
+  In a rare timing, for example saving Settings just as RPCS3 wrote a trophy, the app
+  could read RPCS3's trophy file twice, overlapping, and store the older copy last. The
+  trophy was then either announced twice or saved with no pop-up at all. Trophy reads now
+  happen one at a time, and the app finishes any read in progress before it restarts
+  RPCS3 tracking.
 
 - (`0.55.64`) **Clicking RPCS3's own window no longer ends your session**
 
