@@ -615,7 +615,29 @@ public partial class MainWindow : Window
     internal void StartInTray(TimeSpan delay = default)
     {
         new System.Windows.Interop.WindowInteropHelper(this).EnsureHandle();
-        _ = StartInTrayAsync(delay);
+        RunAndSurfaceFailure(() => StartInTrayAsync(delay), ShowFromTray);
+    }
+
+    /// <summary>
+    /// Code review M20, owner decision D17 (A). The tray start's task used to be discarded, so
+    /// a start-up that threw (a cache this build refuses, a folder it cannot write) left a tray
+    /// icon doing nothing and told nobody. An ordinary launch runs the same start-up from an
+    /// async-void Loaded handler, whose exception reaches the dispatcher's fatal dialog. This
+    /// does the same, <c>async void</c> on purpose: the window is shown first, then the
+    /// exception is rethrown onto the dispatcher, so the user gets the very dialog a normal
+    /// launch shows.
+    /// </summary>
+    internal static async void RunAndSurfaceFailure(Func<Task> start, Action showWindow)
+    {
+        try
+        {
+            await start();
+        }
+        catch
+        {
+            showWindow();
+            throw;
+        }
     }
 
     /// <summary>

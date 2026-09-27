@@ -471,6 +471,7 @@ internal static partial class Program
             ("A Save that changed only app settings keeps the platforms as they were, and any platform field still reconfigures", CheckAppOnlySettingsSaveKeepsPlatformsAsync),
             ("The cache opens once, off the UI thread, and a settings reload keeps it while still adopting a legacy Steam cache", CheckSettingsReloadKeepsTheOpenCacheAsync),
             ("A settings save that hits a locked file keeps the panel open with its edits instead of closing the app", CheckLockedSettingsSaveKeepsThePanelOpenAsync),
+            ("A sign-in launch whose start-up fails shows the window and the normal error dialog instead of sitting silent in the tray", CheckFailedTrayStartSurfacesAsync),
             ("Re-saving an unchanged credential keeps its stored bytes, so a Save that only re-applies the boxes changes nothing", CheckUnchangedCredentialKeepsItsBytesAsync),
             ("Xbox progress reads the requirement's rule: a par time is lower-is-better and a many-part achievement counts parts met", CheckXboxProgressRuleAsync),
             ("The recap card's all-time tiles shrink to fit rather than run off the card", CheckRecapCardTilesFitAsync),
@@ -23457,6 +23458,55 @@ internal static partial class Program
         True(main.Contains("await ReloadAfterSettingsChangeAsync();", StringComparison.Ordinal));
         True(main.Contains("Xbox.AdoptSettings(settings);", StringComparison.Ordinal));
         True(main.Contains("Psn.AdoptSettings(settings);", StringComparison.Ordinal));
+    });
+
+    // 0.55.55 — code review M20, owner decision D17 (A): a Start-with-Windows launch discarded its
+    // start-up task, so a start-up that threw left a tray icon doing nothing, silently. It now
+    // shows the window and rethrows onto the dispatcher, the path an ordinary launch's Loaded
+    // handler takes to the fatal dialog.
+    private static Task CheckFailedTrayStartSurfacesAsync() => RunOnDispatcherAsync(async () =>
+    {
+        var dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+        var events = new List<string>();
+        Exception? surfaced = null;
+        void Capture(object? _, System.Windows.Threading.DispatcherUnhandledExceptionEventArgs e)
+        {
+            surfaced = e.Exception;
+            events.Add("dispatcher");
+            e.Handled = true;
+        }
+        dispatcher.UnhandledException += Capture;
+        try
+        {
+            AchievementTracker.App.MainWindow.RunAndSurfaceFailure(async () =>
+            {
+                await Task.Yield();
+                throw new InvalidOperationException("the cache refused this build");
+            }, () => events.Add("shown"));
+            await WaitForConditionAsync(() => surfaced is not null, "the start-up failure on the dispatcher");
+            Equal("the cache refused this build", surfaced!.Message);
+            True(events.SequenceEqual(["shown", "dispatcher"]));   // the window first, then the dialog
+
+            // A start-up that works shows nothing and raises nothing.
+            events.Clear();
+            var done = new TaskCompletionSource();
+            AchievementTracker.App.MainWindow.RunAndSurfaceFailure(async () =>
+            {
+                await Task.Yield();
+                done.SetResult();
+            }, () => events.Add("shown"));
+            await done.Task;
+            await Task.Delay(50);
+            Equal(0, events.Count);
+        }
+        finally
+        {
+            dispatcher.UnhandledException -= Capture;
+        }
+
+        var window = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App", "MainWindow.xaml.cs"));
+        True(window.Contains("RunAndSurfaceFailure(() => StartInTrayAsync(delay), ShowFromTray);", StringComparison.Ordinal));
+        True(!window.Contains("_ = StartInTrayAsync(", StringComparison.Ordinal));
     });
 
     // 0.55.53 — code review M23, owner decision D18: every Settings handler called
