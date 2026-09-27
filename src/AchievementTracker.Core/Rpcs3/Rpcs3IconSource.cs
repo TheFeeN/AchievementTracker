@@ -23,6 +23,36 @@ public static partial class Rpcs3IconSource
     public static bool IsLocal(string? url) =>
         url is not null && url.StartsWith(Scheme, StringComparison.Ordinal);
 
+    private static string? _allowedRoot;
+
+    /// <summary>
+    /// The configured profile's trophy folder, the only folder whose sets' icons may be read, or
+    /// null (nothing may) while RPCS3 is not set up. Code review M9 (0.55.61, security): the name
+    /// checks alone let <c>\\host\share\trophy\NPWR00000_00\TROP000.PNG</c> through, and opening a
+    /// UNC path makes Windows connect to that server and offer the user's Windows credentials.
+    /// </summary>
+    public static string? AllowedRoot => Volatile.Read(ref _allowedRoot);
+
+    /// <summary>Points <see cref="AllowedRoot"/> at the settings' RPCS3 profile; fail-soft.</summary>
+    public static void Configure(Storage.AppSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        string? root = null;
+        if (settings.Rpcs3Folder is { Length: > 0 } folder && Rpcs3Install.HistoryProfile(settings) is { } profile)
+        {
+            try
+            {
+                root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Rpcs3Install.TrophyRoot(folder, profile)));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                or ArgumentException or NotSupportedException)
+            {
+                root = null;
+            }
+        }
+        Volatile.Write(ref _allowedRoot, root);
+    }
+
     /// <summary>The icon's bytes, or null for anything that is not exactly a trophy icon.</summary>
     public static byte[]? TryRead(string? url, int maxBytes)
     {
@@ -39,6 +69,12 @@ public static partial class Rpcs3IconSource
             if (!IconFileName().IsMatch(Path.GetFileName(full))) return null;
             if (!SetFolderName().IsMatch(Path.GetFileName(setFolder))) return null;
             if (!string.Equals(Path.GetFileName(trophyFolder), "trophy", StringComparison.OrdinalIgnoreCase)) return null;
+            // M9: and it is THE configured trophy folder, decided before anything is opened.
+            if (AllowedRoot is not { } allowed
+                || !string.Equals(Path.TrimEndingDirectorySeparator(trophyFolder), allowed, StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
 
             using var stream = new FileStream(
                 full, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);

@@ -227,6 +227,7 @@ public partial class Rpcs3ViewModel : ObservableObject, IContentGroupSummarySour
     private async Task ConfigureAsync(AppSettings settings)
     {
         _settings = settings;
+        Rpcs3IconSource.Configure(settings); // the one folder icons may be read from (M9)
         HideInactiveGames = settings.Rpcs3HideInactiveGames;
         foreach (var row in Achievements) row.ShowHiddenName = settings.Rpcs3ShowHiddenNames;
         // Set before the first await, like every platform's initializer: startup settles the

@@ -21282,6 +21282,20 @@ internal static partial class Program
             var trophyIcon = Rpcs3IconSource.ToUrl(Path.Combine(setFolder, "TROP002.PNG"))!;
             True(trophyIcon.StartsWith("rpcs3-icon:", StringComparison.Ordinal));
             True(Rpcs3IconSource.ToUrl(null) is null && Rpcs3IconSource.ToUrl(" ") is null);
+            // 0.55.61 (review M9, security): and only inside the CONFIGURED profile's trophy folder.
+            // Not set up: nothing is read. A trophy-shaped tree anywhere else, and a UNC path
+            // (opening one offers the user's Windows credentials to that server), never are.
+            Rpcs3IconSource.Configure(new AppSettings());
+            True(Rpcs3IconSource.AllowedRoot is null);
+            True(Rpcs3IconSource.TryRead(trophyIcon, 1024) is null);
+            Rpcs3IconSource.Configure(new AppSettings { Rpcs3Folder = install, Rpcs3Profile = "00000001" });
+            Equal(Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)), Rpcs3IconSource.AllowedRoot);
+            var elsewhere = Path.Combine(dir, "elsewhere", "trophy", "NPWR00501_00");
+            Directory.CreateDirectory(elsewhere);
+            File.WriteAllBytes(Path.Combine(elsewhere, "TROP002.PNG"), [7]);
+            True(Rpcs3IconSource.TryRead(Rpcs3IconSource.ToUrl(Path.Combine(elsewhere, "TROP002.PNG")), 1024) is null);
+            True(Rpcs3IconSource.TryRead(@"rpcs3-icon:\\host\share\trophy\NPWR00000_00\TROP000.PNG", 1024) is null);
+            True(Rpcs3IconSource.TryRead(@"rpcs3-icon:\\?\UNC\host\share\trophy\NPWR00000_00\TROP000.PNG", 1024) is null);
             True(Rpcs3IconSource.TryRead(trophyIcon, 1024)!.SequenceEqual(new byte[] { 4, 5, 6 }));
             True(Rpcs3IconSource.TryRead(Rpcs3IconSource.ToUrl(Path.Combine(setFolder, "ICON0.PNG")), 1024) is not null);
             True(Rpcs3IconSource.TryRead(trophyIcon, 2) is null);                                                  // over the size bound

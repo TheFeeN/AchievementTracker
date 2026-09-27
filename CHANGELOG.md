@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.60`, 27 September 2026.**
+**Latest build: `0.55.61`, 27 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,13 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.61`) **RPCS3 trophy pictures are read only from your RPCS3 folder**
+
+  A safety tightening. The app reads RPCS3's trophy pictures straight from disk, and it
+  now reads them only from the RPCS3 folder you chose in Settings. Before, a picture path
+  pointing at a network location would also have been opened, which could make Windows
+  offer your sign-in to that computer. Nothing is known to have sent such a path.
 
 - (`0.55.60`) **Recap cards use your local time**
 

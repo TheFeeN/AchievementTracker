@@ -527,6 +527,8 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         // which everything reachable handles), never half-loaded.
         var cache = await OpenCacheAsync(settings.SteamId64);
         _settings = settings;
+        // Before the restored recap cards below: an RPCS3 card's art is a local icon (M9).
+        Rpcs3IconSource.Configure(settings);
         // CR-19 (audit finding #5): App.OnStartup already loaded settings once, to apply the theme
         // before any window exists, and that call discards its warning. Because a restore REPAIRS
         // settings.json in place, this second load then finds a readable file and reports nothing —
