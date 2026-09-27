@@ -19195,6 +19195,18 @@ internal static partial class Program
         var soundtrack = new DlcSortCandidate(492140, "Dead by Daylight - Original Soundtrack", new DateTimeOffset(2016, 6, 14, 0, 0, 0, TimeSpan.Zero), null);
         var candidates = new[] { lullaby, soundtrack, jason, chorus };
 
+        // STM-19 (code review 26 September 2026): a big game (300 rows, 40 DLC) builds each word's
+        // matcher once per plan, not once per row x DLC x word (which here would be tens of
+        // thousands, on the UI thread). Break: build the matcher inside every call again.
+        var bigRows = Enumerable.Range(0, 300)
+            .Select(i => new DlcSortRow($"r{i}", $"Row {i} of the Huntress", $"Escape with character {i}")).ToArray();
+        var bigDlc = Enumerable.Range(0, 40)
+            .Select(i => new DlcSortCandidate((uint)(1000 + i), $"Dead by Daylight: Chapter Zeta{i}", null,
+                $"A new Killer named Omega{i} and a Survivor named Sigma{i}.")).ToArray();
+        var builtBefore = DlcSorter.WordMatchersBuiltForChecks;
+        DlcSorter.Plan(bigRows, bigDlc, "Dead by Daylight", null, null);
+        True(DlcSorter.WordMatchersBuiltForChecks - builtBefore <= 200);
+
         // Rule 1: a fresh batch, one DLC in the window → every row, whatever its name says.
         var fresh = new[]
         {

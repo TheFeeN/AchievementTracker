@@ -249,6 +249,19 @@ public static partial class DlcSorter
         // Rule 2: distinctive words, for every row the window did not claim.
         var tokens = DistinctiveTokens(ordered, gameName);
         var unsorted = new List<string>();
+        // STM-19 (code review 26 September 2026): each word's matcher is built once per plan. The
+        // loop is rows x candidates x words, and a pattern made per call defeated the regex cache
+        // (15 entries), so a big game built tens of thousands of regexes on the UI thread.
+        var matchers = new Dictionary<string, Regex>(StringComparer.Ordinal);
+        bool ContainsWord(string text, string word)
+        {
+            if (!matchers.TryGetValue(word, out var matcher))
+            {
+                matchers[word] = matcher = WordMatcher(word);
+                Interlocked.Increment(ref _wordMatchersBuilt);
+            }
+            return matcher.IsMatch(text);
+        }
         foreach (var row in byName)
         {
             var text = row.Name + " " + row.Description;
@@ -336,9 +349,14 @@ public static partial class DlcSorter
     private static IEnumerable<string> Words(string text) =>
         WordPattern().Matches(text).Select(m => m.Value);
 
-    private static bool ContainsWord(string text, string word) =>
-        Regex.IsMatch(text, $@"(?<![\p{{L}}\p{{N}}]){Regex.Escape(word)}(?![\p{{L}}\p{{N}}])",
+    private static Regex WordMatcher(string word) =>
+        new($@"(?<![\p{{L}}\p{{N}}]){Regex.Escape(word)}(?![\p{{L}}\p{{N}}])",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static int _wordMatchersBuilt;
+
+    /// <summary>Test seam (STM-19): how many word matchers the plans have built.</summary>
+    internal static int WordMatchersBuiltForChecks => Volatile.Read(ref _wordMatchersBuilt);
 
     private static string DateText(DateTimeOffset? at) =>
         at is { } d ? d.ToString("d MMM yyyy", CultureInfo.InvariantCulture) : "an unknown date";

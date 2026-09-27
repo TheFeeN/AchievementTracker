@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.72`, 27 September 2026.**
+**Latest build: `0.55.73`, 27 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,12 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.73`) **The DLC sorter opens faster on big games**
+
+  Working out which DLC each achievement belongs to repeated the same expensive step
+  thousands of times on games with many DLC, which could freeze the app for a few seconds
+  before the sorter appeared. The step is now done once per word.
 
 - (`0.55.72`) **The DLC sorter learns of new DLC while the app stays open**
 
