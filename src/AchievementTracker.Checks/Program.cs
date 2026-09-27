@@ -4504,8 +4504,8 @@ internal static partial class Program
         static SessionCardData Named(string name, string platform = "Steam", string? label = null,
             int unlocks = 4) =>
             new(new SessionRecap(platform, name,
-                    new DateTimeOffset(2026, 8, 2, 19, 0, 0, TimeSpan.Zero),
-                    new DateTimeOffset(2026, 8, 2, 21, 14, 0, TimeSpan.Zero),
+                    Local(2026, 8, 2, 19, 0),
+                    Local(2026, 8, 2, 21, 14),
                     unlocks, null, 0, 0),
                 "TheFeeN_", new SessionCardLifetime(1, 2, null, null, null, null), null, false)
             { PlatformLabel = label };
@@ -4531,7 +4531,7 @@ internal static partial class Program
             {
                 Recap = Named("Halo").Recap with
                 {
-                    EndedAt = new DateTimeOffset(2026, 8, 3, 0, 0, 0, TimeSpan.Zero),
+                    EndedAt = Local(2026, 8, 3, 0, 0),
                 },
             }));
         // The dot in the time must not become the extension: .png comes from the LAST dot.
@@ -4553,7 +4553,24 @@ internal static partial class Program
         var invalid = Path.GetInvalidFileNameChars();
         foreach (var name in new[] { "Idle Slayer", "Borderlands® 3", "NieR:Automata™", "★☆★", "a/b\\c*?" })
             True(SessionCardText.FileName(Named(name)).IndexOfAny(invalid) < 0);
+
+        // 0.55.60 (review M6): a stored card comes back from SQLite at +00:00. Its name and its
+        // date line are the owner's LOCAL time, not UTC (in UK summer time the UTC form is an
+        // hour behind, and 23:30 UTC is the NEXT day). Where the machine's zone is UTC this
+        // leg cannot tell the difference, so the last assert runs only where it can.
+        var stored = new DateTimeOffset(2026, 8, 1, 23, 30, 0, TimeSpan.Zero);
+        var fromStore = Named("Halo") with { Recap = Named("Halo").Recap with { EndedAt = stored } };
+        var local = stored.ToLocalTime();
+        Equal($"Halo - Steam - 4Ach - {local:HH.mm dd_MM_yyyy}.png", SessionCardText.FileName(fromStore));
+        True(SessionCardText.Attribution(fromStore).EndsWith(
+            local.ToString("d MMMM yyyy", CultureInfo.CurrentCulture), StringComparison.Ordinal));
+        Equal(local.ToString("d MMMM yyyy", CultureInfo.CurrentCulture), SessionCardText.DateText(stored));
+        if (local.Offset != TimeSpan.Zero)
+            True(SessionCardText.FileName(fromStore) != "Halo - Steam - 4Ach - 23.30 01_08_2026.png");
         return Task.CompletedTask;
+
+        static DateTimeOffset Local(int year, int month, int day, int hour, int minute) =>
+            new(new DateTime(year, month, day, hour, minute, 0, DateTimeKind.Local));
     }
 
     // The exported card shows the game's LIFETIME figures, so it has to find the library row

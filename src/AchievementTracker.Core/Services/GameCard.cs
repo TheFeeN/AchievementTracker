@@ -235,6 +235,6 @@ public static class GameCardText
         if (name.Length == 0) name = "Game";
         var platform = SessionCardText.Clean(data.PlatformText);
         return string.Create(CultureInfo.InvariantCulture,
-            $"{name} - {platform} - recap - {data.GeneratedAt:dd_MM_yyyy}.png");
+            $"{name} - {platform} - recap - {data.GeneratedAt.ToLocalTime():dd_MM_yyyy}.png");
     }
 }

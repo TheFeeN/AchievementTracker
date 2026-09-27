@@ -348,7 +348,7 @@ public static class SessionCardText
         parts.Add(string.IsNullOrWhiteSpace(data.PlatformLabel)
             ? data.Recap.Platform
             : data.PlatformLabel.Trim());
-        parts.Add(data.Recap.EndedAt.ToString("d MMMM yyyy", CultureInfo.CurrentCulture));
+        parts.Add(DateText(data.Recap.EndedAt));
         return string.Join(" · ", parts);
     }
 
@@ -444,15 +444,20 @@ public static class SessionCardText
     }
 
     /// <summary>"3 March 2024" — the card's date style, shared by every dated line (0.54.37).</summary>
+    /// <remarks>
+    /// In LOCAL time (code review M6, 0.55.60): stored times come back from SQLite at +00:00,
+    /// so formatting them as they are put every stored card an hour behind in UK summer time,
+    /// and a late-evening session on the next day's date.
+    /// </remarks>
     public static string DateText(DateTimeOffset at) =>
-        at.ToString("d MMMM yyyy", CultureInfo.CurrentCulture);
+        at.ToLocalTime().ToString("d MMMM yyyy", CultureInfo.CurrentCulture);
 
     /// <summary>"first unlock 12 March 2024", or null when no dated unlock is stored.</summary>
     public static string? FirstUnlockText(SessionCardLifetime lifetime)
     {
         ArgumentNullException.ThrowIfNull(lifetime);
         return lifetime.FirstUnlockAt is { } at
-            ? $"First unlock {at.ToString("d MMMM yyyy", CultureInfo.CurrentCulture)}"
+            ? $"First unlock {DateText(at)}"
             : null;
     }
 
@@ -644,7 +649,7 @@ public static class SessionCardText
             : data.PlatformLabel);
         var unit = PlatformTerms.SaysTrophy(data.Recap.Platform) ? "Tph" : "Ach";
         return string.Create(CultureInfo.InvariantCulture,
-            $"{name} - {platform} - {data.Recap.UnlocksEarned}{unit} - {data.Recap.EndedAt:HH.mm dd_MM_yyyy}.png");
+            $"{name} - {platform} - {data.Recap.UnlocksEarned}{unit} - {data.Recap.EndedAt.ToLocalTime():HH.mm dd_MM_yyyy}.png");
     }
 
     /// <summary>
