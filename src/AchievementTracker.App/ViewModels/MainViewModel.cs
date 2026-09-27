@@ -496,18 +496,44 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     /// </summary>
     internal bool SettingsLoaded => !ReferenceEquals(_settings, _unloadedSettings);
 
+    /// <summary>
+    /// The one place the app constructs its cache. A seam so a check can see which thread opens
+    /// it and how often (STM-09); production never replaces it.
+    /// </summary>
+    internal Func<string?, CacheDb> CacheFactory { get; set; } =
+        static steamAccountId => new CacheDb(AppPaths.CacheDbPath, steamAccountId);
+
+    /// <summary>
+    /// Opens the cache on a worker thread (code review STM-09 + STO-10): the initializer's
+    /// integrity checks and verified backup copy are whole-file reads and writes. A refusal
+    /// (a newer schema, a folder that cannot be written) still surfaces through the await.
+    /// </summary>
+    private async Task<CacheDb> OpenCacheAsync(string? steamAccountId)
+    {
+        var cache = await Task.Run(() => CacheFactory(steamAccountId));
+        cache.ContentBatchCreated += OnContentBatchCreated;
+        return cache;
+    }
+
     public async Task InitializeAsync()
     {
         _foregroundLoad.CancelCurrent();
-        _settings = SettingsStore.Load(out var settingsWarning);
+        var settings = SettingsStore.Load(out var settingsWarning);
+        // Code review STM-09 + STO-10 (27 September 2026): opening the cache runs two
+        // quick_checks and a verified backup copy, 300 to 550 ms on the owner's 23 MB cache, and
+        // it ran on the UI thread before anything painted. It opens on a worker now. The real
+        // settings and the cache are assigned together AFTER the wait, so for its length the view
+        // model is in the state it already had before InitializeAsync (the start-up delay's state,
+        // which everything reachable handles), never half-loaded.
+        var cache = await OpenCacheAsync(settings.SteamId64);
+        _settings = settings;
         // CR-19 (audit finding #5): App.OnStartup already loaded settings once, to apply the theme
         // before any window exists, and that call discards its warning. Because a restore REPAIRS
         // settings.json in place, this second load then finds a readable file and reports nothing —
         // so the "settings recovered" MessageBox could never fire. Fall back to the warning the
         // earlier load left behind.
         SettingsLoadWarning = settingsWarning ?? SettingsStore.TakeRememberedWarning();
-        _cache = new CacheDb(AppPaths.CacheDbPath, _settings.SteamId64);
-        _cache.ContentBatchCreated += OnContentBatchCreated;
+        _cache = cache;
         CacheLoadWarning = _cache.RecoveryWarning;
         ShowOnlyAchievementGames = _settings.SteamShowOnlyAchievementGames;
         HideInactiveGames = _settings.SteamHideInactiveGames;
@@ -1100,7 +1126,8 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     [RelayCommand]
     private async Task StartOnboarding()
     {
-        if (WelcomeHost is not { } host) return;
+        // Not while start-up is still reading the files (see OpenSettings).
+        if (!SettingsLoaded || WelcomeHost is not { } host) return;
         await RunWelcomeAsync(host);
     }
 
@@ -1145,7 +1172,10 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     [RelayCommand]
     private async Task OpenSettings()
     {
-        if (SettingsHost is not { } host) return;
+        // STM-09 (0.55.48): the window now answers clicks while start-up opens the cache on a
+        // worker. Until the real settings arrive, the panel would edit the placeholder, and the
+        // settings InitializeAsync assigns a moment later would overwrite what it showed.
+        if (!SettingsLoaded || SettingsHost is not { } host) return;
         // Before the panel exists: it edits this very object in place, so a later snapshot
         // would already carry the Save (0.54.55).
         var settingsBefore = SettingsChange.Snapshot(_settings);
@@ -1201,10 +1231,23 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         }
         _foregroundLoad.CancelCurrent();
         _settings = reloaded;
-        // Re-open storage so a Steam account validated in this settings session
-        // can immediately adopt an unmigrated legacy cache without an app restart.
-        _cache = new CacheDb(AppPaths.CacheDbPath, _settings.SteamId64);
-        _cache.ContentBatchCreated += OnContentBatchCreated;
+        // A Steam account validated in this settings session adopts an unmigrated legacy cache
+        // without an app restart. Until 0.55.48 this RE-OPENED the cache, which re-ran the whole
+        // start-up initializer on the UI thread (two quick_checks and a full verified backup) on
+        // every platform Save, and a recovery there would have replaced the file under the
+        // instance Xbox and PlayStation still hold, its warning read by nobody (code review
+        // STM-09 + STO-10). The legacy hand-over is all the re-open was for, so the open cache
+        // runs just that, off the dispatcher; there is one CacheDb for the life of the app.
+        if (_cache is { } openCache)
+        {
+            var account = reloaded.SteamId64;
+            await Task.Run(() => openCache.AdoptLegacySteamCache(account));
+        }
+        else
+        {
+            // Only a view model whose start-up never opened one (the check seams) gets here.
+            _cache = await OpenCacheAsync(reloaded.SteamId64);
+        }
         ShowOnlyAchievementGames = _settings.SteamShowOnlyAchievementGames;
         HideInactiveGames = _settings.SteamHideInactiveGames;
         foreach (var row in Achievements) row.ShowHiddenName = _settings.SteamShowHiddenNames;

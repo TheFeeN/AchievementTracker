@@ -44,6 +44,20 @@ public sealed partial class CacheDb
     }
 
     /// <summary>
+    /// Hands the pre-account legacy Steam tables to <paramref name="steamAccountId"/>, the one
+    /// thing a settings reload used to re-open the whole cache for (code review STM-09 + STO-10,
+    /// 27 September 2026). The re-open re-ran the full initializer on the UI thread: two
+    /// quick_checks and a verified backup copy, 300 to 550 ms on the owner's 23 MB cache, on
+    /// every platform Save. The migration is one-time (a metadata marker), so once done this is
+    /// a single SELECT.
+    /// </summary>
+    public void AdoptLegacySteamCache(string? steamAccountId)
+    {
+        using var connection = Open();
+        CacheDatabaseInitializer.MigrateLegacySteam(connection, steamAccountId);
+    }
+
+    /// <summary>
     /// Closes every pooled SQLite connection so the final WAL checkpoint runs and
     /// the main database file holds the complete state on disk. Must be called at
     /// coordinated shutdown after the last cache user is drained — a process exit

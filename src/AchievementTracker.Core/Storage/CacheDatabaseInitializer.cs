@@ -1343,7 +1343,7 @@ internal static class CacheDatabaseInitializer
 
     [SuppressMessage("Security", "CA2100", Justification =
         "The command text is selected only from the private constant migration statements below; account data is parameterized.")]
-    private static void MigrateLegacySteam(SqliteConnection connection, string? accountId)
+    internal static void MigrateLegacySteam(SqliteConnection connection, string? accountId)
     {
         if (string.IsNullOrWhiteSpace(accountId)) return;
         using (var check = connection.CreateCommand())

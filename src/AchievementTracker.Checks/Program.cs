@@ -468,6 +468,7 @@ internal static partial class Program
             ("A stored recap filed under a presence id moves to its library key only where exactly one row carries its name", CheckRecapKeyMigrationAsync),
             ("A Recap tab refresh builds only the card on screen, and a click builds only the card it shows", CheckRecapRefreshBuildsOnlyTheShownCardAsync),
             ("A Save that changed only app settings keeps the platforms as they were, and any platform field still reconfigures", CheckAppOnlySettingsSaveKeepsPlatformsAsync),
+            ("The cache opens once, off the UI thread, and a settings reload keeps it while still adopting a legacy Steam cache", CheckSettingsReloadKeepsTheOpenCacheAsync),
             ("Re-saving an unchanged credential keeps its stored bytes, so a Save that only re-applies the boxes changes nothing", CheckUnchangedCredentialKeepsItsBytesAsync),
             ("Xbox progress reads the requirement's rule: a par time is lower-is-better and a many-part achievement counts parts met", CheckXboxProgressRuleAsync),
             ("The recap card's all-time tiles shrink to fit rather than run off the card", CheckRecapCardTilesFitAsync),
@@ -14469,7 +14470,8 @@ internal static partial class Program
         True(!body.Contains("UnlockWindowRaise.Raise", StringComparison.Ordinal));
 
         var mainVm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"));
-        Equal(2, mainVm.Split("ContentBatchCreated += OnContentBatchCreated").Length - 1);
+        // One: the cache is opened in one place since 0.55.48 (STM-09).
+        Equal(1, mainVm.Split("ContentBatchCreated += OnContentBatchCreated").Length - 1);
         True(mainVm.Contains("= Views.NotificationWindow.ShowContentBatch;", StringComparison.Ordinal));
         True(File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml.cs"))
             .Contains("ContentBatchViewRequested +=", StringComparison.Ordinal));
@@ -23318,7 +23320,9 @@ internal static partial class Program
     // all of it. His design: "if nothing has been changed on them, then there is no need to have
     // them reconfigure." The safe shape is an ALLOWLIST of app-only fields: a forgotten field costs
     // one needless reconfigure, never a platform on stale settings.
-    private static async Task CheckAppOnlySettingsSaveKeepsPlatformsAsync()
+    // On a dispatcher since 0.55.48, as the real reload always runs: its cache step now awaits a
+    // worker, and the steps after it touch view-model collections.
+    private static Task CheckAppOnlySettingsSaveKeepsPlatformsAsync() => RunOnDispatcherAsync(async () =>
     {
         // Every allowlisted name is a real serialised field (a rename would silently drop one).
         var serialised = JsonDocument.Parse(SettingsChange.Snapshot(new AppSettings()))
@@ -23422,7 +23426,95 @@ internal static partial class Program
         True(main.Contains("await ReloadAfterSettingsChangeAsync();", StringComparison.Ordinal));
         True(main.Contains("Xbox.AdoptSettings(settings);", StringComparison.Ordinal));
         True(main.Contains("Psn.AdoptSettings(settings);", StringComparison.Ordinal));
-    }
+    });
+
+    // 0.55.48 — code review STM-09 + STO-10: opening the cache runs two quick_checks and a
+    // verified backup copy (300 to 550 ms on the owner's 23 MB cache, measured 27 September
+    // 2026), and it ran on the UI thread at start-up and again on EVERY platform Save, where a
+    // re-open's recovery would also replace the file under the instance Xbox and PlayStation hold.
+    // Now: the cache opens on a worker, once; a reload keeps it and only hands the legacy Steam
+    // tables to a newly validated account; Settings and the wizard wait for the real settings.
+    private static Task CheckSettingsReloadKeepsTheOpenCacheAsync() => RunOnDispatcherAsync(async () =>
+    {
+        const string account = "76561198000000077";
+        var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(dir, "cache.db");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            // A legacy (pre-account) Steam row nobody has adopted yet.
+            _ = new CacheDb(path);
+            using (var conn = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path }.ToString()))
+            {
+                conn.Open();
+                using var seed = conn.CreateCommand();
+                seed.CommandText = """
+                    INSERT INTO games(app_id, name, playtime_minutes, last_synced, last_played, ach_unlocked, ach_total)
+                        VALUES (42, 'Legacy game', 12, 100, 99, 1, 1);
+                    """;
+                seed.ExecuteNonQuery();
+            }
+            SqliteConnection.ClearAllPools();
+
+            SettingsStore.Save(new AppSettings());
+            await using var vm = new MainViewModel();
+            vm.Xbox.NowPlayingToastPresenter = static (_, _, _, _) => { };
+            vm.Psn.NowPlayingToastPresenter = static (_, _, _, _) => { };
+            var callerThread = Environment.CurrentManagedThreadId;
+            var opens = new List<int>();
+            vm.CacheFactory = id =>
+            {
+                opens.Add(Environment.CurrentManagedThreadId);
+                return new CacheDb(path, id);
+            };
+
+            // Before the real settings arrive, neither Settings nor the wizard opens: they would
+            // edit the placeholder that start-up is about to replace.
+            var hostCalls = 0;
+            vm.SettingsHost = _ => { hostCalls++; return Task.FromResult(false); };
+            vm.WelcomeHost = (_, _) => { hostCalls++; return Task.FromResult(AchievementTracker.App.Views.WelcomeChoice.Skipped); };
+            await vm.OpenSettingsCommand.ExecuteAsync(null);
+            await vm.StartOnboardingCommand.ExecuteAsync(null);
+            Equal(0, hostCalls);
+
+            // A view model that never opened a cache opens one, on a worker.
+            vm.ConfigureSettingsForChecks(SettingsStore.Load());
+            await vm.ReloadAfterSettingsChangeAsync();
+            Equal(1, opens.Count);
+            True(opens[0] != callerThread);
+
+            // A Steam account validated since: the reload keeps the SAME cache (no second open, so
+            // no integrity pass and no backup copy) and still hands it the legacy rows.
+            SettingsStore.Save(new AppSettings { SteamId64 = account });
+            File.Delete(path + ".bak");
+            await vm.ReloadAfterSettingsChangeAsync();
+            Equal(1, opens.Count);
+            True(!File.Exists(path + ".bak"));
+            using (var conn = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path }.ToString()))
+            {
+                conn.Open();
+                using var read = conn.CreateCommand();
+                read.CommandText = "SELECT name FROM steam_games_v2 WHERE account_id = $a AND app_id = 42";
+                read.Parameters.AddWithValue("$a", account);
+                Equal("Legacy game", read.ExecuteScalar() as string);
+            }
+
+            // The wiring: start-up opens through the same worker path, before it adopts the
+            // settings, and nothing else in the view model constructs a cache.
+            var main = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App",
+                "ViewModels", "MainViewModel.cs"));
+            Equal(1, main.Split("new CacheDb(").Length - 1);
+            var init = main.IndexOf("public async Task InitializeAsync()", StringComparison.Ordinal);
+            var open = main.IndexOf("var cache = await OpenCacheAsync(settings.SteamId64);", init, StringComparison.Ordinal);
+            var adopt = main.IndexOf("_settings = settings;", init, StringComparison.Ordinal);
+            True(init > 0 && open > init && adopt > open);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            DeleteCheckDirectory(dir);
+        }
+    });
 
     // 0.54.56 — owner report 15 September 2026 on the 0.54.55 publish build: "Still slow". The log
     // showed the full reload on both of his Saves and no "platforms kept" note. The panel's Save
