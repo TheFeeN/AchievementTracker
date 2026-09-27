@@ -164,6 +164,170 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.55.48–0.55.65 — the eighteen lines the owner approved at the 0.55.66 publish build
+        // (27 September 2026, "Use these"): the code review's hard and medium tiers and the RPCS3 race.
+        new ReleaseNote(
+            "0.55.65",
+            new DateOnly(2026, 9, 27),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("RPCS3 trophies are now announced exactly once, even if you save Settings while one arrives.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.64",
+            new DateOnly(2026, 9, 27),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("Clicking RPCS3's own window during a game no longer ends the session.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.63",
+            new DateOnly(2026, 9, 27),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("RPCS3 tracking now starts by itself once its drive is ready, checking quietly every minute.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.62",
+            new DateOnly(2026, 9, 27),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("With Close to tray on, Restore backup now closes the app fully so the restore applies.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.61",
+            new DateOnly(2026, 9, 27),
+            Features: [],
+            Fixes: [],
+            Improvements:
+            [
+                new NoteItem("RPCS3 trophy pictures are now read only from the RPCS3 folder you chose in Settings.", InTesting: true),
+            ]),
+        new ReleaseNote(
+            "0.55.60",
+            new DateOnly(2026, 9, 27),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("Recap card dates and exported file names now use your local time instead of UTC.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.59",
+            new DateOnly(2026, 9, 27),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("One refused PlayStation sign-in no longer raises the \"connection expired\" banner; it clears once a sign-in works.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.58",
+            new DateOnly(2026, 9, 27),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("The recap card on screen now updates when its real name and art arrive, so Export saves the right card.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.57",
+            new DateOnly(2026, 9, 27),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("The Changes button now appears the first time you open a game whose achievement list changed.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.56",
+            new DateOnly(2026, 9, 27),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("Updating now replaces only the app's own exe, keeping its name, and never overwrites other files beside it.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.55",
+            new DateOnly(2026, 9, 27),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("If a start with Windows fails, the app now opens and shows the error instead of sitting silently in the tray.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.54",
+            new DateOnly(2026, 9, 27),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("A missing settings file is now restored from its backup automatically, and the app tells you once.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.53",
+            new DateOnly(2026, 9, 27),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("Saving Settings while another program has the file open no longer closes the app; press Save again.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.52",
+            new DateOnly(2026, 9, 27),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("A damaged Steam stats file on this PC can no longer crash the app when that game starts.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.51",
+            new DateOnly(2026, 9, 27),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("Achievements earned while the app was closed no longer pop up, ping or raise the window; they still show in the history.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.50",
+            new DateOnly(2026, 9, 27),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("The \"Mythic\" pop-up no longer fires early when a game update has added achievements.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.49",
+            new DateOnly(2026, 9, 27),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("A Settings save or closing the app can no longer leave the Xbox real-time sign-in needing a reconnect.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.48",
+            new DateOnly(2026, 9, 27),
+            Features: [],
+            Fixes: [],
+            Improvements:
+            [
+                new NoteItem("The app no longer pauses when it starts or when you save a platform setting; the cache check now runs in the background.", InTesting: true),
+            ]),
         // 0.55.34–0.55.46 — the thirteen lines the owner approved at the 0.55.47 publish build
         // (26 September 2026, "Use these"): the STO-20 fix and the code-review fixes.
         new ReleaseNote(
