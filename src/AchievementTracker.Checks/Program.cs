@@ -206,6 +206,7 @@ internal static partial class Program
             ("Disconnecting Steam mid-game clears Now playing and suspends the session", CheckSteamDisconnectClearsNowPlayingAsync),
             ("A database fault in the Steam library or game load is reported, not fatal", CheckSteamStorageFaultIsNotFatalAsync),
             ("A failed Mythic group fetch waits an hour, or the server's Retry-After, before the title is asked again", CheckXboxGroupFetchBacksOffAfterFailureAsync),
+            ("An unlock landing on an open Xbox pane never shrinks the row's total to the pane's rows", CheckXboxOpenPaneKeepsRowTotalAsync),
             ("Platform startup publishes cached state before concurrent live completion", CheckConcurrentStartupAsync),
             ("Settings preferences survive serialization", CheckSettingsSerializationAsync),
             ("Settings save atomically and recover from corruption", CheckSettingsAtomicSaveRecoveryAsync),

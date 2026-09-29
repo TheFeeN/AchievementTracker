@@ -4176,6 +4176,71 @@ internal static partial class Program
     }
 
     /// <summary>
+    /// Code review XBX-07 (29 September 2026). OnStateRefreshed merged the library row
+    /// monotonically, then wrote the open pane's counts over it RAW, so a pane painted from a
+    /// short list (Gears of War 4, 165 of 200 listed) shrank the row's total to the pane's row
+    /// count when an unlock landed. Drives a real pane over a 3-row list for a 5-achievement row.
+    /// Deliberate break: the pane write back to SetCounts(UnlockedCount, TotalCount).
+    /// </summary>
+    private static Task CheckXboxOpenPaneKeepsRowTotalAsync() => RunOnDispatcherAsync(() => WithCacheAsync(async cache =>
+    {
+        const string xuid = "2533274800000007";
+        const string Achv = """
+            {"content":{"achievements":[
+              {"id":"1","serviceConfigId":"scid","name":"One","progressState":"Achieved",
+               "progression":{"timeUnlocked":"2026-09-01T10:00:00Z"},"isSecret":false,
+               "description":"d","lockedDescription":"l","rewards":[{"type":"Gamerscore","value":"10"}]},
+              {"id":"2","serviceConfigId":"scid","name":"Two","progressState":"NotStarted",
+               "progression":{"timeUnlocked":"0001-01-01T00:00:00Z"},"isSecret":false,
+               "description":"d","lockedDescription":"l","rewards":[{"type":"Gamerscore","value":"10"}]},
+              {"id":"3","serviceConfigId":"scid","name":"Three","progressState":"NotStarted",
+               "progression":{"timeUnlocked":"0001-01-01T00:00:00Z"},"isSecret":false,
+               "description":"d","lockedDescription":"l","rewards":[{"type":"Gamerscore","value":"10"}]}
+            ]},"code":200}
+            """;
+        // The /x360/ route is tested FIRST (the 5 Aug 2026 fixture-ordering rule).
+        var handler = new PathRoutedJsonHandler(path =>
+            path.Contains("/x360/", StringComparison.OrdinalIgnoreCase)
+                ? """{"content":{"achievements":[]},"code":200}"""
+                : path.Contains("achievements", StringComparison.OrdinalIgnoreCase) ? Achv
+                : """{"content":{"titles":[]},"code":200}""");
+        var settings = new AppSettings { XboxXuid = xuid, XboxAutoSyncPaused = true };
+        SettingsStore.SetXboxApiKey(settings, "key");
+
+        await using var xbox = new XboxViewModel
+        {
+            ClientFactory = _ => new OpenXblClient(new HttpClient(handler), "key",
+                new XboxRequestScheduler(burstCapacity: 1000, requestsPerHour: 1_000_000)),
+            NowPlayingToastPresenter = static (_, _, _, _) => { },
+        };
+        await xbox.InitializeAsync(settings, cache);
+        // Title history says 5; the service lists 3 (a short list).
+        var game = new XboxGameItemViewModel(new XboxGame("t1", "Short list", null, null, 1, 5, 10, 50));
+        xbox.Games.Add(game);
+        xbox.SelectedGame = game;
+        await WaitForConditionAsync(() => xbox.Achievements.Count == 3, "the pane load");
+        Equal(5, game.AchievementTotal);
+
+        // An unlock lands while the pane is open. The keys are the pane's own: a list shorter
+        // than the row's total takes the 360 detour first, so the rows may be keyed "x360:N".
+        var scid = xbox.Achievements[0].StateKey.Split(':')[0];
+        xbox.OnStateRefreshed(new XboxSnapshot("t1",
+            [
+                new XboxAchievementDef("1", scid, "One", "d", "l", false, "", 10, null),
+                new XboxAchievementDef("2", scid, "Two", "d", "l", false, "", 10, null),
+            ],
+            new Dictionary<string, XboxAchievementState>(StringComparer.OrdinalIgnoreCase)
+            {
+                [$"{scid}:1"] = new("1", scid, "achieved", DateTimeOffset.UtcNow, null, null),
+                [$"{scid}:2"] = new("2", scid, "achieved", DateTimeOffset.UtcNow, null, null),
+            },
+            DateTimeOffset.UtcNow));
+        True(xbox.Achievements.Single(a => a.StateKey == $"{scid}:2").Unlocked);
+        Equal(2, game.AchievementUnlocked); // the unlock still counts
+        Equal(5, game.AchievementTotal);    // the total never shrinks to the pane's rows
+    }));
+
+    /// <summary>
     /// Code review XBX-02 (29 September 2026). A failed Mythic group fetch wrote no stamp, and the
     /// "once per title" memo only muted the log line, so every later open asked Microsoft again
     /// (a 401 also re-minting the sign-in the real-time socket shares). Now a failure waits an

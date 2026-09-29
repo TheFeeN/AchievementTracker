@@ -1855,8 +1855,8 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
             // known total from title history — and CR-10's rule applies to the unlocked side
             // too (verify-xbox-cache findings 2+3, 0.48.33): the pane may honestly render a
             // degraded response's fewer rows, but the library row must never move backwards
-            // because of it. OnStateRefreshed already merges exactly this way; this was the
-            // one raw caller.
+            // because of it. OnStateRefreshed merges the same way in both of its writes (its
+            // open-pane write was raw until 0.55.80, code review XBX-07).
             game.SetCounts(Math.Max(UnlockedCount, game.AchievementUnlocked),
                 Math.Max(TotalCount, game.AchievementTotal));
             // CR-12 §8.5c: same mirror as OnStateRefreshed. Without it, opening a degraded game
@@ -2900,7 +2900,12 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         if (changed)
         {
             RecalculateCounts();
-            SelectedGame?.SetCounts(UnlockedCount, TotalCount);
+            // XBX-07 (29 September 2026): the same monotonic merge as the load path. This write was
+            // raw, so a pane painted from a short list (his Gears of War 4: 165 of 200 listed)
+            // shrank the row's total to the pane's row count the moment an unlock landed.
+            if (SelectedGame is { } open)
+                open.SetCounts(Math.Max(UnlockedCount, open.AchievementUnlocked),
+                    Math.Max(TotalCount, open.AchievementTotal));
             AchievementsView.Refresh();
         }
     }
