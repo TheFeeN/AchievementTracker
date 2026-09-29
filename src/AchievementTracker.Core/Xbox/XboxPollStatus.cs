@@ -97,8 +97,17 @@ public static class XboxPollStatus
             || IsTrackingLine(current)
             || Services.SnapshotStatusText.IsTrackingNote(current);
         if (!owned) return null;
-        if (note.Length > 0) return note;
-        return string.IsNullOrEmpty(current) ? null : neutral;
+        // XBX-15: the snapshot on screen is still partial, so its caveat stays with the new note.
+        if (note.Length > 0)
+            return Services.SnapshotStatusText.HasPartialNote(current)
+                ? note + Services.SnapshotStatusText.PartialNote(false)
+                : note;
+        if (string.IsNullOrEmpty(current)) return null;
+        // XBX-15 with the 0.52.66 rule: a partial line loses its stale claim but keeps its
+        // caveat, the owner's only trace that nothing was pruned; the neutral line would drop it.
+        return Services.SnapshotStatusText.HasPartialNote(current)
+            ? Services.SnapshotStatusText.PartialCaveat
+            : neutral;
     }
 
     /// <summary>

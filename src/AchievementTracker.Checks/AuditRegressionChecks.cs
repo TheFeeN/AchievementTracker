@@ -3909,6 +3909,41 @@ internal static partial class Program
     }
 
     /// <summary>
+    /// Code review XBX-15 (29 September 2026). A degraded snapshot's status line ends with CR-12's
+    /// partial caveat, and the ownership rule required an exact tracking note, so the line read
+    /// as foreign: a coverage change left "Tracking unlocks in real time." standing, and a newly
+    /// covered title never upgraded "Checking … every 60 s.". The rule now looks past the caveat
+    /// and a repaint keeps it (the snapshot on screen is still partial). Deliberate breaks, one
+    /// at a time: IsTrackingNote without the strip; the repaint dropping the caveat.
+    /// </summary>
+    private static Task CheckPartialTrackingLineIsOwnedAsync()
+    {
+        var partial = SnapshotStatusText.PartialNote(false);
+        const string neutral = "Xbox: neutral line";
+        True(SnapshotStatusText.IsTrackingNote("Tracking unlocks in real time." + partial));
+        True(SnapshotStatusText.IsTrackingNote("Checking for new unlocks every 60 s." + partial));
+        True(!SnapshotStatusText.IsTrackingNote("Something else entirely." + partial));
+
+        // Coverage arrives: the 60 s line becomes the real-time line, caveat kept.
+        Equal("Tracking unlocks in real time." + partial,
+            XboxPollStatus.CoverageRepaint("Checking for new unlocks every 60 s." + partial,
+                "Tracking unlocks in real time.", neutral));
+        // Coverage lost: the stale real-time claim goes, the caveat stays (the 0.52.66 rule).
+        Equal(SnapshotStatusText.PartialCaveat,
+            XboxPollStatus.CoverageRepaint("Tracking unlocks in real time." + partial, "", neutral));
+        // That bare caveat is still ours: the next gain repaints it, caveat kept.
+        True(SnapshotStatusText.IsTrackingNote(SnapshotStatusText.PartialCaveat));
+        Equal("Tracking unlocks in real time." + partial,
+            XboxPollStatus.CoverageRepaint(SnapshotStatusText.PartialCaveat, "Tracking unlocks in real time.", neutral));
+        // Foreign text with the same tail is still foreign.
+        True(XboxPollStatus.CoverageRepaint("Something else entirely." + partial, "Tracking unlocks in real time.", neutral) is null);
+        // A complete snapshot's line gains no caveat.
+        Equal("Tracking unlocks in real time.",
+            XboxPollStatus.CoverageRepaint("Checking for new unlocks every 60 s.", "Tracking unlocks in real time.", neutral));
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
     /// Code review XBX-12 (29 September 2026). The contract-6 group client built a bare
     /// HttpClient (no revocation check, no User-Agent, cookies on) while carrying the XSTS
     /// header, and the revocation check above could not see it: it pins three named files. Now

@@ -211,6 +211,7 @@ internal static partial class Program
             ("A repeated group id saves once, a described group keeps the server's members, and a storage fault in the group fetch is logged", CheckXboxGroupSaveShapesAsync),
             ("A presence read with the real-time socket down asks it nothing and logs nothing; the reconnect subscribes", CheckRtaPresenceSkipsClosedSocketAsync),
             ("Every HTTP client the app builds checks certificate revocation, and the Mythic client sends the app's User-Agent", CheckEveryHttpClientIsHardenedAsync),
+            ("A partial snapshot's tracking line is still the tracker's own: a coverage change repaints it and keeps the caveat", CheckPartialTrackingLineIsOwnedAsync),
             ("Platform startup publishes cached state before concurrent live completion", CheckConcurrentStartupAsync),
             ("Settings preferences survive serialization", CheckSettingsSerializationAsync),
             ("Settings save atomically and recover from corruption", CheckSettingsAtomicSaveRecoveryAsync),
@@ -13932,12 +13933,16 @@ internal static partial class Program
             + SnapshotStatusText.PartialNote(isComplete: false)).TrimStart();
         var partialCached = (SnapshotStatusText.TrackingNote(false, 0, "49 min")
             + SnapshotStatusText.PartialNote(isComplete: false)).TrimStart();
-        True(!SnapshotStatusText.IsTrackingNote(partialLive));
-        True(!SnapshotStatusText.IsTrackingNote(partialCached));
-        True(XboxPollStatus.CoverageRepaint(partialLive, note, neutral) is null);
-        True(XboxPollStatus.CoverageRepaint(partialCached, note, neutral) is null);
-        True(XboxPollStatus.CoverageRepaint(partialLive, "", neutral) is null);
-        True(XboxPollStatus.CoverageRepaint(partialCached, "", neutral) is null);
+        // 0.55.85 (code review XBX-15): leaving these lines foreign also left a stale "Tracking
+        // unlocks in real time." standing after coverage loss. They are owned now, and the rule
+        // above still holds: the caveat survives both directions, only the claim changes.
+        True(SnapshotStatusText.IsTrackingNote(partialLive));
+        True(SnapshotStatusText.IsTrackingNote(partialCached));
+        var partialNote = SnapshotStatusText.PartialNote(isComplete: false);
+        Equal(note + partialNote, XboxPollStatus.CoverageRepaint(partialLive, note, neutral));
+        Equal(note + partialNote, XboxPollStatus.CoverageRepaint(partialCached, note, neutral));
+        Equal(SnapshotStatusText.PartialCaveat, XboxPollStatus.CoverageRepaint(partialLive, "", neutral));
+        Equal(SnapshotStatusText.PartialCaveat, XboxPollStatus.CoverageRepaint(partialCached, "", neutral));
 
         // The wiring, exercised through the REAL view model (the selected-title loss
         // branch is reachable without Configure; both branches route the same rule, and

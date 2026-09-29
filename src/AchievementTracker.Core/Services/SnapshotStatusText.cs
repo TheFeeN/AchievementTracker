@@ -25,6 +25,17 @@ public static class SnapshotStatusText
     public static string PartialNote(bool isComplete) =>
         isComplete ? "" : " (partial: some entries couldn't be read, so none were removed)";
 
+    /// <summary>The caveat on its own, as a status line shows it after coverage loss (XBX-15).</summary>
+    public static string PartialCaveat => PartialNote(false).TrimStart();
+
+    /// <summary>True when the line ends with the partial caveat (XBX-15).</summary>
+    public static bool HasPartialNote(string? line) =>
+        line is not null && line.EndsWith(PartialCaveat, StringComparison.Ordinal);
+
+    /// <summary>The line without a trailing partial caveat (XBX-15).</summary>
+    public static string WithoutPartialNote(string line) =>
+        HasPartialNote(line) ? line[..^PartialCaveat.Length].TrimEnd() : line;
+
     /// <summary>
     /// The trailing note on a per-game line: what is happening to this title RIGHT NOW, falling
     /// back to the cache age only when nothing is watching it.
@@ -94,7 +105,15 @@ public static class SnapshotStatusText
     public static bool IsTrackingNote(string? line)
     {
         if (line is null) return false;
+        // XBX-15 (29 September 2026): a degraded snapshot's line carries CR-12's partial caveat
+        // after the note, and read as foreign text, so a coverage change left a stale
+        // "Tracking unlocks in real time." claim standing.
         var trimmed = line.TrimStart();
+        if (HasPartialNote(trimmed))
+        {
+            trimmed = WithoutPartialNote(trimmed);
+            if (trimmed.Length == 0) return true;   // the bare caveat a coverage loss leaves
+        }
         return trimmed == "Tracking unlocks in real time."
             || (trimmed.StartsWith("Checking for new unlocks every ", StringComparison.Ordinal)
                 && trimmed.EndsWith(" s.", StringComparison.Ordinal))
