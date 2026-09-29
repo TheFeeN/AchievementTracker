@@ -65,16 +65,31 @@ public static class Rpcs3Install
         return null;
     }
 
-    /// <summary>Profile folders under <c>dev_hdd0\home</c> that hold a trophy folder, in name order.</summary>
-    public static IReadOnlyList<string> Profiles(string installFolder)
+    /// <summary>
+    /// Profile folders under <c>dev_hdd0\home</c> that hold a trophy folder, in name order. Never
+    /// throws (code review PSR-10, 29 September 2026): a drive that drops or refuses access
+    /// between the check and the listing gives an empty list, like <see cref="Describe"/>; the
+    /// Settings click that asks used to reach the fatal handler instead.
+    /// </summary>
+    public static IReadOnlyList<string> Profiles(string installFolder) =>
+        Profiles(installFolder, Directory.EnumerateDirectories);
+
+    internal static IReadOnlyList<string> Profiles(string installFolder, Func<string, IEnumerable<string>> listFolders)
     {
-        var home = Path.Combine(DevHdd0(installFolder), "home");
-        if (!Directory.Exists(home)) return [];
-        return Directory.EnumerateDirectories(home)
-            .Where(profile => Directory.Exists(Path.Combine(profile, "trophy")))
-            .Select(profile => Path.GetFileName(profile))
-            .Order(StringComparer.Ordinal)
-            .ToList();
+        try
+        {
+            var home = Path.Combine(DevHdd0(installFolder), "home");
+            if (!Directory.Exists(home)) return [];
+            return listFolders(home)
+                .Where(profile => Directory.Exists(Path.Combine(profile, "trophy")))
+                .Select(profile => Path.GetFileName(profile))
+                .Order(StringComparer.Ordinal)
+                .ToList();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
     }
 
     public static string TrophyRoot(string installFolder, string profile) =>

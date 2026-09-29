@@ -3909,6 +3909,31 @@ internal static partial class Program
     }
 
     /// <summary>
+    /// Code review PSR-10 (29 September 2026). Rpcs3Install.Profiles enumerated dev_hdd0\home with
+    /// no catch, unlike its sibling Describe, so a drive dropping or refusing access between the
+    /// check and the listing threw out of a Settings click to the fatal handler. It now answers
+    /// an empty list. The listing is injected to fail. Deliberate break: the catch removed.
+    /// </summary>
+    private static Task CheckRpcs3ProfilesNeverThrowsAsync()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var install = Path.Combine(dir, "rpcs3");
+            Directory.CreateDirectory(Path.Combine(install, "dev_hdd0", "home", "00000001", "trophy"));
+            // The real listing still works.
+            True(AchievementTracker.Core.Rpcs3.Rpcs3Install.Profiles(install).SequenceEqual(["00000001"]));
+            // The drive drops, or access is refused, mid-listing.
+            True(AchievementTracker.Core.Rpcs3.Rpcs3Install.Profiles(install,
+                _ => throw new IOException("The device is not ready.")).Count == 0);
+            True(AchievementTracker.Core.Rpcs3.Rpcs3Install.Profiles(install,
+                _ => throw new UnauthorizedAccessException("Access is denied.")).Count == 0);
+        }
+        finally { DeleteCheckDirectory(dir); }
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
     /// Code review PSR-09, owner decision D3 (29 September 2026). The row is updated with a whole
     /// batch before any toast, so every trophy of a set-completing batch read the row as complete
     /// and said "100% COMPLETED!" (RPCS3 routinely twice: the last trophy and its platinum land in

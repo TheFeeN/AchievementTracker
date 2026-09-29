@@ -220,6 +220,7 @@ internal static partial class Program
             ("A trophy RPCS3 writes while the start-up rescan runs is read and announced, not marked seen", CheckRpcs3TrophyDuringRescanIsReadAsync),
             ("A crafted PARAM.SFO cannot wrap the title bounds test into a crash or a garbage title", CheckParamSfoOffsetsCannotWrapAsync),
             ("A set-completing batch gets one 100% COMPLETED! toast: the platinum if in it, else the last trophy", CheckOneCompletionToastPerBatchAsync),
+            ("Listing RPCS3 profiles on an unreadable drive answers an empty list instead of throwing", CheckRpcs3ProfilesNeverThrowsAsync),
             ("Platform startup publishes cached state before concurrent live completion", CheckConcurrentStartupAsync),
             ("Settings preferences survive serialization", CheckSettingsSerializationAsync),
             ("Settings save atomically and recover from corruption", CheckSettingsAtomicSaveRecoveryAsync),
