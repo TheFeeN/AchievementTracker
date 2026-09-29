@@ -96,6 +96,14 @@ public sealed class Rpcs3LogFollower(string installFolder)
     private readonly Rpcs3LogLinkParser _parser = new();
     private long _position;
 
+    // Code review PSR-04 (29 September 2026): the first bytes of the log as last read. RPCS3
+    // writes a header at every start that carries the run's own "Current Time:" line, so a
+    // changed header is a new run even when the new log has already outgrown the old position
+    // (a quick boot, or a poll delayed by sleep); "the file got shorter" alone missed that and
+    // read the new run from the middle, linking its trophy set to the previous game.
+    private const int HeaderBytes = 512;
+    private byte[] _header = [];
+
     /// <summary>Every link completed by the lines appended since the last call. Never throws for a missing or busy log.</summary>
     public IReadOnlyList<Rpcs3GameLink> ReadNewLinks()
     {
@@ -105,7 +113,12 @@ public sealed class Rpcs3LogFollower(string installFolder)
             if (!File.Exists(_logPath)) return links;
             using var stream = new FileStream(
                 _logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            if (stream.Length < _position)
+            var header = new byte[(int)Math.Min(HeaderBytes, stream.Length)];
+            stream.ReadExactly(header);
+            var sameRun = header.AsSpan(0, Math.Min(header.Length, _header.Length))
+                .SequenceEqual(_header.AsSpan(0, Math.Min(header.Length, _header.Length)));
+            if (header.Length > _header.Length || !sameRun) _header = header;
+            if (stream.Length < _position || !sameRun)
             {
                 _position = 0;
                 _parser.Reset();

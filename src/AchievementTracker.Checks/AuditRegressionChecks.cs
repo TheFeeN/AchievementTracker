@@ -3909,6 +3909,50 @@ internal static partial class Program
     }
 
     /// <summary>
+    /// Code review PSR-04 (29 September 2026). The follower spotted an RPCS3 restart only by the
+    /// log getting shorter. A new run whose log had already outgrown the old position was read
+    /// from the middle: its own Title/Serial lines were skipped, and its trophy set was linked to
+    /// the PREVIOUS game. The header (with its per-run "Current Time:" line) now identifies the
+    /// run. Deliberate break: the header comparison ignored.
+    /// </summary>
+    private static Task CheckRpcs3LogFollowerSeesNewRunAsync()
+    {
+        static string Header(string time) =>
+            "RPCS3 v0.0.42-20031-d08d568d Alpha | master\nArchitecture: x64\n" +
+            $"Current Time: {time}\nInitialization times before main(): 0.261257\n";
+        var filler = string.Concat(Enumerable.Repeat("·A 0:00:01.000000 RSX: filler line for the check\n", 20));
+        var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var install = Path.Combine(dir, "rpcs3");
+            var logPath = Path.Combine(install, "log", "RPCS3.log");
+            Directory.CreateDirectory(Path.GetDirectoryName(logPath)!);
+            // Run 1: Killzone booted, no trophy context yet.
+            File.WriteAllText(logPath, Header("2026-09-21T20:54:22") +
+                "·! 0:00:25.174286 SYS: Title: Killzone®2\n" +
+                "·! 0:00:25.174288 SYS: Serial: BCES00081\n" + filler);
+            var follower = new AchievementTracker.Core.Rpcs3.Rpcs3LogFollower(install);
+            Equal(0, follower.ReadNewLinks().Count);
+
+            // Run 2, first seen after it has outgrown run 1's log: Wolverine, then its trophy set.
+            File.WriteAllText(logPath, Header("2026-09-21T21:40:03") +
+                "·! 0:13:07.578774 SYS: Title: X-Men Origins: Wolverine\n" +
+                "·! 0:13:07.578784 SYS: Serial: BLES00150\n" + filler + filler +
+                "·W 0:13:28.169382 {PPU[0x1000000] Thread (main_thread) [HLE:0x023b0bc4, LR:0x01a94dbc]} sceNpTrophy: sceNpTrophyCreateContext(): commId = { data='NPWR00501', term='' (0x0), num=0, dummy=0 }\n");
+            var link = follower.ReadNewLinks().Single();
+            Equal("NPWR00501_00", link.NpCommId);
+            Equal("BLES00150", link.Serial);                 // NOT Killzone's
+            Equal("X-Men Origins: Wolverine", link.GameName);
+
+            // The same run growing is not a restart: nothing is re-read.
+            File.AppendAllText(logPath, filler);
+            Equal(0, follower.ReadNewLinks().Count);
+        }
+        finally { DeleteCheckDirectory(dir); }
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
     /// Code review PSR-02 (29 September 2026). The RPCS3 log follower runs every 5 seconds while
     /// RPCS3 is set up and allocated a fresh 1 MB block (Large Object Heap) every time, even with
     /// nothing appended: steady gen 2 pressure on the whole WPF heap. Idle reads now allocate
