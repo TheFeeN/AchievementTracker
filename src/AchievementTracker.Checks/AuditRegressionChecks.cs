@@ -3909,6 +3909,81 @@ internal static partial class Program
     }
 
     /// <summary>
+    /// Code review XBX-21, owner decision D9 (29 September 2026). Every game load began with a
+    /// transient "no group" that reset the "Required for Mythic" filter to All, so the chosen
+    /// radio never survived a switch, even to a game that has a group. Now the filter stays when
+    /// the next game has a group and falls back to All only on the final answer. Deliberate
+    /// break: the load's opening clear falling back again.
+    /// </summary>
+    private static Task CheckMythicFilterSurvivesSwitchAsync() => RunOnDispatcherAsync(() => WithCacheAsync(async cache =>
+    {
+        const string Xuid = "2533274800000021";
+        const string Achv = """
+            {"content":{"achievements":[
+              {"id":"1","serviceConfigId":"s","name":"One","progressState":"Achieved","progression":{"timeUnlocked":"2026-09-01T10:00:00Z"},"rewards":[{"type":"Gamerscore","value":"10"}]},
+              {"id":"2","serviceConfigId":"s","name":"Two","progressState":"NotStarted","progression":{"timeUnlocked":"0001-01-01T00:00:00Z"},"rewards":[{"type":"Gamerscore","value":"10"}]},
+              {"id":"3","serviceConfigId":"s","name":"Three","progressState":"NotStarted","progression":{"timeUnlocked":"0001-01-01T00:00:00Z"},"rewards":[{"type":"Gamerscore","value":"10"}]}],
+             "pagingInfo":{"continuationToken":null,"totalRecords":3}},"code":200}
+            """;
+        var handler = new PathRoutedJsonHandler(path =>
+            path.Contains("/x360/", StringComparison.OrdinalIgnoreCase)
+                ? """{"content":{"achievements":[]},"code":200}"""
+                : path.Contains("/t4", StringComparison.Ordinal)
+                    ? """{"content":"not a list","code":200}"""
+                : path.Contains("achievements", StringComparison.OrdinalIgnoreCase)
+                    ? Achv
+                    : """{"content":{"titles":[]},"code":200}""");
+        var when = new DateTimeOffset(2026, 9, 29, 12, 0, 0, TimeSpan.Zero);
+        cache.UpsertXboxGames(Xuid,
+        [
+            new XboxGame("t1", "First", null, when, 1, 3, 10, 30),
+            new XboxGame("t2", "Second", null, when, 1, 3, 10, 30),
+            new XboxGame("t3", "No group", null, when, 1, 3, 10, 30),
+            new XboxGame("t4", "Fails to load", null, when, 1, 3, 10, 30),
+        ]);
+        cache.SaveXboxGroupReport(Xuid, GroupReport("t1", XboxGroupReport.SourceXboxLive, when,
+            new XboxAchievementGroup("g1", "BaseGame", ["1", "2"], ["1"], false, null)));
+        cache.SaveXboxGroupReport(Xuid, GroupReport("t2", XboxGroupReport.SourceXboxLive, when,
+            new XboxAchievementGroup("g1", "BaseGame", ["1", "3"], ["1"], false, null)));
+        var settings = new AppSettings { XboxXuid = Xuid, XboxAutoSyncPaused = true };
+        SettingsStore.SetXboxApiKey(settings, "key");
+        await using var xbox = new XboxViewModel
+        {
+            ClientFactory = _ => new OpenXblClient(new HttpClient(handler), "key",
+                new XboxRequestScheduler(burstCapacity: 1000, requestsPerHour: 1_000_000)),
+            NowPlayingToastPresenter = static (_, _, _, _) => { },
+        };
+        await xbox.InitializeAsync(settings, cache);
+        await WaitForConditionAsync(() => xbox.Games.Count == 4, "the cached library rows");
+        XboxGameItemViewModel Row(string id) => xbox.Games.Single(g => g.TitleId == id);
+
+        xbox.SelectedGame = Row("t1");
+        await WaitForConditionAsync(() => xbox.Achievements.Count == 3 && xbox.HasMythicGroup && !xbox.IsBusy, "the first pane");
+        xbox.SetFilterCommand.Execute(XboxMythic.FilterMode);
+
+        // A game that has a group: the filter stays, and applies to the new group.
+        xbox.SelectedGame = Row("t2");
+        await WaitForConditionAsync(() => xbox.Achievements.Count == 3 && xbox.HasMythicGroup && !xbox.IsBusy, "the second pane");
+        Equal(XboxMythic.FilterMode, xbox.FilterMode);
+        var shown = xbox.AchievementsView.Cast<AchievementItemViewModel>().Select(a => a.ApiName).OrderBy(a => a).ToList();
+        Equal("1,3", string.Join(",", shown));
+
+        // A game with none: the hidden radio's filter falls back to All.
+        xbox.SelectedGame = Row("t3");
+        await WaitForConditionAsync(() => xbox.Achievements.Count == 3 && !xbox.IsBusy, "the group-less pane");
+        True(!xbox.HasMythicGroup);
+        Equal("All", xbox.FilterMode);
+
+        // A load that fails before it can read a group still falls back (the load's finally).
+        xbox.SelectedGame = Row("t1");
+        await WaitForConditionAsync(() => xbox.Achievements.Count == 3 && xbox.HasMythicGroup && !xbox.IsBusy, "the first pane again");
+        xbox.SetFilterCommand.Execute(XboxMythic.FilterMode);
+        xbox.SelectedGame = Row("t4");
+        await WaitForConditionAsync(() => !xbox.IsBusy && xbox.Achievements.Count == 0, "the failed load");
+        Equal("All", xbox.FilterMode);
+    }));
+
+    /// <summary>
     /// Code review XBX-20 (29 September 2026). The Xbox unlock handler runs through
     /// Dispatcher.Invoke on the real-time receive thread and showed the toast LAST, after a
     /// settings-file save and the Gamerscore repair write (a concurrent sync can hold the write

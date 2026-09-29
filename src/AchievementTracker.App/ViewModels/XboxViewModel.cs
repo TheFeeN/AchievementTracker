@@ -885,7 +885,12 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
     }
 
     /// <summary>The selected game's BaseGame group as the header and the filter read it.</summary>
-    private void SetMythicGroup(XboxAchievementGroup? group)
+    /// <param name="fallBack">
+    /// False only for the transient clear at the start of a game load (code review XBX-21,
+    /// owner decision D9, 29 September 2026): the "Required for Mythic" filter survives a switch
+    /// to a game that has a group, and falls back to All only on the final answer.
+    /// </param>
+    private void SetMythicGroup(XboxAchievementGroup? group, bool fallBack = true)
     {
         _mythicGroup = group;
         HasMythicGroup = group is not null;
@@ -895,7 +900,10 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         {
             // The radio it belongs to is hidden without a group: fall back to All rather
             // than leave an empty list under a filter the user can no longer see.
-            if (group is null) FilterMode = "All";
+            if (group is null)
+            {
+                if (fallBack) FilterMode = "All";
+            }
             else AchievementsView?.Refresh();
         }
     }
@@ -1673,7 +1681,10 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         UnlockedCount = 0;
         TotalCount = 0;
         CompletionPercent = 0;
-        SetMythicGroup(null);
+        // XBX-21: a load that will read the new game's stored group keeps the Mythic filter
+        // until that answer; every other exit here is final and falls back at once.
+        SetMythicGroup(null, fallBack: game is null || _client is null || _cache is null
+                                       || _settings.XboxXuid is null);
         if (game is null || _client is null || _cache is null)
         {
             var wasBusy = IsBusy;
@@ -1920,6 +1931,8 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
             {
                 IsBusy = false;
                 _busyStatusBase = null;
+                // XBX-21: a load that failed before reading the group still owes the fallback.
+                if (_mythicGroup is null) SetMythicGroup(null);
             }
         }
     }

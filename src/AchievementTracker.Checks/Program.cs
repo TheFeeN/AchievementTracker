@@ -213,6 +213,7 @@ internal static partial class Program
             ("Every HTTP client the app builds checks certificate revocation, and the Mythic client sends the app's User-Agent", CheckEveryHttpClientIsHardenedAsync),
             ("A partial snapshot's tracking line is still the tracker's own: a coverage change repaints it and keeps the caveat", CheckPartialTrackingLineIsOwnedAsync),
             ("The Xbox unlock toast fires before the settings save and the Gamerscore repair write", CheckXboxToastPrecedesWritesAsync),
+            ("The Required for Mythic filter survives a switch to a game with a group and falls back to All without one", CheckMythicFilterSurvivesSwitchAsync),
             ("Platform startup publishes cached state before concurrent live completion", CheckConcurrentStartupAsync),
             ("Settings preferences survive serialization", CheckSettingsSerializationAsync),
             ("Settings save atomically and recover from corruption", CheckSettingsAtomicSaveRecoveryAsync),
