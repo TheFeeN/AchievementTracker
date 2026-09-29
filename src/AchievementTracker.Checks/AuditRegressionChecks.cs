@@ -3908,6 +3908,50 @@ internal static partial class Program
         return Task.CompletedTask;
     }
 
+    /// <summary>
+    /// Code review XBX-12 (29 September 2026). The contract-6 group client built a bare
+    /// HttpClient (no revocation check, no User-Agent, cookies on) while carrying the XSTS
+    /// header, and the revocation check above could not see it: it pins three named files. Now
+    /// the client uses the sign-in's hardened factory, proven on the live object, and a sweep of
+    /// every production source file makes any NEW client construction visible. Deliberate
+    /// breaks, one at a time: the client back to a bare HttpClient; a new unhardened client in a
+    /// file the old check never read.
+    /// </summary>
+    private static Task CheckEveryHttpClientIsHardenedAsync()
+    {
+        const System.Reflection.BindingFlags Private =
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        var client = new XboxLiveAchievementsClient(_ => Task.FromResult("XBL3.0 x=u;t"));
+        var http = (HttpClient)typeof(XboxLiveAchievementsClient).GetField("_http", Private)!.GetValue(client)!;
+        True(http.DefaultRequestHeaders.UserAgent.ToString() == AppUserAgent.Value);
+        var handler = typeof(HttpMessageInvoker).GetField("_handler", Private)?.GetValue(http) as HttpClientHandler;
+        True(handler is { CheckCertificateRevocationList: true, UseCookies: false });
+
+        // Every production file that builds an HttpClient enables revocation checking there or
+        // takes the sign-in's factory. Checks-only code (fixtures) is out of scope.
+        var root = FindRepositoryRoot();
+        var construction = new System.Text.RegularExpressions.Regex(
+            @"new\s+HttpClient\s*\(|HttpClient\s+\w+\s*=\s*new\s*\(");
+        var unhardened = new List<string>();
+        foreach (var project in new[] { "AchievementTracker.Core", "AchievementTracker.App" })
+        {
+            foreach (var file in Directory.EnumerateFiles(Path.Combine(root, "src", project), "*.cs", SearchOption.AllDirectories))
+            {
+                if (file.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
+                    || file.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+                    continue;
+                var text = File.ReadAllText(file);
+                if (!construction.IsMatch(text)) continue;
+                if (!text.Contains("CheckCertificateRevocationList = true", StringComparison.Ordinal)
+                    && !text.Contains("XboxLiveAuth.CreateDefaultHttp()", StringComparison.Ordinal))
+                    unhardened.Add(Path.GetFileName(file));
+            }
+        }
+        if (unhardened.Count > 0)
+            throw new InvalidOperationException($"HttpClient built without revocation checking in: {string.Join(", ", unhardened)}");
+        return Task.CompletedTask;
+    }
+
     private static SqliteConnection OpenUnpooledCache(string path)
     {
         var connection = new SqliteConnection(new SqliteConnectionStringBuilder

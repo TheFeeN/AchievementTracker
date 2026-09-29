@@ -31,7 +31,10 @@ public sealed class XboxLiveAuth : IDisposable
     // L-02/L-06 conventions: version-derived User-Agent, certificate revocation checking.
     private static readonly HttpClient DefaultHttp = CreateDefaultHttp();
 
-    private static HttpClient CreateDefaultHttp()
+    // Internal (code review XBX-12, 29 September 2026): the contract-6 group client sends the
+    // same XSTS header to Microsoft and builds its default client here, so both get revocation
+    // checking, no cookies and the app's User-Agent (Phase 3 L-02/L-06).
+    internal static HttpClient CreateDefaultHttp()
     {
         var http = new HttpClient(new HttpClientHandler
         {

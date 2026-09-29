@@ -31,7 +31,9 @@ public sealed class XboxLiveAchievementsClient : IXboxGroupSource
     public const string ContractVersion = "6";
     public const int MaxPages = 20;
     private const string Host = "https://achievements.xboxlive.com";
-    private static readonly HttpClient DefaultHttp = new() { Timeout = TimeSpan.FromSeconds(30) };
+    // XBX-12: the sign-in's hardened client (revocation checking, no cookies, the app's
+    // User-Agent); a bare HttpClient here skipped all three while carrying the XSTS header.
+    private static readonly HttpClient DefaultHttp = XboxLiveAuth.CreateDefaultHttp();
 
     private readonly Func<CancellationToken, Task<string>> _authHeader;
     private readonly Action? _invalidateAuth;

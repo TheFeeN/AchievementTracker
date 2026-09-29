@@ -210,6 +210,7 @@ internal static partial class Program
             ("A no-data answer from the direct group call leaves OpenXBL's live groups and the Mythic star in place", CheckXboxEmptyDirectGroupsKeepOpenXblAsync),
             ("A repeated group id saves once, a described group keeps the server's members, and a storage fault in the group fetch is logged", CheckXboxGroupSaveShapesAsync),
             ("A presence read with the real-time socket down asks it nothing and logs nothing; the reconnect subscribes", CheckRtaPresenceSkipsClosedSocketAsync),
+            ("Every HTTP client the app builds checks certificate revocation, and the Mythic client sends the app's User-Agent", CheckEveryHttpClientIsHardenedAsync),
             ("Platform startup publishes cached state before concurrent live completion", CheckConcurrentStartupAsync),
             ("Settings preferences survive serialization", CheckSettingsSerializationAsync),
             ("Settings save atomically and recover from corruption", CheckSettingsAtomicSaveRecoveryAsync),
