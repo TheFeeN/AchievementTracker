@@ -3909,6 +3909,68 @@ internal static partial class Program
     }
 
     /// <summary>
+    /// Code review PSR-07 (29 September 2026). The watcher took its baseline AFTER the start-up
+    /// rescan, so a trophy RPCS3 wrote while the rescan ran (after it read that set) was marked
+    /// seen: not stored, not announced until the set's next write. The baseline now comes from
+    /// before the rescan, and a set that moved since is read at once. The fixture writes the
+    /// trophy inside the watcher factory, which runs after the rescan's read and before the
+    /// watcher starts: exactly the review's window. Deliberate break: the watcher started without
+    /// the baseline.
+    /// </summary>
+    private static Task CheckRpcs3TrophyDuringRescanIsReadAsync() => RunOnDispatcherAsync(async () =>
+    {
+        const string xml = """
+            <trophyconf><title-name>Wolverine Trophies</title-name>
+              <trophy id="000" hidden="no" ttype="B"><name>First</name><detail>one</detail></trophy>
+              <trophy id="001" hidden="no" ttype="G"><name>Second</name><detail>two</detail></trophy>
+            </trophyconf>
+            """;
+        const ulong tick = 63925529818909904;
+        var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var install = Path.Combine(dir, "rpcs3");
+            var setFolder = Path.Combine(install, "dev_hdd0", "home", "00000001", "trophy", "NPWR00501_00");
+            var userFile = Path.Combine(setFolder, "TROPUSR.DAT");
+            Directory.CreateDirectory(setFolder);
+            File.WriteAllBytes(Path.Combine(install, "rpcs3.exe"), []);
+            File.WriteAllBytes(Path.Combine(setFolder, "TROPCONF.SFM"), Rpcs3ConfBytes(xml));
+            File.WriteAllBytes(userFile, Rpcs3UserBytes([(0, true, tick, tick), (1, false, 0, 0)]));
+            File.SetLastWriteTimeUtc(userFile, DateTime.UtcNow.AddMinutes(-5));
+            var cache = new CacheDb(Path.Combine(dir, "cache.db"));
+            // The set is known already (a previous run), so a new trophy in it is announced.
+            AchievementTracker.Core.Rpcs3.Rpcs3LibrarySync.Run(cache, install, "00000001");
+            var toasts = new List<string>();
+            var vm = new Rpcs3ViewModel
+            {
+                WatcherFactory = (c, folder, p) =>
+                {
+                    // RPCS3 writes "Second" now: after the rescan read the set, before the watcher starts.
+                    File.WriteAllBytes(userFile, Rpcs3UserBytes([(0, true, tick, tick), (1, true, tick + 10_000_000, tick + 10_000_000)]));
+                    File.SetLastWriteTimeUtc(userFile, DateTime.UtcNow);
+                    return new AchievementTracker.Core.Rpcs3.Rpcs3Watcher(c, folder, p,
+                        delay: static (span, ct) => span == AchievementTracker.Core.Rpcs3.Rpcs3Watcher.Settle
+                            ? Task.CompletedTask
+                            : Task.Delay(Timeout.Infinite, ct),
+                        windowTitle: static () => null);
+                },
+                UnlockToastPresenter = (unlock, _) => toasts.Add(unlock.Def.DisplayName),
+            };
+            try
+            {
+                await vm.InitializeAsync(new AppSettings { Rpcs3Folder = install }, cache);
+                await WaitForConditionAsync(() => toasts.Count > 0, "the trophy written during the rescan");
+                True(toasts.SequenceEqual(["Second"]));
+            }
+            finally
+            {
+                await vm.DisposeAsync();
+            }
+        }
+        finally { DeleteCheckDirectory(dir); }
+    });
+
+    /// <summary>
     /// Code review PSR-06 (29 September 2026). A Rescan he asks for that stores a newly earned
     /// trophy before the watcher's settled read announced nothing: the watcher then found the
     /// trophy already stored, so the pop-up, the in-app banner and the unread badge were lost.

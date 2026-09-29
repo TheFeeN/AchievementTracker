@@ -255,16 +255,25 @@ public sealed class Rpcs3Watcher : IAsyncDisposable
     }
 
     /// <summary>
-    /// Starts watching. The write times present NOW are the baseline: whatever is already on
-    /// disk was stored by the rescan that runs before this, and must not be announced.
-    /// A trophy root that does not exist yet (a fresh RPCS3) is watched for by the sweep.
+    /// Starts watching. The baseline is what the rescan before this read: whatever was already
+    /// on disk then was stored by it and must not be announced. Without a baseline, the write
+    /// times present NOW stand in. A trophy root that does not exist yet (a fresh RPCS3) is
+    /// watched for by the sweep.
     /// </summary>
-    public void Start()
+    /// <param name="baseline">
+    /// The write times taken BEFORE that rescan read anything (code review PSR-07, 29 September
+    /// 2026): a set RPCS3 wrote while the rescan ran (a trophy earned mid-scan) differs from it
+    /// and is read at once, where a baseline taken now marked the write as seen and the trophy
+    /// waited, unstored and unannounced, for that set's next write.
+    /// </param>
+    public void Start(IReadOnlyDictionary<string, DateTime>? baseline = null)
     {
-        foreach (var (folder, written) in SnapshotWriteTimes()) _seenWriteTimes[folder] = written;
+        foreach (var (folder, written) in baseline ?? SnapshotWriteTimes(_trophyRoot).ToDictionary())
+            _seenWriteTimes[folder] = written;
         // The rescan that runs before this already took the play record as it stands.
         _playtimeSeen = Rpcs3Playtime.WriteTimeUtc(_installFolder);
         TryAttachFileWatcher();
+        if (baseline is not null) ScheduleChangedSets();
         _sweep = Task.Run(SweepLoopAsync);
         // Looks first, then waits: the log may already hold links from a game played before the
         // app started, and they are worth having at once.
@@ -398,25 +407,39 @@ public sealed class Rpcs3Watcher : IAsyncDisposable
     internal void SweepOnce()
     {
         TryAttachFileWatcher();
-        foreach (var (folder, written) in SnapshotWriteTimes())
-        {
-            bool changed;
-            lock (_gate) changed = !_seenWriteTimes.TryGetValue(folder, out var seen) || seen != written;
-            if (changed) Schedule(Path.Combine(_trophyRoot, folder));
-        }
+        ScheduleChangedSets();
         // The play record too: a stop the presence poll missed is caught here within a minute.
         bool playtimeMoved;
         lock (_gate) playtimeMoved = Rpcs3Playtime.WriteTimeUtc(_installFolder) != _playtimeSeen;
         if (playtimeMoved) ApplyPlaytime();
     }
 
-    private List<(string Folder, DateTime Written)> SnapshotWriteTimes()
+    /// <summary>Every set whose TROPUSR.DAT moved since it was last seen is scheduled for a read.</summary>
+    private void ScheduleChangedSets()
+    {
+        foreach (var (folder, written) in SnapshotWriteTimes(_trophyRoot))
+        {
+            bool changed;
+            lock (_gate) changed = !_seenWriteTimes.TryGetValue(folder, out var seen) || seen != written;
+            if (changed) Schedule(Path.Combine(_trophyRoot, folder));
+        }
+    }
+
+    /// <summary>
+    /// The baseline for <see cref="Start"/>: each set's TROPUSR.DAT write time, taken before the
+    /// rescan reads anything (PSR-07). Empty for an unreadable or missing folder.
+    /// </summary>
+    public static IReadOnlyDictionary<string, DateTime> WriteTimes(string installFolder, string profile) =>
+        SnapshotWriteTimes(Rpcs3Install.TrophyRoot(installFolder, profile))
+            .ToDictionary(t => t.Folder, t => t.Written, StringComparer.OrdinalIgnoreCase);
+
+    private static List<(string Folder, DateTime Written)> SnapshotWriteTimes(string trophyRoot)
     {
         var found = new List<(string, DateTime)>();
         try
         {
-            if (!Directory.Exists(_trophyRoot)) return found;
-            foreach (var setFolder in Directory.EnumerateDirectories(_trophyRoot))
+            if (!Directory.Exists(trophyRoot)) return found;
+            foreach (var setFolder in Directory.EnumerateDirectories(trophyRoot))
             {
                 var name = Path.GetFileName(setFolder);
                 if (name.StartsWith('_')) continue;

@@ -263,7 +263,7 @@ public partial class Rpcs3ViewModel : ObservableObject, IContentGroupSummarySour
     /// After the rescan, never before: the watcher's baseline is what is on disk when it starts,
     /// and the rescan has just stored exactly that, so nothing already earned is announced.
     /// </summary>
-    private void StartWatcher()
+    private void StartWatcher(IReadOnlyDictionary<string, DateTime>? baseline = null)
     {
         // Idempotent: a rescan that finds the folder now starts tracking too (M18), and
         // configure's own call must not start a second watcher on top of it.
@@ -283,7 +283,7 @@ public partial class Rpcs3ViewModel : ObservableObject, IContentGroupSummarySour
         watcher.PresenceChanged += presence => WhileCurrent(() => OnPresenceChanged(presence));
         watcher.PlaytimeUpdated += () => WhileCurrent(RefreshRowsFromCache);
         _watcher = watcher;
-        watcher.Start();
+        watcher.Start(baseline);
     }
 
     /// <summary>
@@ -613,6 +613,12 @@ public partial class Rpcs3ViewModel : ObservableObject, IContentGroupSummarySour
         var perf = System.Diagnostics.Stopwatch.StartNew();
         try
         {
+            // PSR-07: the watcher this rescan may start takes its baseline from BEFORE the read,
+            // so a trophy RPCS3 writes while the rescan runs is still read and announced.
+            var baseline = _watcher is null && folder is { Length: > 0 }
+                ? await Task.Run(() => Rpcs3Watcher.WriteTimes(folder, profile))
+                : null;
+            if (generation != _loadGeneration) return;
             var result = await Task.Run(() => Rpcs3LibrarySync.Run(cache, folder, profile));
             if (generation != _loadGeneration) return;
             var iconRoot = result.FolderFound ? Rpcs3Install.TrophyRoot(folder!, profile) : null;
@@ -625,7 +631,7 @@ public partial class Rpcs3ViewModel : ObservableObject, IContentGroupSummarySour
                 LibrarySynced?.Invoke();   // the recap cards re-render from these rows
                 // M18: a folder that was not readable when tracking should have started (and a
                 // Rescan or the tray's Sync that finds it) starts tracking now. No-op if running.
-                StartWatcher();
+                StartWatcher(baseline);
             }
             StatusMessage = result switch
             {
