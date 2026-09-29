@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.75`, 27 September 2026.**
+**Latest build: `0.55.95`, 29 September 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,120 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.95`) **Housekeeping, no change in behaviour**
+
+  The in-app what's new now lists the nineteen builds below (`0.55.76` to `0.55.94`), and
+  their entries were added to this file. Nothing else changed in this build.
+
+- (`0.55.94`) **An unreadable RPCS3 drive can no longer close the app from Settings**
+
+  Listing RPCS3 profiles in Settings did not handle a drive that dropped or refused access
+  part-way through, so a Browse or Clear click could close the app. It now shows no
+  profiles instead.
+
+- (`0.55.93`) **"100% COMPLETED!" appears once when a set is finished**
+
+  When one batch of trophies finished a set on RPCS3 or PlayStation (usually the last
+  trophy and its platinum together), every pop-up in the batch said "100% COMPLETED!". Now
+  only one does: the platinum if it is in the batch, otherwise the last trophy earned.
+
+- (`0.55.92`) **A damaged RPCS3 game file can no longer crash "Link to a game"**
+
+  A malformed PARAM.SFO could make the title reader's size check wrap around, so opening
+  "Link to a game" could close the app or show a garbage title. The check now works with
+  larger numbers and such a file simply has no title.
+
+- (`0.55.91`) **An RPCS3 trophy earned while the app is starting now pops up**
+
+  The watcher took its starting point after the start-up scan, so a trophy written during
+  that scan was treated as already seen and stayed unannounced until the next trophy in the
+  same game. It now starts from before the scan and reads any set that changed at once.
+
+- (`0.55.90`) **An RPCS3 trophy found by Rescan or Sync now pops up**
+
+  A Rescan (or the tray's Sync now) that found a newly earned trophy before the watcher did
+  saved it silently: no pop-up, banner or unread badge. It now announces it. The scan at
+  start-up still announces nothing, as before.
+
+- (`0.55.89`) **After restarting RPCS3, a trophy set links to the right game**
+
+  The app noticed an RPCS3 restart only when the log got shorter. If the new log had already
+  grown past where the app stopped reading, it was read from the middle and a trophy set
+  could be linked to the game played before. Each RPCS3 run's log header now identifies it.
+
+- (`0.55.88`) **RPCS3 tracking uses much less memory in the background**
+
+  The RPCS3 log reader set aside 1 MB of memory every 5 seconds, even when nothing new had
+  been written. It now does nothing when the log has not grown and reuses its buffer.
+
+- (`0.55.87`) **The "Required for Mythic" filter survives a game switch**
+
+  Every Xbox game you opened reset the filter to All, even when the next game also had a
+  Mythic group. It now stays on, and falls back to All only for a game without one. (Mythic
+  data is not live yet, so this is not visible today.)
+
+- (`0.55.86`) **The Xbox unlock pop-up no longer waits for the app to save**
+
+  The pop-up appeared only after a settings save and a database write, so a sync running at
+  the same moment could delay it by seconds. It now appears first and the saving follows.
+
+- (`0.55.85`) **A partial Xbox list no longer keeps a stale tracking line**
+
+  When an Xbox list could not be read in full, its status line was not recognised as the
+  tracker's own, so "Tracking unlocks in real time." could stay after tracking stopped. The
+  line now updates, and the note that the list is partial stays with it.
+
+- (`0.55.84`) **The Xbox Mythic connection checks certificates like the rest of the app**
+
+  The new connection for Mythic group data skipped the certificate revocation check and the
+  app's identifying header that every other connection uses. It now uses the same settings.
+  A new check catches any future connection that forgets them.
+
+- (`0.55.83`) **No flood of warnings on the Health page while real-time unlocks are down**
+
+  With the real-time Xbox connection down, every presence check tried to subscribe each game
+  again and logged a warning each time. It now waits for the connection to return, which
+  subscribes them all.
+
+- (`0.55.82`) **Xbox Mythic group data saves correctly in odd shapes**
+
+  A group listed twice would have failed the whole save, extra members could be invented
+  for a group the server had already listed, and a database error there went unlogged. All
+  three are fixed. (Mythic data is not live yet.)
+
+- (`0.55.81`) **An empty answer from Xbox Live keeps OpenXBL's Mythic data**
+
+  When OpenXBL sent real Mythic group data and the app's own request then came back empty,
+  the empty answer replaced it. The real data now stays. (Mythic data is not live yet.)
+
+- (`0.55.80`) **An unlock with an Xbox game open no longer shrinks its total**
+
+  For a game whose list is shorter than its total (like Gears of War 4: 165 listed of 200),
+  earning an achievement with the game open dropped the row's total to the number listed.
+  The total now only ever goes up there.
+
+- (`0.55.79`) **A failed Mythic group check waits before asking again**
+
+  A failed request for an Xbox game's Mythic group data was repeated every time the game was
+  opened. It now waits an hour, or longer if Xbox Live asks it to. (Mythic data is not live
+  yet.)
+
+- (`0.55.78`) **A database error while loading Steam no longer closes the app**
+
+  If the app's local database was busy while the Steam library or a game loaded, the error
+  closed the whole app. It now shows a message saying so, and a refresh tries again.
+
+- (`0.55.77`) **Disconnecting Steam mid-game clears Now playing**
+
+  Removing the Steam key in Settings while a game was running left "Now playing" up and the
+  session timer running for the rest of the session. Both now stop, and the session is
+  paused rather than ended.
+
+- (`0.55.76`) **Opening a Steam game no longer cancels Refresh library**
+
+  Clicking a game while Refresh library was running cancelled the refresh without a word:
+  the list was not rebuilt and no background sync started. The refresh now carries on.
 
 - (`0.55.75`) **Housekeeping, no change in behaviour**
 

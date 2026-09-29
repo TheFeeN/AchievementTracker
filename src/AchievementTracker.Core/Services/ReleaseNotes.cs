@@ -164,6 +164,179 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.55.76–0.55.94 — the nineteen lines the owner approved at the 0.55.95 publish build
+        // (29 September 2026, "Use these"): the code review's easy tier, items 12–31.
+        new ReleaseNote(
+            "0.55.94",
+            new DateOnly(2026, 9, 29),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("An unreadable RPCS3 drive can no longer crash the RPCS3 Settings tab.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.93",
+            new DateOnly(2026, 9, 29),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("Finishing a set on RPCS3 or PlayStation shows \"100% COMPLETED!\" once, on the platinum.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.92",
+            new DateOnly(2026, 9, 29),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("A damaged RPCS3 game file can no longer crash \"Link to a game\".", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.91",
+            new DateOnly(2026, 9, 29),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("An RPCS3 trophy earned while the app is starting now pops up.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.90",
+            new DateOnly(2026, 9, 29),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("An RPCS3 trophy found by Rescan or Sync now pops up instead of saving silently.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.89",
+            new DateOnly(2026, 9, 29),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("After restarting RPCS3, a game's trophy set links to that game, not the one played before.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.88",
+            new DateOnly(2026, 9, 29),
+            Features: [],
+            Fixes: [],
+            Improvements:
+            [
+                new NoteItem("RPCS3 tracking no longer allocates 1 MB of memory every 5 seconds.", InTesting: true),
+            ]),
+        new ReleaseNote(
+            "0.55.87",
+            new DateOnly(2026, 9, 29),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("The \"Required for Mythic\" filter stays on when you switch to another game with a Mythic group.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.86",
+            new DateOnly(2026, 9, 29),
+            Features: [],
+            Fixes: [],
+            Improvements:
+            [
+                new NoteItem("The Xbox unlock pop-up appears before the app saves anything, so a sync can't delay it.", InTesting: true),
+            ]),
+        new ReleaseNote(
+            "0.55.85",
+            new DateOnly(2026, 9, 29),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("A partial Xbox list's status line no longer keeps a stale \"Tracking unlocks in real time.\"", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.84",
+            new DateOnly(2026, 9, 29),
+            Features: [],
+            Fixes: [],
+            Improvements:
+            [
+                new NoteItem("The Xbox Mythic connection now checks certificate revocation like the rest of the app.", InTesting: true),
+            ]),
+        new ReleaseNote(
+            "0.55.83",
+            new DateOnly(2026, 9, 29),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("With real-time unlocks disconnected, the Health page no longer fills with \"declined\" warnings.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.82",
+            new DateOnly(2026, 9, 29),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("Xbox Mythic group data with a repeated group saves correctly and invents no extra members.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.81",
+            new DateOnly(2026, 9, 29),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("An empty answer from Xbox Live no longer hides Mythic group data OpenXBL already sent.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.80",
+            new DateOnly(2026, 9, 29),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("An unlock with an Xbox game open no longer shrinks a short-list game's total (like Gears of War 4).", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.79",
+            new DateOnly(2026, 9, 29),
+            Features: [],
+            Fixes: [],
+            Improvements:
+            [
+                new NoteItem("A failed Xbox Mythic group check waits an hour before asking again.", InTesting: true),
+            ]),
+        new ReleaseNote(
+            "0.55.78",
+            new DateOnly(2026, 9, 29),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("A busy app database while loading Steam shows a message instead of closing the app.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.77",
+            new DateOnly(2026, 9, 29),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("Disconnecting Steam mid-game clears Now playing and stops its session timer.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.76",
+            new DateOnly(2026, 9, 29),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("Opening a Steam game while Refresh library is running no longer cancels the refresh.", InTesting: true),
+            ],
+            Improvements: []),
         // 0.55.67–0.55.74 — the eight lines the owner approved at the 0.55.75 publish build
         // (27 September 2026, "Use these"): the code review's easy tier, first part.
         new ReleaseNote(
