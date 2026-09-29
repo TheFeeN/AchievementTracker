@@ -4176,6 +4176,48 @@ internal static partial class Program
     }
 
     /// <summary>
+    /// Code review XBX-10 (29 September 2026). Both real-time presence consumers answer every
+    /// presence read (not only a change) by subscribing whatever is not yet subscribed, and did
+    /// so with the socket down: each read retried every title and logged a Warning each, for
+    /// the rest of the session after a refused sign-in. Now neither asks a closed socket; the
+    /// watcher still tracks the title, and the reconnect subscribes it. Deliberate breaks, one
+    /// at a time: the watcher's IsConnected gate; the per-title component's.
+    /// </summary>
+    private static async Task CheckRtaPresenceSkipsClosedSocketAsync()
+    {
+        await WithCacheAsync(async cache =>
+        {
+            var subscriber = new FakeRtaSubscriber { IsConnected = false };
+            var watcher = new XboxRtaWatcher(subscriber, new FakeXboxSource(), cache, "u") { ReconcileSuspended = true };
+            var presence = new XboxPresence(true, [new XboxActiveTitle("777", null, null)]);
+            await watcher.NotifyPresenceAsync(presence);
+            await watcher.NotifyPresenceAsync(presence);
+            Equal(0, subscriber.Attempts);           // nothing asked of a closed socket
+            subscriber.IsConnected = true;
+            await watcher.HandleConnectedAsync();    // the reconnect subscribes the tracked title
+            True(watcher.IsSubscribed("777"));
+            Equal(1, subscriber.Attempts);
+        });
+
+        // The per-title component over a real, never-started connection.
+        await using var connection = new RtaConnection(
+            _ => Task.FromResult(new RtaConnectTicket(new Uri("wss://example.test/connect"), null)),
+            socketFactory: () => new FakeRtaSocket(),
+            delay: (_, ct) => Task.Delay(Timeout.InfiniteTimeSpan, ct),
+            jitterSample: () => 0);
+        var titlePresence = new XboxTitlePresenceRta(connection, "123456", () => []);
+        var log = Path.Combine(DiagnosticLog.Current.DirectoryPath, "events.ndjson");
+        int Declines() => File.Exists(log)
+            ? ReadSharedText(log).Split('\n').Count(line => line.Contains("Presence.TitleSubscribe", StringComparison.Ordinal))
+            : 0;
+        var before = Declines();
+        await titlePresence.NotifyPresenceAsync(new XboxPresence(true, [new XboxActiveTitle("333", "New Game", "PC")]));
+        await titlePresence.NotifyPresenceAsync(new XboxPresence(true, [new XboxActiveTitle("333", "New Game", "PC")]));
+        Equal(before, Declines());
+        Equal(0, titlePresence.SubscribedCount);
+    }
+
+    /// <summary>
     /// Code review XBX-09 (29 September 2026), three parts. (a) A group id repeated across
     /// completion blocks failed the whole save on the primary key; the parser keeps the first
     /// description and the save skips a repeat. (b) The membership loop added every achievement

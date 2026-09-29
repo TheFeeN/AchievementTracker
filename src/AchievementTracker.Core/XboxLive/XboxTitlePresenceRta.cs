@@ -127,6 +127,10 @@ public sealed class XboxTitlePresenceRta
     /// </summary>
     public async Task NotifyPresenceAsync(Xbox.XboxPresence presence, CancellationToken ct = default)
     {
+        // XBX-10 (29 September 2026): this runs on every presence read, so with the socket down
+        // it retried every active title and logged a Warning each time. The reconnect's bootstrap
+        // and the first read after it cover the active set.
+        if (!_connection.IsConnected) return;
         List<string> missing;
         lock (_gate)
         {
@@ -192,9 +196,9 @@ public sealed class XboxTitlePresenceRta
         {
             // Declined or unacknowledged: this title stays poll-covered; the next
             // reconnect (or a later active sighting) tries again. Never fatal.
-            // 0.52.31: but no longer SILENT. One entry per title per connect attempt,
-            // which is naturally bounded — a title is only subscribed on connect or on
-            // first being seen active, never on a retry loop.
+            // 0.52.31: but no longer SILENT. One entry per title per connect attempt: a title
+            // is subscribed on connect, or when a presence read first sees it active on an
+            // OPEN socket (0.55.83, XBX-10: the reads used to retry it with the socket down).
             _diagnostics.WriteException("Xbox", "Presence.TitleSubscribe", ex, "Warning",
                 "A per-title presence subscription was declined; that title stays " +
                 "poll-covered and the next reconnect tries again.");

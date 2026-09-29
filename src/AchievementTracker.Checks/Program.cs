@@ -209,6 +209,7 @@ internal static partial class Program
             ("An unlock landing on an open Xbox pane never shrinks the row's total to the pane's rows", CheckXboxOpenPaneKeepsRowTotalAsync),
             ("A no-data answer from the direct group call leaves OpenXBL's live groups and the Mythic star in place", CheckXboxEmptyDirectGroupsKeepOpenXblAsync),
             ("A repeated group id saves once, a described group keeps the server's members, and a storage fault in the group fetch is logged", CheckXboxGroupSaveShapesAsync),
+            ("A presence read with the real-time socket down asks it nothing and logs nothing; the reconnect subscribes", CheckRtaPresenceSkipsClosedSocketAsync),
             ("Platform startup publishes cached state before concurrent live completion", CheckConcurrentStartupAsync),
             ("Settings preferences survive serialization", CheckSettingsSerializationAsync),
             ("Settings save atomically and recover from corruption", CheckSettingsAtomicSaveRecoveryAsync),
@@ -25650,8 +25651,12 @@ internal sealed class FakeRtaSubscriber : IRtaSubscriber
 
     public bool IsConnected { get; set; } = true;
 
+    // Every call, answered or refused (XBX-10: a closed socket must not be asked at all).
+    public int Attempts;
+
     public Task<int> SubscribeAsync(string resourceUri, CancellationToken ct = default)
     {
+        Attempts++;
         if (!IsConnected) throw new RtaException("The real-time connection is not open.");
         var id = ++_nextId;
         Subscriptions.Add((resourceUri, id));

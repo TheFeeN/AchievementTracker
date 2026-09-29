@@ -214,13 +214,21 @@ public sealed class XboxRtaWatcher
                     .ConfigureAwait(false);
             }
 
-            foreach (var tracked in SnapshotTitles().Where(t => t.SubscriptionId is null))
+            // XBX-10 (29 September 2026): only while the socket is open. PresenceChanged fires on
+            // EVERY presence read, so with the socket down (including the permanent stop after a
+            // refused sign-in) each read retried every tracked title and logged a Warning each,
+            // flooding the Health page. The titles above stay tracked; the reconnect
+            // (HandleConnectedAsync) subscribes all of them.
+            if (_subscriber.IsConnected)
             {
-                // Reconcile newly-subscribed ACTIVE titles: this closes the launch window
-                // between game start and subscription (plan decision 1).
-                var due = await TrySubscribeAsync(tracked, reconcile: tracked.Active, ct)
-                    .ConfigureAwait(false);
-                if (due is not null) (pending ??= []).Add(due);
+                foreach (var tracked in SnapshotTitles().Where(t => t.SubscriptionId is null))
+                {
+                    // Reconcile newly-subscribed ACTIVE titles: this closes the launch window
+                    // between game start and subscription (plan decision 1).
+                    var due = await TrySubscribeAsync(tracked, reconcile: tracked.Active, ct)
+                        .ConfigureAwait(false);
+                    if (due is not null) (pending ??= []).Add(due);
+                }
             }
         }
         finally
