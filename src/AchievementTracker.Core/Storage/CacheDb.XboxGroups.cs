@@ -87,8 +87,12 @@ public sealed partial class CacheDb
             var mUnlocked = member.Parameters.Add("$unlocked", SqliteType.Integer);
 
             var ordinal = 0;
+            // XBX-09: the sink refuses a repeated group id too (the parser already keeps the
+            // first), so a report built any other way cannot fail the save on the primary key.
+            var written = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var g in report.Groups)
             {
+                if (!written.Add(g.GroupId)) continue;
                 gId.Value = g.GroupId;
                 gOrdinal.Value = ordinal++;
                 gType.Value = g.GroupType;
@@ -111,12 +115,14 @@ public sealed partial class CacheDb
             // Per-achievement groupIds that name a group the completion block did not list
             // still record the membership (unlocked unknown → 0); a group row without a
             // completion entry is not invented, so the verdict stays the server's.
+            // XBX-09: a group the completion block DOES describe owns its member list outright.
+            // Adding the achievements whose groupIds name it but its list omits invented extra
+            // members, so "Mythic 45 / 46" against the server's 45 could never complete.
             foreach (var (achievementId, groupIds) in report.MembershipByAchievement)
             {
                 foreach (var groupId in groupIds)
                 {
-                    if (report.Groups.Any(g => g.GroupId.Equals(groupId, StringComparison.OrdinalIgnoreCase) &&
-                                               g.Contains(achievementId)))
+                    if (report.Groups.Any(g => g.GroupId.Equals(groupId, StringComparison.OrdinalIgnoreCase)))
                     {
                         continue;
                     }

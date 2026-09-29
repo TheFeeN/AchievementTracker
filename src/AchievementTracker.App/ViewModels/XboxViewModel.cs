@@ -827,7 +827,10 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
             {
                 // The sign-in it rode on ended (a Settings save or shutdown); the next open asks.
             }
-            catch (Exception ex) when (ex is XboxApiException or ObjectDisposedException or XboxLiveAuthException)
+            // XBX-09: a storage failure (busy past the timeout, a constraint) is caught and logged
+            // too; before, it faulted this fire-and-forget task and nothing ever observed it.
+            catch (Exception ex) when (ex is XboxApiException or ObjectDisposedException or XboxLiveAuthException
+                                           or Microsoft.Data.Sqlite.SqliteException)
             {
                 // A disposed auth means a reconfigure raced this fetch; the next open retries.
                 // Any other failure is remembered (XBX-02), honouring a 429's Retry-After.

@@ -4176,6 +4176,118 @@ internal static partial class Program
     }
 
     /// <summary>
+    /// Code review XBX-09 (29 September 2026), three parts. (a) A group id repeated across
+    /// completion blocks failed the whole save on the primary key; the parser keeps the first
+    /// description and the save skips a repeat. (b) The membership loop added every achievement
+    /// whose groupIds named a described group but whose list omitted it, inventing members
+    /// ("45 / 46" against the server's 45, a Mythic that could never complete). (c) A
+    /// SqliteException in the group fetch faulted the fire-and-forget task, unobserved and
+    /// unlogged. Deliberate breaks, one at a time: the parser keeping every copy (a); the old
+    /// membership skip test (b); SqliteException out of the fetch's catch filter (c).
+    /// </summary>
+    private static Task CheckXboxGroupSaveShapesAsync() => RunOnDispatcherAsync(async () =>
+    {
+        const string Xuid = "12345"; // must match the scripted XSTS xid: the identity guard is real
+        var at = new DateTimeOffset(2026, 9, 29, 12, 0, 0, TimeSpan.Zero);
+
+        // (a) Two completion blocks describe g1; achievement 3 names g1 in its groupIds only.
+        const string Body = """
+            {"achievements":[
+               {"id":"1","groupIds":["g1"]},{"id":"2","groupIds":["g1"]},{"id":"3","groupIds":["g1"]}],
+             "completion":[
+               {"titleId":"t1","groups":{"g1":{"groupType":"BaseGame","achievementIds":["1","2"],"unlockedAchievementIds":["1"],"isComplete":false}}},
+               {"titleId":"t1","groups":{"g1":{"groupType":"BaseGame","achievementIds":["1"],"unlockedAchievementIds":["1"],"isComplete":true}}}]}
+            """;
+        using var doc = System.Text.Json.JsonDocument.Parse(Body);
+        var report = XboxAchievementGroupParser.Parse(doc.RootElement, "t1", at, XboxGroupReport.SourceXboxLive);
+        Equal(1, report.Groups.Count);
+        Equal(2, report.Groups[0].AchievementIds.Count); // the first description, in server order
+
+        var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var path = Path.Combine(dir, "cache.db");
+            var cache = new CacheDb(path);
+            cache.SaveXboxGroupReport(Xuid, report);
+            // The sink refuses a repeat even from a report built by hand.
+            cache.SaveXboxGroupReport(Xuid, report with { Groups = [report.Groups[0], report.Groups[0]] });
+
+            // (b) The server's list is the membership: 2, not 3.
+            var baseGame = cache.GetXboxBaseGameGroup(Xuid, "t1")!;
+            Equal(2, baseGame.Total);
+            Equal(1, baseGame.Unlocked);
+
+            // (c) A storage failure in the fetch is caught and logged, not an unobserved fault.
+            const string PlainAchievements = """
+                {"content":{"achievements":[
+                  {"id":"1","serviceConfigId":"scid","name":"One","progressState":"Achieved",
+                   "progression":{"timeUnlocked":"2026-09-01T10:00:00Z"},"isSecret":false,
+                   "description":"d","lockedDescription":"l","rewards":[{"type":"Gamerscore","value":"10"}]}],
+                  "pagingInfo":{"continuationToken":null,"totalRecords":1}},"code":200}
+                """;
+            var openXbl = new PathRoutedJsonHandler(p =>
+                p.Contains("rta", StringComparison.OrdinalIgnoreCase)
+                    ? """{"content":{"nonce":"NONCE-1"},"code":200}"""
+                    : p.Contains("presence", StringComparison.OrdinalIgnoreCase)
+                        ? """{"content":[{"state":"Offline","devices":[]}],"code":200}"""
+                        : p.Contains("/x360/", StringComparison.OrdinalIgnoreCase)
+                            ? """{"content":{"achievements":[]},"code":200}"""
+                            : p.Contains("achievements", StringComparison.OrdinalIgnoreCase)
+                                ? PlainAchievements
+                                : """{"content":{"titles":[]},"code":200}""");
+            var notAfter = DateTimeOffset.UtcNow.AddHours(8).ToString("o");
+            var authHandler = new XboxLiveResponseHandler(
+                (HttpStatusCode.OK, """{"expires_in":3600,"access_token":"FAKE-ACCESS","refresh_token":"NEW-REFRESH"}"""),
+                (HttpStatusCode.OK, $$$"""{"NotAfter":"{{{notAfter}}}","Token":"FAKE-USER-TOKEN","DisplayClaims":{"xui":[{"uhs":"FAKEUHS"}]}}"""),
+                (HttpStatusCode.OK, $$$"""{"NotAfter":"{{{notAfter}}}","Token":"FAKE-XSTS","DisplayClaims":{"xui":[{"xid":"12345","uhs":"FAKEUHS"}]}}"""));
+            var settings = new AppSettings { XboxXuid = Xuid, XboxGamertag = "Tester", XboxRtaEnabled = true, XboxAutoSyncPaused = true };
+            SettingsStore.SetXboxApiKey(settings, "key");
+            SettingsStore.SetXboxLiveRefreshToken(settings, "OLD-REFRESH");
+            var achievementSocket = new FakeRtaSocket();
+            var presenceSocket = new FakeRtaSocket();
+            using var acks = new CancellationTokenSource();
+            StartAutoAck(achievementSocket, acks.Token);
+            StartAutoAck(presenceSocket, acks.Token, firstId: 5000);
+            var source = new FakeGroupSource(_ => GroupReport("t2", XboxGroupReport.SourceXboxLive, DateTimeOffset.UtcNow,
+                new XboxAchievementGroup("g1", "BaseGame", ["1"], ["1"], true, null)));
+
+            await using (var xbox = new XboxViewModel
+            {
+                ClientFactory = _ => new OpenXblClient(new HttpClient(openXbl), "key",
+                    new XboxRequestScheduler(burstCapacity: 1000, requestsPerHour: 1_000_000)),
+                PresenceSocketFactory = () => presenceSocket,
+                AchievementSocketFactory = () => achievementSocket,
+                AchievementAuthFactory = token => new XboxLiveAuth(token, expectedXuid: Xuid, http: new HttpClient(authHandler)),
+                GroupSourceFactory = _ => source,
+                NowPlayingToastPresenter = static (_, _, _, _) => { },
+            })
+            {
+                await xbox.InitializeAsync(settings, cache);
+                using (var conn = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path }.ToString()))
+                {
+                    conn.Open();
+                    using var drop = conn.CreateCommand();
+                    // Only the group save fails: the pane load still reads these tables.
+                    drop.CommandText = "CREATE TRIGGER check_fault BEFORE INSERT ON xbox_group_fetches "
+                        + "BEGIN SELECT RAISE(ABORT, 'check-injected storage fault'); END;";
+                    drop.ExecuteNonQuery();
+                }
+                var game = new XboxGameItemViewModel(new XboxGame("t2", "Grouped", null, null, 1, 1, 10, 10));
+                xbox.Games.Add(game);
+                xbox.SelectedGame = game;
+                await WaitForConditionAsync(() => xbox.Achievements.Count == 1, "the pane load");
+                await WaitForConditionAsync(() => xbox.LastGroupFetch is { IsCompleted: true }, "the group fetch");
+                Equal(1, source.Asked.Count);
+                True(!xbox.LastGroupFetch!.IsFaulted);
+                var events = ReadSharedText(Path.Combine(DiagnosticLog.Current.DirectoryPath, "events.ndjson"));
+                True(events.Contains("check-injected storage fault", StringComparison.Ordinal));
+            }
+        }
+        finally { DeleteCheckDirectory(dir); }
+    });
+
+    /// <summary>
     /// Code review XBX-08 (29 September 2026). One group fetch saves OpenXBL's forwarded groups
     /// when they are live, then asks the app's own contract-6 call and saved THAT answer even
     /// when it carried nothing, wiping the live groups and the Mythic star a moment after they

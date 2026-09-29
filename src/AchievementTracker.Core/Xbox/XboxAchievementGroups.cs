@@ -154,6 +154,11 @@ public static class XboxAchievementGroupParser
                 {
                     var group = property.Value;
                     if (group.ValueKind != JsonValueKind.Object) continue;
+                    // XBX-09 (29 September 2026): a group id repeated across blocks (or a
+                    // duplicated key) keeps its FIRST description, in server order; a second
+                    // copy failed the whole save on the table's primary key.
+                    if (groups.Any(g => g.GroupId.Equals(property.Name, StringComparison.OrdinalIgnoreCase)))
+                        continue;
                     groups.Add(new XboxAchievementGroup(
                         property.Name,
                         FlexString(group, "groupType") ?? "",
