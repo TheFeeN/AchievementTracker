@@ -161,6 +161,22 @@ public sealed class PsnWatcher : IAsyncDisposable
     /// <summary>npCommunicationId, trophy def, earned state (time + rarity).</summary>
     public event Action<string, PsnTrophyDef, PsnTrophyState>? TrophyEarned;
 
+    /// <summary>
+    /// Raised before a batch's TrophyEarned events: the one trophy id of that batch that may
+    /// carry "100% COMPLETED!" (code review PSR-09, owner decision D3). The row is updated with
+    /// the whole batch first, so without this every trophy in it read as completing the set.
+    /// </summary>
+    public event Action<string, int>? CompletionCarrierChosen;
+
+    private void RaiseBatch(string npCommunicationId, List<(PsnTrophyDef Def, PsnTrophyState State)> batch)
+    {
+        if (batch.Count == 0) return;
+        var carrier = Models.UnlockCelebrations.CompletionCarrier(
+            [.. batch.Select(b => (b.Def.Type, b.State.EarnedAt))]);
+        CompletionCarrierChosen?.Invoke(npCommunicationId, batch[carrier].Def.TrophyId);
+        foreach (var (def, state) in batch) TrophyEarned?.Invoke(npCommunicationId, def, state);
+    }
+
     /// <summary>Fresh snapshot for a title whose trophies just changed.</summary>
     public event Action<PsnSnapshot>? StateRefreshed;
 
@@ -570,6 +586,7 @@ public sealed class PsnWatcher : IAsyncDisposable
         if (string.Equals(_fastTitleId, title.NpCommunicationId, StringComparison.OrdinalIgnoreCase))
             LoadFastBaseline(title.NpCommunicationId, title.NpServiceName);
 
+        var batch = new List<(PsnTrophyDef, PsnTrophyState)>();
         foreach (var state in snapshot.PlayerState.Values)
         {
             if (!state.Earned || previouslyEarned.Contains(state.TrophyId)) continue;
@@ -580,8 +597,9 @@ public sealed class PsnWatcher : IAsyncDisposable
 
             var def = snapshot.Defs.FirstOrDefault(d => d.TrophyId == state.TrophyId)
                       ?? new PsnTrophyDef(state.TrophyId, "bronze", $"Trophy {state.TrophyId}", "", "", false, null);
-            TrophyEarned?.Invoke(title.NpCommunicationId, def, state);
+            batch.Add((def, state));
         }
+        RaiseBatch(title.NpCommunicationId, batch);
         return true;
     }
 
@@ -669,6 +687,7 @@ public sealed class PsnWatcher : IAsyncDisposable
             _cache.SavePsnSnapshot(_accountId, merged);
             StateRefreshed?.Invoke(merged);
 
+            var batch = new List<(PsnTrophyDef, PsnTrophyState)>();
             foreach (var state in fresh)
             {
                 _fastEarned!.Add(state.TrophyId);
@@ -681,8 +700,9 @@ public sealed class PsnWatcher : IAsyncDisposable
                 // defect (`psn-2`), and a wrong permanent announcement is worse than none.
                 if (_fastDefs!.FirstOrDefault(d => d.TrophyId == state.TrophyId) is not { } def)
                     continue;
-                TrophyEarned?.Invoke(_fastTitleId!, def, state);
+                batch.Add((def, state));
             }
+            RaiseBatch(_fastTitleId!, batch);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {

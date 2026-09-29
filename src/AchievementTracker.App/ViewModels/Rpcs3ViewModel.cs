@@ -517,6 +517,15 @@ public partial class Rpcs3ViewModel : ObservableObject, IContentGroupSummarySour
 
     private void OnTrophiesEarned(IReadOnlyList<Rpcs3NewUnlock> unlocks)
     {
+        // D3 (PSR-09): per set, one trophy of the batch carries the completion.
+        var carriers = new HashSet<Rpcs3NewUnlock>(ReferenceEqualityComparer.Instance);
+        foreach (var set in unlocks.GroupBy(u => u.Set.NpCommId, StringComparer.OrdinalIgnoreCase))
+        {
+            var batch = set.ToList();
+            var index = UnlockCelebrations.CompletionCarrier(
+                [.. batch.Select(u => (u.Trophy.Type, u.State.EarnedAt))]);
+            if (index >= 0) carriers.Add(batch[index]);
+        }
         foreach (var unlock in unlocks)
         {
             var row = Games.FirstOrDefault(g => g.NpCommId.Equals(unlock.Set.NpCommId, StringComparison.OrdinalIgnoreCase));
@@ -533,7 +542,8 @@ public partial class Rpcs3ViewModel : ObservableObject, IContentGroupSummarySour
                 // OnSetStored ran first (the watcher raises it before this), so the row's counts
                 // already include this trophy and "completed" is true of the right one.
                 var celebration = UnlockCelebrations.Label(
-                    UnlockCelebrations.Decide(row?.IsCompleted == true, unlock.Trophy.Type, null), null);
+                    UnlockCelebrations.Decide(row?.IsCompleted == true && carriers.Contains(unlock),
+                        unlock.Trophy.Type, null), null);
                 var type = unlock.Trophy.Type;
                 var tier = type.Length > 0
                     ? $"{PsnViewModel.TierEmoji(type)} {char.ToUpperInvariant(type[0])}{type[1..]} trophy"

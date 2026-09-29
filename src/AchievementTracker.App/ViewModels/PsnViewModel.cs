@@ -418,6 +418,7 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
         // Every successful fast poll IS a trophy sync of the active title — the
         // sync-age tooltip must not claim "never" while the lane checks every 15 s.
         _watcher.FastPollSucceeded += () => RunOnUi(MarkAchievementsRefreshed);
+        _watcher.CompletionCarrierChosen += (commId, trophyId) => RunOnUi(() => OnCompletionCarrierChosen(commId, trophyId));
         _watcher.TrophyEarned += (commId, def, state) => RunOnUi(() => OnTrophyEarned(commId, def, state));
         _watcher.StateRefreshed += s => RunOnUi(() => OnStateRefreshed(s));
         _watcher.TitlesRefreshed += titles => RunOnUi(() => OnTitlesRefreshed(titles));
@@ -1218,7 +1219,13 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
 
     [SuppressMessage("Design", "CA1031", Justification =
         "A WPF toast must be fail-soft so it cannot break the watcher event chain; failures are logged.")]
-    private void OnTrophyEarned(string npCommunicationId, PsnTrophyDef def, PsnTrophyState state)
+    // D3 (PSR-09): per title, the trophy of the latest batch that may carry the completion.
+    private readonly Dictionary<string, int> _completionCarriers = new(StringComparer.OrdinalIgnoreCase);
+
+    internal void OnCompletionCarrierChosen(string npCommunicationId, int trophyId) =>
+        _completionCarriers[npCommunicationId] = trophyId;
+
+    internal void OnTrophyEarned(string npCommunicationId, PsnTrophyDef def, PsnTrophyState state)
     {
         StatusMessage = $"Trophy earned: {def.Name}!";
         var row = Games.FirstOrDefault(g =>
@@ -1234,8 +1241,12 @@ public partial class PsnViewModel : ObservableObject, IAsyncDisposable, IContent
         {
             // The watcher refreshed row counts (StateRefreshed) before raising this trophy,
             // so the row's completion state already includes it.
+            // A trophy not named as its batch's carrier does not carry the completion (D3); a
+            // title with no carrier recorded keeps the old rule.
+            var carries = !_completionCarriers.TryGetValue(npCommunicationId, out var carrier)
+                          || carrier == def.TrophyId;
             var celebration = UnlockCelebrations.Label(
-                UnlockCelebrations.Decide(row?.IsCompleted == true, def.Type, state.RarityPercent),
+                UnlockCelebrations.Decide(row?.IsCompleted == true && carries, def.Type, state.RarityPercent),
                 state.RarityPercent);
             var tier = def.Type.Length > 0
                 ? $"{TierEmoji(def.Type)} {char.ToUpperInvariant(def.Type[0])}{def.Type[1..]} trophy"

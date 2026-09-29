@@ -73,6 +73,25 @@ public static class UnlockCelebrations
         return UnlockCelebrationKind.None;
     }
 
+    /// <summary>
+    /// Which trophy of one set's batch carries "100% COMPLETED!" when the batch completes the set
+    /// (code review PSR-09, owner decision D3, 29 September 2026): the platinum if it is in the
+    /// batch, otherwise the last trophy by unlock time (a tie goes to the later one in the batch).
+    /// Every trophy used to read the completed row and carry it: RPCS3 routinely toasted it twice
+    /// (the last trophy and its platinum arrive in one read). -1 for an empty batch.
+    /// </summary>
+    public static int CompletionCarrier(IReadOnlyList<(string Type, DateTimeOffset? EarnedAt)> batch)
+    {
+        ArgumentNullException.ThrowIfNull(batch);
+        for (var i = 0; i < batch.Count; i++)
+            if (batch[i].Type.Equals("platinum", StringComparison.OrdinalIgnoreCase)) return i;
+        var carrier = -1;
+        for (var i = 0; i < batch.Count; i++)
+            if (carrier < 0 || (batch[i].EarnedAt ?? DateTimeOffset.MinValue) >= (batch[carrier].EarnedAt ?? DateTimeOffset.MinValue))
+                carrier = i;
+        return carrier;
+    }
+
     /// <summary>Replacement toast header for the celebration; empty means a normal toast.</summary>
     public static string Label(UnlockCelebrationKind kind, double? rarityPercent) => kind switch
     {

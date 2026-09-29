@@ -3909,6 +3909,94 @@ internal static partial class Program
     }
 
     /// <summary>
+    /// Code review PSR-09, owner decision D3 (29 September 2026). The row is updated with a whole
+    /// batch before any toast, so every trophy of a set-completing batch read the row as complete
+    /// and said "100% COMPLETED!" (RPCS3 routinely twice: the last trophy and its platinum land in
+    /// one read). One carries it now: the platinum if in the batch, else the last by unlock time.
+    /// The PlayStation watcher's order (carrier, then trophies) is pinned in the fast-lane check.
+    /// Deliberate breaks, one at a time: RPCS3 ignoring the carrier; PlayStation ignoring it.
+    /// </summary>
+    private static Task CheckOneCompletionToastPerBatchAsync() => RunOnDispatcherAsync(async () =>
+    {
+        var t = new DateTimeOffset(2026, 9, 29, 12, 0, 0, TimeSpan.Zero);
+        Equal(1, UnlockCelebrations.CompletionCarrier([("gold", t), ("platinum", t)]));
+        Equal(0, UnlockCelebrations.CompletionCarrier([("platinum", t.AddSeconds(-1)), ("gold", t)]));   // platinum wins
+        Equal(1, UnlockCelebrations.CompletionCarrier([("bronze", t), ("gold", t.AddSeconds(5))]));
+        Equal(0, UnlockCelebrations.CompletionCarrier([("bronze", t.AddSeconds(5)), ("gold", t)]));
+        Equal(1, UnlockCelebrations.CompletionCarrier([("bronze", t), ("gold", t)]));                     // a tie: the later one
+        Equal(-1, UnlockCelebrations.CompletionCarrier([]));
+        var complete = UnlockCelebrations.Label(UnlockCelebrationKind.GameComplete, null);
+
+        // RPCS3: the last gold and the platinum in one read: one completion toast, on the platinum.
+        const string xml = """
+            <trophyconf><title-name>Wolverine Trophies</title-name>
+              <trophy id="000" hidden="no" ttype="P"><name>Platinum</name><detail>all</detail></trophy>
+              <trophy id="001" hidden="no" ttype="B"><name>First</name><detail>one</detail></trophy>
+              <trophy id="002" hidden="no" ttype="G"><name>Last</name><detail>two</detail></trophy>
+            </trophyconf>
+            """;
+        const ulong tick = 63925529818909904;
+        var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var install = Path.Combine(dir, "rpcs3");
+            var setFolder = Path.Combine(install, "dev_hdd0", "home", "00000001", "trophy", "NPWR00501_00");
+            Directory.CreateDirectory(setFolder);
+            File.WriteAllBytes(Path.Combine(install, "rpcs3.exe"), []);
+            File.WriteAllBytes(Path.Combine(setFolder, "TROPCONF.SFM"), Rpcs3ConfBytes(xml));
+            File.WriteAllBytes(Path.Combine(setFolder, "TROPUSR.DAT"),
+                Rpcs3UserBytes([(0, false, 0, 0), (1, true, tick, tick), (2, false, 0, 0)]));
+            var cache = new CacheDb(Path.Combine(dir, "cache.db"));
+            var toasts = new List<(string Name, string Celebration)>();
+            var vm = new Rpcs3ViewModel
+            {
+                WatcherFactory = static (c, folder, p) => new AchievementTracker.Core.Rpcs3.Rpcs3Watcher(c, folder, p,
+                    delay: static (_, ct) => Task.Delay(Timeout.Infinite, ct), windowTitle: static () => null),
+                UnlockToastPresenter = (unlock, celebration) => toasts.Add((unlock.Def.DisplayName, celebration)),
+            };
+            try
+            {
+                await vm.InitializeAsync(new AppSettings { Rpcs3Folder = install }, cache);
+                File.WriteAllBytes(Path.Combine(setFolder, "TROPUSR.DAT"), Rpcs3UserBytes(
+                    [(0, true, tick + 20_000_000, tick + 20_000_000), (1, true, tick, tick), (2, true, tick + 10_000_000, tick + 10_000_000)]));
+                await vm.RefreshLibraryCommand.ExecuteAsync(null);
+                Equal(2, toasts.Count);
+                Equal(1, toasts.Count(x => x.Celebration == complete));
+                Equal(complete, toasts.Single(x => x.Name == "Platinum").Celebration);
+            }
+            finally
+            {
+                await vm.DisposeAsync();
+            }
+        }
+        finally { DeleteCheckDirectory(dir); }
+
+        // PlayStation: the watcher names the carrier, and only that trophy says it.
+        var celebrations = new List<(string Name, string Celebration)>();
+        AchievementTracker.App.Views.NotificationWindow.UnlockPresenterForChecks =
+            (unlock, _, celebration) => celebrations.Add((unlock.Def.DisplayName, celebration));
+        try
+        {
+            var psn = new PsnViewModel();
+            psn.Games.Add(new PsnGameItemViewModel(new PsnGame("NPWR1_00", "trophy2", "Done", null, "PS5",
+                DateTimeOffset.Now, 100, new PsnTrophyCounts(1, 0, 1, 1), new PsnTrophyCounts(1, 0, 1, 1))));
+            var now = DateTimeOffset.Now;
+            psn.OnCompletionCarrierChosen("NPWR1_00", 3);
+            psn.OnTrophyEarned("NPWR1_00", new PsnTrophyDef(2, "gold", "Last gold", "d", "", false, null),
+                new PsnTrophyState(2, true, now, 30, null));
+            psn.OnTrophyEarned("NPWR1_00", new PsnTrophyDef(3, "platinum", "The platinum", "d", "", false, null),
+                new PsnTrophyState(3, true, now, 10, null));
+            Equal(2, celebrations.Count);
+            Equal(1, celebrations.Count(x => x.Celebration == complete));
+            Equal(complete, celebrations.Single(x => x.Name == "The platinum").Celebration);
+        }
+        finally
+        {
+            AchievementTracker.App.Views.NotificationWindow.UnlockPresenterForChecks = null;
+        }
+    });
+
+    /// <summary>
     /// Code review PSR-08 (29 September 2026). ParamSfoTitle's bounds test ran in uint arithmetic,
     /// so a crafted PARAM.SFO wrapped past it: Slice got negative arguments and "Link to a game"
     /// closed the app, or a wrap that landed inside the file returned garbage as the title. Both
@@ -5969,7 +6057,8 @@ internal static partial class Program
         True(xbox.Contains("XboxUnlockCompletion.Completes(", StringComparison.Ordinal));
         True(!xbox.Contains("Decide(row?.IsCompleted", StringComparison.Ordinal));
         var psn = await File.ReadAllTextAsync(Path.Combine(vmRoot, "PsnViewModel.cs"));
-        True(psn.Contains("UnlockCelebrations.Decide(row?.IsCompleted == true, def.Type, state.RarityPercent)",
+        // 0.55.93 (PSR-09, D3): the row test is gated on the batch's completion carrier.
+        True(psn.Contains("UnlockCelebrations.Decide(row?.IsCompleted == true && carries, def.Type, state.RarityPercent)",
             StringComparison.Ordinal));
 
         var toast = await File.ReadAllTextAsync(Path.Combine(

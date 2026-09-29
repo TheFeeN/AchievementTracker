@@ -219,6 +219,7 @@ internal static partial class Program
             ("An RPCS3 Rescan he asks for announces the trophy it stores; the start-up rescan announces nothing", CheckRpcs3ManualRescanAnnouncesAsync),
             ("A trophy RPCS3 writes while the start-up rescan runs is read and announced, not marked seen", CheckRpcs3TrophyDuringRescanIsReadAsync),
             ("A crafted PARAM.SFO cannot wrap the title bounds test into a crash or a garbage title", CheckParamSfoOffsetsCannotWrapAsync),
+            ("A set-completing batch gets one 100% COMPLETED! toast: the platinum if in it, else the last trophy", CheckOneCompletionToastPerBatchAsync),
             ("Platform startup publishes cached state before concurrent live completion", CheckConcurrentStartupAsync),
             ("Settings preferences survive serialization", CheckSettingsSerializationAsync),
             ("Settings save atomically and recover from corruption", CheckSettingsAtomicSaveRecoveryAsync),
@@ -8151,8 +8152,12 @@ internal static partial class Program
             var successfulPolls = 0;
             watcher.FastCoverageChanged += on => { if (on) Interlocked.Exchange(ref covered, 1); };
             watcher.FastPollSucceeded += () => Interlocked.Increment(ref successfulPolls);
+            // PSR-09 / D3: the batch names its completion carrier BEFORE its trophies are raised.
+            var order = new System.Collections.Concurrent.ConcurrentQueue<string>();
+            watcher.CompletionCarrierChosen += (_, id) => order.Enqueue($"carrier {id}");
             watcher.TrophyEarned += (_, def, _) =>
             {
+                order.Enqueue($"trophy {def.TrophyId}");
                 Interlocked.Increment(ref notifications);
                 Volatile.Write(ref earnedName, def.Name);
             };
@@ -8174,6 +8179,7 @@ internal static partial class Program
             await WaitUntilAsync(() => Volatile.Read(ref notifications) == 1);
             Equal("Second", Volatile.Read(ref earnedName)); // named from the CACHED defs
             Equal(1, Volatile.Read(ref covered));
+            True(order.SequenceEqual(["carrier 2", "trophy 2"]));
 
             // The unlock persisted through RecordPsnUnlock (dedupe: a re-record refuses)
             // and the merged state-only save landed in the cache.
