@@ -204,6 +204,7 @@ internal static partial class Program
             ("Rapid selection cancels stale operations on every platform", CheckSelectionCancellationGuardAsync),
             ("Opening a Steam game during Refresh library leaves the refresh running", CheckSteamRefreshSurvivesSelectionAsync),
             ("Disconnecting Steam mid-game clears Now playing and suspends the session", CheckSteamDisconnectClearsNowPlayingAsync),
+            ("A database fault in the Steam library or game load is reported, not fatal", CheckSteamStorageFaultIsNotFatalAsync),
             ("Platform startup publishes cached state before concurrent live completion", CheckConcurrentStartupAsync),
             ("Settings preferences survive serialization", CheckSettingsSerializationAsync),
             ("Settings save atomically and recover from corruption", CheckSettingsAtomicSaveRecoveryAsync),

@@ -1343,6 +1343,12 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         Rpcs3.AdoptSettings(settings);
     }
 
+    internal const string SteamLibraryStorageFailureLine =
+        "Couldn't read or save your Steam library in the app's local data. Refresh library to try again.";
+
+    internal static string SteamGameStorageFailureLine(string gameName) =>
+        $"Couldn't read or save {gameName} in the app's local data. Open the game again to retry.";
+
     private async Task LoadLibraryAsync()
     {
         if (_provider is null)
@@ -1423,6 +1429,15 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         {
             DiagnosticLog.Current.WriteException("Steam", "Library.Load", ex);
             if (operation.IsCurrent) StatusMessage = ex.Message;
+        }
+        // Code review STM-28 (29 September 2026): the load reads and writes the cache while the
+        // other platforms start and the weekly backup may be copying it. A storage failure (busy
+        // past the timeout, a file problem) is not a SteamApiException, so it escaped the startup
+        // task to the fatal handler and closed the whole app, the healthy platforms with it.
+        catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or System.IO.IOException)
+        {
+            DiagnosticLog.Current.WriteException("Steam", "Library.Load", ex);
+            if (operation.IsCurrent) StatusMessage = SteamLibraryStorageFailureLine;
         }
         finally
         {
@@ -1601,6 +1616,13 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         {
             DiagnosticLog.Current.WriteException("Steam", "Achievements.Load", ex);
             if (operation.IsCurrent) StatusMessage = ex.Message;
+        }
+        // STM-28's sibling on the game view: opening a game writes the cache too (the seen
+        // marks, the import, the snapshot save), and a click must not close the app either.
+        catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or System.IO.IOException)
+        {
+            DiagnosticLog.Current.WriteException("Steam", "Achievements.Load", ex);
+            if (operation.IsCurrent) StatusMessage = SteamGameStorageFailureLine(game.Name);
         }
         finally
         {

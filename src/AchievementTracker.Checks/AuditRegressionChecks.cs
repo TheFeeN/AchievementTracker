@@ -4176,6 +4176,62 @@ internal static partial class Program
     }
 
     /// <summary>
+    /// Code review STM-28 (29 September 2026). A storage failure in the Steam library load (a
+    /// SqliteException, busy past the timeout while the other platforms start) is not a
+    /// SteamApiException, so it escaped to the fatal handler and closed the whole app. The same
+    /// held for opening a game. Both now log it and say so in the status line. The fixture drops
+    /// the table each load touches first, a real SqliteException from the real cache.
+    /// Deliberate breaks, one at a time: remove the library catch (the refresh throws); remove the
+    /// game-view catch (opening the game faults its load).
+    /// </summary>
+    private static Task CheckSteamStorageFaultIsNotFatalAsync() => RunOnDispatcherAsync(async () =>
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try { await SteamStorageFaultBodyAsync(Path.Combine(dir, "cache.db")); }
+        finally { DeleteCheckDirectory(dir); }
+    });
+
+    private static async Task SteamStorageFaultBodyAsync(string path)
+    {
+        var cache = new CacheDb(path);
+        const string account = "76561198000000028";
+        const string owned = """{"response":{"game_count":1,"games":[{"appid":440,"name":"Portal","playtime_forever":10}]}}""";
+        var handler = new PathRoutedJsonHandler(path => path.Contains("GetOwnedGames", StringComparison.OrdinalIgnoreCase)
+            ? owned
+            : """{"achievementpercentages":{"achievements":[]}}""");
+        await using var main = new MainViewModel();
+        main.UnlockToastPresenter = static (_, _, _) => { };
+        main.NowPlayingToastPresenter = static (_, _, _, _) => { };
+        main.ConfigureSteamForChecks(new AppSettings { SteamId64 = account }, cache,
+            new AchievementTracker.Core.Steam.SteamWebApiClient(new HttpClient(handler), "key"));
+
+        void Drop(string table)
+        {
+            using var conn = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path }.ToString());
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = $"DROP TABLE {table};";
+            cmd.ExecuteNonQuery();
+        }
+
+        // The game view first, while the library table still exists.
+        var portal = new GameItemViewModel(new OwnedGame(440, "Portal", 10, null));
+        main.Games.Add(portal);
+        Drop("steam_content_batches");
+        main.SelectedGame = portal;
+        await WaitUntilAsync(() => main.StatusMessage == MainViewModel.SteamGameStorageFailureLine("Portal"),
+            TimeSpan.FromSeconds(10));
+        True(!main.IsBusy);
+
+        // The library load (startup and Refresh library share it).
+        Drop("steam_games_v2");
+        await main.RefreshLibraryCommand.ExecuteAsync(null);
+        Equal(MainViewModel.SteamLibraryStorageFailureLine, main.StatusMessage);
+        True(!main.IsBusy);
+    }
+
+    /// <summary>
     /// Code review STM-27 (29 September 2026). A settings reload that leaves Steam unconfigured
     /// disposed the running-app watcher and left "Now playing" up, and the 30 s heartbeat kept
     /// the Steam session ACTIVE for the rest of the run. Now the presence clears and the session
