@@ -212,6 +212,7 @@ internal static partial class Program
             ("A presence read with the real-time socket down asks it nothing and logs nothing; the reconnect subscribes", CheckRtaPresenceSkipsClosedSocketAsync),
             ("Every HTTP client the app builds checks certificate revocation, and the Mythic client sends the app's User-Agent", CheckEveryHttpClientIsHardenedAsync),
             ("A partial snapshot's tracking line is still the tracker's own: a coverage change repaints it and keeps the caveat", CheckPartialTrackingLineIsOwnedAsync),
+            ("The Xbox unlock toast fires before the settings save and the Gamerscore repair write", CheckXboxToastPrecedesWritesAsync),
             ("Platform startup publishes cached state before concurrent live completion", CheckConcurrentStartupAsync),
             ("Settings preferences survive serialization", CheckSettingsSerializationAsync),
             ("Settings save atomically and recover from corruption", CheckSettingsAtomicSaveRecoveryAsync),
@@ -5705,7 +5706,9 @@ internal static partial class Program
         True(vm.Contains("_cache.GetXboxScoreEarnedIncluding(xuid, titleId, def.Id)",
             StringComparison.Ordinal));
         True(!vm.Contains("_cache.GetXboxScoreEarned(xuid, titleId)", StringComparison.Ordinal));
-        True(vm.Contains("_cache.RepairXboxGameScore(xuid, titleId, scoreNow, row.ScoreTotal)",
+        // 0.55.86 (XBX-20): the repair write moved after the toast; the score it writes is still
+        // the Including reader's, carried across in repairScore.
+        True(vm.Contains("_cache?.RepairXboxGameScore(writeXuid, titleId, repaired, row.ScoreTotal)",
             StringComparison.Ordinal));
         True(!vm.Contains("row.ScoreEarned + def.Gamerscore", StringComparison.Ordinal));
     }

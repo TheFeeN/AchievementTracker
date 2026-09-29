@@ -2689,11 +2689,16 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
     internal void OnAchievementUnlocked(string titleId, XboxAchievementDef def, DateTimeOffset unlockedAt)
     {
         StatusMessage = $"Xbox achievement unlocked: {def.Name}!";
+        // Code review XBX-20 (29 September 2026): reads, then the toast, then the writes. This
+        // handler runs through Dispatcher.Invoke on the RTA receive thread, and the toast waited
+        // behind a settings-file save and two SQLite writes (a concurrent sync can hold the write
+        // lock up to the five-second busy timeout), the ordering PromoteUnlock already avoids.
+        var saveGamerscore = false;
         if (Gamerscore is { } score && def.Gamerscore > 0)
         {
             Gamerscore = score + def.Gamerscore;
             _settings.XboxGamerscore = Gamerscore;
-            SettingsStore.Save(_settings);
+            saveGamerscore = true;
         }
         var row = Games.FirstOrDefault(g =>
             g.TitleId.Equals(titleId, StringComparison.OrdinalIgnoreCase));
@@ -2710,6 +2715,8 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         // watcher genuinely saves state before raising — so do not "restore symmetry".)
         var completesGame = false;
         var completesMythic = false;
+        string? writeXuid = null;
+        int? repairScore = null;
         try
         {
             if (_cache is not null && _settings.XboxXuid is { Length: > 0 } xuid)
@@ -2774,10 +2781,10 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
                     if (scoreNow > row.ScoreEarned
                         && row.RepairScore(scoreNow, row.ScoreTotal))
                     {
-                        _cache.RepairXboxGameScore(xuid, titleId, scoreNow, row.ScoreTotal);
+                        repairScore = scoreNow;   // written after the toast (XBX-20)
                     }
                 }
-                MarkOpenAchievementUnlocked(titleId, def, unlockedAt);
+                writeXuid = xuid;
             }
         }
         catch (Exception ex)
@@ -2801,6 +2808,21 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
             // Toast failure must never break the watcher chain.
             DiagnosticLog.Current.WriteException(
                 "Application", "Notification.Xbox", ex, severity: "Warning");
+        }
+
+        // The writes, after the toast (XBX-20). Each is raise-only or idempotent, so a replayed
+        // frame is harmless; a failure is logged and never reaches the watcher chain.
+        if (saveGamerscore) SettingsStore.Save(_settings);
+        try
+        {
+            if (writeXuid is not null && repairScore is { } repaired && row is not null)
+                _cache?.RepairXboxGameScore(writeXuid, titleId, repaired, row.ScoreTotal);
+            if (writeXuid is not null) MarkOpenAchievementUnlocked(titleId, def, unlockedAt);
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLog.Current.WriteException(
+                "Xbox", "Unlock.CompletionState", ex, severity: "Warning");
         }
     }
 

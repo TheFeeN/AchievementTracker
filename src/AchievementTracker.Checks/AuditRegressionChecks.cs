@@ -3909,6 +3909,65 @@ internal static partial class Program
     }
 
     /// <summary>
+    /// Code review XBX-20 (29 September 2026). The Xbox unlock handler runs through
+    /// Dispatcher.Invoke on the real-time receive thread and showed the toast LAST, after a
+    /// settings-file save and the Gamerscore repair write (a concurrent sync can hold the write
+    /// lock for seconds). Now it reads, toasts, then writes. The toast seam records what had been
+    /// written when it fired. Deliberate break: the Gamerscore repair back in front of the toast.
+    /// </summary>
+    private static Task CheckXboxToastPrecedesWritesAsync() => RunOnDispatcherAsync(() => WithCacheAsync(async cache =>
+    {
+        const string xuid = "2533274800000020";
+        var now = DateTimeOffset.UtcNow;
+        static XboxAchievementDef Def(string id) => new(id, "scid", $"Ach {id}", "d", "l", false, "", 10, null);
+        cache.UpsertXboxGames(xuid, [new XboxGame("t1", "Halo", null, now, 1, 2, 10, 20)]);
+        cache.SaveXboxSnapshot(xuid, new XboxSnapshot("t1", [Def("1"), Def("2")],
+            new Dictionary<string, XboxAchievementState>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["scid:1"] = new("1", "scid", "achieved", now.AddDays(-1), null, null),
+                ["scid:2"] = new("2", "scid", "notStarted", null, null, null),
+            }, now));
+        var settings = new AppSettings { XboxXuid = xuid, XboxAutoSyncPaused = true, XboxGamerscore = 1000 };
+        SettingsStore.SetXboxApiKey(settings, "key");
+        SettingsStore.Save(settings);
+        var handler = new PathRoutedJsonHandler(path =>
+            path.Contains("/x360/", StringComparison.OrdinalIgnoreCase)
+                ? """{"content":{"achievements":[]},"code":200}"""
+                : """{"content":{"titles":[]},"code":200}""");
+
+        await using var xbox = new XboxViewModel
+        {
+            ClientFactory = _ => new OpenXblClient(new HttpClient(handler), "key",
+                new XboxRequestScheduler(burstCapacity: 1000, requestsPerHour: 1_000_000)),
+            NowPlayingToastPresenter = static (_, _, _, _) => { },
+        };
+        await xbox.InitializeAsync(settings, cache);
+        if (!xbox.Games.Any(g => g.TitleId == "t1"))
+            xbox.Games.Add(new XboxGameItemViewModel(new XboxGame("t1", "Halo", null, now, 1, 2, 10, 20)));
+
+        int? scoreAtToast = null;
+        int? gamerscoreOnDiskAtToast = null;
+        AchievementTracker.App.Views.NotificationWindow.UnlockPresenterForChecks = (_, _, _) =>
+        {
+            scoreAtToast = cache.GetXboxGames(xuid).Single(g => g.TitleId == "t1").ScoreEarned;
+            gamerscoreOnDiskAtToast = SettingsStore.Load().XboxGamerscore;
+        };
+        try
+        {
+            xbox.OnAchievementUnlocked("t1", Def("2"), DateTimeOffset.Now);
+        }
+        finally
+        {
+            AchievementTracker.App.Views.NotificationWindow.UnlockPresenterForChecks = null;
+        }
+        Equal(10, scoreAtToast ?? -1);              // nothing written before the toast
+        Equal(1000, gamerscoreOnDiskAtToast ?? -1);
+        Equal(20, cache.GetXboxGames(xuid).Single(g => g.TitleId == "t1").ScoreEarned);   // written after
+        Equal(1010, SettingsStore.Load().XboxGamerscore ?? -1);
+        SettingsStore.Save(new AppSettings());
+    }));
+
+    /// <summary>
     /// Code review XBX-15 (29 September 2026). A degraded snapshot's status line ends with CR-12's
     /// partial caveat, and the ownership rule required an exact tracking note, so the line read
     /// as foreign: a coverage change left "Tracking unlocks in real time." standing, and a newly
