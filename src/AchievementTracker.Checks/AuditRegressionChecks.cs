@@ -3909,6 +3909,45 @@ internal static partial class Program
     }
 
     /// <summary>
+    /// Code review PSR-02 (29 September 2026). The RPCS3 log follower runs every 5 seconds while
+    /// RPCS3 is set up and allocated a fresh 1 MB block (Large Object Heap) every time, even with
+    /// nothing appended: steady gen 2 pressure on the whole WPF heap. Idle reads now allocate
+    /// next to nothing, and a read with new lines borrows the block from the pool. Measured on
+    /// this thread's allocation counter. Deliberate breaks, one at a time: the nothing-appended
+    /// return removed and the block back to `new byte[BlockSize]`.
+    /// </summary>
+    private static Task CheckRpcs3LogFollowerIdleIsCheapAsync()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var install = Path.Combine(dir, "rpcs3");
+            var logPath = Path.Combine(install, "log", "RPCS3.log");
+            Directory.CreateDirectory(Path.GetDirectoryName(logPath)!);
+            File.WriteAllText(logPath,
+                "·! 0:00:25.174286 SYS: Title: Killzone®2\n" +
+                "·! 0:00:25.174288 SYS: Serial: BCES00081\n");
+            var follower = new AchievementTracker.Core.Rpcs3.Rpcs3LogFollower(install);
+            Equal(0, follower.ReadNewLinks().Count);   // the first read takes the file
+
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            for (var i = 0; i < 20; i++) Equal(0, follower.ReadNewLinks().Count);
+            var idle = GC.GetAllocatedBytesForCurrentThread() - before;
+            // Twenty idle reads: a file handle and a list each, nowhere near one 1 MB block.
+            True(idle < 1_000_000);
+
+            // Reading still works, and a read with new lines no longer allocates a block of its own.
+            File.AppendAllText(logPath,
+                "·W 0:00:40.295141 {PPU[0x1000015] Thread (Trophy System Init Thread) [HLE:0x01220bc4, LR:0x00bcd3ac]} sceNpTrophy: sceNpTrophyCreateContext(): commId = { data='NPWR00153', term='' (0x0), num=0, dummy=0 }\n");
+            before = GC.GetAllocatedBytesForCurrentThread();
+            Equal("NPWR00153_00", follower.ReadNewLinks().Single().NpCommId);
+            True(GC.GetAllocatedBytesForCurrentThread() - before < 1_000_000);
+        }
+        finally { DeleteCheckDirectory(dir); }
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
     /// Code review XBX-21, owner decision D9 (29 September 2026). Every game load began with a
     /// transient "no group" that reset the "Required for Mythic" filter to All, so the chosen
     /// radio never survived a switch, even to a game that has a group. Now the filter stays when

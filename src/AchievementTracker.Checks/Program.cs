@@ -214,6 +214,7 @@ internal static partial class Program
             ("A partial snapshot's tracking line is still the tracker's own: a coverage change repaints it and keeps the caveat", CheckPartialTrackingLineIsOwnedAsync),
             ("The Xbox unlock toast fires before the settings save and the Gamerscore repair write", CheckXboxToastPrecedesWritesAsync),
             ("The Required for Mythic filter survives a switch to a game with a group and falls back to All without one", CheckMythicFilterSurvivesSwitchAsync),
+            ("The RPCS3 log follower's idle reads allocate next to nothing, and a real read borrows its block", CheckRpcs3LogFollowerIdleIsCheapAsync),
             ("Platform startup publishes cached state before concurrent live completion", CheckConcurrentStartupAsync),
             ("Settings preferences survive serialization", CheckSettingsSerializationAsync),
             ("Settings save atomically and recover from corruption", CheckSettingsAtomicSaveRecoveryAsync),

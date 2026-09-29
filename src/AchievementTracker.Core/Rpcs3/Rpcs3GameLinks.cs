@@ -110,27 +110,39 @@ public sealed class Rpcs3LogFollower(string installFolder)
                 _position = 0;
                 _parser.Reset();
             }
+            // Code review PSR-02 (29 September 2026): this runs every 5 s while RPCS3 is set up,
+            // running or not, and allocated a fresh 1 MB (Large Object Heap) block each time
+            // before finding nothing new. Nothing appended: nothing to allocate. The block itself
+            // is borrowed from the shared pool.
+            if (stream.Length == _position) return links;
             stream.Seek(_position, SeekOrigin.Begin);
 
-            var block = new byte[BlockSize];
-            var carry = new MemoryStream();
-            int read;
-            while ((read = stream.Read(block, 0, block.Length)) > 0)
+            var block = System.Buffers.ArrayPool<byte>.Shared.Rent(BlockSize);
+            try
             {
-                var start = 0;
-                for (var i = 0; i < read; i++)
+                var carry = new MemoryStream();
+                int read;
+                while ((read = stream.Read(block, 0, BlockSize)) > 0)
                 {
-                    if (block[i] != (byte)'\n') continue;
-                    carry.Write(block, start, i - start);
-                    var line = Encoding.UTF8.GetString(carry.GetBuffer(), 0, (int)carry.Length).TrimEnd('\r');
-                    carry.SetLength(0);
-                    start = i + 1;
-                    if (_parser.Feed(line) is { } link) links.Add(link);
+                    var start = 0;
+                    for (var i = 0; i < read; i++)
+                    {
+                        if (block[i] != (byte)'\n') continue;
+                        carry.Write(block, start, i - start);
+                        var line = Encoding.UTF8.GetString(carry.GetBuffer(), 0, (int)carry.Length).TrimEnd('\r');
+                        carry.SetLength(0);
+                        start = i + 1;
+                        if (_parser.Feed(line) is { } link) links.Add(link);
+                    }
+                    carry.Write(block, start, read - start);
                 }
-                carry.Write(block, start, read - start);
+                // What is left in carry is an unfinished line: leave it for next time.
+                _position = stream.Position - carry.Length;
             }
-            // What is left in carry is an unfinished line: leave it for next time.
-            _position = stream.Position - carry.Length;
+            finally
+            {
+                System.Buffers.ArrayPool<byte>.Shared.Return(block);
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
