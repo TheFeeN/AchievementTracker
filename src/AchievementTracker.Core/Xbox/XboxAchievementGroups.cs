@@ -232,4 +232,16 @@ public static class XboxGroupFetchPolicy
 
     public static bool ShouldFetch(DateTimeOffset? lastFetched, DateTimeOffset now, bool liveSnapshot) =>
         liveSnapshot || lastFetched is null || now - lastFetched.Value >= Staleness;
+
+    /// <summary>
+    /// Code review XBX-02 (29 September 2026): a failed fetch writes no stamp, so without a
+    /// memo every later open (cached or live) asked Microsoft again, and a 401 re-minted the
+    /// sign-in the real-time socket shares each time. After a failure the title waits this
+    /// long, or the server's Retry-After when that is longer. Session memory only: the feature
+    /// is not live yet, and a restart may as well ask once.
+    /// </summary>
+    public static readonly TimeSpan FailureBackoff = TimeSpan.FromHours(1);
+
+    public static DateTimeOffset NextAttemptAfterFailure(DateTimeOffset failedAt, TimeSpan? retryAfter) =>
+        failedAt + (retryAfter is { } wait && wait > FailureBackoff ? wait : FailureBackoff);
 }

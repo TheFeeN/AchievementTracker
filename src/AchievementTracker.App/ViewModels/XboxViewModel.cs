@@ -42,6 +42,12 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
     /// more, when the first answer still says "not complete" (review M14). A seam for checks.
     /// </summary>
     internal TimeSpan GroupRefetchDelay { get; set; } = TimeSpan.FromSeconds(30);
+
+    // XBX-02: when each title whose group fetch failed may be asked again (session only).
+    private readonly Dictionary<string, DateTimeOffset> _groupFetchRetryAt = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The group fetch's clock (a seam for the checks).</summary>
+    internal Func<DateTimeOffset> GroupFetchNow { get; set; } = static () => DateTimeOffset.UtcNow;
     private RtaConnection? _rtaConnection;
     private XboxRtaWatcher? _rtaWatcher;
     private RtaConnection? _presenceRtaConnection;
@@ -782,8 +788,14 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
                 }
 
                 if (source is null) return;
+                // XBX-02: a title whose last fetch failed waits out its backoff, even on a live load.
+                lock (_groupFetchRetryAt)
+                {
+                    if (_groupFetchRetryAt.TryGetValue(titleId, out var retryAt) && GroupFetchNow() < retryAt)
+                        return;
+                }
                 var stamp = cache.TryGetXboxGroupFetch(accountId, titleId);
-                if (!XboxGroupFetchPolicy.ShouldFetch(stamp?.FetchedAt, DateTimeOffset.UtcNow, live))
+                if (!XboxGroupFetchPolicy.ShouldFetch(stamp?.FetchedAt, GroupFetchNow(), live))
                     return;
 
                 // Review M14: only the newest-issued fetch saves and shows; an older one that
@@ -814,6 +826,13 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
             catch (Exception ex) when (ex is XboxApiException or ObjectDisposedException or XboxLiveAuthException)
             {
                 // A disposed auth means a reconfigure raced this fetch; the next open retries.
+                // Any other failure is remembered (XBX-02), honouring a 429's Retry-After.
+                if (ex is not ObjectDisposedException)
+                {
+                    lock (_groupFetchRetryAt)
+                        _groupFetchRetryAt[titleId] = XboxGroupFetchPolicy.NextAttemptAfterFailure(
+                            GroupFetchNow(), (ex as XboxApiException)?.RetryAfter);
+                }
                 lock (_groupFetchFailed)
                 {
                     if (!_groupFetchFailed.Add(titleId)) return;

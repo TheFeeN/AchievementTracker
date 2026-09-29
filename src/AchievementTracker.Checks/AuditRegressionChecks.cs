@@ -4176,6 +4176,114 @@ internal static partial class Program
     }
 
     /// <summary>
+    /// Code review XBX-02 (29 September 2026). A failed Mythic group fetch wrote no stamp, and the
+    /// "once per title" memo only muted the log line, so every later open asked Microsoft again
+    /// (a 401 also re-minting the sign-in the real-time socket shares). Now a failure waits an
+    /// hour, or the server's Retry-After when longer, before the title is asked again, even on a
+    /// live load. Drives a real pane with the clock seam. Deliberate breaks, one at a time: skip
+    /// the memo check before the fetch (every Refresh asks); ignore Retry-After (a 3 h 429 is
+    /// asked again after one hour).
+    /// </summary>
+    private static Task CheckXboxGroupFetchBacksOffAfterFailureAsync() => RunOnDispatcherAsync(() => WithCacheAsync(async cache =>
+    {
+        // The pure rule.
+        var t = new DateTimeOffset(2026, 9, 29, 12, 0, 0, TimeSpan.Zero);
+        Equal(t.AddHours(1), XboxGroupFetchPolicy.NextAttemptAfterFailure(t, null));
+        Equal(t.AddHours(1), XboxGroupFetchPolicy.NextAttemptAfterFailure(t, TimeSpan.FromMinutes(1)));
+        Equal(t.AddHours(3), XboxGroupFetchPolicy.NextAttemptAfterFailure(t, TimeSpan.FromHours(3)));
+
+        const string Xuid = "12345"; // must match the scripted XSTS xid: the identity guard is real
+        const string PlainAchievements = """
+            {"content":{"achievements":[
+              {"id":"1","serviceConfigId":"scid","name":"One","progressState":"Achieved",
+               "progression":{"timeUnlocked":"2026-09-01T10:00:00Z"},"isSecret":false,
+               "description":"d","lockedDescription":"l","rewards":[{"type":"Gamerscore","value":"10"}]}],
+              "pagingInfo":{"continuationToken":null,"totalRecords":1}},"code":200}
+            """;
+        var openXbl = new PathRoutedJsonHandler(path =>
+            path.Contains("rta", StringComparison.OrdinalIgnoreCase)
+                ? """{"content":{"nonce":"NONCE-1"},"code":200}"""
+                : path.Contains("presence", StringComparison.OrdinalIgnoreCase)
+                    ? """{"content":[{"state":"Offline","devices":[]}],"code":200}"""
+                    : path.Contains("/x360/", StringComparison.OrdinalIgnoreCase)
+                        ? """{"content":{"achievements":[]},"code":200}"""
+                        : path.Contains("achievements", StringComparison.OrdinalIgnoreCase)
+                            ? PlainAchievements
+                            : """{"content":{"titles":[]},"code":200}""");
+        var notAfter = DateTimeOffset.UtcNow.AddHours(8).ToString("o");
+        var authHandler = new XboxLiveResponseHandler(
+            (HttpStatusCode.OK, """{"expires_in":3600,"access_token":"FAKE-ACCESS","refresh_token":"NEW-REFRESH"}"""),
+            (HttpStatusCode.OK, $$$"""{"NotAfter":"{{{notAfter}}}","Token":"FAKE-USER-TOKEN","DisplayClaims":{"xui":[{"uhs":"FAKEUHS"}]}}"""),
+            (HttpStatusCode.OK, $$$"""{"NotAfter":"{{{notAfter}}}","Token":"FAKE-XSTS","DisplayClaims":{"xui":[{"xid":"12345","uhs":"FAKEUHS"}]}}"""));
+
+        var settings = new AppSettings { XboxXuid = Xuid, XboxGamertag = "Tester", XboxRtaEnabled = true, XboxAutoSyncPaused = true };
+        SettingsStore.SetXboxApiKey(settings, "key");
+        SettingsStore.SetXboxLiveRefreshToken(settings, "OLD-REFRESH");
+        var achievementSocket = new FakeRtaSocket();
+        var presenceSocket = new FakeRtaSocket();
+        using var acks = new CancellationTokenSource();
+        StartAutoAck(achievementSocket, acks.Token);
+        StartAutoAck(presenceSocket, acks.Token, firstId: 5000);
+        var liveReport = GroupReport("t1", XboxGroupReport.SourceXboxLive, DateTimeOffset.UtcNow,
+            new XboxAchievementGroup("g1", "BaseGame", ["1"], ["1"], true, null));
+        var fail = true;
+        TimeSpan? retryAfter = null;
+        var source = new FakeGroupSource(_ => fail
+            ? throw new XboxApiException("Xbox Live refused an achievement group request (503).", retryAfter: retryAfter)
+            : liveReport);
+        var now = DateTimeOffset.UtcNow;
+
+        await using var xbox = new XboxViewModel
+        {
+            ClientFactory = _ => new OpenXblClient(new HttpClient(openXbl), "key",
+                new XboxRequestScheduler(burstCapacity: 1000, requestsPerHour: 1_000_000)),
+            PresenceSocketFactory = () => presenceSocket,
+            AchievementSocketFactory = () => achievementSocket,
+            AchievementAuthFactory = token => new XboxLiveAuth(token, expectedXuid: Xuid, http: new HttpClient(authHandler)),
+            GroupSourceFactory = _ => source,
+            NowPlayingToastPresenter = static (_, _, _, _) => { },
+            GroupFetchNow = () => now,
+        };
+        await xbox.InitializeAsync(settings, cache);
+        var game = new XboxGameItemViewModel(new XboxGame("t1", "Grouped", null, null, 1, 1, 10, 10));
+        xbox.Games.Add(game);
+        xbox.SelectedGame = game;
+        await WaitForConditionAsync(() => xbox.Achievements.Count == 1, "the pane load");
+
+        async Task RefreshAsync(string what)
+        {
+            await xbox.RefreshGameCommand.ExecuteAsync(null);
+            await WaitForConditionAsync(() => xbox.LastGroupFetch is { IsCompleted: true }, what);
+        }
+
+        await WaitForConditionAsync(() => xbox.LastGroupFetch is { IsCompleted: true }, "the first fetch");
+        Equal(1, source.Asked.Count); // asked, refused
+
+        await RefreshAsync("an immediate Refresh");
+        Equal(1, source.Asked.Count); // a live load waits out the hour too
+
+        now += TimeSpan.FromMinutes(59);
+        await RefreshAsync("a Refresh at 59 minutes");
+        Equal(1, source.Asked.Count);
+
+        // Past the hour it asks again; this time Xbox Live answers 429 with Retry-After 3 h.
+        now += TimeSpan.FromMinutes(2);
+        retryAfter = TimeSpan.FromHours(3);
+        await RefreshAsync("a Refresh at 61 minutes");
+        Equal(2, source.Asked.Count);
+
+        now += TimeSpan.FromHours(2);
+        await RefreshAsync("a Refresh two hours into the Retry-After");
+        Equal(2, source.Asked.Count);
+
+        now += TimeSpan.FromHours(1) + TimeSpan.FromMinutes(1);
+        fail = false;
+        await RefreshAsync("a Refresh after the Retry-After");
+        Equal(3, source.Asked.Count);
+        True(cache.TryGetXboxGroupFetch(Xuid, "t1") is not null);
+    }));
+
+    /// <summary>
     /// Code review STM-28 (29 September 2026). A storage failure in the Steam library load (a
     /// SqliteException, busy past the timeout while the other platforms start) is not a
     /// SteamApiException, so it escaped to the fatal handler and closed the whole app. The same
