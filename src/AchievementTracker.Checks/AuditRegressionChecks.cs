@@ -4175,6 +4175,49 @@ internal static partial class Program
         return Task.CompletedTask;
     }
 
+    /// <summary>
+    /// Code review STM-25 (29 September 2026). The library load and the achievement load shared
+    /// one latest-wins coordinator, so opening a game while "Refresh library" was running
+    /// cancelled the refresh and nothing said so: no rows rebuilt, no stamp, no background sync.
+    /// The library has its own lane now, and the busy indicator is the union of both lanes.
+    /// Deliberate breaks, one at a time: the library load back on _foregroundLoad (the game list
+    /// is never rebuilt); the achievements lane writing IsBusy alone (the spinner goes out while
+    /// the library is still loading).
+    /// </summary>
+    private static Task CheckSteamRefreshSurvivesSelectionAsync() => RunOnDispatcherAsync(() => WithCacheAsync(async cache =>
+    {
+        const string account = "76561198000000025";
+        var handler = new GatedLibraryHandler(new SteamFixtureHandler(playerUnlocked: true));
+        var main = new MainViewModel();
+        main.UnlockToastPresenter = static (_, _, _) => { };
+        main.NowPlayingToastPresenter = static (_, _, _, _) => { };
+        main.ConfigureSteamForChecks(new AppSettings { SteamId64 = account }, cache,
+            new AchievementTracker.Core.Steam.SteamWebApiClient(new HttpClient(handler), "key"));
+        var portal = new GameItemViewModel(new OwnedGame(440, "Portal", 10, null));
+        main.Games.Add(portal);
+
+        var refresh = main.RefreshLibraryCommand.ExecuteAsync(null);
+        await WaitUntilAsync(() => handler.LibraryRequested, TimeSpan.FromSeconds(10));
+        True(main.IsBusy);
+
+        // The owner opens a game while the library is still on its way.
+        main.SelectedGame = portal;
+        await WaitUntilAsync(() => main.Achievements.Count == 1, TimeSpan.FromSeconds(10));
+        await WaitUntilAsync(() => !main.StatusMessage.StartsWith("Loading achievements", StringComparison.Ordinal),
+            TimeSpan.FromSeconds(10));
+        True(!handler.LibraryCancelled);
+        True(main.IsBusy); // the library lane still holds the spinner
+
+        handler.Release();
+        await refresh;
+        True(!handler.LibraryCancelled);
+        Equal(2, main.Games.Count);
+        True(main.Games.Any(game => game.AppId == 620));
+        True(!main.IsBusy);
+        True(main.StatusMessage.StartsWith("Loaded", StringComparison.Ordinal));
+        await main.DisposeAsync();
+    }));
+
     // Review item #5 (CR-11, 0.48.7). Steam answers 200 with no `games` array when the
     // profile's Game details are private — indistinguishable from a genuinely empty
     // account. That was published as LIVE: the visible library was cleared, "Loaded 0
@@ -10631,6 +10674,43 @@ internal sealed class SteamFixtureHandler(bool playerUnlocked) : HttpMessageHand
         {
             Content = new StringContent(body, Encoding.UTF8, mediaType),
         });
+    }
+}
+
+/// <summary>
+/// STM-25: holds GetOwnedGames until released (honouring cancellation, which is how a
+/// cancelled refresh shows) and passes every other request to the inner handler.
+/// </summary>
+internal sealed class GatedLibraryHandler(HttpMessageHandler inner) : HttpMessageHandler
+{
+    private readonly HttpMessageInvoker _inner = new(inner);
+    private readonly TaskCompletionSource _gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public volatile bool LibraryRequested;
+    public volatile bool LibraryCancelled;
+
+    public void Release() => _gate.TrySetResult();
+
+    protected override async Task<HttpResponseMessage> SendAsync(
+        HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        if (request.RequestUri?.AbsolutePath.Contains("GetOwnedGames", StringComparison.OrdinalIgnoreCase) != true)
+            return await _inner.SendAsync(request, cancellationToken);
+        LibraryRequested = true;
+        try
+        {
+            await _gate.Task.WaitAsync(cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            LibraryCancelled = true;
+            throw;
+        }
+        return new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(
+                """{"response":{"game_count":2,"games":[{"appid":440,"name":"Portal","playtime_forever":10},{"appid":620,"name":"Portal 2","playtime_forever":20}]}}""",
+                Encoding.UTF8, "application/json"),
+        };
     }
 }
 

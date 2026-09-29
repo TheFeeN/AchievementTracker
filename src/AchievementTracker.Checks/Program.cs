@@ -202,6 +202,7 @@ internal static partial class Program
             ("Paused watcher makes no automatic requests", CheckWatcherPauseAsync),
             ("Single-instance owner receives activation and can be reacquired", CheckSingleInstanceCoordinatorAsync),
             ("Rapid selection cancels stale operations on every platform", CheckSelectionCancellationGuardAsync),
+            ("Opening a Steam game during Refresh library leaves the refresh running", CheckSteamRefreshSurvivesSelectionAsync),
             ("Platform startup publishes cached state before concurrent live completion", CheckConcurrentStartupAsync),
             ("Settings preferences survive serialization", CheckSettingsSerializationAsync),
             ("Settings save atomically and recover from corruption", CheckSettingsAtomicSaveRecoveryAsync),

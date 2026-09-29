@@ -28,6 +28,35 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     private UnlockWatcher? _watcher;
     private LibrarySyncService? _syncService;
     private readonly LatestOperationCoordinator _foregroundLoad = new();
+    // Code review STM-25 (29 September 2026): "Refresh library" has its OWN lane. It shared
+    // _foregroundLoad with the achievement load, so clicking a game (or the per-game Refresh,
+    // or an auto-open selection) while the library loaded cancelled the refresh silently: no
+    // rows rebuilt, no freshness stamp, no background sync. Latest-wins is for selections.
+    private readonly LatestOperationCoordinator _libraryLoad = new();
+    // IsBusy is the union of the two lanes, so neither lane's finish clears the other's spinner.
+    private bool _libraryBusy;
+    private bool _achievementsBusy;
+
+    private void SetLibraryBusy(bool busy)
+    {
+        _libraryBusy = busy;
+        IsBusy = _libraryBusy || _achievementsBusy;
+    }
+
+    private void SetAchievementsBusy(bool busy)
+    {
+        _achievementsBusy = busy;
+        IsBusy = _libraryBusy || _achievementsBusy;
+    }
+
+    /// <summary>Cancels both lanes (start-up, a settings reload, shutdown).</summary>
+    private void CancelForegroundLoads()
+    {
+        _foregroundLoad.CancelCurrent();
+        _libraryLoad.CancelCurrent();
+        _libraryBusy = false;
+        _achievementsBusy = false;
+    }
     private readonly SteamProvisionalUnlocks _provisionalSteamUnlocks = new();
     private readonly ProgressBaselines _progressBaselines = new();
 
@@ -517,7 +546,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
 
     public async Task InitializeAsync()
     {
-        _foregroundLoad.CancelCurrent();
+        CancelForegroundLoads();
         var settings = SettingsStore.Load(out var settingsWarning);
         // Code review STM-09 + STO-10 (27 September 2026): opening the cache runs two
         // quick_checks and a verified backup copy, 300 to 550 ms on the owner's 23 MB cache, and
@@ -648,7 +677,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
 
         _refreshClock.Stop();
         _unlockBannerTimer.Stop();
-        _foregroundLoad.CancelCurrent();
+        CancelForegroundLoads();
         if (_watcher is not null)
         {
             await _watcher.DisposeAsync();
@@ -1231,7 +1260,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             DiagnosticLog.Current.WriteNote("Application", "Settings.Reload",
                 $"full reload; changed: {string.Join(", ", changed)}");
         }
-        _foregroundLoad.CancelCurrent();
+        CancelForegroundLoads();
         _settings = reloaded;
         // A Steam account validated in this settings session adopts an unmigrated legacy cache
         // without an app restart. Until 0.55.48 this RE-OPENED the cache, which re-ran the whole
@@ -1315,12 +1344,12 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     {
         if (_provider is null)
         {
-            _foregroundLoad.CancelCurrent();
-            IsBusy = false;
+            _libraryLoad.CancelCurrent();
+            SetLibraryBusy(false);
             return;
         }
-        using var operation = _foregroundLoad.Begin();
-        IsBusy = true;
+        using var operation = _libraryLoad.Begin();
+        SetLibraryBusy(true);
         StatusMessage = "Loading your Steam library…";
         var perf = System.Diagnostics.Stopwatch.StartNew();
         try
@@ -1394,7 +1423,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         }
         finally
         {
-            if (operation.IsCurrent) IsBusy = false;
+            if (operation.IsCurrent) SetLibraryBusy(false);
         }
     }
 
@@ -1410,9 +1439,11 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         CompletionPercent = 0;
         if (game is null || _provider is null)
         {
+            // IsBusy, not the achievements lane alone: a library load still running writes
+            // its own summary when it lands, so the deselect must not write one now.
             var wasBusy = IsBusy;
             _foregroundLoad.CancelCurrent();
-            IsBusy = false;
+            SetAchievementsBusy(false);
             // Owner-reported (31 July 2026): deselecting a game left its status line
             // standing until the next repaint. Same rule as the Xbox pane; the
             // wasBusy and Games.Count gates have the same reasons there.
@@ -1422,7 +1453,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         }
 
         using var operation = _foregroundLoad.Begin();
-        IsBusy = true;
+        SetAchievementsBusy(true);
         StatusMessage = $"Loading achievements for {game.Name}…";
         var perf = System.Diagnostics.Stopwatch.StartNew();
         try
@@ -1570,7 +1601,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         }
         finally
         {
-            if (operation.IsCurrent) IsBusy = false;
+            if (operation.IsCurrent) SetAchievementsBusy(false);
         }
     }
 
