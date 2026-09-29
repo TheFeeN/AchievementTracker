@@ -231,8 +231,10 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         // U-TIMERRUNSON (owner decision 9 Aug 2026, "hide + suspend the recorder"): a
         // KNOWN tracking suspension — pause via reconfigure, Xbox terminal auth — stops
         // the session clock without fabricating a quit, so the header line hides at once
-        // and the recap excludes the blind interval. Steam has no hook on purpose: its
-        // local process watcher lives and dies with the app itself.
+        // and the recap excludes the blind interval. Steam needs no hook: its local process
+        // watcher lives as long as Steam stays connected, and the one place that tears it
+        // down for good (a reload that leaves Steam unconfigured) suspends the session itself
+        // (ClearSteamPresenceForDisconnect, code review STM-27).
         Xbox.TrackingSuspended = () => Sessions.SuspendTracking("Xbox", DateTimeOffset.Now);
         Psn.TrackingSuspended = () => Sessions.SuspendTracking("PlayStation", DateTimeOffset.Now);
         // RPCS3 (0.55.20, rung 6): the same five hooks as PlayStation, its own platform key.
@@ -1318,6 +1320,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             Games.Clear();
             Achievements.Clear();
             _artHealRows = null;
+            ClearSteamPresenceForDisconnect();
             StatusMessage = "Steam not connected. Xbox can still be used from its tab.";
             return;
         }
@@ -2627,6 +2630,24 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             DiagnosticLog.Current.WriteException(
                 "Steam", "Playtime.Refresh", ex, severity: "Warning");
         }
+    }
+
+    /// <summary>
+    /// Code review STM-27 (29 September 2026). A reload that leaves Steam unconfigured
+    /// disposes the running-app watcher, and nothing else would ever report the game's exit:
+    /// "Now playing" stayed up, and the 30 s heartbeat (keyed off the running id) kept the
+    /// session ACTIVE, its timer climbing after the game closed. Clears the presence the way
+    /// the Xbox pane's ClearPresenceForReconfigure does, and suspends the session rather than
+    /// ending it (the owner's 9 August rule: a known suspension never fabricates a quit).
+    /// </summary>
+    private void ClearSteamPresenceForDisconnect()
+    {
+        _runningAppId = null;
+        _nowPlayingGate.Reset();
+        IsGameRunning = false;
+        CurrentlyPlayingText = "";
+        ViewRunningGameCommand.NotifyCanExecuteChanged();
+        Sessions.SuspendTracking("Steam", DateTimeOffset.Now);
     }
 
     internal void OnRunningGameChanged(uint? appId)

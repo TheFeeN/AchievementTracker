@@ -4176,6 +4176,47 @@ internal static partial class Program
     }
 
     /// <summary>
+    /// Code review STM-27 (29 September 2026). A settings reload that leaves Steam unconfigured
+    /// disposed the running-app watcher and left "Now playing" up, and the 30 s heartbeat kept
+    /// the Steam session ACTIVE for the rest of the run. Now the presence clears and the session
+    /// is SUSPENDED (held, clock stopped), never ended: the owner's 9 August rule for a known
+    /// suspension. Drives the real reload. Deliberate breaks, one at a time: drop the call from
+    /// the unconfigured branch (the banner stays up); end the session with ObserveSession(null)
+    /// instead of suspending it (the session goes dormant, a fabricated quit).
+    /// </summary>
+    private static Task CheckSteamDisconnectClearsNowPlayingAsync() => RunOnDispatcherAsync(() => WithCacheAsync(async cache =>
+    {
+        const string account = "76561198000000027";
+        SettingsStore.Save(new AppSettings { SteamId64 = account });
+        await using var main = new MainViewModel();
+        main.UnlockToastPresenter = static (_, _, _) => { };
+        main.NowPlayingToastPresenter = static (_, _, _, _) => { };
+        main.Xbox.NowPlayingToastPresenter = static (_, _, _, _) => { };
+        main.Psn.NowPlayingToastPresenter = static (_, _, _, _) => { };
+        main.ConfigureSteamForChecks(new AppSettings { SteamId64 = account }, cache,
+            new AchievementTracker.Core.Steam.SteamWebApiClient(
+                new HttpClient(new SteamFixtureHandler(playerUnlocked: false)), "key"));
+        main.Games.Add(new GameItemViewModel(new OwnedGame(440, "Portal", 10, null)));
+        main.OnRunningGameChanged(440);
+        True(main.IsGameRunning);
+        Equal("Now playing: Portal", main.CurrentlyPlayingText);
+        True(main.Sessions.CurrentSession("Steam") is { ActiveSince: not null });
+
+        // Settings saved with Steam disconnected (no key): the full reload's unconfigured branch.
+        SettingsStore.Save(new AppSettings());
+        await main.ReloadAfterSettingsChangeAsync();
+        True(!main.IsGameRunning);
+        Equal("", main.CurrentlyPlayingText);
+        var held = main.Sessions.CurrentSession("Steam");
+        True(held is { ActiveSince: null, DormantSince: null }); // suspended, not quit
+
+        // Nothing keeps it alive afterwards: the heartbeat has no running game to report.
+        main.HeartbeatRunningSteamSession(DateTimeOffset.Now.AddHours(1));
+        True(main.Sessions.CurrentSession("Steam") is { ActiveSince: null, DormantSince: null });
+        SettingsStore.Save(new AppSettings());
+    }));
+
+    /// <summary>
     /// Code review STM-25 (29 September 2026). The library load and the achievement load shared
     /// one latest-wins coordinator, so opening a game while "Refresh library" was running
     /// cancelled the refresh and nothing said so: no rows rebuilt, no stamp, no background sync.
