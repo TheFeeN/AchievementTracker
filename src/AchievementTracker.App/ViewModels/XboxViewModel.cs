@@ -812,6 +812,10 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
                     generation = _groupFetchGate.Issue(titleId);
                     report = await source.GetGroupsAsync(accountId, titleId, ct).ConfigureAwait(false);
                 }
+                // XBX-08 (29 September 2026): a no-data answer from the direct call never replaces
+                // live groups OpenXBL sent in this same fetch (the two routes can disagree while
+                // Microsoft rolls the feature out); saving it wiped them and hid the Mythic star.
+                if (!report.HasLiveData && viaOpenXbl is { HasLiveData: true }) return;
                 // A source that answered anyway after its sign-in ended saves nothing (XBX-13).
                 if (ct.IsCancellationRequested || !_groupFetchGate.IsNewest(titleId, generation)) return;
                 cache.SaveXboxGroupReport(accountId, report);

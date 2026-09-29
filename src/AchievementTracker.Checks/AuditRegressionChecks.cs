@@ -4176,6 +4176,73 @@ internal static partial class Program
     }
 
     /// <summary>
+    /// Code review XBX-08 (29 September 2026). One group fetch saves OpenXBL's forwarded groups
+    /// when they are live, then asks the app's own contract-6 call and saved THAT answer even
+    /// when it carried nothing, wiping the live groups and the Mythic star a moment after they
+    /// appeared. A no-data direct answer now leaves OpenXBL's live report in place (a live
+    /// direct answer still wins). Deliberate break: remove the HasLiveData guard.
+    /// </summary>
+    private static Task CheckXboxEmptyDirectGroupsKeepOpenXblAsync() => RunOnDispatcherAsync(() => WithCacheAsync(async cache =>
+    {
+        const string Xuid = "12345"; // must match the scripted XSTS xid: the identity guard is real
+        const string GroupedAchievements = """
+            {"content":{"achievements":[
+              {"id":"1","serviceConfigId":"scid","name":"One","progressState":"Achieved","groupIds":["g1"],
+               "progression":{"timeUnlocked":"2026-09-01T10:00:00Z"},"isSecret":false,
+               "description":"d","lockedDescription":"l","rewards":[{"type":"Gamerscore","value":"10"}]}],
+              "pagingInfo":{"continuationToken":null,"totalRecords":1},
+              "completion":[{"titleId":"t1","groups":{"g1":{"groupType":"BaseGame","achievementIds":["1"],"unlockedAchievementIds":["1"],"isComplete":true,"completedTime":"2026-09-01T10:00:00Z"}}}]},
+             "code":200}
+            """;
+        var openXbl = new PathRoutedJsonHandler(path =>
+            path.Contains("rta", StringComparison.OrdinalIgnoreCase)
+                ? """{"content":{"nonce":"NONCE-1"},"code":200}"""
+                : path.Contains("presence", StringComparison.OrdinalIgnoreCase)
+                    ? """{"content":[{"state":"Offline","devices":[]}],"code":200}"""
+                    : path.Contains("/x360/", StringComparison.OrdinalIgnoreCase)
+                        ? """{"content":{"achievements":[]},"code":200}"""
+                        : path.Contains("achievements", StringComparison.OrdinalIgnoreCase)
+                            ? GroupedAchievements
+                            : """{"content":{"titles":[]},"code":200}""");
+        var notAfter = DateTimeOffset.UtcNow.AddHours(8).ToString("o");
+        var authHandler = new XboxLiveResponseHandler(
+            (HttpStatusCode.OK, """{"expires_in":3600,"access_token":"FAKE-ACCESS","refresh_token":"NEW-REFRESH"}"""),
+            (HttpStatusCode.OK, $$$"""{"NotAfter":"{{{notAfter}}}","Token":"FAKE-USER-TOKEN","DisplayClaims":{"xui":[{"uhs":"FAKEUHS"}]}}"""),
+            (HttpStatusCode.OK, $$$"""{"NotAfter":"{{{notAfter}}}","Token":"FAKE-XSTS","DisplayClaims":{"xui":[{"xid":"12345","uhs":"FAKEUHS"}]}}"""));
+        var settings = new AppSettings { XboxXuid = Xuid, XboxGamertag = "Tester", XboxRtaEnabled = true, XboxAutoSyncPaused = true };
+        SettingsStore.SetXboxApiKey(settings, "key");
+        SettingsStore.SetXboxLiveRefreshToken(settings, "OLD-REFRESH");
+        var achievementSocket = new FakeRtaSocket();
+        var presenceSocket = new FakeRtaSocket();
+        using var acks = new CancellationTokenSource();
+        StartAutoAck(achievementSocket, acks.Token);
+        StartAutoAck(presenceSocket, acks.Token, firstId: 5000);
+        // Today's direct shape: no groups, no completion block.
+        var source = new FakeGroupSource(_ => GroupReport("t1", XboxGroupReport.SourceXboxLive, DateTimeOffset.UtcNow));
+
+        await using var xbox = new XboxViewModel
+        {
+            ClientFactory = _ => new OpenXblClient(new HttpClient(openXbl), "key",
+                new XboxRequestScheduler(burstCapacity: 1000, requestsPerHour: 1_000_000)),
+            PresenceSocketFactory = () => presenceSocket,
+            AchievementSocketFactory = () => achievementSocket,
+            AchievementAuthFactory = token => new XboxLiveAuth(token, expectedXuid: Xuid, http: new HttpClient(authHandler)),
+            GroupSourceFactory = _ => source,
+            NowPlayingToastPresenter = static (_, _, _, _) => { },
+        };
+        await xbox.InitializeAsync(settings, cache);
+        var game = new XboxGameItemViewModel(new XboxGame("t1", "Grouped", null, null, 1, 1, 10, 10));
+        xbox.Games.Add(game);
+        xbox.SelectedGame = game;
+        await WaitForConditionAsync(() => xbox.Achievements.Count == 1, "the pane load");
+        await WaitForConditionAsync(() => xbox.LastGroupFetch is { IsCompleted: true }, "the group fetch");
+        Equal(1, source.Asked.Count); // the direct call still ran
+        Equal(XboxGroupReport.SourceOpenXbl, cache.TryGetXboxGroupFetch(Xuid, "t1")!.Source);
+        True(cache.GetXboxBaseGameGroup(Xuid, "t1") is { IsComplete: true });
+        True(game.HasMythic);
+    }));
+
+    /// <summary>
     /// Code review XBX-07 (29 September 2026). OnStateRefreshed merged the library row
     /// monotonically, then wrote the open pane's counts over it RAW, so a pane painted from a
     /// short list (Gears of War 4, 165 of 200 listed) shrank the row's total to the pane's row

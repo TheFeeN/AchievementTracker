@@ -207,6 +207,7 @@ internal static partial class Program
             ("A database fault in the Steam library or game load is reported, not fatal", CheckSteamStorageFaultIsNotFatalAsync),
             ("A failed Mythic group fetch waits an hour, or the server's Retry-After, before the title is asked again", CheckXboxGroupFetchBacksOffAfterFailureAsync),
             ("An unlock landing on an open Xbox pane never shrinks the row's total to the pane's rows", CheckXboxOpenPaneKeepsRowTotalAsync),
+            ("A no-data answer from the direct group call leaves OpenXBL's live groups and the Mythic star in place", CheckXboxEmptyDirectGroupsKeepOpenXblAsync),
             ("Platform startup publishes cached state before concurrent live completion", CheckConcurrentStartupAsync),
             ("Settings preferences survive serialization", CheckSettingsSerializationAsync),
             ("Settings save atomically and recover from corruption", CheckSettingsAtomicSaveRecoveryAsync),
