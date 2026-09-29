@@ -3909,6 +3909,37 @@ internal static partial class Program
     }
 
     /// <summary>
+    /// Code review PSR-08 (29 September 2026). ParamSfoTitle's bounds test ran in uint arithmetic,
+    /// so a crafted PARAM.SFO wrapped past it: Slice got negative arguments and "Link to a game"
+    /// closed the app, or a wrap that landed inside the file returned garbage as the title. Both
+    /// shapes now read as "no title". Deliberate break: the uint sums restored.
+    /// </summary>
+    private static Task CheckParamSfoOffsetsCannotWrapAsync()
+    {
+        static byte[] Sfo(uint dataOffset, uint length)
+        {
+            var bytes = new byte[100];
+            bytes[1] = (byte)'P'; bytes[2] = (byte)'S'; bytes[3] = (byte)'F';
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(8), 36);    // key table
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(12), 60);   // data table
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(16), 1);    // one entry
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(22), 0x0204);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(24), length);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(32), dataOffset);
+            "TITLE\0"u8.CopyTo(bytes.AsSpan(36));
+            "Wolverine\0"u8.CopyTo(bytes.AsSpan(60));
+            return bytes;
+        }
+        var read = AchievementTracker.Core.Rpcs3.Rpcs3InstalledGames.ParamSfoTitle;
+        Equal("Wolverine", read(Sfo(0, 10)));                                // a well-formed file still reads
+        // dataStart = 0x80000000 and length = 0x80000000: their uint sum wrapped to 0.
+        True(read(Sfo(0x80000000 - 60, 0x80000000)) is null);
+        // dataStart wraps to 10, inside the file: garbage, not a title.
+        True(read(Sfo(uint.MaxValue - 60 + 1 + 10, 5)) is null);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
     /// Code review PSR-07 (29 September 2026). The watcher took its baseline AFTER the start-up
     /// rescan, so a trophy RPCS3 wrote while the rescan ran (after it read that set) was marked
     /// seen: not stored, not announced until the set's next write. The baseline now comes from

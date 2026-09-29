@@ -152,14 +152,18 @@ public static partial class Rpcs3InstalledGames
             var format = BinaryPrimitives.ReadUInt16LittleEndian(bytes[(entry + 2)..]);
             var length = BinaryPrimitives.ReadUInt32LittleEndian(bytes[(entry + 4)..]);
             var dataOffset = BinaryPrimitives.ReadUInt32LittleEndian(bytes[(entry + 12)..]);
-            var keyStart = keyTable + keyOffset;
+            // Code review PSR-08 (29 September 2026): the offsets are 32-bit unsigned file fields,
+            // so every sum is taken in 64 bits. In uint arithmetic a crafted dataOffset/length
+            // wrapped past the bounds test and Slice got negative arguments: an exception that
+            // closed the app from "Link to a game".
+            var keyStart = (long)keyTable + keyOffset;
             if (keyStart >= bytes.Length) return null;
             var keyEnd = bytes[(int)keyStart..].IndexOf((byte)0);
             if (keyEnd < 0) return null;
             var key = Encoding.ASCII.GetString(bytes.Slice((int)keyStart, keyEnd));
             if (key != "TITLE") continue;
             if (format != 0x0204) return null;
-            var dataStart = dataTable + dataOffset;
+            var dataStart = (long)dataTable + dataOffset;
             if (dataStart + length > bytes.Length) return null;
             var value = Encoding.UTF8.GetString(bytes.Slice((int)dataStart, (int)length)).TrimEnd('\0').Trim();
             return value.Length > 0 ? value : null;

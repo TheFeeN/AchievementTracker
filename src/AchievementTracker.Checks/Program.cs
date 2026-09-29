@@ -218,6 +218,7 @@ internal static partial class Program
             ("A new RPCS3 run is read from the top even when its log has outgrown the old one, so its set links to its own game", CheckRpcs3LogFollowerSeesNewRunAsync),
             ("An RPCS3 Rescan he asks for announces the trophy it stores; the start-up rescan announces nothing", CheckRpcs3ManualRescanAnnouncesAsync),
             ("A trophy RPCS3 writes while the start-up rescan runs is read and announced, not marked seen", CheckRpcs3TrophyDuringRescanIsReadAsync),
+            ("A crafted PARAM.SFO cannot wrap the title bounds test into a crash or a garbage title", CheckParamSfoOffsetsCannotWrapAsync),
             ("Platform startup publishes cached state before concurrent live completion", CheckConcurrentStartupAsync),
             ("Settings preferences survive serialization", CheckSettingsSerializationAsync),
             ("Settings save atomically and recover from corruption", CheckSettingsAtomicSaveRecoveryAsync),
