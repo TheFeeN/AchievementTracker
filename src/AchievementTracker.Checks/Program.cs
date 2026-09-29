@@ -216,6 +216,7 @@ internal static partial class Program
             ("The Required for Mythic filter survives a switch to a game with a group and falls back to All without one", CheckMythicFilterSurvivesSwitchAsync),
             ("The RPCS3 log follower's idle reads allocate next to nothing, and a real read borrows its block", CheckRpcs3LogFollowerIdleIsCheapAsync),
             ("A new RPCS3 run is read from the top even when its log has outgrown the old one, so its set links to its own game", CheckRpcs3LogFollowerSeesNewRunAsync),
+            ("An RPCS3 Rescan he asks for announces the trophy it stores; the start-up rescan announces nothing", CheckRpcs3ManualRescanAnnouncesAsync),
             ("Platform startup publishes cached state before concurrent live completion", CheckConcurrentStartupAsync),
             ("Settings preferences survive serialization", CheckSettingsSerializationAsync),
             ("Settings save atomically and recover from corruption", CheckSettingsAtomicSaveRecoveryAsync),

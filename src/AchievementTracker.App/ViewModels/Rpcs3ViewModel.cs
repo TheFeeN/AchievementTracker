@@ -573,10 +573,10 @@ public partial class Rpcs3ViewModel : ObservableObject, IContentGroupSummarySour
         System.Windows.Threading.Dispatcher.CurrentDispatcher;
 
     [RelayCommand]
-    private Task RefreshLibrary() => RescanAsync();
+    private Task RefreshLibrary() => RescanAsync(announce: true);
 
     [RelayCommand]
-    private Task RefreshGame() => SelectedGame is { } game ? RescanAsync(game.NpCommId) : Task.CompletedTask;
+    private Task RefreshGame() => SelectedGame is { } game ? RescanAsync(game.NpCommId, announce: true) : Task.CompletedTask;
 
     [RelayCommand]
     private void SetFilter(string mode) => FilterMode = mode;
@@ -595,7 +595,14 @@ public partial class Rpcs3ViewModel : ObservableObject, IContentGroupSummarySour
     /// There is no service here and nothing to budget. A folder that is not there right now (a
     /// drive unplugged) keeps showing the cached library and says so.
     /// </summary>
-    internal async Task RescanAsync(string? reselect = null)
+    /// <param name="announce">
+    /// True for a rescan he asked for (Rescan, the game's Refresh, the tray's Sync now): a trophy
+    /// it stores first is announced like the watcher's (code review PSR-06, 29 September 2026;
+    /// the watcher's later read then finds nothing new, so the pop-up, banner and badge were
+    /// lost). False at start-up and when a missing folder appears: what is already on disk
+    /// then is never announced. A set seen for the first time announces nothing either way.
+    /// </param>
+    internal async Task RescanAsync(string? reselect = null, bool announce = false)
     {
         if (_cache is not { } cache || !IsConfigured) return;
         var generation = ++_loadGeneration;
@@ -610,6 +617,7 @@ public partial class Rpcs3ViewModel : ObservableObject, IContentGroupSummarySour
             if (generation != _loadGeneration) return;
             var iconRoot = result.FolderFound ? Rpcs3Install.TrophyRoot(folder!, profile) : null;
             ReplaceGames(result.Games, cache.GetInactiveRpcs3Ids(profile), iconRoot);
+            if (announce && result.NewUnlocks.Count > 0) OnTrophiesEarned(result.NewUnlocks);
             if (result.FolderFound)
             {
                 _lastRescan = DateTimeOffset.UtcNow;
