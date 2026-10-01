@@ -97,14 +97,16 @@ behaviour, not a bug in the app. Handled by sweeping unconfirmed unlocks on an e
 
 ---
 
-**✅ Xbox "Mythic" achievement (researched and built 24 September 2026, waiting on Microsoft).** Xbox is preparing a
+**✅ Xbox "Mythic" achievement (researched and built 24 September 2026, live since 1 October 2026).** Xbox is preparing a
 Platinum-style award for completing a game's original achievement set, decided by Microsoft's servers and returned
 only at a newer API contract version. The question was whether the app could see it at all, given that it reads Xbox
 achievements through a third-party bridge. It can: the sign-in it already holds for real-time unlocks is accepted by
 Microsoft's achievements service directly, which was proven with a live capture the same day. The response shape came
 from a decoded Xbox app build, not from documentation, and Microsoft had not switched the data on when this was
 written. Built as `0.55.28` (the data layer) and `0.55.29` (the row star, the second progress bar, a filter, the card
-word and the toast), all inert until the servers start sending group data.
+word and the toast), all inert until the servers start sending group data. Microsoft switched the data on by
+1 October 2026, for older games too: Xbox 360 titles return the same group. `0.55.96` then added a background check at
+each launch, through the same sign-in, so the star reaches games that are never opened.
 
 ## Quality and process
 
