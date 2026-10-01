@@ -168,6 +168,23 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
     internal TimeSpan GroupFetchDrainTimeout { get; set; } = TimeSpan.FromSeconds(2);
 
     /// <summary>
+    /// The launch-time Mythic check's gap between titles (owner decisions 1 October 2026). The
+    /// group call is Microsoft's own endpoint, outside the OpenXBL budget, but its limits are not
+    /// published, so the check walks the library slowly rather than in a burst.
+    /// </summary>
+    internal static readonly TimeSpan MythicCheckSpacing = TimeSpan.FromSeconds(3);
+
+    /// <summary>Test seam: the Mythic check's waits (the spacing and a rate limit's Retry-After).</summary>
+    internal Func<TimeSpan, CancellationToken, Task> MythicCheckDelay { get; set; } =
+        static (wait, ct) => Task.Delay(wait, ct);
+
+    /// <summary>The most recent launch-time Mythic check; checks await it. Null when none ran.</summary>
+    internal Task? LastMythicCheck { get; private set; }
+
+    private bool _mythicCheckRunning;
+    private bool _mythicCheckDone;
+
+    /// <summary>
     /// Test seam: the achievement RTA watcher's clock. Null means production. A check needs this
     /// to reach the Resync path at all — a <c>[4]</c> frame within <c>ResyncSuppression</c> of a
     /// (re)connect is absorbed BY DESIGN, so without a movable clock a Resync check would pass
@@ -871,6 +888,136 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
     }
 
     /// <summary>
+    /// The launch-time Mythic check (owner decisions 1 October 2026: every launch, any game with
+    /// an unlock, quiet). After a live library sync, every title the cache says may have changed
+    /// (<see cref="CacheDb.GetXboxMythicCheckCandidates"/>) asks Microsoft for its group data over
+    /// the real-time sign-in, so the Mythic star reaches games that are never opened and no
+    /// OpenXBL request is spent. Runs once per run of the app; a pass that was cut short (the
+    /// sign-in ended, a reconfigure) runs again after the next live sync, and the stamps it
+    /// already wrote mean it picks up where it stopped. Without the real-time sign-in there is
+    /// nothing to ask with, so nothing runs.
+    /// </summary>
+    private void StartMythicCheck(string accountId)
+    {
+        if (_mythicCheckDone || _mythicCheckRunning || _groupSource is not { } source || _cache is not { } cache)
+            return;
+        _mythicCheckRunning = true;
+        var check = RunMythicCheckAsync(accountId, source, cache, _groupFetchCts.Token);
+        lock (_groupFetches) _groupFetches.Add(check);
+        _ = check.ContinueWith(done => { lock (_groupFetches) _groupFetches.Remove(done); },
+            CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        LastMythicCheck = check;
+    }
+
+    [SuppressMessage("Design", "CA1031", Justification =
+        "A background check is decoration: any failure is logged and the pass simply ends.")]
+    private async Task RunMythicCheckAsync(string accountId, IXboxGroupSource source, CacheDb cache, CancellationToken ct)
+    {
+        var candidates = 0;
+        var asked = 0;
+        var withData = 0;
+        var mythic = 0;
+        var failed = 0;
+        string? stopped = null;
+        try
+        {
+            var titles = await Task.Run(() => cache.GetXboxMythicCheckCandidates(accountId), ct);
+            candidates = titles.Count;
+            var consecutiveFailures = 0;
+            foreach (var titleId in titles)
+            {
+                // A title whose last fetch failed this run waits out its backoff (XBX-02).
+                lock (_groupFetchRetryAt)
+                {
+                    if (_groupFetchRetryAt.TryGetValue(titleId, out var retryAt) && GroupFetchNow() < retryAt)
+                        continue;
+                }
+                if (asked > 0) await MythicCheckDelay(MythicCheckSpacing, ct);
+
+                XboxGroupReport? report = null;
+                var generation = 0;
+                for (var attempt = 0; report is null; attempt++)
+                {
+                    generation = _groupFetchGate.Issue(titleId);
+                    try
+                    {
+                        asked++;
+                        report = await source.GetGroupsAsync(accountId, titleId, ct);
+                    }
+                    catch (XboxApiException ex) when (ex.RetryAfter is { } wait && !ex.Unauthorized)
+                    {
+                        // Microsoft is pacing us: wait as told (bounded) and ask again once. A
+                        // second refusal ends the pass; the next sync carries on from here.
+                        if (attempt > 0)
+                        {
+                            stopped = "Xbox Live is rate-limiting group requests";
+                            return;
+                        }
+                        var bounded = wait < TimeSpan.FromMinutes(1) ? TimeSpan.FromMinutes(1)
+                            : wait > TimeSpan.FromMinutes(15) ? TimeSpan.FromMinutes(15) : wait;
+                        await MythicCheckDelay(bounded, ct);
+                    }
+                    catch (XboxApiException ex) when (!ex.Unauthorized)
+                    {
+                        // One title's failure skips that title (remembered, XBX-02). Three in a
+                        // row is an outage, not a title: the pass ends rather than walk on.
+                        failed++;
+                        lock (_groupFetchRetryAt)
+                            _groupFetchRetryAt[titleId] =
+                                XboxGroupFetchPolicy.NextAttemptAfterFailure(GroupFetchNow(), null);
+                        if (++consecutiveFailures >= 3)
+                        {
+                            stopped = "three titles in a row failed";
+                            DiagnosticLog.Current.WriteException(
+                                "Xbox", "Achievements.Groups.Check", ex, severity: "Warning");
+                            return;
+                        }
+                        break;
+                    }
+                }
+                if (report is null) continue;
+                consecutiveFailures = 0;
+
+                // A pane load asked about this title meanwhile: its answer is the newer one.
+                if (ct.IsCancellationRequested || !_groupFetchGate.IsNewest(titleId, generation)) continue;
+                // XBX-08's rule: an answer with no group data never replaces live groups already
+                // stored, which would wipe them and hide the star.
+                if (!report.HasLiveData &&
+                    await Task.Run(() => cache.TryGetXboxGroupFetch(accountId, titleId), ct) is
+                        { GroupIdsPresent: true } or { CompletionPresent: true })
+                    continue;
+                await Task.Run(() => cache.SaveXboxGroupReport(accountId, report), CancellationToken.None);
+                if (report.HasLiveData) withData++;
+                if (report.BaseGame is { IsComplete: true }) mythic++;
+                ApplyGroupReport(titleId, report);
+            }
+            _mythicCheckDone = true;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            stopped = "the real-time sign-in ended";
+        }
+        catch (Exception ex) when (ex is XboxApiException or XboxLiveAuthException or ObjectDisposedException
+                                       or Microsoft.Data.Sqlite.SqliteException)
+        {
+            failed++;
+            stopped = ex is XboxApiException { Unauthorized: true } or XboxLiveAuthException
+                ? "the real-time sign-in was refused"
+                : "a request failed";
+            DiagnosticLog.Current.WriteException("Xbox", "Achievements.Groups.Check", ex, severity: "Warning");
+        }
+        finally
+        {
+            _mythicCheckRunning = false;
+            DiagnosticLog.Current.WriteNote("Xbox", "Achievements.Groups.Check",
+                $"Background Mythic check: asked {asked} time(s) for {candidates} title(s) to check; " +
+                $"{withData} with group data, {mythic} Mythic complete" +
+                (failed > 0 ? $", {failed} failed" : "") +
+                (stopped is null ? "" : $"; stopped: {stopped}, the rest waits for the next library sync"));
+        }
+    }
+
+    /// <summary>
     /// A freshly saved group report reaches the two live surfaces (0.55.29): the game row's
     /// star follows the server's verdict in BOTH directions (the server owns it), and the
     /// selected game's header bar and filter re-read the group.
@@ -1545,6 +1692,7 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
             if (!operation.IsCurrent) return;
             ReplaceGames(_cache.GetXboxGames(accountId));
             _ = BackfillMissingArtAsync();   // once per install, after the rows exist (0.54.32)
+            StartMythicCheck(accountId);     // once per run, after the rows exist (0.55.96)
             LibrarySynced?.Invoke();         // the recap cards re-render from these rows (0.54.33)
             stages.Mark("rows");
             await RefreshAccountSummaryAsync(operation.Token);

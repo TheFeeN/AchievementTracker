@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.95`, 29 September 2026.**
+**Latest build: `0.55.96`, 1 October 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,15 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.96`) **The Mythic star reaches games you never open**
+
+  Each time the app starts, after the Xbox library syncs, it asks Microsoft for the Mythic
+  data of every game you have unlocked something in and that has changed since it last
+  asked. This uses your real-time unlocks sign-in, not your OpenXBL key, so it spends none
+  of the 150 requests an hour. It runs quietly in the background, one game every few
+  seconds, and the stars appear as the answers arrive. Without the real-time sign-in it
+  does nothing.
 
 - (`0.55.95`) **Housekeeping, no change in behaviour**
 

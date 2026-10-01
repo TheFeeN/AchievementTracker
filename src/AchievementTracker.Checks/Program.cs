@@ -596,6 +596,8 @@ internal static partial class Program
             ("Only the newest group fetch for a title may save, and an unlock that should complete the Mythic asks the server once more", CheckXboxGroupFetchOrderAsync),
             ("OpenXBL's paged achievements keep a completion block and the snapshot carries the groups, while a group-less response leaves it null", CheckOpenXblCarriesCompletionAsync),
             ("Opening an Xbox game records its group data: the direct call runs only with the real-time sign-in and only when the policy says so, OpenXBL's live groups are saved either way, and the switch-on line is logged", CheckXboxGroupFetchWiringAsync),
+            ("The launch Mythic check asks every title with an unlock that was never checked or was played since, newest played first", CheckXboxMythicCheckCandidatesAsync),
+            ("The launch Mythic check runs after a live library sync, once per run, paced, rides out one rate limit, stops on a second or three failures, and never wipes live groups with a no-data answer", CheckXboxMythicCheckAfterLibrarySyncAsync),
             ("A Mythic group fetch ends with its sign-in: cancelled, waited for while a refresh finishes, never saved after, and its 401 does not rotate the Microsoft token", CheckXboxGroupFetchEndsWithItsSignInAsync),
             ("The Mythic surfaces read the server's group only: the row star, the header's second bar, the Required for Mythic filter, the toast rule, and a fresh report re-applies to both", CheckXboxMythicSurfacesAsync),
             ("A Mythic toast is withheld when achievements were added since the group was fetched, so a grown base game cannot announce early", CheckXboxMythicStaleMembershipAsync),
@@ -25290,6 +25292,194 @@ internal static partial class Program
         });
     });
 
+    // 0.55.96 (owner decisions 1 October 2026): the launch-time Mythic check asks about every
+    // title with an unlock that was never checked or was played after its last check, newest
+    // played first. Deliberate breaks, one at a time: the played-since clause dropped (a stamped,
+    // unplayed title is asked forever); the unlock clause dropped (a nothing-unlocked title asked).
+    private static Task CheckXboxMythicCheckCandidatesAsync() => WithCacheAsync(cache =>
+    {
+        const string Xuid = "acct";
+        var t0 = new DateTimeOffset(2026, 9, 1, 12, 0, 0, TimeSpan.Zero);
+        cache.UpsertXboxGames(Xuid,
+        [
+            new XboxGame("never-checked", "A", null, t0.AddSeconds(300), 5, 10, 50, 100),
+            new XboxGame("nothing-unlocked", "B", null, t0.AddSeconds(500), 0, 10, 0, 100),
+            new XboxGame("checked-after-play", "C", null, t0.AddSeconds(200), 3, 10, 30, 100),
+            new XboxGame("played-since-check", "D", null, t0.AddSeconds(400), 1, 10, 10, 100),
+            new XboxGame("score-only-no-date", "E", null, null, 0, 0, 10, 100),
+        ]);
+        cache.UpsertXboxGames("other", [new XboxGame("other-account", "F", null, t0, 5, 10, 50, 100)]);
+        cache.SaveXboxGroupReport(Xuid, GroupReport("checked-after-play", XboxGroupReport.SourceXboxLive, t0.AddSeconds(250)));
+        cache.SaveXboxGroupReport(Xuid, GroupReport("played-since-check", XboxGroupReport.SourceXboxLive, t0.AddSeconds(350)));
+
+        var candidates = cache.GetXboxMythicCheckCandidates(Xuid);
+        Equal("played-since-check,never-checked,score-only-no-date", string.Join(",", candidates));
+        Equal(0, cache.GetXboxMythicCheckCandidates(null).Count);
+        return Task.CompletedTask;
+    });
+
+    // 0.55.96: the launch-time Mythic check runs after a live library sync, asks Microsoft (the
+    // group source, never OpenXBL) for each candidate with a pause between titles, saves and
+    // shows the answers, writes one summary line, runs once per run, rides out one rate limit,
+    // stops on a second or on three failures in a row (and then runs again on the next sync),
+    // and never lets a no-data answer replace live groups already stored. Deliberate breaks, one
+    // at a time: the StartMythicCheck call removed from the sync; the done flag ignored; the
+    // second-refusal stop loosened to a third; the no-data guard removed.
+    private static Task CheckXboxMythicCheckAfterLibrarySyncAsync() => RunOnDispatcherAsync(async () =>
+    {
+        const string Xuid = "12345"; // must match the scripted XSTS xid: the identity guard is real
+        static PathRoutedJsonHandler OpenXbl() => new(path =>
+            path.Contains("rta", StringComparison.OrdinalIgnoreCase)
+                ? """{"content":{"nonce":"NONCE-1"},"code":200}"""
+                : path.Contains("presence", StringComparison.OrdinalIgnoreCase)
+                    ? """{"content":[{"state":"Offline","devices":[]}],"code":200}"""
+                    : """{"content":{"titles":[]},"code":200}""");
+        static XboxLiveResponseHandler ScriptedSignIn()
+        {
+            var notAfter = DateTimeOffset.UtcNow.AddHours(8).ToString("o");
+            return new XboxLiveResponseHandler(
+                (HttpStatusCode.OK, """{"expires_in":3600,"access_token":"FAKE-ACCESS","refresh_token":"NEW-REFRESH"}"""),
+                (HttpStatusCode.OK, $$$"""{"NotAfter":"{{{notAfter}}}","Token":"FAKE-USER-TOKEN","DisplayClaims":{"xui":[{"uhs":"FAKEUHS"}]}}"""),
+                (HttpStatusCode.OK, $$$"""{"NotAfter":"{{{notAfter}}}","Token":"FAKE-XSTS","DisplayClaims":{"xui":[{"xid":"12345","uhs":"FAKEUHS"}]}}"""));
+        }
+        var t0 = new DateTimeOffset(2026, 9, 1, 12, 0, 0, TimeSpan.Zero);
+        var mythicReport = GroupReport("m1", XboxGroupReport.SourceXboxLive, DateTimeOffset.UtcNow,
+            new XboxAchievementGroup("g1", "BaseGame", ["1"], ["1"], true, t0));
+        XboxGroupReport NoData(string titleId) =>
+            GroupReport(titleId, XboxGroupReport.SourceXboxLive, DateTimeOffset.UtcNow);
+
+        // One pass over m1 (newest), m2, m3; z0 has nothing unlocked and is never asked.
+        async Task<(XboxViewModel Xbox, List<string> Asked, List<TimeSpan> Waits, string Events)> RunAsync(
+            CacheDb cache, Func<string, int, XboxGroupReport> answer, Action<CacheDb>? seed = null)
+        {
+            var settings = new AppSettings { XboxXuid = Xuid, XboxGamertag = "Tester", XboxRtaEnabled = true, XboxAutoSyncPaused = true };
+            SettingsStore.SetXboxApiKey(settings, "key");
+            SettingsStore.SetXboxLiveRefreshToken(settings, "OLD-REFRESH");
+            cache.UpsertXboxGames(Xuid,
+            [
+                new XboxGame("m1", "Mythic one", null, t0.AddSeconds(300), 1, 1, 10, 10),
+                new XboxGame("m2", "Mythic two", null, t0.AddSeconds(200), 1, 2, 10, 20),
+                new XboxGame("m3", "Mythic three", null, t0.AddSeconds(100), 1, 2, 10, 20),
+                new XboxGame("z0", "Nothing yet", null, t0.AddSeconds(400), 0, 2, 0, 20),
+            ]);
+            seed?.Invoke(cache);
+            var achievementSocket = new FakeRtaSocket();
+            var presenceSocket = new FakeRtaSocket();
+            var acks = new CancellationTokenSource();
+            StartAutoAck(achievementSocket, acks.Token);
+            StartAutoAck(presenceSocket, acks.Token, firstId: 5000);
+            var asked = new List<string>();
+            var waits = new List<TimeSpan>();
+            var authHandler = ScriptedSignIn();
+            var xbox = new XboxViewModel
+            {
+                ClientFactory = _ => new OpenXblClient(new HttpClient(OpenXbl()), "key",
+                    new XboxRequestScheduler(burstCapacity: 1000, requestsPerHour: 1_000_000)),
+                PresenceSocketFactory = () => presenceSocket,
+                AchievementSocketFactory = () => achievementSocket,
+                AchievementAuthFactory = token => new XboxLiveAuth(token, expectedXuid: Xuid, http: new HttpClient(authHandler)),
+                GroupSourceFactory = _ => new DelegatingTitleGroupSource((titleId, _) =>
+                {
+                    asked.Add(titleId);
+                    return Task.FromResult(answer(titleId, asked.Count(t => t == titleId)));
+                }),
+                MythicCheckDelay = (wait, _) => { waits.Add(wait); return Task.CompletedTask; },
+                NowPlayingToastPresenter = static (_, _, _, _) => { },
+            };
+            await xbox.InitializeAsync(settings, cache);
+            Equal(0, asked.Count); // paused: no sync at start-up, so no check yet
+            await xbox.RefreshLibraryCommand.ExecuteAsync(null);
+            True(xbox.LastMythicCheck is not null);
+            await xbox.LastMythicCheck!;
+            var events = ReadSharedText(Path.Combine(DiagnosticLog.Current.DirectoryPath, "events.ndjson"));
+            await acks.CancelAsync();
+            return (xbox, asked, waits, events);
+        }
+
+        // Leg 1: the plain pass. m1 has Mythic, m2 and m3 answer without group data.
+        await WithCacheAsync(async cache =>
+        {
+            var (xbox, asked, waits, events) = await RunAsync(cache, (t, _) => t == "m1" ? mythicReport : NoData(t));
+            await using (xbox)
+            {
+                Equal("m1,m2,m3", string.Join(",", asked));
+                Equal(2, waits.Count(w => w == XboxViewModel.MythicCheckSpacing));
+                True(xbox.Games.Single(g => g.TitleId == "m1").HasMythic);
+                True(!xbox.Games.Single(g => g.TitleId == "m2").HasMythic);
+                True(cache.TryGetXboxGroupFetch(Xuid, "m2") is not null);   // a no-data answer still stamps
+                True(cache.GetXboxMythicTitleIds(Xuid).SetEquals(["m1"]));
+                True(events.Contains("Background Mythic check: asked 3 time(s) for 3 title(s) to check; 1 with group data, 1 Mythic complete\"", StringComparison.Ordinal));
+                // A second sync in the same run does not run it again.
+                var first = xbox.LastMythicCheck;
+                await xbox.RefreshLibraryCommand.ExecuteAsync(null);
+                True(ReferenceEquals(first, xbox.LastMythicCheck));
+                Equal(3, asked.Count);
+            }
+        });
+
+        // Leg 2: one rate limit is waited out (bounded to at least a minute) and the title asked again.
+        await WithCacheAsync(async cache =>
+        {
+            var (xbox, asked, waits, _) = await RunAsync(cache, (t, n) => t == "m1" && n == 1
+                ? throw new XboxApiException("slow down", retryAfter: TimeSpan.FromSeconds(5))
+                : t == "m1" ? mythicReport : NoData(t));
+            await using (xbox)
+            {
+                Equal("m1,m1,m2,m3", string.Join(",", asked));
+                True(waits.Contains(TimeSpan.FromMinutes(1)));
+                True(xbox.Games.Single(g => g.TitleId == "m1").HasMythic);
+            }
+        });
+
+        // Leg 3: a second refusal ends the pass; the next sync runs it again.
+        await WithCacheAsync(async cache =>
+        {
+            var (xbox, asked, _, events) = await RunAsync(cache, (t, _) =>
+                throw new XboxApiException("slow down", retryAfter: TimeSpan.FromMinutes(2)));
+            await using (xbox)
+            {
+                Equal("m1,m1", string.Join(",", asked));
+                True(events.Contains("stopped: Xbox Live is rate-limiting group requests", StringComparison.Ordinal));
+                await xbox.RefreshLibraryCommand.ExecuteAsync(null);
+                await xbox.LastMythicCheck!;
+                Equal("m1,m1,m1,m1", string.Join(",", asked));
+            }
+        });
+
+        // Leg 4: three failures in a row end the pass.
+        await WithCacheAsync(async cache =>
+        {
+            var (xbox, asked, _, events) = await RunAsync(cache, (t, _) =>
+                throw new XboxApiException("down", kind: ApiFailureKind.Service));
+            await using (xbox)
+            {
+                Equal("m1,m2,m3", string.Join(",", asked));
+                True(events.Contains("3 failed; stopped: three titles in a row failed", StringComparison.Ordinal));
+            }
+        });
+
+        // Leg 5: m1 holds live Mythic groups from before its last play; an answer without group
+        // data must not wipe them.
+        await WithCacheAsync(async cache =>
+        {
+            var (xbox, asked, _, _) = await RunAsync(cache, (t, _) => NoData(t), seed: c =>
+                c.SaveXboxGroupReport(Xuid, mythicReport with { FetchedAt = t0 }));
+            await using (xbox)
+            {
+                True(asked.Contains("m1"));
+                True(xbox.Games.Single(g => g.TitleId == "m1").HasMythic);
+                True(cache.GetXboxBaseGameGroup(Xuid, "m1") is { IsComplete: true });
+            }
+        });
+
+        // The hook sits after the rows are rebuilt from the sync, before the recap hook.
+        var vm = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App", "ViewModels", "XboxViewModel.cs"));
+        var rows = vm.IndexOf("ReplaceGames(_cache.GetXboxGames(accountId));\r\n            _ = BackfillMissingArtAsync();", StringComparison.Ordinal);
+        if (rows < 0) rows = vm.IndexOf("ReplaceGames(_cache.GetXboxGames(accountId));\n            _ = BackfillMissingArtAsync();", StringComparison.Ordinal);
+        var hook = vm.IndexOf("StartMythicCheck(accountId);", StringComparison.Ordinal);
+        True(rows >= 0 && hook > rows && hook < vm.IndexOf("LibrarySynced?.Invoke();", rows, StringComparison.Ordinal));
+    });
+
     // 0.55.49 — code review XBX-13: a group fetch outlived the real-time sign-in it rode on. It
     // took no token, so a Settings save or shutdown left it running: a sign-in refresh it had
     // started could rotate the refresh token after the new sign-in was built from the old one,
@@ -25833,6 +26023,13 @@ internal sealed class RecordingJsonHandler(
             response.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(delay);
         return Task.FromResult(response);
     }
+}
+
+/// <summary>An <see cref="IXboxGroupSource"/> that answers (or throws) per title.</summary>
+internal sealed class DelegatingTitleGroupSource(Func<string, CancellationToken, Task<XboxGroupReport>> answer) : IXboxGroupSource
+{
+    public Task<XboxGroupReport> GetGroupsAsync(string xuid, string titleId, CancellationToken ct = default) =>
+        answer(titleId, ct);
 }
 
 /// <summary>An <see cref="IXboxGroupSource"/> whose answer the check controls, token included.</summary>

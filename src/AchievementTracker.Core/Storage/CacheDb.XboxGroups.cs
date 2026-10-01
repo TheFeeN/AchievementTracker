@@ -183,6 +183,36 @@ public sealed partial class CacheDb
     }
 
     /// <summary>
+    /// The titles the launch-time Mythic check asks about (owner decisions 1 October 2026):
+    /// every title with an unlock, since Mythic is the base game only and a game with add-ons
+    /// still locked can hold it, that has never had a group check or was played after its last
+    /// one. A title with nothing unlocked can never be Mythic and costs nothing. Newest played
+    /// first, so the games most likely to have changed are answered first.
+    /// </summary>
+    public IReadOnlyList<string> GetXboxMythicCheckCandidates(string? accountId)
+    {
+        var titles = new List<string>();
+        if (string.IsNullOrEmpty(accountId)) return titles;
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT g.title_id
+            FROM xbox_games_v2 g
+            LEFT JOIN xbox_group_fetches f
+              ON f.account_id = g.account_id AND f.title_id = g.title_id
+            WHERE g.account_id = $account
+              AND (g.ach_unlocked > 0 OR g.score_earned > 0)
+              AND (f.fetched_at IS NULL
+                   OR (g.last_played IS NOT NULL AND g.last_played > f.fetched_at))
+            ORDER BY g.last_played IS NULL, g.last_played DESC, g.title_id
+            """;
+        cmd.Parameters.AddWithValue("$account", accountId);
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read()) titles.Add(reader.GetString(0));
+        return titles;
+    }
+
+    /// <summary>
     /// The achievement ids the app has recorded as ADDED to a title since its group data was
     /// last fetched, from the content-change history (code review XBX-03). The Mythic toast's
     /// staleness evidence: see <see cref="XboxMythic.Completes"/>. Change keys are
