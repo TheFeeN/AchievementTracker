@@ -374,6 +374,8 @@ internal static partial class Program
             ("Save-only never activates changed Steam credentials", CheckSteamSaveOnlyStagingAsync),
             ("Steam game view paints the cached snapshot before the live check", CheckSteamCachedPaintAsync),
             ("Steam hidden-details feed parses real descriptions and fails soft", CheckSteamHiddenDetailsFeedAsync),
+            ("Steam progress counters read the new community achievements page", CheckSteamProgressReadsNewAchievementsPageAsync),
+            ("Hidden descriptions come from Steam's keyless schema before the community feed", CheckSteamHiddenDetailsKeylessFirstAsync),
             ("Hidden reveal keeps masking and search safe until an explicit click", CheckHiddenRevealMaskingAsync),
             ("Hidden-name toggles unmask names only and keep descriptions click-to-reveal", CheckHiddenNameTogglesAsync),
             ("Locked icons mute only where the platform ships no grey art", CheckMutedLockedIconsAsync),

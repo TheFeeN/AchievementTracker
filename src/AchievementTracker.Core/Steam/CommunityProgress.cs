@@ -1,54 +1,50 @@
 using System.Globalization;
 using System.Net;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace AchievementTracker.Core.Steam;
 
 /// <summary>
-/// Best-effort scrape of the player's public community achievements page,
-/// which renders "47 / 100" progress bars for achievements backed by a
-/// progress stat. The Web API does not expose this mapping, so this is the
-/// only automated source. Callers must treat failures as "no progress data".
+/// Best-effort read of the player's tracked progress counters ("47 / 100" on an
+/// achievement backed by a progress stat) from their public community achievements
+/// page. The Web API does not expose this mapping, so this is the only automated
+/// source. Callers must treat failures as "no progress data".
 /// </summary>
+/// <remarks>
+/// 0.55.97 (16 October 2026): Steam replaced the page. The old
+/// <c>/profiles/&lt;id&gt;/stats/&lt;app&gt;/achievements/</c> address now redirects, for every
+/// game and every visitor, to a new page with none of the old <c>achieveRow</c> markup, so
+/// the scrape had been returning nothing (verified on a real public profile for seven games).
+/// The new page carries its data as JSON in its <c>valve-ssr-data</c> script: the game's
+/// schema (API name, internal key, progress target) and the player's achievements (internal
+/// key, unlocked, progress). Counters now come from that, keyed by API name, which also
+/// maps achievements that share a display name. The old markup is still recognised in case
+/// Steam serves it again.
+/// </remarks>
 public static partial class CommunityProgress
 {
+    private static readonly IReadOnlyDictionary<string, (double Current, double Target)> NoCounters =
+        new Dictionary<string, (double, double)>();
+
     [GeneratedRegex(@"progressText[^""]*""\s*>\s*([\d,\.]+)\s*/\s*([\d,\.]+)", RegexOptions.Singleline)]
     private static partial Regex ProgressRegex();
 
     [GeneratedRegex(@"<h3[^>]*>(.*?)</h3>", RegexOptions.Singleline)]
     private static partial Regex NameRegex();
 
-    /// <summary>Returns achievement display name → (current, target). Empty on any failure.</summary>
-    public static async Task<IReadOnlyDictionary<string, (double Current, double Target)>> FetchAsync(
+    [GeneratedRegex(@"<script\b[^>]*\bid=""valve-ssr-data""[^>]*>(.*?)</script>", RegexOptions.Singleline)]
+    private static partial Regex PageDataRegex();
+
+    /// <summary>The player's counters for one game. Empty on any failure.</summary>
+    public static async Task<CommunityProgressData> FetchAsync(
         HttpClient http, string steamId64, uint appId, CancellationToken ct = default)
     {
-        var result = new Dictionary<string, (double, double)>(StringComparer.Ordinal);
         try
         {
-            var url = $"https://steamcommunity.com/profiles/{steamId64}/stats/{appId}/achievements/?l=english";
+            var url = $"https://steamcommunity.com/profiles/{steamId64}/achievements/{appId}?l=english";
             var html = await http.GetStringAsync(url, ct).ConfigureAwait(false);
-
-            // Each achievement sits in an "achieveRow" block containing an
-            // optional progressText and an <h3> display name.
-            foreach (var block in html.Split("achieveRow").Skip(1))
-            {
-                var progress = ProgressRegex().Match(block);
-                if (!progress.Success) continue;
-                var name = NameRegex().Match(block);
-                if (!name.Success) continue;
-
-                var displayName = WebUtility.HtmlDecode(name.Groups[1].Value).Trim();
-                if (displayName.Length == 0) continue;
-
-                if (double.TryParse(progress.Groups[1].Value.Replace(",", ""), NumberStyles.Float,
-                        CultureInfo.InvariantCulture, out var current) &&
-                    double.TryParse(progress.Groups[2].Value.Replace(",", ""), NumberStyles.Float,
-                        CultureInfo.InvariantCulture, out var target) &&
-                    target > 0)
-                {
-                    result[displayName] = (current, target);
-                }
-            }
+            return Parse(html, appId);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -57,9 +53,185 @@ public static partial class CommunityProgress
         }
         catch (Exception)
         {
-            // Page layout change, privacy, network — progress is a nice-to-have.
-            result.Clear();
+            // Privacy, network, a page Steam changed again: progress is a nice-to-have.
+            return CommunityProgressData.Empty;
+        }
+    }
+
+    /// <summary>
+    /// Parses a fetched page: the current page's embedded JSON when present (counters by
+    /// API name), otherwise the old HTML rows (counters by display name). Empty on any
+    /// shape it does not recognise.
+    /// </summary>
+    public static CommunityProgressData Parse(string html, uint appId)
+    {
+        try
+        {
+            var pageData = PageDataRegex().Match(html);
+            return pageData.Success
+                ? new CommunityProgressData(ParsePageData(pageData.Groups[1].Value, appId), NoCounters)
+                : new CommunityProgressData(NoCounters, ParseLegacyRows(html));
+        }
+        catch (Exception)
+        {
+            return CommunityProgressData.Empty;
+        }
+    }
+
+    private static IReadOnlyDictionary<string, (double Current, double Target)> ParsePageData(
+        string json, uint appId)
+    {
+        using var page = JsonDocument.Parse(json);
+        if (!page.RootElement.TryGetProperty("renderContext", out var context) ||
+            !context.TryGetProperty("queryData", out var queryData))
+        {
+            return NoCounters;
+        }
+
+        // The page's query cache is itself serialised JSON inside a string (observed
+        // 16 October 2026); an inline object is accepted too.
+        using var cache = JsonDocument.Parse(queryData.ValueKind == JsonValueKind.String
+            ? queryData.GetString() ?? ""
+            : queryData.GetRawText());
+        if (!cache.RootElement.TryGetProperty("queries", out var queries) ||
+            queries.ValueKind != JsonValueKind.Array)
+        {
+            return NoCounters;
+        }
+
+        // Queries are keyed like ["achievements", <appid>, "schema"] and
+        // ["achievements", <appid>, "user_achievements", <steamid>].
+        JsonElement? schema = null;
+        JsonElement? player = null;
+        foreach (var query in queries.EnumerateArray())
+        {
+            if (query.ValueKind != JsonValueKind.Object ||
+                !query.TryGetProperty("queryKey", out var key) ||
+                key.ValueKind != JsonValueKind.Array || key.GetArrayLength() < 3 ||
+                key[0].ValueKind != JsonValueKind.String || key[0].GetString() != "achievements" ||
+                key[1].ValueKind != JsonValueKind.Number || !key[1].TryGetUInt32(out var keyApp) ||
+                keyApp != appId || key[2].ValueKind != JsonValueKind.String ||
+                !query.TryGetProperty("state", out var state) ||
+                !state.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+            switch (key[2].GetString())
+            {
+                case "schema": schema = data; break;
+                case "user_achievements": player = data; break;
+            }
+        }
+        if (schema is null || player is null) return NoCounters;
+
+        // Internal key → (API name, target). The schema nests its rows inside their sets.
+        var byKey = new Dictionary<long, (string ApiName, double Target)>();
+        if (schema.Value.TryGetProperty("groups", out var groups) && groups.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var group in groups.EnumerateArray())
+            {
+                if (group.ValueKind != JsonValueKind.Object ||
+                    !group.TryGetProperty("achievements", out var rows) ||
+                    rows.ValueKind != JsonValueKind.Array)
+                {
+                    continue;
+                }
+                foreach (var row in rows.EnumerateArray())
+                {
+                    if (TryGetLong(row, "internal_key", out var internalKey) &&
+                        row.TryGetProperty("api_name", out var apiName) &&
+                        apiName.ValueKind == JsonValueKind.String &&
+                        apiName.GetString() is { Length: > 0 } name &&
+                        TryGetDouble(row, "max_progress", out var target) && target > 0)
+                    {
+                        byKey[internalKey] = (name, target);
+                    }
+                }
+            }
+        }
+
+        var result = new Dictionary<string, (double Current, double Target)>(StringComparer.OrdinalIgnoreCase);
+        if (!player.Value.TryGetProperty("achievements", out var mine) || mine.ValueKind != JsonValueKind.Object)
+            return result;
+        foreach (var entry in mine.EnumerateObject())
+        {
+            var value = entry.Value;
+            if (value.ValueKind != JsonValueKind.Object) continue;
+            // An unlocked achievement needs no counter.
+            if (value.TryGetProperty("unlocked", out var unlocked) && unlocked.ValueKind == JsonValueKind.True)
+                continue;
+            if (TryGetLong(value, "internal_key", out var internalKey) &&
+                TryGetDouble(value, "progress", out var current) &&
+                byKey.TryGetValue(internalKey, out var def))
+            {
+                result[def.ApiName] = (current, def.Target);
+            }
         }
         return result;
     }
+
+    private static IReadOnlyDictionary<string, (double Current, double Target)> ParseLegacyRows(string html)
+    {
+        var result = new Dictionary<string, (double Current, double Target)>(StringComparer.Ordinal);
+
+        // Each achievement sat in an "achieveRow" block containing an optional
+        // progressText and an <h3> display name.
+        foreach (var block in html.Split("achieveRow").Skip(1))
+        {
+            var progress = ProgressRegex().Match(block);
+            if (!progress.Success) continue;
+            var name = NameRegex().Match(block);
+            if (!name.Success) continue;
+
+            var displayName = WebUtility.HtmlDecode(name.Groups[1].Value).Trim();
+            if (displayName.Length == 0) continue;
+
+            if (double.TryParse(progress.Groups[1].Value.Replace(",", ""), NumberStyles.Float,
+                    CultureInfo.InvariantCulture, out var current) &&
+                double.TryParse(progress.Groups[2].Value.Replace(",", ""), NumberStyles.Float,
+                    CultureInfo.InvariantCulture, out var target) &&
+                target > 0)
+            {
+                result[displayName] = (current, target);
+            }
+        }
+        return result;
+    }
+
+    private static bool TryGetLong(JsonElement element, string property, out long value)
+    {
+        value = 0;
+        return element.ValueKind == JsonValueKind.Object &&
+               element.TryGetProperty(property, out var found) &&
+               found.ValueKind == JsonValueKind.Number &&
+               found.TryGetInt64(out value);
+    }
+
+    private static bool TryGetDouble(JsonElement element, string property, out double value)
+    {
+        value = 0;
+        if (element.ValueKind != JsonValueKind.Object ||
+            !element.TryGetProperty(property, out var found) ||
+            found.ValueKind != JsonValueKind.Number)
+        {
+            return false;
+        }
+        value = found.GetDouble();
+        return true;
+    }
+}
+
+/// <summary>
+/// One game's progress counters from the community page: keyed by API name when they come
+/// from the current page, by display name when they come from the old one. At most one of
+/// the two is filled.
+/// </summary>
+public sealed record CommunityProgressData(
+    IReadOnlyDictionary<string, (double Current, double Target)> ByApiName,
+    IReadOnlyDictionary<string, (double Current, double Target)> ByDisplayName)
+{
+    public static CommunityProgressData Empty { get; } = new(
+        new Dictionary<string, (double, double)>(), new Dictionary<string, (double, double)>());
+
+    public bool IsEmpty => ByApiName.Count == 0 && ByDisplayName.Count == 0;
 }

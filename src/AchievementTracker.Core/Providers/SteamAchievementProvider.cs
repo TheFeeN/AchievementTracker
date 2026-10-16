@@ -110,7 +110,8 @@ public sealed class SteamAchievementProvider : IAchievementProvider
             // list can lag it.
             _provisionalUnlocks?.Confirm(appId, stateTask.Result);
 
-            // Attach scraped progress, matched by display name (unique names only).
+            // Attach the community page's counters, matched by API name (or, from the old
+            // page, by display name, unique names only).
             foreach (var progress in MatchProgress(schemaTask.Result, progressTask.Result))
             {
                 if (state.TryGetValue(progress.ApiName, out var existing))
@@ -253,15 +254,20 @@ public sealed class SteamAchievementProvider : IAchievementProvider
 
     /// <summary>
     /// Real descriptions for hidden achievements whose schema entry has none, keyed by
-    /// API name. Best-effort and account-scoped like the progress scrape; an empty map
-    /// means the caller keeps its placeholder text.
+    /// API name. Steam's public keyless schema first (0.55.97): it needs no profile, so it
+    /// serves local mode too. The community XML feed is the fallback when that answers
+    /// nothing; the feed sits behind the same privacy wall as the player API, so local mode
+    /// never calls it. Best-effort: an empty map means the caller keeps its placeholder text.
     /// </summary>
-    public Task<IReadOnlyDictionary<string, string>> GetHiddenAchievementDetailsAsync(
-        uint appId, CancellationToken ct = default) =>
-        LocalMode
-            // The community page sits behind the same privacy wall as the player API.
-            ? Task.FromResult<IReadOnlyDictionary<string, string>>(new Dictionary<string, string>())
-            : CommunityHiddenDetails.FetchAsync(_client.Http, _steamId64, appId, ct);
+    public async Task<IReadOnlyDictionary<string, string>> GetHiddenAchievementDetailsAsync(
+        uint appId, CancellationToken ct = default)
+    {
+        var keyless = await SteamKeylessSchema.FetchDescriptionsAsync(_client.Http, appId, ct)
+            .ConfigureAwait(false);
+        if (keyless.Count > 0 || LocalMode) return keyless;
+        return await CommunityHiddenDetails.FetchAsync(_client.Http, _steamId64, appId, ct)
+            .ConfigureAwait(false);
+    }
 
     /// <summary>Lightweight poll of just the player's locked/unlocked state (used by the unlock
     /// watcher). Local mode reads this PC's Steam client files instead — an empty list means
@@ -287,23 +293,35 @@ public sealed class SteamAchievementProvider : IAchievementProvider
     }
 
     private static IReadOnlyList<AchievementProgress> MatchProgress(
-        IReadOnlyList<AchievementDef> defs,
-        IReadOnlyDictionary<string, (double Current, double Target)> byDisplayName)
+        IReadOnlyList<AchievementDef> defs, CommunityProgressData progress)
     {
-        if (byDisplayName.Count == 0) return [];
+        if (progress.IsEmpty) return [];
 
-        // Duplicate display names cannot be mapped safely because the community page does not expose
+        var matched = new List<AchievementProgress>();
+
+        // The current page (0.55.97) names each counter by API name; only counters for a
+        // listed achievement are kept, under the schema's own spelling of the name.
+        var apiNames = defs
+            .GroupBy(d => d.ApiName, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First().ApiName, StringComparer.OrdinalIgnoreCase);
+        foreach (var (apiName, (current, target)) in progress.ByApiName)
+        {
+            // A one-step counter says nothing "Locked" doesn't (owner request,
+            // 31 July 2026) — the same target > 1 threshold as the Xbox
+            // requirement rule, so the cache stops accumulating them.
+            if (target <= 1) continue;
+            if (apiNames.TryGetValue(apiName, out var listed))
+                matched.Add(new AchievementProgress(listed, current, target));
+        }
+
+        // Duplicate display names cannot be mapped safely because the old page did not expose
         // Steam's API name. Ignore ambiguous rows rather than assigning a counter to the wrong item.
         var apiNameByDisplay = defs
             .GroupBy(d => d.DisplayName, StringComparer.Ordinal)
             .Where(g => g.Count() == 1)
             .ToDictionary(g => g.Key, g => g.First().ApiName, StringComparer.Ordinal);
-        var matched = new List<AchievementProgress>();
-        foreach (var (displayName, (current, target)) in byDisplayName)
+        foreach (var (displayName, (current, target)) in progress.ByDisplayName)
         {
-            // A one-step counter says nothing "Locked" doesn't (owner request,
-            // 31 July 2026) — the same target > 1 threshold as the Xbox
-            // requirement rule, so the cache stops accumulating them.
             if (target <= 1) continue;
             if (apiNameByDisplay.TryGetValue(displayName, out var apiName))
                 matched.Add(new AchievementProgress(apiName, current, target));

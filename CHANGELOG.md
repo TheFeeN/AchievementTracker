@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.96`, 1 October 2026.**
+**Latest build: `0.55.97`, 16 October 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,18 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.97`) **Steam progress counters and hidden achievements work again**
+
+  Steam replaced its community achievements page in mid-October 2026, alongside its new
+  achievement sets beta. The old page, which the app read for the "47 / 100" counters on
+  locked Steam achievements, now redirects to a new one for every game, so the counters
+  had quietly stopped appearing. The app now reads the new page, which also lets two
+  achievements with the same name each get their own counter. Revealing a hidden Steam
+  achievement had stopped working on some games too (Valve's own, such as Team Fortress 2
+  and Portal 2). Hidden descriptions now come from Steam's public achievement list first,
+  which needs no public profile, so the reveal also works in local mode. The old feed is
+  still used if that list has nothing.
 
 - (`0.55.96`) **The Mythic star reaches games you never open**
 

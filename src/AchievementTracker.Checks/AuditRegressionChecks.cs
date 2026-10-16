@@ -5567,6 +5567,123 @@ internal static partial class Program
         Equal(0, failing.Count);
     }
 
+    private static async Task CheckSteamProgressReadsNewAchievementsPageAsync()
+    {
+        const uint appId = 42;
+        // 0.55.97: since 16 October 2026 the community page carries its data as JSON. Counters
+        // come out by API name; an unlocked row's progress, a row with no target, and another
+        // game's data on the same page are all left out.
+        var page = SteamPageFixtures.AchievementsPage(appId,
+            [(256, "one", 100), (257, "two", 200), (258, "three", 50), (259, "four", null)],
+            [(256, null, 12), (257, null, 40), (258, true, 50), (259, null, 3)],
+            otherAppId: 43);
+        var parsed = CommunityProgress.Parse(page, appId);
+        Equal(2, parsed.ByApiName.Count);
+        Equal(12d, parsed.ByApiName["ONE"].Current); // keys match case-insensitively
+        Equal(100d, parsed.ByApiName["one"].Target);
+        Equal(40d, parsed.ByApiName["two"].Current);
+        Equal(200d, parsed.ByApiName["two"].Target);
+        True(!parsed.ByApiName.ContainsKey("three"));
+        True(!parsed.ByApiName.ContainsKey("four"));
+        Equal(0, parsed.ByDisplayName.Count);
+        True(CommunityProgress.Parse(page, 7).IsEmpty); // the page holds nothing for game 7
+
+        // The old page's rows are still recognised, by display name, should Steam serve them again.
+        var legacy = CommunityProgress.Parse(
+            """<div class="achieveRow"><h3>One</h3><div class="progressText">7 / 10</div></div>""", appId);
+        Equal(0, legacy.ByApiName.Count);
+        Equal(7d, legacy.ByDisplayName["One"].Current);
+
+        // Anything else reads as no data.
+        True(CommunityProgress.Parse("<html><body>Sign in</body></html>", appId).IsEmpty);
+        True(CommunityProgress.Parse(
+            """<script type="application/json" id="valve-ssr-data">{not json</script>""", appId).IsEmpty);
+
+        // Through the provider: the request goes to the new address, and two achievements that
+        // share a display name both get their counters (the old page keyed by name only, so it
+        // had to drop both). A one-step counter is still dropped.
+        await WithCacheAsync(async cache =>
+        {
+            const string account = "76561198000000001";
+            var handler = new SteamCommunityFixtureHandler(page: SteamPageFixtures.AchievementsPage(appId,
+                [(300, "SAME_A", 10), (301, "same_b", 20), (302, "single", 1)],
+                [(300, null, 4), (301, null, 9), (302, null, 0)]));
+            var provider = new SteamAchievementProvider(
+                new SteamWebApiClient(new HttpClient(handler), "key"), cache, account);
+            AchievementDef[] defs =
+            [
+                new("same_a", "Same", "", false, "", ""),
+                new("same_b", "Same", "", false, "", ""),
+                new("single", "Single", "", false, "", ""),
+            ];
+            var progress = await provider.GetGameProgressAsync(appId, defs);
+            Equal(2, progress.Count);
+            Equal(4d, progress.Single(p => p.ApiName == "same_a").Current); // the schema's spelling
+            Equal(10d, progress.Single(p => p.ApiName == "same_a").Target);
+            Equal(9d, progress.Single(p => p.ApiName == "same_b").Current);
+            Equal(1, handler.PageRequests);
+            Equal($"/profiles/{account}/achievements/{appId}", handler.LastPagePath);
+            True(handler.LastPageQuery.Contains("l=english", StringComparison.Ordinal));
+        });
+    }
+
+    private static async Task CheckSteamHiddenDetailsKeylessFirstAsync()
+    {
+        // 0.55.97: hidden descriptions come from Steam's public keyless schema first. Its text
+        // differs from the feed fixture's on purpose, so every assertion below names its source.
+        const string schema = """
+            {"response":{"achievements":[
+              {"internal_name":"SECRET_END","localized_name":"Secret Ending","localized_desc":"Find the door behind the waterfall.","hidden":true},
+              {"internal_name":"PLAIN","localized_name":"Plain","localized_desc":"  Do the thing.  ","hidden":false},
+              {"internal_name":"BLANK","localized_name":"Blank","localized_desc":"","hidden":true}
+            ],"groups":[{"groupid":0,"localized_name":""}],"schema_hash":1,"schema_version":1}}
+            """;
+        var parsed = SteamKeylessSchema.ParseDescriptions(schema);
+        Equal(2, parsed.Count);
+        Equal("Find the door behind the waterfall.", parsed["secret_end"]); // case-insensitive keys
+        Equal("Do the thing.", parsed["PLAIN"]);
+        True(!parsed.ContainsKey("BLANK"));
+        Equal(0, SteamKeylessSchema.ParseDescriptions("""{"response":{}}""").Count); // what an unknown app gets
+        Equal(0, SteamKeylessSchema.ParseDescriptions("<html></html>").Count);
+
+        await WithCacheAsync(async cache =>
+        {
+            const string account = "76561198000000001";
+            const uint appId = 42;
+            SteamAchievementProvider Provider(HttpMessageHandler handler, bool localMode = false) => new(
+                new SteamWebApiClient(new HttpClient(handler), "secret-key"), cache, account,
+                localSource: localMode ? new SteamLocalSource(account, _ => null) : null);
+
+            // The keyless schema answers, so the community feed is never asked, and the API
+            // key is never sent with the keyless request.
+            var both = new SteamCommunityFixtureHandler(keylessSchema: schema, xmlFeed: HiddenDetailsFeedFixture);
+            var details = await Provider(both).GetHiddenAchievementDetailsAsync(appId);
+            Equal("Find the door behind the waterfall.", details["SECRET_END"]);
+            Equal(1, both.KeylessRequests);
+            Equal(0, both.FeedRequests);
+            True(both.LastKeylessQuery.Contains("appid=42", StringComparison.Ordinal));
+            True(!both.LastKeylessQuery.Contains("secret-key", StringComparison.Ordinal));
+
+            // It answers nothing, so the feed is the fallback.
+            var feedOnly = new SteamCommunityFixtureHandler(keylessSchema: """{"response":{}}""", xmlFeed: HiddenDetailsFeedFixture);
+            details = await Provider(feedOnly).GetHiddenAchievementDetailsAsync(appId);
+            Equal("Reach the hidden ending.", details["SECRET_END"]);
+            Equal(1, feedOnly.FeedRequests);
+
+            // Local mode: the keyless schema serves the reveal too; the feed, behind the
+            // profile's privacy wall, is never asked, even when the schema has nothing.
+            var local = new SteamCommunityFixtureHandler(keylessSchema: schema, xmlFeed: HiddenDetailsFeedFixture);
+            details = await Provider(local, localMode: true).GetHiddenAchievementDetailsAsync(appId);
+            Equal("Find the door behind the waterfall.", details["SECRET_END"]);
+            Equal(0, local.FeedRequests);
+            var localNothing = new SteamCommunityFixtureHandler(keylessSchema: null, xmlFeed: HiddenDetailsFeedFixture);
+            details = await Provider(localNothing, localMode: true).GetHiddenAchievementDetailsAsync(appId);
+            Equal(0, details.Count);
+            Equal(1, localNothing.KeylessRequests);
+            Equal(0, localNothing.FeedRequests);
+        });
+    }
+
     private static async Task CheckHiddenRevealMaskingAsync()
     {
         static AchievementItemViewModel HiddenRow(
@@ -11427,6 +11544,167 @@ internal sealed class Xbox360SequenceHandler : HttpMessageHandler
     }
 }
 
+/// <summary>
+/// Steam's community achievements page as served since 16 October 2026 (0.55.97): the data the
+/// page renders sits in a <c>valve-ssr-data</c> script whose <c>queryData</c> is JSON serialised
+/// inside a string, holding the game's schema and the player's achievements as separate
+/// queries keyed by game id. Shapes copied from a real page; values invented.
+/// </summary>
+internal static class SteamPageFixtures
+{
+    public static string AchievementsPage(
+        uint appId,
+        IEnumerable<(long Key, string ApiName, int? MaxProgress)> schema,
+        IEnumerable<(long Key, bool? Unlocked, int? Progress)> player,
+        uint? otherAppId = null)
+    {
+        const string steamId = "76561198000000001";
+        var queries = new List<object>
+        {
+            new { queryKey = new object[] { "AOWarningCookie" }, queryHash = "", state = new { data = (object?)null } },
+        };
+        queries.AddRange(GameQueries(appId, schema, player, steamId));
+        // Another game's data on the same page comes AFTER the right one, so a parser that
+        // ignored the game id would end up reading it.
+        if (otherAppId is { } other)
+            queries.AddRange(GameQueries(other, [(256, "one", 100)], [(256, null, 99)], steamId));
+
+        var queryData = JsonSerializer.Serialize(new { mutations = Array.Empty<object>(), queries });
+        var ssr = JsonSerializer.Serialize(new
+        {
+            route = "/profiles/:steamid/achievements/:appid",
+            renderContext = new { localizationSettings = new { }, queryData },
+        });
+        return "<!DOCTYPE html><html><head>" +
+               $"<script type=\"application/json\" id=\"valve-ssr-data\" nonce=\"fixture\">{ssr}</script>" +
+               "<script type=\"module\" src=\"https://cdn.example/ssr/app.js\" async=\"\"></script>" +
+               "</head><body><div id=\"root\"></div></body></html>";
+    }
+
+    private static IEnumerable<object> GameQueries(
+        uint appId,
+        IEnumerable<(long Key, string ApiName, int? MaxProgress)> schema,
+        IEnumerable<(long Key, bool? Unlocked, int? Progress)> player,
+        string steamId)
+    {
+        var rows = schema.Select(r => new Dictionary<string, object?>
+        {
+            ["internal_key"] = r.Key,
+            ["api_name"] = r.ApiName,
+            ["name"] = r.ApiName.ToUpperInvariant(),
+            ["description"] = "",
+            ["hidden"] = false,
+            ["archived"] = false,
+            ["groupid"] = 0,
+            ["min_progress"] = r.MaxProgress is null ? null : 0,
+            ["max_progress"] = r.MaxProgress,
+        }).ToArray();
+        var mine = player.ToDictionary(
+            p => p.Key.ToString(CultureInfo.InvariantCulture),
+            p =>
+            {
+                var entry = new Dictionary<string, object?> { ["internal_key"] = p.Key };
+                if (p.Unlocked is true)
+                {
+                    entry["unlocked"] = true;
+                    entry["unlock_time"] = 1792160000;
+                }
+                if (p.Progress is { } progress) entry["progress"] = progress;
+                return entry;
+            });
+        yield return new
+        {
+            queryKey = new object[] { "achievements", appId, "schema" },
+            queryHash = "",
+            state = new
+            {
+                data = new
+                {
+                    appid = appId,
+                    language = "english",
+                    groups = new[]
+                    {
+                        new
+                        {
+                            id = 0, name = "", archived = false, ispublic = true, developeronly = false,
+                            dlcappid = 0, order = 0, achievements = rows,
+                        },
+                    },
+                    schema_hash = 1,
+                    schema_version = 1,
+                },
+                status = "success",
+            },
+        };
+        yield return new
+        {
+            queryKey = new object[] { "achievements", appId, "user_achievements", steamId },
+            queryHash = "",
+            state = new
+            {
+                data = new
+                {
+                    appid = appId,
+                    steamid = steamId,
+                    achievements = mine,
+                    groups = new Dictionary<string, object>(),
+                    schema_hash = 1,
+                },
+                status = "success",
+            },
+        };
+    }
+}
+
+/// <summary>
+/// Serves the Steam community page, its XML feed and the keyless per-game schema from
+/// fixtures, counting each. A null fixture answers 500.
+/// </summary>
+internal sealed class SteamCommunityFixtureHandler(
+    string? page = null, string? keylessSchema = null, string? xmlFeed = null) : HttpMessageHandler
+{
+    public int PageRequests;
+    public int KeylessRequests;
+    public int FeedRequests;
+    public string LastPagePath = "";
+    public string LastPageQuery = "";
+    public string LastKeylessQuery = "";
+
+    protected override Task<HttpResponseMessage> SendAsync(
+        HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        var uri = request.RequestUri!;
+        string? body;
+        if (uri.Host.Equals("steamcommunity.com", StringComparison.OrdinalIgnoreCase) &&
+            uri.Query.Contains("xml=1", StringComparison.Ordinal))
+        {
+            Interlocked.Increment(ref FeedRequests);
+            body = xmlFeed;
+        }
+        else if (uri.Host.Equals("steamcommunity.com", StringComparison.OrdinalIgnoreCase))
+        {
+            Interlocked.Increment(ref PageRequests);
+            LastPagePath = uri.AbsolutePath;
+            LastPageQuery = uri.Query;
+            body = page;
+        }
+        else if (uri.AbsolutePath.Contains("IPlayerService/GetGameAchievements", StringComparison.Ordinal))
+        {
+            Interlocked.Increment(ref KeylessRequests);
+            LastKeylessQuery = uri.Query;
+            body = keylessSchema;
+        }
+        else
+        {
+            body = null;
+        }
+
+        return Task.FromResult(body is null
+            ? new HttpResponseMessage(HttpStatusCode.InternalServerError) { Content = new StringContent("") }
+            : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8) });
+    }
+}
+
 internal sealed class StatusJsonHandler(HttpStatusCode statusCode, string json) : HttpMessageHandler
 {
     public int RequestCount;
@@ -11784,12 +12062,15 @@ internal sealed class SteamProgressSequenceHandler(params (int One, int Two)[] p
         {
             var requestNumber = Interlocked.Increment(ref CommunityRequestCount);
             var value = progress[Math.Min(requestNumber - 1, progress.Length - 1)];
-            body = $$$"""
-                <html>
-                  <div class="achieveRow"><h3>One</h3><div class="progressText">{{{value.One}}} / 100</div></div>
-                  <div class="achieveRow"><h3>Two</h3><div class="progressText detail">{{{value.Two}}} / 200</div></div>
-                </html>
-                """;
+            // Steam's achievements page as served since 16 October 2026 (0.55.97). The game id
+            // comes from the request's own address, so a request to the retired address finds
+            // no counters and these checks go red.
+            var segments = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            var appId = segments.Length == 4 && segments[2] == "achievements" &&
+                        uint.TryParse(segments[3], out var parsed) ? parsed : 0u;
+            body = SteamPageFixtures.AchievementsPage(appId,
+                [(256, "one", 100), (257, "two", 200)],
+                [(256, null, value.One), (257, null, value.Two)]);
             mediaType = "text/html";
         }
         else if (path.Contains("GetSchemaForGame", StringComparison.OrdinalIgnoreCase))
