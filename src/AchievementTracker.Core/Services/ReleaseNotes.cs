@@ -164,6 +164,26 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.55.96–0.55.97 — the two lines the owner approved at the 0.55.98 publish build
+        // (16 October 2026, "Add both lines").
+        new ReleaseNote(
+            "0.55.97",
+            new DateOnly(2026, 10, 16),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("Steam progress counters (\"47 / 100\") and hidden achievement reveals work again after Steam changed its achievements page.", InTesting: true),
+            ],
+            Improvements: []),
+        new ReleaseNote(
+            "0.55.96",
+            new DateOnly(2026, 10, 1),
+            Features:
+            [
+                new NoteItem("The Xbox Mythic star now appears on games you have never opened, checked quietly after each launch without using your OpenXBL requests.", InTesting: true),
+            ],
+            Fixes: [],
+            Improvements: []),
         // 0.55.76–0.55.94 — the nineteen lines the owner approved at the 0.55.95 publish build
         // (29 September 2026, "Use these"): the code review's easy tier, items 12–31.
         new ReleaseNote(
