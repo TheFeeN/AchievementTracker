@@ -108,6 +108,16 @@ word and the toast), all inert until the servers start sending group data. Micro
 1 October 2026, for older games too: Xbox 360 titles return the same group. `0.55.96` then added a background check at
 each launch, through the same sign-in, so the star reaches games that are never opened.
 
+**✅ Steam Achievement Sets (researched 16 October 2026, the day after Valve's client beta).** Valve now lets
+developers group a game's achievements into sets: a fixed base set plus custom sets, each open to everyone or only to
+the owners of one DLC, with completion counted per set and per player, and seasonal achievements that can be archived.
+No Web API change is documented. Live, keyless checks found Steam's public per-game achievement list already carrying
+the whole set model (set names, DLC ids, membership, archived flags), while games that have not adopted sets return a
+single base group. The research also found two features of this app already broken by the same rollout, for every
+user: the community page the Steam progress counters were read from now redirects to a new page, and the hidden
+achievement feed redirects for some games. Both were fixed the same day in `0.55.97`, from the new page's own data and
+the public list. What the app should call "complete" for games that use sets is still an open design decision.
+
 ## Quality and process
 
 **✅ Full application audits.** Two complete rounds (July and August 2026), plus a delta audit
