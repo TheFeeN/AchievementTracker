@@ -62,18 +62,39 @@ public sealed class XboxLiveAchievementsClient : IXboxGroupSource
             : $"{url}&continuationToken={Uri.EscapeDataString(continuationToken)}";
     }
 
+    /// <summary>
+    /// The contract asked when contract 6 answers a title with nothing at all. Probed live on
+    /// 14 November 2026 (an Xbox 360 title, 2006 FIFA World Cup, 5 of 5 earned): contract 6
+    /// returned no achievements and an empty completion list, contract 5 returned the five
+    /// achievements with their groupIds AND the completion block marking the BaseGame group
+    /// complete. Contract 6 had answered 360 titles with a completion block from 1 to 5
+    /// October; from 17 October it answered every 360 title empty.
+    /// </summary>
+    public const string Legacy360ContractVersion = "5";
+
     public async Task<XboxGroupReport> GetGroupsAsync(string xuid, string titleId, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(xuid);
         ArgumentException.ThrowIfNullOrWhiteSpace(titleId);
 
+        var report = await GetGroupsAtAsync(xuid, titleId, ContractVersion, ct).ConfigureAwait(false);
+        // Only an answer with no achievements and no completion block is re-asked: a modern
+        // title, and any title the server describes at contract 6, costs exactly what it did.
+        if (report.MembershipByAchievement.Count == 0 && !report.CompletionPresent)
+            report = await GetGroupsAtAsync(xuid, titleId, Legacy360ContractVersion, ct).ConfigureAwait(false);
+        return report;
+    }
+
+    private async Task<XboxGroupReport> GetGroupsAtAsync(
+        string xuid, string titleId, string contract, CancellationToken ct)
+    {
         var achievements = new List<JsonElement>();
         JsonElement? completion = null;
         var seenTokens = new HashSet<string>(StringComparer.Ordinal);
         string? token = null;
         for (var page = 0; page < MaxPages; page++)
         {
-            using var doc = await GetPageAsync(RequestUrl(xuid, titleId, token), ct).ConfigureAwait(false);
+            using var doc = await GetPageAsync(RequestUrl(xuid, titleId, token), contract, ct).ConfigureAwait(false);
             var root = doc.RootElement;
             if (root.TryGetProperty("achievements", out var items) && items.ValueKind == JsonValueKind.Array)
                 achievements.AddRange(items.EnumerateArray().Select(static item => item.Clone()));
@@ -105,7 +126,7 @@ public sealed class XboxLiveAchievementsClient : IXboxGroupSource
             kind: ApiFailureKind.MalformedResponse);
     }
 
-    private async Task<JsonDocument> GetPageAsync(string url, CancellationToken ct)
+    private async Task<JsonDocument> GetPageAsync(string url, string contract, CancellationToken ct)
     {
         var retried = false;
         while (true)
@@ -113,7 +134,7 @@ public sealed class XboxLiveAchievementsClient : IXboxGroupSource
             var header = await _authHeader(ct).ConfigureAwait(false);
             using var request = new HttpRequestMessage(HttpMethod.Get, url);
             request.Headers.TryAddWithoutValidation("Authorization", header);
-            request.Headers.TryAddWithoutValidation("x-xbl-contract-version", ContractVersion);
+            request.Headers.TryAddWithoutValidation("x-xbl-contract-version", contract);
             request.Headers.TryAddWithoutValidation("Accept-Language", "en-GB, en");
             request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
 

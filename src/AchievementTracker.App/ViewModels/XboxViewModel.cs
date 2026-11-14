@@ -921,7 +921,8 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
         string? stopped = null;
         try
         {
-            var titles = await Task.Run(() => cache.GetXboxMythicCheckCandidates(accountId), ct);
+            var now = GroupFetchNow();
+            var titles = await Task.Run(() => cache.GetXboxMythicCheckCandidates(accountId, now), ct);
             candidates = titles.Count;
             var consecutiveFailures = 0;
             foreach (var titleId in titles)
@@ -981,8 +982,11 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
                 // A pane load asked about this title meanwhile: its answer is the newer one.
                 if (ct.IsCancellationRequested || !_groupFetchGate.IsNewest(titleId, generation)) continue;
                 // XBX-08's rule: an answer with no group data never replaces live groups already
-                // stored, which would wipe them and hide the star.
-                if (!report.HasLiveData &&
+                // stored, which would wipe them and hide the star. Since 0.55.99 an answer with
+                // NEITHER groupIds nor a completion block is kept out by CacheDb.SaveXboxGroupReport
+                // itself (which also moves the stamp's time, so a played title answering nothing
+                // is not re-asked every launch); this check still covers groupIds that are all empty.
+                if (!report.HasLiveData && report.GroupIdsPresent &&
                     await Task.Run(() => cache.TryGetXboxGroupFetch(accountId, titleId), ct) is
                         { GroupIdsPresent: true } or { CompletionPresent: true })
                     continue;
@@ -1024,6 +1028,9 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
     /// </summary>
     private void ApplyGroupReport(string titleId, XboxGroupReport report)
     {
+        // 0.55.99: a no-data answer (neither groupIds nor a completion block) leaves the stored
+        // groups in place (CacheDb.SaveXboxGroupReport), so the surfaces keep showing them too.
+        if (!report.GroupIdsPresent && !report.CompletionPresent) return;
         var baseGame = report.BaseGame;
         var row = Games.FirstOrDefault(g => g.TitleId.Equals(titleId, StringComparison.OrdinalIgnoreCase));
         if (row is not null) row.HasMythic = baseGame?.IsComplete ?? false;

@@ -24940,6 +24940,33 @@ internal static partial class Program
         Equal(XboxGroupReport.SourceXboxLive, report.Source);
         Equal(0, invalidations);
 
+        // 0.55.99: contract 6 answers an Xbox 360 title with nothing (the 14 November probe's
+        // shape); the same request at contract 5 carries the achievements and the completion.
+        // Deliberate breaks, one at a time: the retry condition never true (only the empty
+        // answer comes back); the retry sent at contract 6 (the contract leg reddens).
+        const string Empty6 = """{"completion":[],"achievements":[],"pagingInfo":{"continuationToken":null,"totalRecords":0}}""";
+        const string Full5 = """
+            {"completion":[{"titleId":"1161889766","groups":{"0":{"groupType":"BaseGame","achievementIds":["0","1"],"unlockedAchievementIds":["0","1"],"isComplete":true,"completedTime":"2026-11-14T19:50:20.3893204Z"}}}],
+             "achievements":[{"id":"0","groupIds":["0"]},{"id":"1","groupIds":["0"]}],"version":"0001-01-01T00:00:00.0000000Z",
+             "pagingInfo":{"continuationToken":null,"totalRecords":2}}
+            """;
+        var legacy = new RecordingJsonHandler(request =>
+            request.Headers.TryGetValues("x-xbl-contract-version", out var v) && v.Single() == "5"
+                ? (HttpStatusCode.OK, Full5, null)
+                : (HttpStatusCode.OK, Empty6, null));
+        var x360 = await new XboxLiveAchievementsClient(Auth, null, new HttpClient(legacy))
+            .GetGroupsAsync("123", "1161889766");
+        Equal("6,5", string.Join(",", legacy.Requests.Select(r => r.Contract)));
+        Equal("5", XboxLiveAchievementsClient.Legacy360ContractVersion);
+        True(x360.GroupIdsPresent && x360.CompletionPresent);
+        True(x360.BaseGame is { IsComplete: true, Total: 2 });
+
+        // A title that answers nothing at either contract costs exactly those two requests.
+        var silent = new RecordingJsonHandler(_ => (HttpStatusCode.OK, Empty6, null));
+        var none = await new XboxLiveAchievementsClient(Auth, null, new HttpClient(silent)).GetGroupsAsync("123", "9");
+        Equal(2, silent.Requests.Count);
+        True(!none.GroupIdsPresent && !none.CompletionPresent);
+
         // One 401 re-mints the header and retries exactly once.
         var unauthorizedOnce = 0;
         var flaky = new RecordingJsonHandler(_ => unauthorizedOnce++ == 0
@@ -25051,6 +25078,26 @@ internal static partial class Program
             new XboxAchievementGroup("zzz-first", "BaseGame", ["1"], ["1"], true, done),
             new XboxAchievementGroup("aaa-second", "BaseGame", ["1", "2"], [], false, null)));
         Equal("zzz-first", cache.GetXboxBaseGameGroup(Xuid, "t1")!.GroupId);
+
+        // 0.55.99: an answer with NEITHER groupIds NOR a completion block (contract 6's answer
+        // for every Xbox 360 title since October) is no data: the groups, memberships and the
+        // stamp's flags stay, only the time of asking moves. Deliberate breaks, one at a time:
+        // the early return removed (the groups vanish); the sink's condition loosened to "no
+        // completion block" alone (the withdrawal leg below keeps groups it must drop).
+        cache.SaveXboxGroupReport(Xuid, new XboxGroupReport("t1",
+            new Dictionary<string, IReadOnlyList<string>>(), [], GroupIdsPresent: false, CompletionPresent: false,
+            done.AddHours(5), XboxGroupReport.SourceXboxLive));
+        stamp = cache.TryGetXboxGroupFetch(Xuid, "t1")!;
+        Equal(done.AddHours(5), stamp.FetchedAt);
+        True(stamp.GroupIdsPresent && stamp.CompletionPresent);
+        Equal(XboxGroupReport.SourceXboxLive, stamp.Source);
+        True(cache.GetXboxBaseGameGroup(Xuid, "t1") is { GroupId: "zzz-first", IsComplete: true });
+        True(cache.GetXboxMythicTitleIds(Xuid).Contains("t1"));
+        // A title with nothing stored still records that it was asked.
+        cache.SaveXboxGroupReport(Xuid, new XboxGroupReport("t9",
+            new Dictionary<string, IReadOnlyList<string>>(), [], GroupIdsPresent: false, CompletionPresent: false,
+            done, XboxGroupReport.SourceXboxLive));
+        True(cache.TryGetXboxGroupFetch(Xuid, "t9") is { GroupIdsPresent: false, CompletionPresent: false });
 
         // The server withdraws the groups (today's shape again): the stamp stays, the groups go.
         cache.SaveXboxGroupReport(Xuid, new XboxGroupReport("t1",
@@ -25292,6 +25339,55 @@ internal static partial class Program
             await WaitForConditionAsync(() => xbox.LastGroupFetch is { IsCompleted: true }, "the no-op fetch task");
             True(cache.TryGetXboxGroupFetch(Xuid, "t1") is null);
         });
+
+        // Leg 4 (0.55.99): an Xbox 360 title holds a stored, awarded BaseGame group and the direct
+        // call answers with no data at all (contract 6's shape for 360 titles since October).
+        // The stored verdict survives in the cache AND on screen. Deliberate break: removing
+        // ApplyGroupReport's no-data return (the star and the header clear though storage holds).
+        await WithCacheAsync(async cache =>
+        {
+            var settings = new AppSettings { XboxXuid = Xuid, XboxGamertag = "Tester", XboxRtaEnabled = true, XboxAutoSyncPaused = true };
+            SettingsStore.SetXboxApiKey(settings, "key");
+            SettingsStore.SetXboxLiveRefreshToken(settings, "OLD-REFRESH");
+            var authHandler = ScriptedSignIn();
+            var achievementSocket = new FakeRtaSocket();
+            var presenceSocket = new FakeRtaSocket();
+            using var acks = new CancellationTokenSource();
+            StartAutoAck(achievementSocket, acks.Token);
+            StartAutoAck(presenceSocket, acks.Token, firstId: 5000);
+            var awarded = DateTimeOffset.UtcNow.AddDays(-30);
+            cache.SaveXboxGroupReport(Xuid, GroupReport("t1", XboxGroupReport.SourceXboxLive, awarded,
+                new XboxAchievementGroup("0", "BaseGame", ["1"], ["1"], true, awarded)));
+            var source = new FakeGroupSource(_ => new XboxGroupReport("t1",
+                new Dictionary<string, IReadOnlyList<string>>(), [], GroupIdsPresent: false, CompletionPresent: false,
+                DateTimeOffset.UtcNow, XboxGroupReport.SourceXboxLive));
+
+            await using var xbox = new XboxViewModel
+            {
+                ClientFactory = _ => new OpenXblClient(new HttpClient(OpenXbl(PlainAchievements)), "key",
+                    new XboxRequestScheduler(burstCapacity: 1000, requestsPerHour: 1_000_000)),
+                PresenceSocketFactory = () => presenceSocket,
+                AchievementSocketFactory = () => achievementSocket,
+                AchievementAuthFactory = token => new XboxLiveAuth(token, expectedXuid: Xuid, http: new HttpClient(authHandler)),
+                GroupSourceFactory = _ => source,
+                NowPlayingToastPresenter = static (_, _, _, _) => { },
+            };
+            await xbox.InitializeAsync(settings, cache);
+            var game = Game();
+            game.HasMythic = true;
+            xbox.Games.Add(game);
+            xbox.SelectedGame = game;
+            await WaitForConditionAsync(() => xbox.Achievements.Count == 1, "the pane load");
+            await WaitForConditionAsync(() => xbox.LastGroupFetch is { IsCompleted: true }, "the no-data fetch");
+            Equal(1, source.Asked.Count);
+            True(cache.GetXboxBaseGameGroup(Xuid, "t1") is { IsComplete: true });
+            True(cache.TryGetXboxGroupFetch(Xuid, "t1")!.FetchedAt > awarded);
+            // Let any apply the fetch posted to the dispatcher run before reading the surfaces.
+            await Task.Delay(200);
+            True(game.HasMythic);
+            True(xbox.HasMythicGroup);
+            Equal("Mythic 1 / 1 original", xbox.MythicLine);
+        });
     });
 
     // 0.55.96 (owner decisions 1 October 2026): the launch-time Mythic check asks about every
@@ -25314,8 +25410,31 @@ internal static partial class Program
         cache.SaveXboxGroupReport(Xuid, GroupReport("checked-after-play", XboxGroupReport.SourceXboxLive, t0.AddSeconds(250)));
         cache.SaveXboxGroupReport(Xuid, GroupReport("played-since-check", XboxGroupReport.SourceXboxLive, t0.AddSeconds(350)));
 
-        var candidates = cache.GetXboxMythicCheckCandidates(Xuid);
+        var candidates = cache.GetXboxMythicCheckCandidates(Xuid, t0.AddSeconds(600));
         Equal("played-since-check,never-checked,score-only-no-date", string.Join(",", candidates));
+
+        // 0.55.99: a title whose last answer held no group data at all (an Xbox 360 title asked
+        // at contract 6 since October) is asked again once that answer is a day old, played or
+        // not; a fresh no-data answer waits. Deliberate breaks, one at a time: the no-data clause
+        // removed (the day-old leg drops out); the age bound removed (the fresh leg is asked).
+        cache.UpsertXboxGames(Xuid,
+        [
+            new XboxGame("no-data-old", "G", null, t0.AddSeconds(100), 5, 5, 1000, 1000),
+            new XboxGame("no-data-fresh", "H", null, t0.AddSeconds(100), 5, 5, 1000, 1000),
+            new XboxGame("data-old", "I", null, t0.AddSeconds(100), 5, 5, 1000, 1000),
+        ]);
+        cache.SaveXboxGroupReport(Xuid, GroupReport("data-old", XboxGroupReport.SourceXboxLive, t0.AddSeconds(200),
+            new XboxAchievementGroup("0", "BaseGame", ["1"], ["1"], true, t0)));
+        XboxGroupReport NoData(string title, DateTimeOffset at) => new(title,
+            new Dictionary<string, IReadOnlyList<string>>(), [], GroupIdsPresent: false, CompletionPresent: false,
+            at, XboxGroupReport.SourceXboxLive);
+        cache.SaveXboxGroupReport(Xuid, NoData("no-data-old", t0.AddSeconds(200)));
+        cache.SaveXboxGroupReport(Xuid, NoData("no-data-fresh", t0.AddDays(1)));
+        Equal(TimeSpan.FromDays(1), CacheDb.NoDataRecheckAfter);
+        candidates = cache.GetXboxMythicCheckCandidates(Xuid, t0.AddDays(1).AddHours(2));
+        True(candidates.Contains("no-data-old"));
+        True(!candidates.Contains("no-data-fresh"));
+        True(!candidates.Contains("data-old"));
         Equal(0, cache.GetXboxMythicCheckCandidates(null).Count);
         return Task.CompletedTask;
     });

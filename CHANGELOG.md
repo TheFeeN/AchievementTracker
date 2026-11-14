@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.98`, 16 October 2026.**
+**Latest build: `0.55.99`, 14 November 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,15 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.99`) **Xbox 360 games show their Mythic again**
+
+  Since mid-October, Microsoft's achievements service has stopped describing Xbox 360 games
+  at the version the app asks for, so a 360 game you had completed lost its Mythic star the
+  next time you played it, and a newly completed one never got it. The app now asks again at
+  the older version Microsoft still answers for these games, and an empty answer no longer
+  removes what the app had already stored. Games that came back empty are asked again
+  automatically within a day, or at once when you press Refresh on the game.
 
 - (`0.55.98`) **Housekeeping, no change in behaviour**
 

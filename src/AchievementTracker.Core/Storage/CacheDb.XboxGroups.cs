@@ -25,6 +25,31 @@ public sealed partial class CacheDb
         using var conn = Open();
         using var tx = conn.BeginTransaction();
 
+        // 0.55.99 (14 November 2026): an answer carrying NEITHER groupIds NOR a completion block
+        // is "no data", never "no groups". Contract 6 began answering every Xbox 360 title that
+        // way in October, and replacing whole deleted the stored BaseGame verdicts, so each 360
+        // game lost its Mythic star the next time it was played. When the stamp says live data
+        // is stored, only the time of asking moves; the groups, memberships and the stamp's own
+        // flags stay. A server withdrawal still clears (groupIds present, every list empty).
+        if (!report.GroupIdsPresent && !report.CompletionPresent)
+        {
+            using var keep = conn.CreateCommand();
+            keep.Transaction = tx;
+            keep.CommandText = """
+                UPDATE xbox_group_fetches SET fetched_at = $at
+                WHERE account_id = $account AND title_id = $title
+                  AND (group_ids_present = 1 OR completion_present = 1)
+                """;
+            keep.Parameters.AddWithValue("$account", accountId);
+            keep.Parameters.AddWithValue("$title", report.TitleId);
+            keep.Parameters.AddWithValue("$at", report.FetchedAt.ToUnixTimeSeconds());
+            if (keep.ExecuteNonQuery() > 0)
+            {
+                tx.Commit();
+                return;
+            }
+        }
+
         using (var stamp = conn.CreateCommand())
         {
             stamp.Transaction = tx;
@@ -189,7 +214,16 @@ public sealed partial class CacheDb
     /// one. A title with nothing unlocked can never be Mythic and costs nothing. Newest played
     /// first, so the games most likely to have changed are answered first.
     /// </summary>
-    public IReadOnlyList<string> GetXboxMythicCheckCandidates(string? accountId)
+    /// <remarks>
+    /// 0.55.99: a title whose last answer carried no group data at all (both stamp flags off)
+    /// is asked again once that answer is a day old, whether or not it was played since. Every
+    /// Xbox 360 title asked between 17 October and 14 November 2026 was stamped that way by
+    /// contract 6's empty answers; the contract-5 retry now fills them, and the day's wait
+    /// keeps a title that truly answers nothing from being asked at every launch.
+    /// </remarks>
+    public static readonly TimeSpan NoDataRecheckAfter = TimeSpan.FromDays(1);
+
+    public IReadOnlyList<string> GetXboxMythicCheckCandidates(string? accountId, DateTimeOffset? now = null)
     {
         var titles = new List<string>();
         if (string.IsNullOrEmpty(accountId)) return titles;
@@ -203,10 +237,14 @@ public sealed partial class CacheDb
             WHERE g.account_id = $account
               AND (g.ach_unlocked > 0 OR g.score_earned > 0)
               AND (f.fetched_at IS NULL
-                   OR (g.last_played IS NOT NULL AND g.last_played > f.fetched_at))
+                   OR (g.last_played IS NOT NULL AND g.last_played > f.fetched_at)
+                   OR (f.group_ids_present = 0 AND f.completion_present = 0
+                       AND f.fetched_at <= $noDataBefore))
             ORDER BY g.last_played IS NULL, g.last_played DESC, g.title_id
             """;
         cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$noDataBefore",
+            ((now ?? DateTimeOffset.UtcNow) - NoDataRecheckAfter).ToUnixTimeSeconds());
         using var reader = cmd.ExecuteReader();
         while (reader.Read()) titles.Add(reader.GetString(0));
         return titles;
