@@ -110,6 +110,8 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                 "Pinned" => item.IsPinned,
                 _ => true,
             };
+            // 0.55.104: Steam hides an archived achievement the player never earned; so do we.
+            if (item.IsHiddenArchived) return false;
             // The tag filter ANDs with state and search; pinned rows get no
             // exemption (owner decision, 31 August 2026).
             return stateMatches && TagFilter.Matches(item) && AchievementTextFilter.Matches(
@@ -680,6 +682,14 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         _refreshClock.Stop();
         _unlockBannerTimer.Stop();
         CancelForegroundLoads();
+        // 0.55.104: the launch-time set check ends with the app; a read in flight is abandoned
+        // (it stores nothing it has not finished) and given a moment to observe the cancel.
+        _steamSetCheckCts.Cancel();
+        if (LastSteamSetCheck is { } setCheck)
+        {
+            try { await setCheck.WaitAsync(TimeSpan.FromSeconds(2)); }
+            catch (TimeoutException) { }
+        }
         if (_watcher is not null)
         {
             await _watcher.DisposeAsync();
@@ -862,6 +872,13 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     /// <summary>The selected game when its list is grouped by Steam's own sets, else null.</summary>
     private uint? _steamSetsShownFor;
 
+    /// <summary>0.55.104: the shown set game's set headers whose sets the player cannot earn.</summary>
+    private IReadOnlySet<string> _unownedSetLabels = new HashSet<string>();
+
+    /// <summary>0.55.104: the shown set game has sets but no page verdict (private profile or
+    /// local mode), so DLC sets count; the header count's tooltip says so (owner decision).</summary>
+    private bool _steamSetVerdictMissing;
+
     /// <summary>
     /// Reads and stores the game's Steam sets once per run, on its first live open. A failed
     /// read stores nothing (the last good answer stays), and is not retried until the next run.
@@ -869,12 +886,93 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     private async Task RefreshSteamSetsAsync(uint appId, CancellationToken ct)
     {
         if (_cache is not { } cache || _settings.SteamId64 is not { } account) return;
-        if (!_steamSetsRead.Add(appId)) return;
+        bool first;
+        lock (_steamSetsRead) first = _steamSetsRead.Add(appId);
+        if (!first) return;
+        await ReadSteamSetsAsync(cache, account, appId, ct);
+    }
+
+    /// <summary>
+    /// One game's sets (keyless) and, for a set game, Steam's per-set verdict for the player (the
+    /// community page), each stored on success; the storage recount follows each save. A failed
+    /// read stores nothing, so the last good answer stays.
+    /// </summary>
+    private async Task ReadSteamSetsAsync(CacheDb cache, string account, uint appId, CancellationToken ct)
+    {
         var sets = SteamSetFetcher is { } fetch
             ? await fetch(appId, ct)
             : _provider is { } provider ? await provider.GetAchievementSetsAsync(appId, ct) : null;
         if (sets is null) return;
         await Task.Run(() => cache.SaveSteamSets(account, appId, sets, DateTimeOffset.UtcNow), CancellationToken.None);
+        if (!sets.HasNamedSets) return;
+        var progress = SteamSetProgressFetcher is { } fetchProgress
+            ? await fetchProgress(appId, ct)
+            : _provider is { } p ? await p.GetSetProgressAsync(appId, ct) : null;
+        if (progress is null) return;
+        await Task.Run(() => cache.SaveSteamSetProgress(account, appId, progress, DateTimeOffset.UtcNow), CancellationToken.None);
+    }
+
+    /// <summary>
+    /// Test seam (0.55.104): Steam's per-set verdict for the player. Null means the provider's own
+    /// read (over the Steam client's HttpClient, so a check's fake handler answers it).
+    /// </summary>
+    internal Func<uint, CancellationToken, Task<IReadOnlyList<SteamSetProgress>?>>? SteamSetProgressFetcher { get; set; }
+
+    /// <summary>The launch-time set check's spacing between games (0.55.104; seam for checks).</summary>
+    internal TimeSpan SteamSetCheckSpacing { get; set; } = TimeSpan.FromSeconds(1);
+
+    private bool _steamSetCheckStarted;
+    private readonly CancellationTokenSource _steamSetCheckCts = new();
+
+    /// <summary>The running launch-time set check, for checks to await.</summary>
+    internal Task? LastSteamSetCheck { get; private set; }
+
+    /// <summary>
+    /// The launch-time set check (0.55.104, owner decision "Launch check + first open"): once per
+    /// run, after the Steam library is loaded, every game with achievements whose sets were never
+    /// read or that was played since is read quietly, a second apart, newest played first, and its
+    /// row takes the new counted pair. Keyless and Steam has no budget (owner rule 27 July 2026).
+    /// One summary note at the end.
+    /// </summary>
+    internal void StartSteamSetCheck()
+    {
+        if (_steamSetCheckStarted || _cache is not { } cache || _settings.SteamId64 is not { } account) return;
+        _steamSetCheckStarted = true;
+        var ct = _steamSetCheckCts.Token;
+        var ui = SynchronizationContext.Current;
+        LastSteamSetCheck = Task.Run(async () =>
+        {
+            var asked = 0;
+            var withSets = 0;
+            try
+            {
+                var apps = cache.GetSteamSetCheckCandidates(account);
+                foreach (var appId in apps)
+                {
+                    if (ct.IsCancellationRequested) return;
+                    if (asked > 0) await Task.Delay(SteamSetCheckSpacing, ct).ConfigureAwait(false);
+                    asked++;
+                    lock (_steamSetsRead) _steamSetsRead.Add(appId);
+                    await ReadSteamSetsAsync(cache, account, appId, ct).ConfigureAwait(false);
+                    if (cache.GetSteamSets(account, appId) is { HasNamedSets: true }) withSets++;
+                    var (cu, ctot) = cache.GetSteamCountedPair(account, appId);
+                    void Apply()
+                    {
+                        if (Games.FirstOrDefault(g => g.AppId == appId) is { } row) row.SetCounted(cu, ctot);
+                    }
+                    if (ui is null) Apply(); else ui.Post(_ => Apply(), null);
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+            }
+            catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or ObjectDisposedException)
+            {
+                DiagnosticLog.Current.WriteException("Steam", "Achievements.Sets.Check", ex, severity: "Warning");
+            }
+            DiagnosticLog.Current.WriteNote("Steam", "Achievements.Sets.Check",
+                $"Background set check: read {asked} game(s); {withSets} use Steam achievement sets.");
+        }, CancellationToken.None);
     }
 
     /// <summary>Test seam: the store's DLC list (one keyless call).</summary>
@@ -1440,6 +1538,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                     {
                         if (c.UnlockedKnown) game.SetCounts(c.Unlocked, total);
                         else game.SetTotalOnly(total);
+                        game.SetCounted(c.CountedUnlocked, c.CountedTotal); // 0.55.104
                     }
                     game.HasUnseenContentBatch = unseenBatches.Contains(game.AppId);
                     game.UnobtainableLockedCount =
@@ -1466,7 +1565,11 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             // 0.54.33 (User Request 5): the rows just changed, so every card built from them is
             // stale by definition; heal now rather than at the next restart. Local only.
             RefreshRecapHistory();
-            if (result.IsLive) StartLibrarySync();
+            if (result.IsLive)
+            {
+                StartLibrarySync();
+                StartSteamSetCheck(); // 0.55.104: once per run, quiet, keyless
+            }
         }
         catch (OperationCanceledException) when (operation.Token.IsCancellationRequested)
         {
@@ -1500,6 +1603,8 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         _artHealRows = null;
         UnlockedCount = 0;
         TotalCount = 0;
+        _rawUnlockedCount = 0;
+        _rawTotalCount = 0;
         CompletionPercent = 0;
         if (game is null || _provider is null)
         {
@@ -1618,23 +1723,23 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             // misclassification one layer up; this caller was never brought across.
             if (result.IsLive)
             {
-                if (_settings.SteamLocalMode && snapshot.PlayerState.Count == 0 && TotalCount > 0)
+                if (_settings.SteamLocalMode && snapshot.PlayerState.Count == 0 && _rawTotalCount > 0)
                 {
                     // Local mode, no local data (0.54.16): the pane rendered the schema's
                     // rows in the locked style, but the truth is UNKNOWN — never move the
                     // row on it. A row with no counts keeps its honest "? / N"; one already
                     // carrying counts from better evidence keeps them.
                     if (game.AchievementUnlocked is null)
-                        game.SetTotalOnly(Math.Max(TotalCount, game.AchievementTotal ?? 0));
+                        game.SetTotalOnly(Math.Max(_rawTotalCount, game.AchievementTotal ?? 0));
                 }
                 else
                 {
-                    game.SetCounts(UnlockedCount, TotalCount);
-                    if (TotalCount == 0)
+                    game.SetCounts(_rawUnlockedCount, _rawTotalCount);
+                    if (_rawTotalCount == 0)
                         _cache?.UpdateGameCounts(_settings.SteamId64!, game.AppId, 0, 0);
                 }
             }
-            else if (TotalCount > 0)
+            else if (_rawTotalCount > 0)
             {
                 // The in-memory sibling, found while fixing the write above and NOT part of the
                 // original finding: SetCounts assigns RAW, so a cache fallback rendering fewer
@@ -1643,9 +1748,10 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                 // degraded response's fewer rows, but the library row must never move backwards
                 // because of it". The Steam sibling was never written. Raise-only.
                 game.SetCounts(
-                    Math.Max(UnlockedCount, game.AchievementUnlocked ?? 0),
-                    Math.Max(TotalCount, game.AchievementTotal ?? 0));
+                    Math.Max(_rawUnlockedCount, game.AchievementUnlocked ?? 0),
+                    Math.Max(_rawTotalCount, game.AchievementTotal ?? 0));
             }
+            ApplyCountedFromCache(game); // 0.55.104: after the raw pair, whichever arm ran
             // …and an EMPTY cached snapshot touches the row not at all. This arm is load-bearing
             // and a Math.Max pair would NOT do the job: AchievementTotal is `int?`, where null
             // means "achievement support unknown" and 0 means "this game HAS none"
@@ -1781,8 +1887,16 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             }
         }
         _steamSetsShownFor = sets is null ? null : snapshot.AppId;
+        var progress = sets is not null && _cache is not null
+            ? _cache.GetSteamSetProgress(_settings.SteamId64, snapshot.AppId)
+            : [];
+        _steamSetVerdictMissing = sets is not null && progress.Count == 0;
+        _unownedSetLabels = sets is null
+            ? []
+            : sets.Sets.Where(s => !s.IsBase && progress.Count > 0 && !progress.Any(p => p.GroupId == s.GroupId && p.Achievable))
+                .Select(SteamSetSchema.Label).ToHashSet(StringComparer.Ordinal);
         ApplyContentGrouping(sets is not null || batchIds.Count > 0);
-        foreach (var item in sets is null ? BuildItems(snapshot, batchIds, batches) : BuildItems(snapshot, sets))
+        foreach (var item in sets is null ? BuildItems(snapshot, batchIds, batches) : BuildItems(snapshot, sets, progress))
             Achievements.Add(item);
 
         // The art auto-heal's watch list (owner-approved 9 Aug 2026, third occurrence:
@@ -1908,8 +2022,8 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     {
         var grouped = batchIds.Count > 0;
         return BuildItems(snapshot, apiName => !grouped
-            ? ("", 0)
-            : (batchIds.TryGetValue(apiName, out var batchId) && batches.TryGetValue(batchId, out var batch)
+            ? new RowGroup("", 0)
+            : new RowGroup(batchIds.TryGetValue(apiName, out var batchId) && batches.TryGetValue(batchId, out var batch)
                     ? batch.DisplayLabel
                     : "Base game",
                 // 0.54.48: the order the owner left in the sorter (v19), else creation order.
@@ -1918,17 +2032,40 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                     : 0));
     }
 
+    /// <summary>A row's group and, for a Steam set game (0.55.104), how it counts.</summary>
+    private readonly record struct RowGroup(
+        string Name, int Rank, bool Counts = true, bool Archived = false, bool Unowned = false);
+
+    /// <summary>The "Archived" group's header (owner decision 14 November 2026: always last).</summary>
+    internal const string ArchivedGroupLabel = "Archived";
+
     /// <summary>
     /// 0.55.102: rows grouped by Steam's own achievement sets, in Steam's order. An achievement
     /// the stored sets do not list yet (added since they were read) sits in the base set.
     /// </summary>
-    private IEnumerable<AchievementItemViewModel> BuildItems(GameAchievementSnapshot snapshot, SteamSetSchema sets) =>
-        BuildItems(snapshot, apiName => sets.SetFor(apiName) is { } set
-            ? (SteamSetSchema.Label(set), set.IsBase ? int.MinValue : set.Order)
-            : (SteamSetSchema.BaseLabel, int.MinValue));
+    /// <remarks>
+    /// 0.55.104 ("counts follow Steam", owner decisions 14 November 2026): an archived achievement
+    /// (or one in an archived set) sits in the "Archived" group, always last, and never counts; the
+    /// list filter hides it when it was never earned. A set the page's verdict says the player
+    /// cannot earn (or leaves out) keeps its own header but its rows do not count and are dimmed.
+    /// With no verdict read (private profile, local mode) every set counts.
+    /// </remarks>
+    private IEnumerable<AchievementItemViewModel> BuildItems(
+        GameAchievementSnapshot snapshot, SteamSetSchema sets, IReadOnlyList<SteamSetProgress> progress) =>
+        BuildItems(snapshot, apiName =>
+        {
+            if (sets.SetFor(apiName) is not { } set)
+                return new RowGroup(SteamSetSchema.BaseLabel, int.MinValue);
+            if (set.Archived || sets.Members[apiName].Archived)
+                return new RowGroup(ArchivedGroupLabel, int.MaxValue, Counts: false, Archived: true);
+            var unowned = !set.IsBase && progress.Count > 0
+                && !progress.Any(p => p.GroupId == set.GroupId && p.Achievable);
+            return new RowGroup(SteamSetSchema.Label(set), set.IsBase ? int.MinValue : set.Order,
+                Counts: !unowned, Unowned: unowned);
+        });
 
     private IEnumerable<AchievementItemViewModel> BuildItems(
-        GameAchievementSnapshot snapshot, Func<string, (string Name, int Rank)> groupFor)
+        GameAchievementSnapshot snapshot, Func<string, RowGroup> groupFor)
     {
         var pins = _cache?.GetPins(_settings.SteamId64!, snapshot.AppId) ?? new HashSet<string>();
         var flags = _cache?.GetSteamFlags(_settings.SteamId64!, snapshot.AppId);
@@ -1953,6 +2090,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                 _cache?.SetPinned(_settings.SteamId64!, snapshot.AppId, def.ApiName, false);
                 isPinned = false;
             }
+            var group = groupFor(def.ApiName);
             var item = new AchievementItemViewModel(def, overlaid.State, percent)
             {
                 IsPinned = isPinned,
@@ -1964,8 +2102,11 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                     : null,
                 IsProvisional = overlaid.IsProvisional,
                 ShowHiddenName = _settings.SteamShowHiddenNames,
-                ContentGroupName = groupFor(def.ApiName).Name,
-                ContentGroupRank = groupFor(def.ApiName).Rank,
+                ContentGroupName = group.Name,
+                ContentGroupRank = group.Rank,
+                CountsTowardCompletion = group.Counts,
+                IsArchived = group.Archived,
+                IsInUnownedSet = group.Unowned,
                 RevealedDescription = knownDescription,
                 HiddenDetailsResolver = needsHiddenDetails
                     ? row => ResolveHiddenDetailsAsync(snapshot.AppId, row)
@@ -2133,11 +2274,25 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
 
     private void RecalculateCounts()
     {
-        TotalCount = Achievements.Count;
-        UnlockedCount = Achievements.Count(a => a.Unlocked);
+        // The raw pair is every listed row: the library row and storage take it (they stay
+        // monotonic, "what Steam lists"). The header shows Steam's rule (0.55.104): only rows that
+        // count (not archived, in a set the player can earn), when the game is grouped by sets.
+        _rawTotalCount = Achievements.Count;
+        _rawUnlockedCount = Achievements.Count(a => a.Unlocked);
+        var counting = _steamSetsShownFor is not null && Achievements.Any(a => a.CountsTowardCompletion)
+            ? Achievements.Where(a => a.CountsTowardCompletion).ToList()
+            : null;
+        TotalCount = counting?.Count ?? _rawTotalCount;
+        UnlockedCount = counting?.Count(a => a.Unlocked) ?? _rawUnlockedCount;
         CompletionPercent = TotalCount > 0 ? UnlockedCount * 100.0 / TotalCount : 0;
+        OnPropertyChanged(nameof(SteamCountToolTip));
         GroupCountsVersion++;
     }
+
+    /// <summary>Every listed row, and how many are unlocked: what the library row and storage
+    /// take (0.55.104; the header's TotalCount/UnlockedCount follow Steam's rule instead).</summary>
+    private int _rawTotalCount;
+    private int _rawUnlockedCount;
 
     /// <summary>Bumped when unlock state changes so group headers reconvert (0.50.1).</summary>
     [ObservableProperty]
@@ -2147,10 +2302,36 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     /// Content-group header summary, computed over the FULL row set — never the
     /// filtered view, which would misreport under Locked/Unlocked/Pinned.
     /// </summary>
-    public (string Text, bool Complete) GroupSummary(string groupName) =>
-        ContentGroupSummary.Compose(Achievements
+    public (string Text, bool Complete) GroupSummary(string groupName)
+    {
+        // 0.55.104 (owner decision, layout A): Steam's verdict speaks on the header.
+        if (_steamSetsShownFor is not null && _unownedSetLabels.Contains(groupName))
+            return (UnownedSetSummary, false);
+        if (_steamSetsShownFor is not null && groupName == ArchivedGroupLabel)
+            return (ArchivedSetSummary(Achievements.Count(a => a.IsArchived && a.Unlocked)), false);
+        return ContentGroupSummary.Compose(Achievements
             .Where(a => a.ContentGroupName == groupName)
             .Select(a => (a.Unlocked, a.Gamerscore)));
+    }
+
+    /// <summary>0.55.104: an unowned DLC set's header (owner's mock wording).</summary>
+    internal const string UnownedSetSummary = "Not owned, not counted";
+
+    /// <summary>0.55.104: the Archived group's header, counting only what is shown (earned ones).</summary>
+    internal static string ArchivedSetSummary(int earned) =>
+        string.Create(CultureInfo.InvariantCulture, $"{earned} earned · not counted");
+
+    /// <summary>
+    /// 0.55.104 (owner decision: "Tooltip on the header"): on a set game whose Steam page could
+    /// not be read (private profile or local mode), DLC sets keep counting; the header count's
+    /// tooltip says why. Null otherwise (no tooltip).
+    /// </summary>
+    public string? SteamCountToolTip => _steamSetsShownFor is not null && _steamSetVerdictMissing
+        ? SteamVerdictMissingToolTip
+        : null;
+
+    internal const string SteamVerdictMissingToolTip =
+        "DLC sets count because Steam's achievements page isn't readable for this profile.";
 
     /// <summary>Test seam: the running-game activity timestamp source (deterministic in checks).</summary>
     internal Func<DateTimeOffset> RunningNow { get; set; } = static () => DateTimeOffset.UtcNow;
@@ -3532,7 +3713,8 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                     : null;
                 return new GameStanding(PersonaName,
                     new SessionCardLifetime(
-                        steamRow?.AchievementUnlocked ?? 0, steamRow?.AchievementTotal ?? 0,
+                        // 0.55.104: Steam's rule (the counted pair when set data exists).
+                        steamRow?.ShownUnlocked ?? 0, steamRow?.ShownTotal ?? 0,
                         null, null, steamRow?.PlaytimeMinutes,
                         span?.FirstAt)
                     {
@@ -3754,7 +3936,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                 // the recap cannot claim every earlier unlock as this session's (review M4).
                 return uint.TryParse(gameKey, out var appId)
                     && Games.FirstOrDefault(g => g.AppId == appId) is { AchievementUnlocked: { } unlocked } steamRow
-                    ? new SessionSnapshot(unlocked, steamRow.AchievementTotal ?? 0, null)
+                    ? new SessionSnapshot(steamRow.ShownUnlocked ?? unlocked, steamRow.ShownTotal ?? 0, null)
                     : null;
             case "Xbox":
                 return Xbox.Games.FirstOrDefault(g =>
@@ -3810,6 +3992,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             && row.AchievementTotal is { } total)
         {
             row.SetCounts(unlockedSoFar + 1, total);
+            ApplyCountedFromCache(row);
         }
 
         if (SelectedGame?.AppId == unlock.AppId)
@@ -3895,8 +4078,12 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         //
         // Counting only unlocked rows that STILL have a definition restores the invariant by
         // construction: the count can no longer exceed Defs.Count, so the test can only under-fire.
+        // 0.55.104: Steam's rule: only the achievements Steam counts must be unlocked (archived
+        // and unowned-DLC ones left out), still intersected with the stored definitions so the
+        // CR-21 guarantee holds. No set data: the whole list, as before.
+        var counted = _cache?.GetSteamCountedApiNames(_settings.SteamId64!, unlock.AppId);
         var completesGame = cached is not null && UnlockCelebrations.CompletesGame(
-            [.. cached.Defs.Select(d => d.ApiName)],
+            [.. cached.Defs.Select(d => d.ApiName).Where(n => counted is null || counted.Contains(n))],
             cached.PlayerState.Values.Where(s => s.Unlocked).Select(s => s.ApiName),
             unlock.Def.ApiName);
         return UnlockCelebrations.Label(
@@ -4138,6 +4325,19 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         var unlocked = Math.Max(game.AchievementUnlocked ?? 0, state.Count(a => a.Unlocked));
         var total = Math.Max(game.AchievementTotal ?? 0, state.Count);
         game.SetCounts(unlocked, total);
+        ApplyCountedFromCache(game);
+    }
+
+    /// <summary>
+    /// 0.55.104 ("counts follow Steam"): the row's counted pair as storage derived it
+    /// (CacheDb.RecountSteamGame, called by every Steam count writer). Read after each place
+    /// the raw pair changes, so the row shows and judges completion by Steam's rule.
+    /// </summary>
+    private void ApplyCountedFromCache(GameItemViewModel game)
+    {
+        if (_cache is null || _settings.SteamId64 is not { } account) return;
+        var (unlocked, total) = _cache.GetSteamCountedPair(account, game.AppId);
+        game.SetCounted(unlocked, total);
     }
 
     /// <summary>
@@ -4248,6 +4448,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                 // unknown unlocked count — "? / N", never a fabricated zero.
                 if (i.UnlockedKnown) game.SetCounts(i.Unlocked, total);
                 else game.SetTotalOnly(total);
+                game.SetCounted(i.CountedUnlocked, i.CountedTotal); // 0.55.104
             }
             if (LibrarySyncPlanner.ShouldSync(known ? i : null, now))
                 needsSync.Add(game.AppId);
@@ -4264,9 +4465,12 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     {
         MarkSteamAchievementsRefreshed();
         if (Games.FirstOrDefault(g => g.AppId == appId) is { } game)
+        {
             game.SetCounts(
                 Math.Max(game.AchievementUnlocked ?? 0, unlocked),
                 Math.Max(game.AchievementTotal ?? 0, total));
+            ApplyCountedFromCache(game);
+        }
         // The background library check just SAVED this game's fresh defs; if it is the
         // open, art-gapped game, adopt the icons now — free, and instant when Valve's
         // ~1.5 h icon clock happens to land during an ordinary sync.
@@ -4288,6 +4492,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             game.AchievementUnlocked is null)
         {
             game.SetTotalOnly(Math.Max(total, game.AchievementTotal ?? 0));
+            ApplyCountedFromCache(game);
         }
     }
 

@@ -994,6 +994,8 @@ public sealed partial class CacheDb
         cmd.Parameters.AddWithValue("$id", (long)appId);
         cmd.Parameters.AddWithValue("$account", accountId);
         cmd.ExecuteNonQuery();
+        // 0.55.104: every write of the raw pair re-derives the counted pair (one function).
+        RecountSteamGame(conn, null, accountId, appId);
     }
 
     /// <summary>Records the achievement counts for a game (total 0 = no achievement support).</summary>
@@ -1029,6 +1031,7 @@ public sealed partial class CacheDb
         cmd.Parameters.AddWithValue("$account", accountId);
         cmd.Parameters.AddWithValue("$id", (long)appId);
         cmd.ExecuteNonQuery();
+        RecountSteamGame(conn, null, accountId, appId); // 0.55.104
     }
 
     /// <summary>
@@ -1221,7 +1224,8 @@ public sealed partial class CacheDb
                             WHERE p.account_id = g.account_id AND p.app_id = g.app_id
                               AND p.unlocked = 1)
                     AND NOT EXISTS (SELECT 1 FROM steam_achievement_defs_v2 d
-                                    WHERE d.account_id = g.account_id AND d.app_id = g.app_id))
+                                    WHERE d.account_id = g.account_id AND d.app_id = g.app_id)),
+                   g.counted_unlocked, g.counted_total
             FROM steam_games_v2 g WHERE g.account_id = $account
             """;
         cmd.Parameters.AddWithValue("$account", accountId);
@@ -1239,7 +1243,9 @@ public sealed partial class CacheDb
                 !reader.IsDBNull(8) && reader.GetInt64(8) != 0,
                 // ach_unlocked NULL beside a known total is local mode's schema-only record
                 // (UpdateGameTotalOnly): the total is fact, the unlocked count is unknown.
-                UnlockedKnown: !reader.IsDBNull(1));
+                UnlockedKnown: !reader.IsDBNull(1),
+                CountedUnlocked: reader.IsDBNull(9) || reader.IsDBNull(10) ? null : reader.GetInt32(9),
+                CountedTotal: reader.IsDBNull(9) || reader.IsDBNull(10) ? null : reader.GetInt32(10));
         }
         return info;
     }
@@ -2088,10 +2094,13 @@ public sealed partial class CacheDb
         using (var cmd = conn.CreateCommand())
         {
             cmd.CommandText = """
+                -- 0.55.104: counts follow Steam: the counted pair where set data exists
+                -- (archived and unowned-DLC achievements left out), the raw pair otherwise.
                 SELECT COUNT(*),
-                       IFNULL(SUM(ach_unlocked), 0),
-                       IFNULL(SUM(ach_total), 0),
-                       IFNULL(SUM(CASE WHEN ach_unlocked >= ach_total THEN 1 ELSE 0 END), 0)
+                       IFNULL(SUM(COALESCE(counted_unlocked, ach_unlocked)), 0),
+                       IFNULL(SUM(COALESCE(counted_total, ach_total)), 0),
+                       IFNULL(SUM(CASE WHEN COALESCE(counted_unlocked, ach_unlocked)
+                                        >= COALESCE(counted_total, ach_total) THEN 1 ELSE 0 END), 0)
                 FROM steam_games_v2
                 WHERE account_id = $account AND IFNULL(ach_total, 0) > 0
                 """;
@@ -2382,6 +2391,7 @@ public sealed partial class CacheDb
             count.Parameters.AddWithValue("$id", (long)appId);
             count.ExecuteNonQuery();
         }
+        RecountSteamGame(conn, tx, accountId, appId); // 0.55.104
 
         int inserted;
         using (var history = conn.CreateCommand())

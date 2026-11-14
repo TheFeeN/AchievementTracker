@@ -1066,6 +1066,17 @@
                     <Border.InputBindings>
                         <MouseBinding MouseAction="LeftClick" Command="{Binding RevealCommand}" />
                     </Border.InputBindings>
+                    <!-- 0.55.104: a row in a Steam set the player cannot earn (unowned DLC) is dimmed
+                         (owner's mock, layout A). Only Steam rows carry IsInUnownedSet. -->
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsInUnownedSet, FallbackValue=False}" Value="True">
+                                    <Setter Property="Opacity" Value="0.5" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="58" />

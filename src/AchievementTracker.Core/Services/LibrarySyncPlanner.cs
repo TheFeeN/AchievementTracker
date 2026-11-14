@@ -15,10 +15,23 @@ namespace AchievementTracker.Core.Services;
 /// something was earned and cannot say what it was called. Set by the cache, cleared as soon as
 /// one successful check stores the names the response already carries.
 /// </param>
+/// <param name="CountedUnlocked">0.55.104: the achievements Steam counts (not archived, in a set
+/// the player can earn) that are unlocked; null = no set data, use <paramref name="Unlocked"/>.</param>
+/// <param name="CountedTotal">0.55.104: how many achievements Steam counts; null = use
+/// <paramref name="Total"/>. Both null together, or both set.</param>
 public readonly record struct SteamGameSyncInfo(
     int Unlocked, int? Total, long SyncedAt, long AttemptedAt,
     long LastPlayed = 0, long? CheckedLastPlayed = null, bool Skipped = false,
-    bool NeedsNames = false, bool UnlockedKnown = true);
+    bool NeedsNames = false, bool UnlockedKnown = true,
+    int? CountedUnlocked = null, int? CountedTotal = null)
+{
+    /// <summary>Complete by Steam's rule (owner decision 14 November 2026: "Complete, like
+    /// Steam"): every COUNTED achievement unlocked, falling back to the raw pair without set
+    /// data. Archived and unowned-DLC achievements left locked do not stop it.</summary>
+    public bool IsCompleteBySteam => CountedTotal is > 0 && CountedUnlocked is { } counted
+        ? counted >= CountedTotal
+        : Total is > 0 && Unlocked >= Total;
+}
 
 /// <summary>
 /// Decides which games the background library sync should re-check. Games with
@@ -69,7 +82,8 @@ public static class LibrarySyncPlanner
 
         // 100%-completed games are skipped by every automatic check; manual
         // per-game Refresh is the way to pick up achievements added later.
-        if (total > 0 && i.Unlocked >= total) return false;
+        // 0.55.104: complete by Steam's rule (archived and unowned-DLC achievements do not count).
+        if (total > 0 && i.IsCompleteBySteam) return false;
 
         // Known state changes only by playing: re-check when the game was
         // played since the last successful check (no snapshot yet = re-check

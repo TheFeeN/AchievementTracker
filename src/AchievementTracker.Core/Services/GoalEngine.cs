@@ -142,7 +142,12 @@ public static class GoalEvaluator
                             uint.TryParse(gameKey, NumberStyles.None, CultureInfo.InvariantCulture, out var appId):
                             steamCounts ??= cache.GetGameSyncInfo(steamAccount);
                             if (steamCounts.TryGetValue(appId, out var sc) && sc.Total is { } total)
-                                (current, target, complete) = GoalProgress.CompleteGame(sc.Unlocked, total, totalIsExact: true);
+                            {
+                                // 0.55.104: Steam's rule, the counted pair when set data exists.
+                                (current, target, complete) = sc.CountedTotal is > 0 && sc.CountedUnlocked is { } cu
+                                    ? GoalProgress.CompleteGame(cu, sc.CountedTotal.Value, totalIsExact: true)
+                                    : GoalProgress.CompleteGame(sc.Unlocked, total, totalIsExact: true);
+                            }
                             break;
                         case GoalPlatforms.Xbox when xboxAccount is not null:
                             xboxGames ??= cache.GetXboxGames(xboxAccount)

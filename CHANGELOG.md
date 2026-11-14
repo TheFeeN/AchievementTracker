@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.103`, 14 November 2026.**
+**Latest build: `0.55.104`, 14 November 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,19 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.104`) **Steam completion counts follow Steam's rules**
+
+  For games that use Steam's achievement sets, the app now counts what Steam counts.
+  Achievements Steam has retired ("archived") no longer count: one you earned is listed under
+  "Archived" at the bottom, one you never earned is not shown. Sets for DLC you don't own no
+  longer count either: they stay in the list, dimmed and marked "Not owned, not counted". The
+  game's figures, its green tick, the Stats tab, goals, recap cards and the 100% toast all use
+  the same rule. Which DLC you own comes from your public Steam achievements page; if that
+  can't be read (a private profile or local mode), DLC sets still count and the game's count
+  says so when you hover it. After each launch the app quietly reads the sets for any game
+  played since it last looked. This build updates the app's data to a new format the first
+  time it runs, after which older builds can no longer open it.
 
 - (`0.55.103`) **Housekeeping, no change in behaviour**
 

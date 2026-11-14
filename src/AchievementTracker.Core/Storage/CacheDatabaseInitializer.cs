@@ -29,7 +29,7 @@ internal sealed record CacheDatabaseInitialization(
 /// </summary>
 internal static class CacheDatabaseInitializer
 {
-    internal const int CurrentSchemaVersion = 24;
+    internal const int CurrentSchemaVersion = 25;
     internal const int BusyTimeoutMilliseconds = 5_000;
 
     private static readonly string[] RequiredTables =
@@ -288,6 +288,9 @@ internal static class CacheDatabaseInitializer
                     case 24:
                         AddSteamAchievementSets(connection, transaction);
                         break;
+                    case 25:
+                        AddSteamCountedCounts(connection, transaction);
+                        break;
                     default:
                         throw new CacheDatabaseException(
                             $"No cache migration is registered for schema version {targetVersion}.");
@@ -321,6 +324,7 @@ internal static class CacheDatabaseInitializer
                     22 => "PRAGMA user_version = 22;",
                     23 => "PRAGMA user_version = 23;",
                     24 => "PRAGMA user_version = 24;",
+                    25 => "PRAGMA user_version = 25;",
                     _ => throw new CacheDatabaseException(
                         $"No cache version pragma is registered for schema version {targetVersion}."),
                 };
@@ -753,6 +757,31 @@ internal static class CacheDatabaseInitializer
         // an old batch simply has no window and is sorted by name matching alone.
         AddColumnIfMissing(connection, transaction, "steam_content_batches", "window_start", "INTEGER");
         AddColumnIfMissing(connection, transaction, "xbox_content_batches", "window_start", "INTEGER");
+    }
+
+    private static void AddSteamCountedCounts(
+        SqliteConnection connection,
+        SqliteTransaction transaction)
+    {
+        // Schema v25 (0.55.104, docs/STEAM-SETS-COUNTING-PLAN.md): "counts follow Steam". The raw
+        // counts stay as they were (monotonic, what Steam lists); beside them a DERIVED pair, the
+        // achievements Steam counts (not archived, in a set the player can earn), assigned by
+        // CacheDb.RecountSteamGame. NULL = no set data, so every reader falls back to the raw
+        // pair. Plus the community page's per-set verdict for the player. Additive only.
+        AddColumnIfMissing(connection, transaction, "steam_games_v2", "counted_unlocked", "INTEGER");
+        AddColumnIfMissing(connection, transaction, "steam_games_v2", "counted_total", "INTEGER");
+        Execute(connection, transaction, """
+            CREATE TABLE IF NOT EXISTS steam_set_progress(
+                account_id  TEXT NOT NULL,
+                app_id      INTEGER NOT NULL,
+                group_id    INTEGER NOT NULL,
+                achievable  INTEGER NOT NULL DEFAULT 0,
+                completed   INTEGER NOT NULL DEFAULT 0,
+                is_complete INTEGER NOT NULL DEFAULT 0,
+                fetched_at  INTEGER NOT NULL,
+                PRIMARY KEY(account_id, app_id, group_id)
+            );
+            """);
     }
 
     private static void AddSteamAchievementSets(

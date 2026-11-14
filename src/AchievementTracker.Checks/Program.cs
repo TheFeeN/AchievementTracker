@@ -280,6 +280,8 @@ internal static partial class Program
                 CheckSteamLoadStatusIsSilentThroughTheViewModelAsync),
             ("Steam's achievement sets are read keyless, stored, and group a set game's list in Steam's order; Steam-named sets refuse rename",
                 CheckSteamAchievementSetsAsync),
+            ("Steam counts follow Steam: archived and unowned-DLC achievements leave the counted pair, every reader judges by it, the raw pair stays monotonic",
+                CheckSteamCountsFollowSteamAsync),
             ("External image redirects are revalidated and byte-bounded", CheckSafeImageRedirectsAsync),
             ("Icon disk cache serves validated bytes and evicts oldest first", CheckIconDiskCacheAsync),
             ("Non-square icons decode sharp and centre-crop to square tiles", CheckIconTileDecodeAsync),
@@ -10665,7 +10667,7 @@ internal static partial class Program
         await WithCacheAsync(async cache =>
         {
             const string account = "76561190000000000";
-            Equal(24, CacheDb.CurrentSchemaVersion);
+            Equal(25, CacheDb.CurrentSchemaVersion);
             // Storage round trip, replaced whole.
             cache.SaveSteamSets(account, 9, parsed, DateTimeOffset.FromUnixTimeSeconds(1_800_000_000));
             Equal(DateTimeOffset.FromUnixTimeSeconds(1_800_000_000), cache.GetSteamSetsFetchedAt(account, 9));
@@ -10711,7 +10713,7 @@ internal static partial class Program
             var game = new GameItemViewModel(new OwnedGame(1942280, "Brotato", 90, null));
             main.Games.Add(game);
             main.SelectedGame = game;
-            await WaitForConditionAsync(() => !main.IsBusy && main.TotalCount == 5, "the live load");
+            await WaitForConditionAsync(() => !main.IsBusy && main.TotalCount == 4, "the live load");
             Equal(1, keylessReads);
             True(cache.GetSteamSets(account, 1942280) is { HasNamedSets: true });
             string Group(string api) => main.Achievements.Single(a => a.ApiName == api).ContentGroupName;
@@ -10732,7 +10734,7 @@ internal static partial class Program
             // A second open this run does not read the sets again.
             main.SelectedGame = null;
             main.SelectedGame = game;
-            await WaitForConditionAsync(() => !main.IsBusy && main.TotalCount == 5, "the second load");
+            await WaitForConditionAsync(() => !main.IsBusy && main.TotalCount == 4, "the second load");
             Equal(1, keylessReads);
 
             // A game with no named sets keeps the flat list.
@@ -10744,6 +10746,211 @@ internal static partial class Program
             await WaitForConditionAsync(() => !main.IsBusy && main.TotalCount == 5, "the flat load");
             Equal(0, main.AchievementsView.GroupDescriptions.Count);
             True(main.Achievements.All(a => a.ContentGroupName == ""));
+            await main.DisposeAsync();
+        });
+    });
+
+    // 0.55.104 "counts follow Steam" (docs/STEAM-SETS-COUNTING-PLAN.md; owner decisions 14 November
+    // 2026: complete like Steam, a tooltip when the page can't be read, launch check + first open).
+    // Deliberate breaks, nine, each red alone on its own leg (14 November 2026): the counting rule's
+    // archived clause dropped; a set absent from the page counted as achievable (the CoD rule); the
+    // planner back on the raw pair; Stats back on the raw pair; the row's IsCompleted back on the
+    // raw pair; the 100% check on every definition; the list filter showing never-earned archived
+    // rows; the recount call removed from WriteGameCounts (the walk leg's fresh unlock); the goal
+    // engine back on the raw pair.
+    private static Task CheckSteamCountsFollowSteamAsync() => RunOnDispatcherAsync(async () =>
+    {
+        const string Keyless = """
+            {"response":{"achievements":[
+              {"internal_name":"B1","internal_key":1,"groupid":0,"archived":false},
+              {"internal_name":"B2","internal_key":2,"groupid":0,"archived":false},
+              {"internal_name":"D1","internal_key":3,"groupid":1,"archived":false},
+              {"internal_name":"D2","internal_key":4,"groupid":1,"archived":false},
+              {"internal_name":"ARC1","internal_key":5,"groupid":0,"archived":true},
+              {"internal_name":"ARC2","internal_key":6,"groupid":1,"archived":true}],
+             "groups":[
+              {"groupid":0,"localized_name":"","dlcappid":0,"order":0,"total_achievements":3,"completion_achievements":2},
+              {"groupid":1,"localized_name":"Abyssal Terrors","dlcappid":99,"order":1,"total_achievements":3,"completion_achievements":2}]}}
+            """;
+        var sets = SteamAchievementSetParser.Parse(Keyless)!;
+        static PlayerAchievement P(string api, bool unlocked) =>
+            new(api, unlocked, unlocked ? DateTimeOffset.FromUnixTimeSeconds(1_700_000_000) : null);
+
+        // ---- Storage and every Core reader ----
+        await WithCacheAsync(async cache =>
+        {
+            const string acct = "acct";
+            cache.UpsertOwnedGames(acct, [new OwnedGame(7, "Brotato", 10, null), new OwnedGame(8, "Plain", 10, null)]);
+            cache.UpdatePlayerState(acct, 7,
+                [P("B1", true), P("B2", true), P("D1", true), P("D2", false), P("ARC1", true), P("ARC2", false)]);
+            cache.UpdatePlayerState(acct, 8, [P("X", true), P("Y", false)]);
+
+            // Sets, no page verdict: archived out, every set counts.
+            cache.SaveSteamSets(acct, 7, sets, DateTimeOffset.FromUnixTimeSeconds(1_800_000_000));
+            Equal((3, 4), (cache.GetSteamCountedPair(acct, 7).Unlocked!.Value, cache.GetSteamCountedPair(acct, 7).Total!.Value));
+            var info = cache.GetGameSyncInfo(acct);
+            Equal(4, info[7].Unlocked);   // raw untouched
+            Equal(6, info[7].Total);
+            Equal(3, info[7].CountedUnlocked);
+            Equal(4, info[7].CountedTotal);
+            True(info[8].CountedTotal is null && info[8].CountedUnlocked is null); // no sets: raw only
+
+            // The page's verdict lists only the base set: the DLC set is not achievable (CoD rule).
+            cache.SaveSteamSetProgress(acct, 7, [new SteamSetProgress(0, true, 2, true)], DateTimeOffset.FromUnixTimeSeconds(1_800_000_100));
+            Equal((2, 2), (cache.GetSteamCountedPair(acct, 7).Unlocked!.Value, cache.GetSteamCountedPair(acct, 7).Total!.Value));
+            True(cache.GetSteamCountedApiNames(acct, 7)!.SetEquals(["B1", "B2"]));
+            info = cache.GetGameSyncInfo(acct);
+            True(info[7].IsCompleteBySteam);
+            True(!(info[7].Total is > 0 && info[7].Unlocked >= info[7].Total)); // raw says not complete
+            // The planner: complete by Steam's rule is skipped like any complete game.
+            // (NeedsNames cleared: this fixture stores no names, and the one-time name catch-up
+            // rightly outranks everything.) Without the counted pair the same game is re-checked.
+            True(!LibrarySyncPlanner.ShouldSync(info[7] with { LastPlayed = 99, CheckedLastPlayed = 1, NeedsNames = false }, DateTimeOffset.UtcNow));
+            True(LibrarySyncPlanner.ShouldSync(info[7] with { LastPlayed = 99, CheckedLastPlayed = 1, NeedsNames = false,
+                CountedUnlocked = null, CountedTotal = null }, DateTimeOffset.UtcNow));
+            // Stats: the counted pair, the completed count by Steam's rule.
+            var steamStats = cache.GetPlatformStats(acct, null, null).Single(s => s.Platform == "Steam");
+            Equal(2, steamStats.GamesWithAchievements);
+            Equal(2 + 1, steamStats.Unlocked);   // Brotato 2 counted + Plain 1 raw
+            Equal(2 + 2, steamStats.Total);
+            Equal(1, steamStats.Completed100);
+            // A complete-game goal by Steam's rule.
+            var goal = cache.AddGoal(new GoalRecord(0, GoalKind.CompleteGame, GoalPlatforms.Steam, acct,
+                "7", null, null, null, "Complete Brotato", 500, null, null));
+            True(GoalEvaluator.Evaluate(cache, acct, null, null, new GoalMetricValues(0, null, null, null, null),
+                DateTimeOffset.FromUnixTimeSeconds(1_000)).Single(c => c.Goal.Id == goal).IsComplete);
+
+            // A stale answer: the raw pair stays monotonic, the counted pair stays derived from the
+            // (equally monotonic) player rows.
+            cache.UpdatePlayerState(acct, 7, [P("B1", false), P("B2", false)], isComplete: false);
+            Equal(4, cache.GetGameSyncInfo(acct)[7].Unlocked);
+            Equal((2, 2), (cache.GetSteamCountedPair(acct, 7).Unlocked!.Value, cache.GetSteamCountedPair(acct, 7).Total!.Value));
+            // The DLC bought: the verdict flips and the counted pair follows at once.
+            cache.SaveSteamSetProgress(acct, 7, [new SteamSetProgress(0, true, 2, true), new SteamSetProgress(1, true, 1, false)],
+                DateTimeOffset.FromUnixTimeSeconds(1_800_000_200));
+            Equal((3, 4), (cache.GetSteamCountedPair(acct, 7).Unlocked!.Value, cache.GetSteamCountedPair(acct, 7).Total!.Value));
+            // A count write recounts too (the walk's path): D2 unlocked by a fresh answer.
+            cache.UpdatePlayerState(acct, 7, [P("B1", true), P("B2", true), P("D1", true), P("D2", true), P("ARC1", true), P("ARC2", false)]);
+            Equal((4, 4), (cache.GetSteamCountedPair(acct, 7).Unlocked!.Value, cache.GetSteamCountedPair(acct, 7).Total!.Value));
+            await Task.CompletedTask;
+        });
+
+        // ---- The row ----
+        var row = new GameItemViewModel(new OwnedGame(7, "Brotato", 10, null));
+        row.SetCounts(4, 6);
+        True(!row.IsCompleted);
+        Equal("🏆 4 / 6", row.AchievementText);
+        row.SetCounted(2, 2);
+        True(row.IsCompleted);
+        Equal("🏆 2 / 2", row.AchievementText);
+        Equal(2, row.CompletionSortBucket);
+        row.SetCounted(null, null);
+        True(!row.IsCompleted);
+
+        // ---- The pane, a real live load ----
+        const string Schema = """
+            {"game":{"availableGameStats":{"achievements":[
+              {"name":"B1","displayName":"B1","description":"d","hidden":0,"icon":"","icongray":""},
+              {"name":"B2","displayName":"B2","description":"d","hidden":0,"icon":"","icongray":""},
+              {"name":"D1","displayName":"D1","description":"d","hidden":0,"icon":"","icongray":""},
+              {"name":"D2","displayName":"D2","description":"d","hidden":0,"icon":"","icongray":""},
+              {"name":"ARC1","displayName":"ARC1","description":"d","hidden":0,"icon":"","icongray":""},
+              {"name":"ARC2","displayName":"ARC2","description":"d","hidden":0,"icon":"","icongray":""}]}}}
+            """;
+        const string Player = """
+            {"playerstats":{"success":true,"achievements":[
+              {"apiname":"B1","achieved":1,"unlocktime":1700000000},
+              {"apiname":"B2","achieved":0,"unlocktime":0},
+              {"apiname":"D1","achieved":1,"unlocktime":1700000000},
+              {"apiname":"D2","achieved":0,"unlocktime":0},
+              {"apiname":"ARC1","achieved":1,"unlocktime":1700000000},
+              {"apiname":"ARC2","achieved":0,"unlocktime":0}]}}
+            """;
+        static string Route(string path) =>
+            path.Contains("GetSchemaForGame", StringComparison.OrdinalIgnoreCase) ? Schema
+            : path.Contains("GetPlayerAchievements", StringComparison.OrdinalIgnoreCase) ? Player
+            : path.Contains("GetGameAchievements", StringComparison.OrdinalIgnoreCase) ? Keyless
+            : "{}";
+
+        // With Steam's verdict: the DLC set not owned.
+        await WithCacheAsync(async cache =>
+        {
+            const string account = "76561190000000000";
+            cache.UpsertOwnedGames(account, [new OwnedGame(1942280, "Brotato", 90, null)]);
+            var main = new MainViewModel();
+            var celebrations = new List<string>();
+            main.UnlockToastPresenter = (_, _, celebration) => celebrations.Add(celebration);
+            main.ConfigureSteamForChecks(new AppSettings { SteamId64 = account }, cache,
+                new Core.Steam.SteamWebApiClient(new HttpClient(new PathRoutedJsonHandler(Route)), "key"));
+            main.SteamSetProgressFetcher = static (_, _) =>
+                Task.FromResult<IReadOnlyList<SteamSetProgress>?>([new SteamSetProgress(0, true, 1, false)]);
+            var game = new GameItemViewModel(new OwnedGame(1942280, "Brotato", 90, null));
+            main.Games.Add(game);
+            main.SelectedGame = game;
+            await WaitForConditionAsync(() => !main.IsBusy && main.TotalCount == 2, "the live load (counted)");
+            Equal(1, main.UnlockedCount);
+            AchievementItemViewModel Item(string api) => main.Achievements.Single(a => a.ApiName == api);
+            Equal(MainViewModel.ArchivedGroupLabel, Item("ARC1").ContentGroupName);
+            True(Item("ARC1").ContentGroupRank > Item("D1").ContentGroupRank);   // Archived last
+            True(Item("ARC2").IsHiddenArchived);
+            var shown = main.AchievementsView.Cast<AchievementItemViewModel>().Select(a => a.ApiName).ToList();
+            True(!shown.Contains("ARC2") && shown.Contains("ARC1"));
+            True(Item("D1").IsInUnownedSet && !Item("D1").CountsTowardCompletion);
+            Equal(MainViewModel.UnownedSetSummary, main.GroupSummary("Abyssal Terrors").Text);
+            Equal(MainViewModel.ArchivedSetSummary(1), main.GroupSummary(MainViewModel.ArchivedGroupLabel).Text);
+            True(main.SteamCountToolTip is null);
+            // The row takes the stored counted pair (raw stays every listed row).
+            Equal(1, game.CountedUnlocked);
+            Equal(2, game.CountedTotal);
+            Equal(3, game.AchievementUnlocked);
+            Equal(6, game.AchievementTotal);
+
+            // The last COUNTED achievement completes the game by Steam's rule: the 100% toast.
+            main.OnProvisionalUnlock(new UnlockedAchievement(1942280,
+                new AchievementDef("B2", "B2", "d", false, "", ""), DateTimeOffset.Now));
+            True(celebrations.Count == 1 && celebrations[0].Contains("100%", StringComparison.Ordinal));
+            await main.DisposeAsync();
+        });
+
+        // Without a verdict (private profile or local mode): DLC sets count, and the header says so.
+        await WithCacheAsync(async cache =>
+        {
+            var main = new MainViewModel();
+            main.UnlockToastPresenter = static (_, _, _) => { };
+            main.ConfigureSteamForChecks(new AppSettings { SteamId64 = "76561190000000000" }, cache,
+                new Core.Steam.SteamWebApiClient(new HttpClient(new PathRoutedJsonHandler(Route)), "key"));
+            main.SteamSetProgressFetcher = static (_, _) => Task.FromResult<IReadOnlyList<SteamSetProgress>?>(null);
+            var game = new GameItemViewModel(new OwnedGame(1942280, "Brotato", 90, null));
+            main.Games.Add(game);
+            main.SelectedGame = game;
+            await WaitForConditionAsync(() => !main.IsBusy && main.TotalCount == 4, "the live load (no verdict)");
+            True(!main.Achievements.Single(a => a.ApiName == "D1").IsInUnownedSet);
+            Equal(MainViewModel.SteamVerdictMissingToolTip, main.SteamCountToolTip);
+            await main.DisposeAsync();
+        });
+
+        // The launch-time set check: reads candidates, applies the counted pair to rows, notes once.
+        await WithCacheAsync(async cache =>
+        {
+            const string account = "76561190000000000";
+            cache.UpsertOwnedGames(account, [new OwnedGame(1942280, "Brotato", 90, null)]);
+            cache.UpdatePlayerState(account, 1942280,
+                [P("B1", true), P("B2", false), P("D1", true), P("D2", false), P("ARC1", true), P("ARC2", false)]);
+            True(cache.GetSteamSetCheckCandidates(account).SequenceEqual([1942280u]));
+            var main = new MainViewModel();
+            main.ConfigureSteamForChecks(new AppSettings { SteamId64 = account }, cache,
+                new Core.Steam.SteamWebApiClient(new HttpClient(new PathRoutedJsonHandler(Route)), "key"));
+            main.SteamSetProgressFetcher = static (_, _) =>
+                Task.FromResult<IReadOnlyList<SteamSetProgress>?>([new SteamSetProgress(0, true, 1, false)]);
+            main.SteamSetCheckSpacing = TimeSpan.Zero;
+            var game = new GameItemViewModel(new OwnedGame(1942280, "Brotato", 90, null));
+            game.SetCounts(3, 6);
+            main.Games.Add(game);
+            main.StartSteamSetCheck();
+            await main.LastSteamSetCheck!;
+            await WaitForConditionAsync(() => game.CountedTotal == 2, "the check's row update");
+            True(game.IsCompleted is false);
+            Equal(0, cache.GetSteamSetCheckCandidates(account).Count); // read: not asked again until played
             await main.DisposeAsync();
         });
     });
@@ -20013,7 +20220,7 @@ internal static partial class Program
         // 0.54.52: the Xbox pane's header command reaches its own sorter; PlayStation's stays Sony's.
         True(xbox.Contains("private Task SortDlcGroups(string? groupHeader) => SortDlcAsync(SelectedGame, groupHeader, automatic: false);", StringComparison.Ordinal));
         True(psn.Contains("private void SortDlcGroups(string? groupHeader)", StringComparison.Ordinal));
-        Equal(24, CacheDb.CurrentSchemaVersion);
+        Equal(25, CacheDb.CurrentSchemaVersion);
         return Task.CompletedTask;
     }
 
@@ -20339,7 +20546,7 @@ internal static partial class Program
             True(!cache.HasPendingXboxSortOffer(xuid, title));
             True(!cache.SettleXboxSortOffers(xuid, title));
             // The Steam side still reads and writes through the same core.
-            Equal(24, CacheDb.CurrentSchemaVersion);
+            Equal(25, CacheDb.CurrentSchemaVersion);
             return Task.CompletedTask;
         }
         finally
@@ -23374,7 +23581,7 @@ internal static partial class Program
             True(unplayed.EarnedCount == 0 && unplayed.LastUpdated is null);
 
             // Schema v21: a fresh cache has the seven tables; a v20 cache gains them and keeps its rows.
-            Equal(24, CacheDb.CurrentSchemaVersion);
+            Equal(25, CacheDb.CurrentSchemaVersion);
             string[] tables = ["rpcs3_games", "rpcs3_trophy_defs", "rpcs3_player_trophies", "rpcs3_unlock_history",
                 "rpcs3_pinned_trophies", "rpcs3_trophy_groups", "rpcs3_trophy_flags"];
             var path = Path.Combine(dir, "cache.db");
@@ -25240,7 +25447,7 @@ internal static partial class Program
     // the third save); GetXboxBaseGameGroup ordering by group_id instead of ordinal.
     private static Task CheckXboxGroupStorageAsync() => WithCacheAsync(cache =>
     {
-        Equal(24, CacheDb.CurrentSchemaVersion);
+        Equal(25, CacheDb.CurrentSchemaVersion);
         const string Xuid = "555";
         var at = new DateTimeOffset(2026, 9, 24, 19, 0, 0, TimeSpan.Zero);
         True(cache.TryGetXboxGroupFetch(Xuid, "t1") is null);

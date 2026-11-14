@@ -267,6 +267,18 @@ public sealed class SteamAchievementProvider : IAchievementProvider
     public Task<SteamSetSchema?> GetAchievementSetsAsync(uint appId, CancellationToken ct = default) =>
         SteamAchievementSetParser.FetchAsync(_client.Http, appId, ct);
 
+    /// <summary>
+    /// Steam's per-set verdict for this player (0.55.104), from the community achievements page
+    /// the counters already come from. Null when it cannot be read: local mode (the page sits
+    /// behind the privacy wall), a private profile, a failure, or a page with no set block.
+    /// </summary>
+    public async Task<IReadOnlyList<SteamSetProgress>?> GetSetProgressAsync(uint appId, CancellationToken ct = default)
+    {
+        if (LocalMode) return null;
+        var page = await CommunityProgress.FetchAsync(_client.Http, _steamId64, appId, ct).ConfigureAwait(false);
+        return page.Sets;
+    }
+
     public async Task<IReadOnlyDictionary<string, string>> GetHiddenAchievementDetailsAsync(
         uint appId, CancellationToken ct = default)
     {

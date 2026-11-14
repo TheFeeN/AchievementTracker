@@ -65,6 +65,23 @@ public partial class AchievementItemViewModel : ObservableObject
     public int ContentGroupRank { get; init; }
 
     /// <summary>
+    /// 0.55.104 ("counts follow Steam", Steam only; true everywhere else): whether this row
+    /// counts toward the game's completion by Steam's rule. False for an archived achievement
+    /// and for one in a set the player cannot earn (DLC they do not own).
+    /// </summary>
+    public bool CountsTowardCompletion { get; init; } = true;
+
+    /// <summary>0.55.104: Steam has archived this achievement (owner decision: an earned one is
+    /// listed under "Archived", a never-earned one is not shown).</summary>
+    public bool IsArchived { get; init; }
+
+    /// <summary>An archived achievement the player never earned: Steam hides it, so does the list.</summary>
+    public bool IsHiddenArchived => IsArchived && !Unlocked;
+
+    /// <summary>0.55.104: the row is in a Steam set the player cannot earn (unowned DLC); dimmed.</summary>
+    public bool IsInUnownedSet { get; init; }
+
+    /// <summary>
     /// The row's place in its game's OWN list (0.55.14, RPCS3 only; 0 everywhere else, where
     /// it is never a sort key). PS3 trophies have no rarity and no progress, so nothing else
     /// separates two locked rows, and the owner's pick (21 September 2026) was the game's order.

@@ -68,9 +68,9 @@ public static partial class CommunityProgress
         try
         {
             var pageData = PageDataRegex().Match(html);
-            return pageData.Success
-                ? new CommunityProgressData(ParsePageData(pageData.Groups[1].Value, appId), NoCounters)
-                : new CommunityProgressData(NoCounters, ParseLegacyRows(html));
+            if (!pageData.Success) return new CommunityProgressData(NoCounters, ParseLegacyRows(html));
+            var (counters, sets) = ParsePageData(pageData.Groups[1].Value, appId);
+            return new CommunityProgressData(counters, NoCounters) { Sets = sets };
         }
         catch (Exception)
         {
@@ -78,14 +78,14 @@ public static partial class CommunityProgress
         }
     }
 
-    private static IReadOnlyDictionary<string, (double Current, double Target)> ParsePageData(
-        string json, uint appId)
+    private static (IReadOnlyDictionary<string, (double Current, double Target)> Counters,
+        IReadOnlyList<SteamSetProgress>? Sets) ParsePageData(string json, uint appId)
     {
         using var page = JsonDocument.Parse(json);
         if (!page.RootElement.TryGetProperty("renderContext", out var context) ||
             !context.TryGetProperty("queryData", out var queryData))
         {
-            return NoCounters;
+            return (NoCounters, null);
         }
 
         // The page's query cache is itself serialised JSON inside a string (observed
@@ -96,7 +96,7 @@ public static partial class CommunityProgress
         if (!cache.RootElement.TryGetProperty("queries", out var queries) ||
             queries.ValueKind != JsonValueKind.Array)
         {
-            return NoCounters;
+            return (NoCounters, null);
         }
 
         // Queries are keyed like ["achievements", <appid>, "schema"] and
@@ -122,7 +122,10 @@ public static partial class CommunityProgress
                 case "user_achievements": player = data; break;
             }
         }
-        if (schema is null || player is null) return NoCounters;
+        if (player is null) return (NoCounters, null);
+        // 0.55.104: Steam's per-set verdict for this player, from the same page.
+        var sets = ParseSetProgress(player.Value);
+        if (schema is null) return (NoCounters, sets);
 
         // Internal key → (API name, target). The schema nests its rows inside their sets.
         var byKey = new Dictionary<long, (string ApiName, double Target)>();
@@ -152,7 +155,7 @@ public static partial class CommunityProgress
 
         var result = new Dictionary<string, (double Current, double Target)>(StringComparer.OrdinalIgnoreCase);
         if (!player.Value.TryGetProperty("achievements", out var mine) || mine.ValueKind != JsonValueKind.Object)
-            return result;
+            return (result, sets);
         foreach (var entry in mine.EnumerateObject())
         {
             var value = entry.Value;
@@ -166,6 +169,38 @@ public static partial class CommunityProgress
             {
                 result[def.ApiName] = (current, def.Target);
             }
+        }
+        return (result, sets);
+    }
+
+    /// <summary>
+    /// The player's per-set verdict (observed 14 November 2026 on a real profile): the
+    /// <c>user_achievements</c> data's <c>groups</c>, an object keyed by group id, each
+    /// <c>{groupid, is_achievable, completed_achievements, is_completed}</c>. Brotato listed its
+    /// unowned DLC set with <c>is_achievable: false</c>; Call of Duty listed only its base set,
+    /// so a set ABSENT from this list is one the player cannot earn (the caller applies that).
+    /// Null when the page carries no such block: nothing is known.
+    /// </summary>
+    private static IReadOnlyList<SteamSetProgress>? ParseSetProgress(JsonElement player)
+    {
+        if (!player.TryGetProperty("groups", out var groups)) return null;
+        var items = groups.ValueKind switch
+        {
+            JsonValueKind.Object => groups.EnumerateObject().Select(p => p.Value).ToList(),
+            JsonValueKind.Array => groups.EnumerateArray().ToList(),
+            _ => null,
+        };
+        if (items is null) return null;
+        var result = new List<SteamSetProgress>();
+        foreach (var group in items)
+        {
+            if (!TryGetLong(group, "groupid", out var id) || result.Any(s => s.GroupId == id)) continue;
+            TryGetLong(group, "completed_achievements", out var completed);
+            result.Add(new SteamSetProgress(
+                (int)id,
+                group.TryGetProperty("is_achievable", out var a) && a.ValueKind == JsonValueKind.True,
+                (int)Math.Max(0, completed),
+                group.TryGetProperty("is_completed", out var c) && c.ValueKind == JsonValueKind.True));
         }
         return result;
     }
@@ -233,5 +268,12 @@ public sealed record CommunityProgressData(
     public static CommunityProgressData Empty { get; } = new(
         new Dictionary<string, (double, double)>(), new Dictionary<string, (double, double)>());
 
+    /// <summary>True when there are no counters (the per-set verdict is separate).</summary>
     public bool IsEmpty => ByApiName.Count == 0 && ByDisplayName.Count == 0;
+
+    /// <summary>0.55.104: Steam's per-set verdict for the player, or null when the page gave none.</summary>
+    public IReadOnlyList<SteamSetProgress>? Sets { get; init; }
 }
+
+/// <summary>Steam's verdict on one achievement set for one player (the community page).</summary>
+public sealed record SteamSetProgress(int GroupId, bool Achievable, int Completed, bool IsComplete);

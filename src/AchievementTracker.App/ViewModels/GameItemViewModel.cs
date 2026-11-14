@@ -66,6 +66,31 @@ public partial class GameItemViewModel : ObservableObject
     [ObservableProperty]
     private int? achievementTotal;
 
+    /// <summary>0.55.104 ("counts follow Steam"): the achievements Steam counts that are
+    /// unlocked; null = no set data, the raw pair is shown.</summary>
+    [ObservableProperty]
+    private int? countedUnlocked;
+
+    /// <summary>0.55.104: how many achievements Steam counts (archived and unowned-DLC ones
+    /// left out); null = no set data.</summary>
+    [ObservableProperty]
+    private int? countedTotal;
+
+    /// <summary>The unlocked figure the row shows and judges completion by.</summary>
+    public int? ShownUnlocked => UsesCounted ? CountedUnlocked : AchievementUnlocked;
+
+    /// <summary>The total the row shows and judges completion by.</summary>
+    public int? ShownTotal => UsesCounted ? CountedTotal : AchievementTotal;
+
+    private bool UsesCounted => CountedTotal is > 0 && CountedUnlocked is not null && AchievementUnlocked is not null;
+
+    /// <summary>Sets the counted pair from storage (both null clears it).</summary>
+    public void SetCounted(int? unlocked, int? total)
+    {
+        CountedUnlocked = unlocked;
+        CountedTotal = total;
+    }
+
     [ObservableProperty]
     private int unreadUnlockCount;
 
@@ -88,12 +113,14 @@ public partial class GameItemViewModel : ObservableObject
         // this PC, and unlocks may live on another device. "?" over a fabricated 0.
         _ when AchievementUnlocked is null =>
             $"🏆 ? / {AchievementTotal} · not tracked on this PC yet",
-        _ => $"🏆 {AchievementUnlocked ?? 0} / {AchievementTotal}" + EffectivelyComplete.Suffix(
-            AchievementUnlocked ?? 0, AchievementTotal.Value, UnobtainableLockedCount),
+        _ => $"🏆 {ShownUnlocked ?? 0} / {ShownTotal}" + EffectivelyComplete.Suffix(
+            ShownUnlocked ?? 0, ShownTotal ?? 0, UnobtainableLockedCount),
     };
 
     /// <summary>Every achievement unlocked — the game is 100% completed.</summary>
-    public bool IsCompleted => AchievementTotal is > 0 && AchievementUnlocked == AchievementTotal;
+    /// <remarks>0.55.104: by Steam's rule (owner decision "Complete, like Steam"): every counted
+    /// achievement, so archived and unowned-DLC achievements left locked do not stop it.</remarks>
+    public bool IsCompleted => ShownTotal is > 0 && ShownUnlocked >= ShownTotal;
 
     /// <summary>The game has no achievement support at all (e.g. R.E.P.O).</summary>
     public bool HasNoAchievements => AchievementTotal == 0;
@@ -107,14 +134,14 @@ public partial class GameItemViewModel : ObservableObject
     /// A known total with an UNKNOWN unlocked count (local mode's schema-only state) is
     /// bucket 1: ranking it as 0% progress would be a claim, not a fact.</summary>
     public int CompletionSortBucket =>
-        IsCompleted ? 2 : AchievementTotal is > 0 && AchievementUnlocked is not null ? 0 : 1;
+        IsCompleted ? 2 : ShownTotal is > 0 && ShownUnlocked is not null ? 0 : 1;
 
-    public int CompletionRemaining => AchievementTotal is int total and > 0 && AchievementUnlocked is not null
-        ? Math.Max(0, total - AchievementUnlocked.Value)
+    public int CompletionRemaining => ShownTotal is int total and > 0 && ShownUnlocked is not null
+        ? Math.Max(0, total - ShownUnlocked.Value)
         : int.MaxValue;
 
-    public double CompletionFraction => AchievementTotal is int t and > 0 && AchievementUnlocked is not null
-        ? (double)AchievementUnlocked.Value / t
+    public double CompletionFraction => ShownTotal is int t and > 0 && ShownUnlocked is not null
+        ? (double)ShownUnlocked.Value / t
         : -1;
 
     public void SetCounts(int unlocked, int total)
@@ -158,6 +185,10 @@ public partial class GameItemViewModel : ObservableObject
 
     partial void OnAchievementTotalChanged(int? value) => RaiseDerived();
 
+    partial void OnCountedUnlockedChanged(int? value) => RaiseDerived();
+
+    partial void OnCountedTotalChanged(int? value) => RaiseDerived();
+
     partial void OnUnreadUnlockCountChanged(int value)
     {
         OnPropertyChanged(nameof(HasUnreadUnlocks));
@@ -169,6 +200,8 @@ public partial class GameItemViewModel : ObservableObject
 
     private void RaiseDerived()
     {
+        OnPropertyChanged(nameof(ShownUnlocked));
+        OnPropertyChanged(nameof(ShownTotal));
         OnPropertyChanged(nameof(AchievementText));
         OnPropertyChanged(nameof(IsCompleted));
         OnPropertyChanged(nameof(HasNoAchievements));

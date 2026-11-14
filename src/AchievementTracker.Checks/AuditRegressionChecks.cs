@@ -5349,7 +5349,9 @@ internal static partial class Program
                  StringComparison.Ordinal) ||
              mainVm.Contains("if (result.IsLive)\r\n            {\r\n                MarkSteamAccountRefreshed();",
                  StringComparison.Ordinal));
-        True(mainVm.Contains("if (result.IsLive) StartLibrarySync();", StringComparison.Ordinal));
+        // 0.55.104: the live-gated block also starts the set check; the gate is what is pinned.
+        True(mainVm.Contains("if (result.IsLive)\n            {\n                StartLibrarySync();", StringComparison.Ordinal) ||
+             mainVm.Contains("if (result.IsLive)\r\n            {\r\n                StartLibrarySync();", StringComparison.Ordinal));
     }
 
     private static async Task CheckSteamFallbackProvenanceAsync()

@@ -346,7 +346,10 @@
                                         <TextBlock Text="{Binding SelectedGame.Name}" FontSize="20" FontWeight="Bold"
                                                    Foreground="{DynamicResource TextPrimary}" TextTrimming="CharacterEllipsis" />
                                         <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
-                                            <TextBlock Foreground="{DynamicResource TextMuted}" VerticalAlignment="Center">
+                                            <!-- 0.55.104: on a Steam set game whose page can't be read, the
+                                                 tooltip says DLC sets still count (owner decision). -->
+                                            <TextBlock Foreground="{DynamicResource TextMuted}" VerticalAlignment="Center"
+                                                       ToolTip="{Binding SteamCountToolTip}">
                                                 <Run Text="{Binding UnlockedCount, Mode=OneWay}" />
                                                 <Run Text="/" />
                                                 <Run Text="{Binding TotalCount, Mode=OneWay}" />
