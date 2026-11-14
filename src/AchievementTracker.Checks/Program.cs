@@ -560,6 +560,7 @@ internal static partial class Program
             ("A first-ever Xbox title joins the library from its first achievement snapshot", CheckXboxUnlistedTitleJoinsLibraryAsync),
             ("The recap card's Xbox generation comes from the device presence reported", CheckXboxCardGenerationLabelAsync),
             ("A recap stored under a presence id finds its library row by name", CheckXboxCardFallsBackToRowByNameAsync),
+            ("An Xbox 360 row shows its catalogue cover with the old tile as the fallback, on the row and the card; other rows keep their icon", CheckXbox360CoverArtAsync),
             ("A first-ever Xbox title's session baseline is its first snapshot, not a later sync", CheckXboxUnlistedTitleSessionBaselineAsync),
             ("A session keyed by a presence id is re-keyed to its trophy row, not ended", CheckSessionRecorderRekeyAsync),
             ("A first-ever PlayStation title keeps one session once the activity poll lists it", CheckPsnUnlistedTitleRekeysSessionAsync),
@@ -18190,6 +18191,91 @@ internal static partial class Program
         Equal(2, vm.Xbox.Games.Count);
         var ambiguous = vm.BuildSessionCardForChecks(Stored("x360-zuma", "Zuma"));
         Equal(0, ambiguous.Lifetime.Total);
+    });
+
+    // 0.55.100 (owner decision 14 November 2026, "Catalogue covers"): title history gives a 360
+    // title only its old dashboard tile; the row and the card show the 360 marketplace cover
+    // instead, the tile kept as the fallback. Deliberate breaks, one at a time: CoverFor ignoring
+    // the tile test (a store-art 360 row is replaced); the publisher-letter test dropped (a modern
+    // id with a tile asks the 360 catalogue); the row template binding IconUrl alone (the realised
+    // image shows the tile); the card handed IconUrl (the card leg).
+    private static Task CheckXbox360CoverArtAsync() => RunOnStaAsync(() =>
+    {
+        const string Tile = "http://images-eds.xboxlive.com/image?url=S35PkG";
+        const string Store = "http://store-images.s-microsoft.com/image/apps.1.2";
+        const string FifaCover =
+            "https://download-ssl.xbox.com/content/images/66acd000-77fe-1000-9115-d802454107e6/1033/boxartlg.jpg";
+
+        // The rule: a legacy tile on a 360-shaped id (publisher letters "EA" = 0x4541).
+        Equal(FifaCover, Xbox360Art.CoverFor("1161889766", Tile));
+        Equal(FifaCover, Xbox360Art.CoverFor("1161889766", "https://images-eds-ssl.xboxlive.com/image?url=x"));
+        True(Xbox360Art.CoverFor("1161889766", Store) is null);   // store art already shown
+        True(Xbox360Art.CoverFor("1161889766", null) is null);    // artless: the backfill's job
+        True(Xbox360Art.CoverFor("1611681745", Tile) is null);    // 0x60.. is not a publisher code
+        True(Xbox360Art.CoverFor("not-a-number", Tile) is null);
+        True(Xbox360Art.IsXbox360TitleId("1480657248", out _));   // "XA", an Arcade title
+        // The cover passes the image policy unchanged: an allowed https host, no remap.
+        Equal(FifaCover, IconUrlPolicy.TryCreateDisplayUri(FifaCover)!.AbsoluteUri);
+        True(IconUrlPolicy.TryCreateDisplayUri(
+            "https://download.xbox.com/content/images/66acd000-77fe-1000-9115-d802454107e6/1033/boxartlg.jpg") is null);
+
+        // The row: ArtUrl is the cover, ArtFallbackUrl the tile, IconUrl stays the stored value,
+        // and an icon arriving later re-announces both.
+        var fifa = new XboxGameItemViewModel(new XboxGame("1161889766", "2006 FIFA World Cup", Tile, null, 5, 5, 1000, 1000));
+        Equal(FifaCover, fifa.ArtUrl);
+        Equal(Tile, fifa.ArtFallbackUrl);
+        Equal(Tile, fifa.IconUrl);
+        var modern = new XboxGameItemViewModel(new XboxGame("1234", "Modern", null, null, 1, 2, 10, 20));
+        var raised = new List<string?>();
+        modern.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+        modern.IconUrl = Store;
+        Equal(Store, modern.ArtUrl);
+        True(modern.ArtFallbackUrl is null);
+        True(raised.Contains(nameof(XboxGameItemViewModel.ArtUrl)) && raised.Contains(nameof(XboxGameItemViewModel.ArtFallbackUrl)));
+
+        // The shared row template, realised: the Xbox 360 row's image asks for the cover with the
+        // tile as its fallback; a Steam row (no ArtUrl) still shows its own icon, no fallback.
+        var dict = LoadAppResourceDictionary();
+        SafeRemoteImage Realise(object row)
+        {
+            var presenter = new System.Windows.Controls.ContentPresenter
+            {
+                ContentTemplate = (System.Windows.DataTemplate)dict["GameRowTemplate"],
+                Content = row,
+            };
+            var host = new System.Windows.Controls.Grid { Width = 400, Height = 60, Resources = dict };
+            host.Children.Add(presenter);
+            host.Measure(new System.Windows.Size(400, 60));
+            host.Arrange(new System.Windows.Rect(0, 0, 400, 60));
+            host.UpdateLayout();
+            var pending = new Queue<System.Windows.DependencyObject>([presenter]);
+            while (pending.Count > 0)
+            {
+                var node = pending.Dequeue();
+                if (node is SafeRemoteImage image) return image;
+                for (var i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(node); i++)
+                    pending.Enqueue(System.Windows.Media.VisualTreeHelper.GetChild(node, i));
+            }
+            throw new InvalidOperationException("The game row template realised no image.");
+        }
+        var xboxImage = Realise(fifa);
+        Equal(FifaCover, xboxImage.Url);
+        Equal(Tile, xboxImage.FallbackUrl);
+        var steam = new GameItemViewModel(new OwnedGame(620, "Portal 2", 0, "abc"));
+        var steamImage = Realise(steam);
+        Equal(steam.IconUrl, steamImage.Url);
+        True(steamImage.FallbackUrl is null);
+
+        // The card: the cover first, the tile the last resort.
+        var vm = new MainViewModel();
+        vm.NowPlayingToastPresenter = static (_, _, _, _) => { };
+        vm.Xbox.NowPlayingToastPresenter = static (_, _, _, _) => { };
+        vm.Xbox.Games.Add(fifa);
+        var card = vm.BuildSessionCardForChecks(new SessionRecap("Xbox", "2006 FIFA World Cup",
+            DateTimeOffset.FromUnixTimeSeconds(1_794_680_000), DateTimeOffset.FromUnixTimeSeconds(1_794_685_000),
+            UnlocksEarned: 1, ScoreEarned: 250, CompletionBefore: 80, CompletionAfter: 100) { GameKey = "1161889766" });
+        Equal(FifaCover, card.ArtUrl);
+        Equal(Tile, card.ArtLastResortUrl);
     });
 
     private static Task CheckXboxCardGenerationLabelAsync() => RunOnStaAsync(() =>

@@ -3484,7 +3484,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                         LastUnlockAt = span?.LastAt,
                         UnlockStampsComplete = span?.StampsComplete ?? false,
                     },
-                    xboxRow?.IconUrl, null, null,
+                    // 0.55.100: a 360 title's catalogue cover in place of its old dashboard tile,
+                    // the tile kept as the last resort if the cover does not load.
+                    xboxRow?.ArtUrl, null, xboxRow?.ArtFallbackUrl,
                     // The one platform that can under-report a total, and the whole reason
                     // the ring can be withheld. A row we cannot find claims nothing either way.
                     CompletionIsLowerBound: xboxRow is { DefinitionsComplete: false },

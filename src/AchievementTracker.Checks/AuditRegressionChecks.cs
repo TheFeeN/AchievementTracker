@@ -730,7 +730,10 @@ internal static partial class Program
             FindRepositoryRoot(), "src", "AchievementTracker.Core", "Services", "SafeImageDownloader.cs"));
         var toastXaml = File.ReadAllText(Path.Combine(appRoot, "Views", "NotificationWindow.xaml"));
         var toast = File.ReadAllText(Path.Combine(appRoot, "Views", "NotificationWindow.xaml.cs"));
-        True(appXaml.Contains("Url=\"{Binding IconUrl}\" DecodePixelWidth=\"32\"", StringComparison.Ordinal));
+        // 0.55.100: the game row binds Url through a PriorityBinding (ArtUrl, then IconUrl), so the
+        // 32px bound is pinned on that control's opening line.
+        True(appXaml.Contains("<conv:SafeRemoteImage DecodePixelWidth=\"32\"\n", StringComparison.Ordinal)
+            || appXaml.Contains("<conv:SafeRemoteImage DecodePixelWidth=\"32\"\r\n", StringComparison.Ordinal));
         True(appXaml.Contains("Url=\"{Binding DisplayIcon}\" DecodePixelWidth=\"48\"", StringComparison.Ordinal));
         True(toastXaml.Contains("<app:SafeRemoteImage", StringComparison.Ordinal));
         True(toastXaml.Contains("DecodePixelWidth=\"64\"", StringComparison.Ordinal));

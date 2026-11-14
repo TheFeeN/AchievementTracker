@@ -44,7 +44,18 @@ public partial class XboxGameItemViewModel : ObservableObject
     public string Name { get; }
     /// <summary>Observable since 0.54.32: a row discovered artless gains its catalogue image in place.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ArtUrl), nameof(ArtFallbackUrl))]
     private string? iconUrl;
+
+    /// <summary>
+    /// What the row shows (0.55.100): the 360 catalogue cover when the stored icon is the old
+    /// 360 dashboard tile, otherwise the stored icon itself. <see cref="IconUrl"/> stays the
+    /// stored value, which the artwork backfill and the toasts read.
+    /// </summary>
+    public string? ArtUrl => Xbox360Art.CoverFor(TitleId, IconUrl) ?? IconUrl;
+
+    /// <summary>The tile, shown if the cover does not load; null when no cover is in use.</summary>
+    public string? ArtFallbackUrl => Xbox360Art.CoverFor(TitleId, IconUrl) is null ? null : IconUrl;
 
     /// <summary>Unix time the title was last played (0 = unknown). Drives list order;
     /// observable so a presence-driven advance can re-sort the list in-session.</summary>

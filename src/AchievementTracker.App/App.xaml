@@ -903,8 +903,19 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <Border Width="32" Height="32" CornerRadius="4" Background="{DynamicResource BgItem}">
-                        <conv:SafeRemoteImage Url="{Binding IconUrl}" DecodePixelWidth="32"
-                                              Width="32" Height="32" Stretch="UniformToFill" />
+                        <!-- 0.55.100: an Xbox row shows ArtUrl (the 360 catalogue cover in place of
+                             the old dashboard tile) with the tile as the fallback; every other
+                             platform's row has no ArtUrl, so the priority binding falls to IconUrl. -->
+                        <conv:SafeRemoteImage DecodePixelWidth="32"
+                                              FallbackUrl="{Binding ArtFallbackUrl, FallbackValue={x:Null}}"
+                                              Width="32" Height="32" Stretch="UniformToFill">
+                            <conv:SafeRemoteImage.Url>
+                                <PriorityBinding>
+                                    <Binding Path="ArtUrl" />
+                                    <Binding Path="IconUrl" />
+                                </PriorityBinding>
+                            </conv:SafeRemoteImage.Url>
+                        </conv:SafeRemoteImage>
                     </Border>
                     <StackPanel Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center">
                         <TextBlock Text="{Binding Name}" Foreground="{DynamicResource TextPrimary}"

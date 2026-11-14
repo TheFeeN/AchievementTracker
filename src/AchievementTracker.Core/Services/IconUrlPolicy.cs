@@ -34,6 +34,8 @@ public static class IconUrlPolicy
         "media.steamcommunity.com",
         "store-images.s-microsoft.com",
         "store-images.microsoft.com",
+        // 0.55.100: the old Xbox 360 marketplace's covers (Xbox360Art), https host only.
+        "download-ssl.xbox.com",
     ];
 
     private static readonly string[] HostSuffixes =

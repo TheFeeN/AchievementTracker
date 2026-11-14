@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.99`, 14 November 2026.**
+**Latest build: `0.55.100`, 14 November 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,14 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.100`) **Xbox 360 games show their box art**
+
+  For Xbox 360 games, Xbox only supplies the small old dashboard picture, not the game's
+  cover. The game list and the recap cards now show the cover from Microsoft's old Xbox 360
+  store instead, and fall back to the old picture if a cover is not available. One known
+  mistake in Microsoft's own store: 2006 FIFA World Cup shows the FIFA 06: Road to FIFA World
+  Cup cover.
 
 - (`0.55.99`) **Xbox 360 games show their Mythic again**
 
