@@ -164,6 +164,26 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.55.99–0.55.100 — the two lines the owner approved at the 0.55.101 publish build
+        // (14 November 2026, "Add both lines").
+        new ReleaseNote(
+            "0.55.100",
+            new DateOnly(2026, 11, 14),
+            Features: [],
+            Fixes: [],
+            Improvements:
+            [
+                new NoteItem("Xbox 360 games show their box art from Microsoft's old Xbox 360 store instead of the small dashboard picture.", InTesting: true),
+            ]),
+        new ReleaseNote(
+            "0.55.99",
+            new DateOnly(2026, 11, 14),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("Xbox 360 games show their Mythic star again, and playing one no longer removes it.", InTesting: true),
+            ],
+            Improvements: []),
         // 0.55.96–0.55.97 — the two lines the owner approved at the 0.55.98 publish build
         // (16 October 2026, "Add both lines").
         new ReleaseNote(
