@@ -116,7 +116,9 @@ the whole set model (set names, DLC ids, membership, archived flags), while game
 single base group. The research also found two features of this app already broken by the same rollout, for every
 user: the community page the Steam progress counters were read from now redirects to a new page, and the hidden
 achievement feed redirects for some games. Both were fixed the same day in `0.55.97`, from the new page's own data and
-the public list. What the app should call "complete" for games that use sets is still an open design decision.
+the public list. Sets left beta for everyone on 11 November 2026. A probe with the owner's own key showed that the lists the app reads include every achievement, archived ones and every DLC set, and that Steam's new achievements page carries its own per-set verdict for the player, including which DLC sets they can earn. The app now groups a set game's list under Steam's set names (`0.55.102`) and counts what Steam counts (`0.55.104`): archived achievements and sets for DLC the player does not own no longer count, while the stored raw counts stay untouched beside a derived pair.
+
+**✅ Xbox 360 Mythic data (investigated 14 November 2026).** Xbox 360 games stopped showing the Mythic award in mid-October. A probe on the owner's own sign-in showed why: the achievements service answers 360 games with nothing at the version the app asked for (contract 6), while the previous version (contract 5) still returns their achievement groups and completion. The app now asks again at contract 5 when the first answer is empty, and an empty answer no longer erases what the app had stored (`0.55.99`). The same work found that Microsoft's old Xbox 360 store still serves game covers by title id, which replaced the small dashboard pictures 360 games used to show (`0.55.100`).
 
 ## Quality and process
 
