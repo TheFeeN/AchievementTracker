@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.101`, 14 November 2026.**
+**Latest build: `0.55.102`, 14 November 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,16 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.102`) **Steam games show Steam's own achievement sets**
+
+  Steam now lets developers split a game's achievements into named sets, such as a DLC or a
+  game mode (TF2's classes, Brotato's two DLCs). For a game that uses them, the achievement
+  list is now grouped under Steam's own set names, in Steam's order, instead of the app's
+  "Title Update" groups. The sets are read the first time you open the game each run. These
+  groups are Steam's, so they can't be renamed or sorted by hand. This build updates the
+  app's data to a new format the first time it runs, after which older builds can no longer
+  open it.
 
 - (`0.55.101`) **Housekeeping, no change in behaviour**
 

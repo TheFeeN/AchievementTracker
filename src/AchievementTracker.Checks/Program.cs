@@ -278,6 +278,8 @@ internal static partial class Program
                 CheckTitlePresenceBootstrapBoundsAndOrderAsync),
             ("A live Steam load through the view model ends with a silent status bar",
                 CheckSteamLoadStatusIsSilentThroughTheViewModelAsync),
+            ("Steam's achievement sets are read keyless, stored, and group a set game's list in Steam's order; Steam-named sets refuse rename",
+                CheckSteamAchievementSetsAsync),
             ("External image redirects are revalidated and byte-bounded", CheckSafeImageRedirectsAsync),
             ("Icon disk cache serves validated bytes and evicts oldest first", CheckIconDiskCacheAsync),
             ("Non-square icons decode sharp and centre-crop to square tiles", CheckIconTileDecodeAsync),
@@ -10624,6 +10626,128 @@ internal static partial class Program
         acks.Cancel();
     }
 
+    // 0.55.102 (owner decision 14 November 2026, layout A): Steam's achievement sets read from the
+    // keyless schema, stored (schema v24), and shown as the list's group headers in Steam's order,
+    // outranking the app's own batches; a game with no named sets keeps its batches; Steam-named
+    // sets refuse rename and sort. Deliberate breaks, one at a time: HasNamedSets always false
+    // (the pane leg stays flat); the base set ranked by its Order like the others (the order
+    // leg); the live open never reading sets (nothing stored); the rename guard removed.
+    private static Task CheckSteamAchievementSetsAsync() => RunOnDispatcherAsync(async () =>
+    {
+        const string Keyless = """
+            {"response":{"achievements":[
+              {"internal_name":"BASE_1","internal_key":101,"groupid":0,"archived":false},
+              {"internal_name":"BASE_2","internal_key":102,"groupid":0,"archived":false},
+              {"internal_name":"PRIMAL_1","internal_key":201,"groupid":2,"archived":false},
+              {"internal_name":"ABYSS_1","internal_key":301,"groupid":1,"archived":false},
+              {"internal_name":"ABYSS_OLD","internal_key":302,"groupid":1,"archived":true}],
+             "groups":[
+              {"groupid":0,"localized_name":"","dlcappid":0,"order":5,"total_achievements":2,"completion_achievements":2},
+              {"groupid":1,"localized_name":"Abyssal Terrors","dlcappid":2868390,"order":1,"total_achievements":2,"completion_achievements":1},
+              {"groupid":2,"localized_name":"Primal Dread","dlcappid":4498220,"order":2,"total_achievements":1,"completion_achievements":1}],
+             "schema_hash":"x","schema_version":1}}
+            """;
+
+        // The parser: Steam's own fields, the API name from internal_name, archived per row.
+        var parsed = SteamAchievementSetParser.Parse(Keyless)!;
+        True(parsed.HasNamedSets);
+        Equal(3, parsed.Sets.Count);
+        Equal("Abyssal Terrors", parsed.SetFor("ABYSS_1")!.Name);
+        Equal(2868390u, parsed.SetFor("ABYSS_1")!.DlcAppId);
+        True(parsed.Members["ABYSS_OLD"].Archived);
+        Equal(1, parsed.Sets.Single(s => s.GroupId == 1).Needed);
+        Equal("Base game", SteamSetSchema.Label(parsed.SetFor("BASE_1")!));
+        // A game whose developer set nothing up: one unnamed group, no named sets.
+        True(SteamAchievementSetParser.Parse("""{"response":{"achievements":[{"internal_name":"A","groupid":0}],"groups":[{"groupid":0,"localized_name":""}]}}""") is { HasNamedSets: false });
+        True(SteamAchievementSetParser.Parse("{}") is null);
+        True(SteamAchievementSetParser.Parse("<html>") is null);
+
+        await WithCacheAsync(async cache =>
+        {
+            const string account = "76561190000000000";
+            Equal(24, CacheDb.CurrentSchemaVersion);
+            // Storage round trip, replaced whole.
+            cache.SaveSteamSets(account, 9, parsed, DateTimeOffset.FromUnixTimeSeconds(1_800_000_000));
+            Equal(DateTimeOffset.FromUnixTimeSeconds(1_800_000_000), cache.GetSteamSetsFetchedAt(account, 9));
+            var stored = cache.GetSteamSets(account, 9)!;
+            Equal("Primal Dread", stored.SetFor("PRIMAL_1")!.Name);
+            True(stored.Members["ABYSS_OLD"].Archived);
+            cache.SaveSteamSets(account, 9, SteamAchievementSetParser.Parse(
+                """{"response":{"achievements":[{"internal_name":"BASE_1","groupid":0}],"groups":[{"groupid":0,"localized_name":""}]}}""")!,
+                DateTimeOffset.FromUnixTimeSeconds(1_800_000_100));
+            Equal(1, cache.GetSteamSets(account, 9)!.Members.Count);
+            True(cache.GetSteamSets(account, 10) is null);
+
+            // The pane: a real live load through the view model.
+            const string Schema = """
+                {"game":{"availableGameStats":{"achievements":[
+                  {"name":"BASE_1","displayName":"One","description":"d","hidden":0,"icon":"","icongray":""},
+                  {"name":"BASE_2","displayName":"Two","description":"d","hidden":0,"icon":"","icongray":""},
+                  {"name":"PRIMAL_1","displayName":"Fossil","description":"d","hidden":0,"icon":"","icongray":""},
+                  {"name":"ABYSS_1","displayName":"Deep Dive","description":"d","hidden":0,"icon":"","icongray":""},
+                  {"name":"ABYSS_OLD","displayName":"Old","description":"d","hidden":0,"icon":"","icongray":""}]}}}
+                """;
+            const string Player = """
+                {"playerstats":{"success":true,"achievements":[
+                  {"apiname":"BASE_1","achieved":1,"unlocktime":1700000000},
+                  {"apiname":"BASE_2","achieved":1,"unlocktime":1700000000},
+                  {"apiname":"PRIMAL_1","achieved":0,"unlocktime":0},
+                  {"apiname":"ABYSS_1","achieved":0,"unlocktime":0},
+                  {"apiname":"ABYSS_OLD","achieved":0,"unlocktime":0}]}}
+                """;
+            var keylessReads = 0;
+            string Route(string path)
+            {
+                if (path.Contains("GetSchemaForGame", StringComparison.OrdinalIgnoreCase)) return Schema;
+                if (path.Contains("GetPlayerAchievements", StringComparison.OrdinalIgnoreCase)) return Player;
+                if (!path.Contains("GetGameAchievements", StringComparison.OrdinalIgnoreCase)) return "{}";
+                Interlocked.Increment(ref keylessReads);
+                return Keyless;
+            }
+            var handler = new PathRoutedJsonHandler(Route);
+            var main = new MainViewModel();
+            main.ConfigureSteamForChecks(new AppSettings { SteamId64 = account }, cache,
+                new Core.Steam.SteamWebApiClient(new HttpClient(handler), "key"));
+            var game = new GameItemViewModel(new OwnedGame(1942280, "Brotato", 90, null));
+            main.Games.Add(game);
+            main.SelectedGame = game;
+            await WaitForConditionAsync(() => !main.IsBusy && main.TotalCount == 5, "the live load");
+            Equal(1, keylessReads);
+            True(cache.GetSteamSets(account, 1942280) is { HasNamedSets: true });
+            string Group(string api) => main.Achievements.Single(a => a.ApiName == api).ContentGroupName;
+            int Rank(string api) => main.Achievements.Single(a => a.ApiName == api).ContentGroupRank;
+            Equal("Base game", Group("BASE_1"));
+            Equal("Abyssal Terrors", Group("ABYSS_1"));
+            Equal("Primal Dread", Group("PRIMAL_1"));
+            Equal(1, main.AchievementsView.GroupDescriptions.Count);
+            // Steam's order, the base set first whatever its own order number says.
+            True(Rank("BASE_1") < Rank("ABYSS_1") && Rank("ABYSS_1") < Rank("PRIMAL_1"));
+            True(main.GroupSummary("Base game").Complete);   // the header's tick
+            True(!main.GroupSummary("Abyssal Terrors").Complete);
+
+            // Steam names these sets: no rename, no sort.
+            await main.RenameContentGroupCommand.ExecuteAsync("Abyssal Terrors");
+            Equal(MainViewModel.SteamSetsOwnNamesMessage, main.StatusMessage);
+
+            // A second open this run does not read the sets again.
+            main.SelectedGame = null;
+            main.SelectedGame = game;
+            await WaitForConditionAsync(() => !main.IsBusy && main.TotalCount == 5, "the second load");
+            Equal(1, keylessReads);
+
+            // A game with no named sets keeps the flat list.
+            cache.SaveSteamSets(account, 1942280, SteamAchievementSetParser.Parse(
+                """{"response":{"achievements":[{"internal_name":"BASE_1","groupid":0}],"groups":[{"groupid":0,"localized_name":""}]}}""")!,
+                DateTimeOffset.UtcNow);
+            main.SelectedGame = null;
+            main.SelectedGame = game;
+            await WaitForConditionAsync(() => !main.IsBusy && main.TotalCount == 5, "the flat load");
+            Equal(0, main.AchievementsView.GroupDescriptions.Count);
+            True(main.Achievements.All(a => a.ContentGroupName == ""));
+            await main.DisposeAsync();
+        });
+    });
+
     private static Task CheckSteamLoadStatusIsSilentThroughTheViewModelAsync() => RunOnDispatcherAsync(async () =>
     {
         // §6's CHK-M9 completion: the wording table is pinned and its mutation bites,
@@ -19838,7 +19962,7 @@ internal static partial class Program
         var main = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "MainViewModel.cs"));
         True(main.Contains("\"Click to sort them into a DLC group.\"", StringComparison.Ordinal));
         var offer = main.IndexOf("offerDlcSort = await Task.Run(() => seenCache.HasPendingSteamSortOffer(seenAccount, game.AppId));", StringComparison.Ordinal);
-        var fire = main.IndexOf("if (offerDlcSort) _ = SortDlcAsync(game, null, automatic: true);", StringComparison.Ordinal);
+        var fire = main.IndexOf("if (offerDlcSort && _steamSetsShownFor != game.AppId) _ = SortDlcAsync(game, null, automatic: true);", StringComparison.Ordinal);
         True(offer >= 0 && fire > offer);
         // The offer fires AFTER the live list is painted, never before.
         var livePaint = main.IndexOf("Achievements.Clear(); // replace the cached paint with the live result", StringComparison.Ordinal);
@@ -19889,7 +20013,7 @@ internal static partial class Program
         // 0.54.52: the Xbox pane's header command reaches its own sorter; PlayStation's stays Sony's.
         True(xbox.Contains("private Task SortDlcGroups(string? groupHeader) => SortDlcAsync(SelectedGame, groupHeader, automatic: false);", StringComparison.Ordinal));
         True(psn.Contains("private void SortDlcGroups(string? groupHeader)", StringComparison.Ordinal));
-        Equal(23, CacheDb.CurrentSchemaVersion);
+        Equal(24, CacheDb.CurrentSchemaVersion);
         return Task.CompletedTask;
     }
 
@@ -20215,7 +20339,7 @@ internal static partial class Program
             True(!cache.HasPendingXboxSortOffer(xuid, title));
             True(!cache.SettleXboxSortOffers(xuid, title));
             // The Steam side still reads and writes through the same core.
-            Equal(23, CacheDb.CurrentSchemaVersion);
+            Equal(24, CacheDb.CurrentSchemaVersion);
             return Task.CompletedTask;
         }
         finally
@@ -23250,7 +23374,7 @@ internal static partial class Program
             True(unplayed.EarnedCount == 0 && unplayed.LastUpdated is null);
 
             // Schema v21: a fresh cache has the seven tables; a v20 cache gains them and keeps its rows.
-            Equal(23, CacheDb.CurrentSchemaVersion);
+            Equal(24, CacheDb.CurrentSchemaVersion);
             string[] tables = ["rpcs3_games", "rpcs3_trophy_defs", "rpcs3_player_trophies", "rpcs3_unlock_history",
                 "rpcs3_pinned_trophies", "rpcs3_trophy_groups", "rpcs3_trophy_flags"];
             var path = Path.Combine(dir, "cache.db");
@@ -25116,7 +25240,7 @@ internal static partial class Program
     // the third save); GetXboxBaseGameGroup ordering by group_id instead of ordinal.
     private static Task CheckXboxGroupStorageAsync() => WithCacheAsync(cache =>
     {
-        Equal(23, CacheDb.CurrentSchemaVersion);
+        Equal(24, CacheDb.CurrentSchemaVersion);
         const string Xuid = "555";
         var at = new DateTimeOffset(2026, 9, 24, 19, 0, 0, TimeSpan.Zero);
         True(cache.TryGetXboxGroupFetch(Xuid, "t1") is null);

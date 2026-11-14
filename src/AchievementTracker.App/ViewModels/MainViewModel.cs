@@ -848,6 +848,35 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     /// </summary>
     internal DlcStoreLookup DlcStore { get; } = new();
 
+    /// <summary>
+    /// Test seam (0.55.102): a game's Steam achievement sets from the public keyless schema.
+    /// Keyless and outside the Steam budget question (Steam has none, owner rule 27 July 2026).
+    /// </summary>
+    /// <remarks>Null means the provider's own read (over the Steam client's HttpClient, so a
+    /// check's fake handler answers it and the suite never reaches Steam).</remarks>
+    internal Func<uint, CancellationToken, Task<SteamSetSchema?>>? SteamSetFetcher { get; set; }
+
+    /// <summary>Games whose sets were read this run; a live open reads them once per run.</summary>
+    private readonly HashSet<uint> _steamSetsRead = [];
+
+    /// <summary>The selected game when its list is grouped by Steam's own sets, else null.</summary>
+    private uint? _steamSetsShownFor;
+
+    /// <summary>
+    /// Reads and stores the game's Steam sets once per run, on its first live open. A failed
+    /// read stores nothing (the last good answer stays), and is not retried until the next run.
+    /// </summary>
+    private async Task RefreshSteamSetsAsync(uint appId, CancellationToken ct)
+    {
+        if (_cache is not { } cache || _settings.SteamId64 is not { } account) return;
+        if (!_steamSetsRead.Add(appId)) return;
+        var sets = SteamSetFetcher is { } fetch
+            ? await fetch(appId, ct)
+            : _provider is { } provider ? await provider.GetAchievementSetsAsync(appId, ct) : null;
+        if (sets is null) return;
+        await Task.Run(() => cache.SaveSteamSets(account, appId, sets, DateTimeOffset.UtcNow), CancellationToken.None);
+    }
+
     /// <summary>Test seam: the store's DLC list (one keyless call).</summary>
     internal Func<uint, Task<IReadOnlyList<StoreDlc>?>> StoreDlcListFetcher
     {
@@ -866,7 +895,19 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
 
     /// <summary>Header right-click: sort this group's achievements ("Base game" = the unbatched remainder).</summary>
     [RelayCommand]
-    private Task SortDlcGroups(string? groupHeader) => SortDlcAsync(SelectedGame, groupHeader, automatic: false);
+    private Task SortDlcGroups(string? groupHeader)
+    {
+        if (SelectedGame is { } game && _steamSetsShownFor == game.AppId)
+        {
+            StatusMessage = SteamSetsOwnNamesMessage;
+            return Task.CompletedTask;
+        }
+        return SortDlcAsync(SelectedGame, groupHeader, automatic: false);
+    }
+
+    /// <summary>0.55.102: why a Steam-named set offers no rename or sort.</summary>
+    internal const string SteamSetsOwnNamesMessage =
+        "Steam names this game's achievement sets itself, so they can't be renamed or sorted here.";
 
     /// <summary>Game-row right-click: sort everything in the game that has no confirmed name.</summary>
     [RelayCommand]
@@ -984,6 +1025,11 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         if (groupHeader is not { Length: > 0 } || SelectedGame is not { } game ||
             _cache is null || _settings.SteamId64 is not { } account)
             return;
+        if (_steamSetsShownFor == game.AppId)
+        {
+            StatusMessage = SteamSetsOwnNamesMessage;
+            return;
+        }
         var batches = _cache.GetSteamContentBatches(account, game.AppId);
         if (batches.Values.FirstOrDefault(b => b.DisplayLabel.Equals(
                 groupHeader, StringComparison.Ordinal)) is not { } batch)
@@ -1540,6 +1586,13 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                 // construction and retires markers only from Steam's verbatim state.
             }
             if (SelectedGame?.AppId != game.AppId) return; // user moved on while we were loading
+            // 0.55.102: Steam's achievement sets, read once per run on the first live open,
+            // before the repaint so the live list groups by them at once.
+            if (result.IsLive)
+            {
+                await RefreshSteamSetsAsync(game.AppId, operation.Token);
+                if (!operation.IsCurrent || SelectedGame?.AppId != game.AppId) return;
+            }
 
             PaintTimer.LogWhenLaidOut("Steam", snapshot.Defs.Count);   // 0.54.53: add-to-laid-out, in the log
             Achievements.Clear(); // replace the cached paint with the live result
@@ -1552,7 +1605,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             AchievementsView.Refresh();
             // The once-per-batch offer (0.54.42): the list is in, the batch is durable, the
             // sorter can now name it. Fire-and-forget; the sorter guards against stacking.
-            if (offerDlcSort) _ = SortDlcAsync(game, null, automatic: true);
+            // 0.55.102: never for a game Steam groups itself; the offer stays pending, so it
+            // returns only if the developer ever removes the sets.
+            if (offerDlcSort && _steamSetsShownFor != game.AppId) _ = SortDlcAsync(game, null, automatic: true);
 
             // Viewing a game gives us authoritative fresh counts for the list — but ONLY when
             // the fetch was LIVE. Audit round 1, verify-phase lead 4 (29 July, still open on
@@ -1711,14 +1766,23 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     {
         IReadOnlyDictionary<string, long> batchIds = new Dictionary<string, long>();
         IReadOnlyDictionary<long, ContentBatch> batches = new Dictionary<long, ContentBatch>();
+        SteamSetSchema? sets = null;
         if (_cache is not null && _settings.SteamId64 is { } account)
         {
-            batchIds = _cache.GetSteamDefBatchIds(account, snapshot.AppId);
-            if (batchIds.Count > 0)
-                batches = _cache.GetSteamContentBatches(account, snapshot.AppId);
+            // 0.55.102 (owner decision 14 November 2026, layout A): a game whose developer has
+            // named Steam achievement sets groups by Steam's own sets, which outrank the app's
+            // dated batches and hand-sorted groups — no sorting by hand, no "Title Update N".
+            sets = _cache.GetSteamSets(account, snapshot.AppId) is { HasNamedSets: true } named ? named : null;
+            if (sets is null)
+            {
+                batchIds = _cache.GetSteamDefBatchIds(account, snapshot.AppId);
+                if (batchIds.Count > 0)
+                    batches = _cache.GetSteamContentBatches(account, snapshot.AppId);
+            }
         }
-        ApplyContentGrouping(batchIds.Count > 0);
-        foreach (var item in BuildItems(snapshot, batchIds, batches))
+        _steamSetsShownFor = sets is null ? null : snapshot.AppId;
+        ApplyContentGrouping(sets is not null || batchIds.Count > 0);
+        foreach (var item in sets is null ? BuildItems(snapshot, batchIds, batches) : BuildItems(snapshot, sets))
             Achievements.Add(item);
 
         // The art auto-heal's watch list (owner-approved 9 Aug 2026, third occurrence:
@@ -1843,6 +1907,29 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         IReadOnlyDictionary<long, ContentBatch> batches)
     {
         var grouped = batchIds.Count > 0;
+        return BuildItems(snapshot, apiName => !grouped
+            ? ("", 0)
+            : (batchIds.TryGetValue(apiName, out var batchId) && batches.TryGetValue(batchId, out var batch)
+                    ? batch.DisplayLabel
+                    : "Base game",
+                // 0.54.48: the order the owner left in the sorter (v19), else creation order.
+                batchIds.TryGetValue(apiName, out var rankBatch)
+                    ? (int)Math.Min(batches.TryGetValue(rankBatch, out var ranked) ? ranked.Rank : rankBatch, int.MaxValue - 1)
+                    : 0));
+    }
+
+    /// <summary>
+    /// 0.55.102: rows grouped by Steam's own achievement sets, in Steam's order. An achievement
+    /// the stored sets do not list yet (added since they were read) sits in the base set.
+    /// </summary>
+    private IEnumerable<AchievementItemViewModel> BuildItems(GameAchievementSnapshot snapshot, SteamSetSchema sets) =>
+        BuildItems(snapshot, apiName => sets.SetFor(apiName) is { } set
+            ? (SteamSetSchema.Label(set), set.IsBase ? int.MinValue : set.Order)
+            : (SteamSetSchema.BaseLabel, int.MinValue));
+
+    private IEnumerable<AchievementItemViewModel> BuildItems(
+        GameAchievementSnapshot snapshot, Func<string, (string Name, int Rank)> groupFor)
+    {
         var pins = _cache?.GetPins(_settings.SteamId64!, snapshot.AppId) ?? new HashSet<string>();
         var flags = _cache?.GetSteamFlags(_settings.SteamId64!, snapshot.AppId);
         _hiddenDetailsByApp.TryGetValue(snapshot.AppId, out var hiddenDetails);
@@ -1877,15 +1964,8 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                     : null,
                 IsProvisional = overlaid.IsProvisional,
                 ShowHiddenName = _settings.SteamShowHiddenNames,
-                ContentGroupName = !grouped ? ""
-                    : batchIds.TryGetValue(def.ApiName, out var batchId) &&
-                      batches.TryGetValue(batchId, out var batch)
-                        ? batch.DisplayLabel
-                        : "Base game",
-                // 0.54.48: the order the owner left in the sorter (v19), else creation order.
-                ContentGroupRank = grouped && batchIds.TryGetValue(def.ApiName, out var rankBatch)
-                    ? (int)Math.Min(batches.TryGetValue(rankBatch, out var ranked) ? ranked.Rank : rankBatch, int.MaxValue - 1)
-                    : 0,
+                ContentGroupName = groupFor(def.ApiName).Name,
+                ContentGroupRank = groupFor(def.ApiName).Rank,
                 RevealedDescription = knownDescription,
                 HiddenDetailsResolver = needsHiddenDetails
                     ? row => ResolveHiddenDetailsAsync(snapshot.AppId, row)

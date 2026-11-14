@@ -29,7 +29,7 @@ internal sealed record CacheDatabaseInitialization(
 /// </summary>
 internal static class CacheDatabaseInitializer
 {
-    internal const int CurrentSchemaVersion = 23;
+    internal const int CurrentSchemaVersion = 24;
     internal const int BusyTimeoutMilliseconds = 5_000;
 
     private static readonly string[] RequiredTables =
@@ -285,6 +285,9 @@ internal static class CacheDatabaseInitializer
                     case 23:
                         AddXboxAchievementGroups(connection, transaction);
                         break;
+                    case 24:
+                        AddSteamAchievementSets(connection, transaction);
+                        break;
                     default:
                         throw new CacheDatabaseException(
                             $"No cache migration is registered for schema version {targetVersion}.");
@@ -317,6 +320,7 @@ internal static class CacheDatabaseInitializer
                     21 => "PRAGMA user_version = 21;",
                     22 => "PRAGMA user_version = 22;",
                     23 => "PRAGMA user_version = 23;",
+                    24 => "PRAGMA user_version = 24;",
                     _ => throw new CacheDatabaseException(
                         $"No cache version pragma is registered for schema version {targetVersion}."),
                 };
@@ -749,6 +753,46 @@ internal static class CacheDatabaseInitializer
         // an old batch simply has no window and is sorted by name matching alone.
         AddColumnIfMissing(connection, transaction, "steam_content_batches", "window_start", "INTEGER");
         AddColumnIfMissing(connection, transaction, "xbox_content_batches", "window_start", "INTEGER");
+    }
+
+    private static void AddSteamAchievementSets(
+        SqliteConnection connection,
+        SqliteTransaction transaction)
+    {
+        // Schema v24 (0.55.102): Steam's achievement sets (live for everyone from 11 November
+        // 2026; docs/STEAM-ACHIEVEMENT-SETS-RESEARCH.md). Per game: when the keyless schema was
+        // last read and whether the developer has named sets, the sets themselves, and each
+        // achievement's set and archived flag. Replaced whole on every successful read; a
+        // failed read writes nothing. Additive only; nothing existing is touched.
+        Execute(connection, transaction, """
+            CREATE TABLE IF NOT EXISTS steam_set_fetches(
+                account_id     TEXT NOT NULL,
+                app_id         INTEGER NOT NULL,
+                fetched_at     INTEGER NOT NULL,
+                has_named_sets INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY(account_id, app_id)
+            );
+            CREATE TABLE IF NOT EXISTS steam_achievement_sets(
+                account_id  TEXT NOT NULL,
+                app_id      INTEGER NOT NULL,
+                group_id    INTEGER NOT NULL,
+                name        TEXT NOT NULL DEFAULT '',
+                dlc_app_id  INTEGER NOT NULL DEFAULT 0,
+                ordinal     INTEGER NOT NULL DEFAULT 0,
+                archived    INTEGER NOT NULL DEFAULT 0,
+                total       INTEGER NOT NULL DEFAULT 0,
+                needed      INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY(account_id, app_id, group_id)
+            );
+            CREATE TABLE IF NOT EXISTS steam_achievement_set_members(
+                account_id TEXT NOT NULL,
+                app_id     INTEGER NOT NULL,
+                api_name   TEXT NOT NULL COLLATE NOCASE,
+                group_id   INTEGER NOT NULL,
+                archived   INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY(account_id, app_id, api_name)
+            );
+            """);
     }
 
     private static void AddXboxAchievementGroups(

@@ -259,6 +259,14 @@ public sealed class SteamAchievementProvider : IAchievementProvider
     /// nothing; the feed sits behind the same privacy wall as the player API, so local mode
     /// never calls it. Best-effort: an empty map means the caller keeps its placeholder text.
     /// </summary>
+    /// <summary>
+    /// The game's Steam achievement sets from the public keyless schema (0.55.102), over the
+    /// client's own HttpClient but never through its keyed request path: no key is sent and a
+    /// failure does not count toward the Steam outage indicator. Null on any failure.
+    /// </summary>
+    public Task<SteamSetSchema?> GetAchievementSetsAsync(uint appId, CancellationToken ct = default) =>
+        SteamAchievementSetParser.FetchAsync(_client.Http, appId, ct);
+
     public async Task<IReadOnlyDictionary<string, string>> GetHiddenAchievementDetailsAsync(
         uint appId, CancellationToken ct = default)
     {
