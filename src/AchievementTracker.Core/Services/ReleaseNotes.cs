@@ -164,6 +164,17 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.55.104 — the line the owner approved at the 0.55.105 publish build
+        // (14 November 2026, "Add the line").
+        new ReleaseNote(
+            "0.55.104",
+            new DateOnly(2026, 11, 14),
+            Features: [],
+            Fixes: [],
+            Improvements:
+            [
+                new NoteItem("Steam games with achievement sets count what Steam counts: archived achievements and DLC you don't own no longer count.", InTesting: true),
+            ]),
         // 0.55.102 — the line the owner approved at the 0.55.103 publish build
         // (14 November 2026, "Add the line").
         new ReleaseNote(
