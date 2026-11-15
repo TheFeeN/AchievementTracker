@@ -165,12 +165,21 @@ public static class DataBackup
             // within one directory. That is as small as the "mixed set" window can be made
             // without a filesystem transaction, and it is no longer where decompression
             // failures land.
+            // Code review STO-23 (easy item 42, 15 November 2026): a retry after a part-way failure
+            // used to copy the ALREADY-RESTORED file over that entry's .pre-restore, the only copy
+            // of the owner's original. The marker lists the entries an earlier attempt swapped;
+            // their safety copies are left alone.
+            var marker = staged + SwappedMarkerSuffix;
+            var swappedBefore = File.Exists(marker)
+                ? new HashSet<string>(File.ReadAllLines(marker), StringComparer.OrdinalIgnoreCase)
+                : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var (entryName, livePath, temp) in pending)
             {
-                if (File.Exists(livePath))
+                if (File.Exists(livePath) && !swappedBefore.Contains(entryName))
                     File.Copy(livePath, livePath + ".pre-restore", overwrite: true);
                 File.Move(temp, livePath, overwrite: true);
                 restored.Add(entryName);
+                File.AppendAllText(marker, entryName + Environment.NewLine);
 
                 // Deleted the INSTANT the database is replaced, not after the loop. A stale WAL
                 // beside a new cache.db is the corruption this cleanup exists to prevent, and
@@ -181,6 +190,7 @@ public static class DataBackup
             }
 
             File.Delete(staged);
+            File.Delete(staged + SwappedMarkerSuffix);
             return $"Backup restored ({string.Join(", ", restored)}). The replaced files were kept as *.pre-restore copies.";
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
@@ -194,6 +204,9 @@ public static class DataBackup
                 : $"The backup restore failed part-way ({ex.Message}). {string.Join(", ", restored)} was replaced and the previous files were kept as *.pre-restore copies. The backup is still staged and will try again next time you start.";
         }
     }
+
+    /// <summary>STO-23: beside the staged archive, the entries an attempt has swapped in.</summary>
+    private const string SwappedMarkerSuffix = ".swapped";
 
     /// <summary>Suffix for a decompressed entry awaiting its swap into place.</summary>
     private const string StagedEntrySuffix = ".restore-staged";

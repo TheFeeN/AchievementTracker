@@ -3551,6 +3551,24 @@ internal static partial class Program
             // No decompressed leftovers survive either pass.
             True(!File.Exists(AppPaths.SettingsPath + ".restore-staged"));
             True(!File.Exists(AppPaths.CacheDbPath + ".restore-staged"));
+
+            // STO-23 (0.55.120): a failure part-way through the SWAP (the live cache.db locked, so
+            // the settings are already across) and a retry: the retry must not copy the restored
+            // settings over their .pre-restore, the only copy of the owner's original.
+            await File.WriteAllTextAsync(AppPaths.SettingsPath, "{\"era\":\"newer\"}");
+            DataBackup.StageRestore(zip);
+            string? partWay;
+            using (new FileStream(AppPaths.CacheDbPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                partWay = DataBackup.ApplyStagedRestoreIfPresent();
+            }
+            True(partWay is not null && partWay.Contains("failed part-way", StringComparison.Ordinal));
+            Equal("{\"era\":\"old\"}", await File.ReadAllTextAsync(AppPaths.SettingsPath));
+            Equal("{\"era\":\"newer\"}", await File.ReadAllTextAsync(AppPaths.SettingsPath + ".pre-restore"));
+            var retried = DataBackup.ApplyStagedRestoreIfPresent();
+            True(retried is not null && retried.Contains("Backup restored", StringComparison.Ordinal));
+            Equal("{\"era\":\"newer\"}", await File.ReadAllTextAsync(AppPaths.SettingsPath + ".pre-restore"));
+            True(!File.Exists(DataBackup.StagedRestorePath + ".swapped"));   // the marker goes with the archive
         }
         finally
         {
