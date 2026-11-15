@@ -5858,6 +5858,25 @@ internal static partial class Program
         Equal(0, r.Tick(Lookup, t0.AddMinutes(36), window).Count);
         True(!r.Sessions.ContainsKey("Xbox")); // but the session IS now finished
 
+        // STO-17 (0.55.117): an unlock that reaches the library AFTER the provisional card (a late
+        // poll, a Steam confirmation, a manual Sync) is not lost: the final card goes out as a
+        // silent revision with the newer figures.
+        var late = new SessionRecorder();
+        snaps["g"] = new(10, 50, 100);
+        True(late.Observe("Xbox", "g", "Destiny", k => Lookup("Xbox", k), t0, window) is null);
+        snaps["g"] = new(14, 50, 140);
+        True(late.Observe("Xbox", null, null, k => Lookup("Xbox", k), t0.AddMinutes(30), window) is null);
+        Equal(4, late.Tick(Lookup, t0.AddMinutes(30).AddSeconds(90), window).Single().UnlocksEarned);
+        snaps["g"] = new(15, 50, 150);
+        var final = late.Tick(Lookup, t0.AddMinutes(36), window);
+        Equal(5, final.Single().UnlocksEarned);
+        True(final[0].IsRevision);               // replaces the provisional, never toasts
+        Equal(t0.AddMinutes(30), final[0].EndedAt);
+        True(SessionRecorder.SameFacts(new(1, 2, 3, true, new HashSet<string> { "a" }), new(1, 2, 3, true, new HashSet<string> { "a" })));
+        True(!SessionRecorder.SameFacts(new(1, 2, 3, true, new HashSet<string> { "a" }), new(1, 2, 3, true, new HashSet<string> { "b" })));
+        True(!SessionRecorder.SameFacts(new(1, 2, 3), new(1, 2, 4)));
+        snaps["g"] = new(14, 50, 140);
+
         // A revival re-arms the report, and the newer card supersedes the provisional.
         var again = new SessionRecorder();
         snaps["g"] = new(10, 50, 100);

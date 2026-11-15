@@ -206,7 +206,25 @@ public sealed class SessionRecorder
         /// it is what makes a later card a revision, and revisions do not announce themselves.
         /// </summary>
         public bool RecapEverEmitted { get; init; }
+
+        /// <summary>
+        /// The library figures the provisional card of THIS dormant stretch was built from
+        /// (code review STO-17, 15 November 2026). Null when none went out, or when the session
+        /// was restored after a restart (not persisted: finalisation then stays silent, as before).
+        /// </summary>
+        public SessionSnapshot? EmittedEnd { get; init; }
     }
+
+    /// <summary>
+    /// Whether two library snapshots would build the same card (STO-17): the counts, the score,
+    /// the platinum and the completed groups.
+    /// </summary>
+    internal static bool SameFacts(SessionSnapshot? a, SessionSnapshot? b) =>
+        a is null || b is null
+            ? a is null && b is null
+            : a.Unlocked == b.Unlocked && a.Total == b.Total && a.Score == b.Score
+              && a.HasPlatinum == b.HasPlatinum
+              && (a.CompleteGroups ?? new HashSet<string>()).SetEquals(b.CompleteGroups ?? new HashSet<string>());
 
     private readonly object _gate = new();
     private readonly Dictionary<string, Active> _active = new(StringComparer.Ordinal);
@@ -372,6 +390,7 @@ public sealed class SessionRecorder
                     // since — so this dormant stretch's card is no longer the last word.
                     // RecapEverEmitted deliberately survives: the NEXT card is a revision.
                     RecapEmitted = false,
+                    EmittedEnd = null,
                 };
                 return null;
             }
@@ -517,7 +536,7 @@ public sealed class SessionRecorder
         }
 
         var wasReported = dormant.RecapEverEmitted;
-        _active[platform] = dormant with { RecapEmitted = true, RecapEverEmitted = true };
+        _active[platform] = dormant with { RecapEmitted = true, RecapEverEmitted = true, EmittedEnd = end };
         // Built at the dormant stamp, exactly as a final card is — the session is being
         // reported as though it ended when it went quiet, which is what makes the provisional
         // card and the final one identical when play does not resume.
@@ -562,11 +581,20 @@ public sealed class SessionRecorder
     /// The last word on a session, or null when the provisional already said it. Caller must
     /// hold the gate and must already have removed the session.
     /// </summary>
+    /// <remarks>
+    /// Code review STO-17 (owner default: "when counts change after a provisional recap, the
+    /// final card replaces it silently", the 3 August "revisions are silent" rule): an unlock
+    /// that reached the library row after the provisional card (a late poll, a Steam
+    /// confirmation, a manual Sync) used to be lost for good. The final card now goes out as a
+    /// revision whenever its figures differ from the provisional's, and stays silent otherwise.
+    /// </remarks>
     private SessionRecap? Finalise(
         string platform, Active dormant, SessionSnapshot? end) =>
-        dormant.RecapEmitted
-            ? null
-            : Reported(platform, dormant, end, dormant.RecapEverEmitted);
+        !dormant.RecapEmitted
+            ? Reported(platform, dormant, end, dormant.RecapEverEmitted)
+            : dormant.EmittedEnd is { } emitted && end is not null && !SameFacts(emitted, end)
+                ? Reported(platform, dormant, end, wasReported: true)
+                : null;
 
     /// <summary>
     /// Builds the card and, when there is none to build, banks a QUIET ENDING instead.

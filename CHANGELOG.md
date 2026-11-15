@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.116`, 15 November 2026.**
+**Latest build: `0.55.117`, 15 November 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,13 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.117`) **A late unlock reaches the recap card**
+
+  The first recap card appears 90 seconds after you stop playing. An unlock that reached the
+  app after that (a slower check, Steam confirming late, or a Sync) used to be left off the
+  card for good. When the session finishes, the card is now quietly replaced with the newer
+  figures if they changed. No second pop-up.
 
 - (`0.55.116`) **The bug report now says it may name recently played games**
 
