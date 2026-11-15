@@ -24002,7 +24002,9 @@ internal static partial class Program
             // An exe extracted straight into the folder itself is NOT a build (0.55.56, D14): it
             // would be the newest here, and it is never offered.
             await File.WriteAllBytesAsync(Path.Combine(root, UpdateFolder.ExeName), exeBytes);
-            string? Reader(string path) => path.StartsWith(unzipped, StringComparison.OrdinalIgnoreCase) ? "0.55.9.0"
+            var stagedVersion = "0.56.0.0";   // STO-05: what the exe unpacked from 0.56.0.zip says it is
+            string? Reader(string path) => path.StartsWith(staging, StringComparison.OrdinalIgnoreCase) ? stagedVersion
+                : path.StartsWith(unzipped, StringComparison.OrdinalIgnoreCase) ? "0.55.9.0"
                 : path.StartsWith(older, StringComparison.OrdinalIgnoreCase) ? "0.55.1.0"
                 : string.Equals(path, Path.Combine(root, UpdateFolder.ExeName), StringComparison.OrdinalIgnoreCase) ? "0.58.0.0"
                 : null;
@@ -24054,6 +24056,18 @@ internal static partial class Program
             True(written.Contains(Path.Combine(staging, "0.56.0"), StringComparison.Ordinal));
             True(written.Contains(@"""C:\apps\at\AchievementTracker.App.exe"" ""C:\apps\at\AchievementTracker.App.exe.pre-update""", StringComparison.Ordinal));
             File.Delete(ran[0]);
+
+            // STO-05 (0.55.114): a zip named 0.56.0 holding an older exe is refused, never swapped in;
+            // so is one whose exe version cannot be read.
+            stagedVersion = "0.55.1.0";
+            await vm.ApplyFolderUpdateAsync();
+            Equal(1, ran.Count);
+            Equal("The update is labelled 0.56.0 but holds 0.55.1, so it was not applied.", vm.StatusMessage);
+            stagedVersion = null!;
+            await vm.ApplyFolderUpdateAsync();
+            Equal(1, ran.Count);
+            True(vm.StatusMessage?.Contains("could not be read", StringComparison.Ordinal) == true);
+            stagedVersion = "0.56.0.0";
 
             // A corrupted download: the hash no longer matches, so nothing runs and the status
             // bar says so.

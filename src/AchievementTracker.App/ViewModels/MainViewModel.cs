@@ -2523,7 +2523,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             var stagingRoot = UpdateStagingRootForChecks
                 ?? System.IO.Path.Combine(System.IO.Path.GetTempPath(), UpdateFolder.StagingFolderName);
             var staged = UpdateFolder.Stage(candidate, stagingRoot);
-            if (UpdateFolder.Verify(staged) is { } problem)
+            if ((UpdateFolder.Verify(staged) ?? UpdateFolder.VerifyVersion(staged, candidate, ExeVersionReader)) is { } problem)
             {
                 StatusMessage = problem;
                 DiagnosticLog.Current.WriteNote("Application", "Update.Verify", problem);

@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.113`, 15 November 2026.**
+**Latest build: `0.55.114`, 15 November 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,12 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.114`) **A mislabelled update zip can no longer install an older version**
+
+  An update zip's version used to come from its file name only, so a renamed zip could
+  replace the app with an older build, which then offered the same zip again. The app now
+  reads the version of the program inside and refuses the update when the two disagree.
 
 - (`0.55.113`) **A failed update now says why**
 

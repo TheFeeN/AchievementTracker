@@ -215,6 +215,24 @@ public static class UpdateFolder
             : "The downloaded build does not match its SHA256.txt, so it was not applied. Download it again.";
     }
 
+    /// <summary>
+    /// Null when the staged exe's own version is the one the candidate was offered as (code
+    /// review STO-05, owner default: "the update version is read from the exe inside the zip; a
+    /// mismatch with the zip name is refused"); otherwise the reason not to apply it. A zip's
+    /// version comes from its NAME, so a renamed or mislabelled zip used to replace a newer app
+    /// with an older one, and the older one then offered the same zip again.
+    /// </summary>
+    public static string? VerifyVersion(string stagedDir, Candidate candidate, Func<string, string?> exeVersionReader)
+    {
+        ArgumentNullException.ThrowIfNull(candidate);
+        ArgumentNullException.ThrowIfNull(exeVersionReader);
+        var inside = Normalise(exeVersionReader(System.IO.Path.Combine(stagedDir, ExeName)));
+        if (inside is null) return "The build's version could not be read, so it was not applied.";
+        return inside == Normalise(candidate.Version)
+            ? null
+            : $"The update is labelled {candidate.Version} but holds {inside}, so it was not applied.";
+    }
+
     /// <summary>How many times the script tries the copy before restoring (an antivirus scan can
     /// hold a freshly written exe for a moment). Bounded, unlike robocopy's default of a million
     /// retries, which left a hidden window retrying for good on a folder it could not write
