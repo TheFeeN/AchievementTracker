@@ -218,8 +218,9 @@ first** - if it is already reported, adding what you know to that issue is more
 useful than a new one. Otherwise open a bug report and attach the file.
 
 That file is written to be safe to post publicly. It deliberately leaves out your
-credentials, account IDs, game names, Windows username and file paths, so you can
-attach the whole thing without exposing your accounts or your identity. It does
+credentials, account IDs, Windows username and file paths, so you can attach the
+whole thing without exposing your accounts or your identity. Its recent events may
+name games you played recently, because they help pin a bug down. It does
 carry a random install code, so that several reports from the same person can be
 recognised as such, along with your Windows build, locale and time offset. Attach
 only the `bug-report-*.txt`, which already contains the recent diagnostic events.

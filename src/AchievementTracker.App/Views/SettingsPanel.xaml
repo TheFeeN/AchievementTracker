@@ -386,7 +386,7 @@
                             <TextBlock Text="Diagnostics &amp; bug reports" FontSize="18" FontWeight="Bold"
                                        Foreground="{DynamicResource TextPrimary}" />
                             <TextBlock Style="{StaticResource HelpGlyph}"
-                                       ToolTip="Create a bounded report you can attach when something goes wrong: app/runtime versions, safe configuration and storage health, recent redacted errors with correlation references and source lines, and value-free response shapes. Credentials, account names/IDs, game or title values, raw service responses, and Windows user/machine identity are excluded; creating a report makes no network requests." />
+                                       ToolTip="Create a bounded report you can attach when something goes wrong: app/runtime versions, safe configuration and storage health, recent redacted errors with correlation references and source lines, and value-free response shapes. Credentials, account names/IDs, raw service responses, and Windows user/machine identity are excluded, though recent events may name games you played recently; creating a report makes no network requests." />
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
                             <Button x:Name="CreateBugReportButton" Content="Create bug report"

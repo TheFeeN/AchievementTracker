@@ -142,12 +142,14 @@ public static class BugReportGenerator
 
         text.AppendLine("Privacy and data minimization");
         text.AppendLine("-----------------------------");
+        // Code review STO-16, owner decision D21 (A): the recent events keep the names of games
+        // played recently (they help fix bugs), so the promise says so instead of denying it.
         text.AppendLine("Included: app/runtime versions, configuration presence, safe file health,");
-        text.AppendLine("recent redacted events, correlation IDs, exception types/source frames, and");
-        text.AppendLine("value-free malformed-response shapes.");
+        text.AppendLine("recent redacted events (these may name games you played recently), correlation");
+        text.AppendLine("IDs, exception types/source frames, and value-free malformed-response shapes.");
         text.AppendLine("Excluded: credentials/tokens, authorization or cookie headers, raw service");
-        text.AppendLine("responses, account names/IDs, game/title values, Windows user/machine names,");
-        text.AppendLine("and absolute user-profile/source paths.");
+        text.AppendLine("responses, account names/IDs, Windows user/machine names, and absolute");
+        text.AppendLine("user-profile/source paths.");
         text.AppendLine();
 
         text.AppendLine("Runtime");

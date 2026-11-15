@@ -202,6 +202,9 @@ internal static partial class Program
             True(report.Contains("App version: 0.35.5-check", StringComparison.Ordinal));
             True(report.Contains($"Report reference: {result.Reference}", StringComparison.Ordinal));
             True(report.Contains("No live network or game-service request", StringComparison.Ordinal));
+            // STO-16 / D21 (0.55.116): the promise matches what the events carry.
+            True(report.Contains("(these may name games you played recently)", StringComparison.Ordinal));
+            True(!report.Contains("game/title values", StringComparison.Ordinal));
             True(report.Contains("Configuration presence (values are not included)", StringComparison.Ordinal));
             True(report.Contains("settings.json: present", StringComparison.Ordinal));
             True(report.Contains("cache.db: present", StringComparison.Ordinal));

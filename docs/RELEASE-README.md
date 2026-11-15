@@ -296,8 +296,9 @@ value-free summaries of anything a service returned in an unexpected shape. It
 is a plain text file - open it and read it before sending if you'd like to.
 
 **What is not in it:** your API keys, tokens, passwords, account names or IDs,
-game names, your Windows username or machine name, and any file paths from your
-own PC. Creating a report makes no network calls of any kind.
+your Windows username or machine name, and any file paths from your own PC. Its
+recent events may name games you played recently, because they help pin a bug
+down. Creating a report makes no network calls of any kind.
 
 **A bug report is not a backup.** It contains no library, history or settings
 data, so it's safe to share - whereas the backup zips from **Back up now** are

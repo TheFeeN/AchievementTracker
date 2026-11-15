@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.115`, 15 November 2026.**
+**Latest build: `0.55.116`, 15 November 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,12 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.116`) **The bug report now says it may name recently played games**
+
+  The bug report, its Settings tooltip and both readmes said it contained no game names,
+  but its recent events can include the names of games you played recently (they help pin
+  down what went wrong). The wording now says so. The report's contents are unchanged.
 
 - (`0.55.115`) **Updating works in a folder whose name has a % sign**
 
