@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.123`, 15 November 2026.**
+**Latest build: `0.55.124`, 15 November 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,13 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.124`) **The setup wizard waits for its check to finish**
+
+  While the first-run setup checks a key or token, its other buttons now wait too: pressing
+  Enter again no longer starts a second check, Back and Skip are off, and the window stays
+  open until the check is done. Before, the result could land on the wrong platform's step,
+  or be saved where the app no longer looked.
 
 - (`0.55.123`) **A second message waits its turn instead of borrowing your answer**
 

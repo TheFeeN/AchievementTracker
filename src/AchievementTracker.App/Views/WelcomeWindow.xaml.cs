@@ -173,6 +173,7 @@ public partial class WelcomeWindow : Window
 
     private void SkipButton_Click(object sender, RoutedEventArgs e)
     {
+        if (!AcceptsAction(_checking)) return;
         Skipped = true;
         DialogResult = ConnectedAnything;
         Close();
@@ -186,6 +187,7 @@ public partial class WelcomeWindow : Window
 
     private void BackButton_Click(object sender, RoutedEventArgs e)
     {
+        if (!AcceptsAction(_checking)) return;
         if (_index == 0)
         {
             Show(Panel.Choose);
@@ -205,8 +207,37 @@ public partial class WelcomeWindow : Window
         if (MessageFixButton.Tag is string url) OpenUrl(url);
     }
 
+    /// <summary>
+    /// A credential check is running (code review UIX-08 and UIX-20, easy items 46 and 54,
+    /// 15 November 2026). Next ignores a second press or Enter, Back, Skip, Browse and the box
+    /// are off, and the window does not close, so the result can only land on the step and the
+    /// settings that asked for it.
+    /// </summary>
+    private bool _checking;
+
+    /// <summary>Whether the wizard accepts a step action now (false while a check runs).</summary>
+    internal static bool AcceptsAction(bool checking) => !checking;
+
+    private void SetChecking(bool checking)
+    {
+        _checking = checking;
+        BackButton.IsEnabled = !checking;
+        StepSkipButton.IsEnabled = !checking;
+        BrowseButton.IsEnabled = !checking;
+        InputBox.IsReadOnly = checking;
+    }
+
+    protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+    {
+        // UIX-08: closing mid-check used to let the check save onto settings the app had
+        // already replaced. The check is bounded by its requests' time limits.
+        if (_checking) e.Cancel = true;
+        base.OnClosing(e);
+    }
+
     private async void NextButton_Click(object sender, RoutedEventArgs e)
     {
+        if (!AcceptsAction(_checking)) return;   // UIX-20: Enter during "Checking..." used to start a second check
         var step = _steps[_index];
 
         if (step.OffersXboxRealtime)
@@ -235,9 +266,18 @@ public partial class WelcomeWindow : Window
 
         NextButton.IsEnabled = false;
         NextButton.Content = "Checking...";
-        var result = await _connect(_platform, _firstInput, typed);
-        NextButton.IsEnabled = true;
-        NextButton.Content = "Try again";
+        SetChecking(true);
+        SetupResult result;
+        try
+        {
+            result = await _connect(_platform, _firstInput, typed);
+        }
+        finally
+        {
+            SetChecking(false);
+            NextButton.IsEnabled = true;
+            NextButton.Content = "Try again";
+        }
 
         if (!result.Connected)
         {

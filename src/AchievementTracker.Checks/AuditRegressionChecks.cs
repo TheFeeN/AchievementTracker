@@ -7034,6 +7034,25 @@ internal static partial class Program
         };
         Equal(0, App.Views.WelcomeWindow.RemainingPlatforms(all).Count);
 
+        // UIX-08 / UIX-20 (0.55.124): while a credential check runs, no step action is taken (a
+        // second Enter, Back, Skip) and the window will not close; pinned by source because the
+        // window cannot be built headlessly.
+        True(App.Views.WelcomeWindow.AcceptsAction(checking: false));
+        True(!App.Views.WelcomeWindow.AcceptsAction(checking: true));
+        var wizard = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App", "Views", "WelcomeWindow.xaml.cs"));
+        var next = wizard.IndexOf("private async void NextButton_Click(object sender, RoutedEventArgs e)", StringComparison.Ordinal);
+        bool GuardedNear(int at, int within)
+        {
+            var guard = at < 0 ? -1 : wizard.IndexOf("if (!AcceptsAction(_checking)) return;", at, StringComparison.Ordinal);
+            return guard > at && guard - at < within;
+        }
+        True(GuardedNear(next, 200));
+        foreach (var handler in new[] { "private void BackButton_Click(", "private void SkipButton_Click(" })
+            True(GuardedNear(wizard.IndexOf(handler, StringComparison.Ordinal), 120));
+        True(wizard.Contains("if (_checking) e.Cancel = true;", StringComparison.Ordinal));
+        var check = wizard.IndexOf("SetChecking(true);", StringComparison.Ordinal);
+        True(check >= 0 && wizard.IndexOf("SetChecking(false);", check, StringComparison.Ordinal) > check);
+
         // Skipped is never offerable, which is the value that crashed it.
         foreach (var settings in new[] { none, steam, steamAndXbox, all })
             True(!App.Views.WelcomeWindow.RemainingPlatforms(settings)
