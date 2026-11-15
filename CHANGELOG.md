@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.124`, 15 November 2026.**
+**Latest build: `0.55.125`, 15 November 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,13 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.125`) **A new pop-up no longer lands on top of one still showing**
+
+  Pop-ups stack in a corner. When an older one went away, the next new one could appear
+  exactly over one that was still showing and hide it. A new pop-up now takes the first free
+  place in the stack, and a taller pop-up (such as "Which game are you playing?") leaves
+  enough room so the ones beside it don't overlap.
 
 - (`0.55.124`) **The setup wizard waits for its check to finish**
 

@@ -253,6 +253,13 @@ public partial class NotificationWindow : Window
         Close();
     }
 
+    /// <summary>The stack slot this toast holds while open (UIX-10).</summary>
+    private int _slot;
+
+    /// <summary>This toast's height, kept in a plain field: another toast reads it, and a WPF
+    /// property may only be read on its own window's thread.</summary>
+    private double _slotHeight;
+
     private void WireToastLifetime()
     {
         Loaded += (_, _) =>
@@ -270,10 +277,15 @@ public partial class NotificationWindow : Window
             // Stack only against open toasts anchored to the same position: a preview at a
             // freshly selected position must start at that anchor even while older previews
             // are still open elsewhere (owner-observed with the Test button).
-            var stackIndex = OpenToasts.Count(toast => toast._toastPosition == _toastPosition);
+            // UIX-10 (0.55.125): the lowest free slot, not the count of open toasts (which put a
+            // new toast on top of a still-open one once an older one had closed), and a slot as
+            // tall as the tallest toast open there, so mixed heights never overlap.
+            var neighbours = OpenToasts.Where(toast => toast != this && toast._toastPosition == _toastPosition).ToList();
+            _slot = UnlockToastPlacement.FirstFreeSlot(neighbours.Select(toast => toast._slot));
+            _slotHeight = Height;
             (Left, Top) = UnlockToastPlacement.Compute(
                 _toastPosition, workArea.Left, workArea.Top, workArea.Width, workArea.Height,
-                Width, Height, stackIndex);
+                Width, Height, _slot, neighbours.Select(toast => toast._slotHeight).DefaultIfEmpty(Height).Max());
 
             BeginAnimation(OpacityProperty,
                 new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200)));

@@ -15621,9 +15621,24 @@ internal static partial class Program
         // Toasts stack only against open toasts anchored to the SAME position — a global count
         // offsets a new position's first toast by unrelated open previews (owner-observed by
         // spamming Test while switching positions, fixed 0.42.2).
+        // 0.55.125 (UIX-10): still per position, now by the lowest FREE slot, not the count.
         True(toast.Contains(
-            "OpenToasts.Count(toast => toast._toastPosition == _toastPosition)",
+            "OpenToasts.Where(toast => toast != this && toast._toastPosition == _toastPosition)",
             StringComparison.Ordinal));
+        True(toast.Contains("_slot = UnlockToastPlacement.FirstFreeSlot(neighbours.Select(toast => toast._slot));", StringComparison.Ordinal));
+        // A, B open in slots 1 and 2; A closes; C takes slot 1, never B's slot 2.
+        Equal(1, UnlockToastPlacement.FirstFreeSlot([2]));
+        Equal(3, UnlockToastPlacement.FirstFreeSlot([1, 2]));
+        Equal(1, UnlockToastPlacement.FirstFreeSlot([]));
+        // Mixed heights: a 112 px toast beside the 134 px "which game" toast clears it.
+        var tall = UnlockToastPlacement.Compute("BottomRight", left, top, width, height, W, 134, 1);
+        var beside = UnlockToastPlacement.Compute("BottomRight", left, top, width, height, W, H, 2, slotPitch: 134);
+        True(beside.Top + H <= tall.Top);
+        var tallTop = UnlockToastPlacement.Compute("TopRight", left, top, width, height, W, 134, 1);
+        var belowTop = UnlockToastPlacement.Compute("TopRight", left, top, width, height, W, H, 2, slotPitch: 134);
+        True(belowTop.Top >= tallTop.Top + 134);
+        // Equal heights keep the old spacing exactly.
+        Equal(At("BottomRight", 2), UnlockToastPlacement.Compute("BottomRight", left, top, width, height, W, H, 2, slotPitch: H));
         var mainVm = await File.ReadAllTextAsync(Path.Combine(
             root, "src", "AchievementTracker.App", "ViewModels", "MainViewModel.cs"));
         True(mainVm.Contains(
