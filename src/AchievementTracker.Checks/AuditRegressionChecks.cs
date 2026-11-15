@@ -4206,6 +4206,37 @@ internal static partial class Program
     });
 
     /// <summary>
+    /// Code review UIX-07 (easy item 45, 0.55.123): a dialog asked for while another is open
+    /// waits its turn and gets its OWN answer; it used to receive the open one's. Deliberate
+    /// breaks, each red alone: the second request handed the first's task; the queue skipped
+    /// (nothing shown next); answers delivered out of order.
+    /// </summary>
+    private static async Task CheckDialogQueueAnswersEachDialogAsync()
+    {
+        var queue = new AchievementTracker.App.DialogQueue();
+        var notice = new AchievementTracker.App.AppDialog("Notice", "Something happened", "OK", CancelText: null);
+        var confirm = new AchievementTracker.App.AppDialog("Update", "Update now?", "Update and restart");
+        var first = queue.Request(notice, out var showFirst);
+        True(showFirst);
+        var second = queue.Request(confirm, out var showSecond);
+        True(!showSecond);                       // waits behind the notice
+        True(!ReferenceEquals(first, second));
+        Equal(notice, queue.Open);
+
+        // OK on the notice answers the NOTICE only; the confirm comes up next, unanswered.
+        Equal(confirm, queue.Answer(true));
+        True(first.IsCompleted && await first);
+        True(!second.IsCompleted);
+        Equal(confirm, queue.Open);
+
+        // Cancel on the confirm is the confirm's answer: never the notice's OK.
+        True(queue.Answer(false) is null);
+        True(second.IsCompleted && !await second);
+        True(queue.Open is null);
+        True(queue.Answer(true) is null);        // nothing open: nothing happens
+    }
+
+    /// <summary>
     /// Code review PSR-17 (easy item 34, 0.55.112): the RPCS3 folder is read off the UI thread.
     /// The watcher's folder check and start run on a worker, a stop waits for a start still
     /// running before disposing, and vfs.yml is remembered per folder until a rescan reads it

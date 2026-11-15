@@ -122,7 +122,11 @@ public partial class MainWindow : Window
     private void SettingsScrim_MouseLeftButtonDown(object sender, MouseButtonEventArgs e) =>
         _settingsPanel?.RequestCancel();
 
-    private TaskCompletionSource<bool>? _confirmResult;
+    /// <summary>UIX-07: the dialogs asked for, one on screen at a time, each with its own answer.</summary>
+    private readonly DialogQueue _dialogs = new();
+
+    /// <summary>A themed dialog is on screen (the Esc ladder answers it first).</summary>
+    private bool DialogOpen => _dialogs.Open is not null;
 
     /// <summary>
     /// The themed in-window dialog (owner request, 4 August 2026, for the update confirm;
@@ -141,9 +145,15 @@ public partial class MainWindow : Window
     internal Task<bool> ShowDialogAsync(AppDialog dialog)
     {
         ArgumentNullException.ThrowIfNull(dialog);
-        if (_confirmResult is not null) return _confirmResult.Task; // already asking
-        _confirmResult = new TaskCompletionSource<bool>(
-            TaskCreationOptions.RunContinuationsAsynchronously);
+        // UIX-07: a dialog asked for while one is open waits its turn and gets its own answer
+        // (it used to be handed the open dialog's answer without ever being shown).
+        var answer = _dialogs.Request(dialog, out var showNow);
+        if (showNow) PresentDialog(dialog);
+        return answer;
+    }
+
+    private void PresentDialog(AppDialog dialog)
+    {
         ConfirmTitle.Text = dialog.Title;
         ConfirmMessage.Text = dialog.Message;
         ConfirmOkButton.Content = dialog.OkText;
@@ -155,7 +165,6 @@ public partial class MainWindow : Window
         // The safe option is the one that has focus: Cancel when there is one, else OK.
         if (dialog.CancelText is null) ConfirmOkButton.Focus();
         else ConfirmCancelButton.Focus();
-        return _confirmResult.Task;
     }
 
     /// <summary>The update confirm, the dialog's first caller; the view model's presenter seam.</summary>
@@ -168,13 +177,16 @@ public partial class MainWindow : Window
 
     private void CloseConfirm(bool answer)
     {
-        if (_confirmResult is not { } result) return;
-        _confirmResult = null;
+        if (!DialogOpen) return;
+        if (_dialogs.Answer(answer) is { } next)
+        {
+            PresentDialog(next);   // the next question in line, its own answer awaited
+            return;
+        }
         ConfirmOverlay.Visibility = Visibility.Collapsed;
         // The drawer keeps its block, and so does an open game recap card (0.54.37): a failed
         // export's notice is answered while the card is still up.
         SetBackgroundBlocked(_settingsPanel is not null || _shownGameCard is not null);
-        result.TrySetResult(answer);
     }
 
     private void ConfirmOk_Click(object sender, RoutedEventArgs e) => CloseConfirm(true);
@@ -747,7 +759,7 @@ public partial class MainWindow : Window
             {
                 // A dialog answers first (0.54.29): the restore confirm is raised FROM the
                 // drawer, and Esc there must cancel the question, not close Settings under it.
-                if (_confirmResult is not null)
+                if (DialogOpen)
                 {
                     CloseConfirm(false);
                     e.Handled = true;

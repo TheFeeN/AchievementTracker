@@ -217,6 +217,7 @@ internal static partial class Program
             ("The RPCS3 log follower's idle reads allocate next to nothing, and a real read borrows its block", CheckRpcs3LogFollowerIdleIsCheapAsync),
             ("A new RPCS3 run is read from the top even when its log has outgrown the old one, so its set links to its own game", CheckRpcs3LogFollowerSeesNewRunAsync),
             ("An RPCS3 Rescan he asks for announces the trophy it stores; the start-up rescan announces nothing", CheckRpcs3ManualRescanAnnouncesAsync),
+            ("A dialog asked for while another is open waits its turn and gets its own answer", CheckDialogQueueAnswersEachDialogAsync),
             ("RPCS3's folder is read off the UI thread: the watcher's check and start on a worker, a stop waits for the start, vfs.yml remembered", CheckRpcs3FolderReadsLeaveTheUiThreadAsync),
             ("A trophy RPCS3 writes while the start-up rescan runs is read and announced, not marked seen", CheckRpcs3TrophyDuringRescanIsReadAsync),
             ("A crafted PARAM.SFO cannot wrap the title bounds test into a crash or a garbage title", CheckParamSfoOffsetsCannotWrapAsync),
@@ -16709,7 +16710,7 @@ internal static partial class Program
         True(window.Contains("SetBackgroundBlocked(_settingsPanel is not null);", StringComparison.Ordinal));
         var esc = window.IndexOf("if (e.Key == Key.Escape)", StringComparison.Ordinal);
         True(esc >= 0);
-        var dialogFirst = window.IndexOf("if (_confirmResult is not null)", esc, StringComparison.Ordinal);
+        var dialogFirst = window.IndexOf("if (DialogOpen)", esc, StringComparison.Ordinal);   // 0.55.123: the queue
         var drawerNext = window.IndexOf("if (_settingsPanel is { } open)", esc, StringComparison.Ordinal);
         True(dialogFirst > esc && drawerNext > dialogFirst);
         var windowXaml = File.ReadAllText(Path.Combine(app, "MainWindow.xaml"));
