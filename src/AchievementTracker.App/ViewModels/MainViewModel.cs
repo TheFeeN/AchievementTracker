@@ -1370,7 +1370,13 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
         // saved colour change left it in the old colours until a Sync or a restart. The drawer
         // reverts any unsaved preview before it reports back, so a palette that differs here IS
         // a saved change, from either save button; the rebuild reads the local store only.
-        if (ThemeManager.Current != paletteBefore) RefreshRecapHistory();
+        if (ThemeManager.Current != paletteBefore)
+        {
+            RefreshRecapHistory();
+            // UIX-16 (0.55.129): the Stats calendar's cells are converter-made brushes, baked at
+            // conversion, so they are rebuilt too (they kept the old colours until a repaint).
+            _ = Stats.RefreshAsync();
+        }
         if (!saved && !panel.HasSaved) return;
 
         await ReloadAfterSettingsChangeAsync(settingsBefore);

@@ -75,8 +75,8 @@ public sealed class GroupCompleteVisibilityConverter : IMultiValueConverter
 
 /// <summary>
 /// Unlock-calendar heatmap fill (0.50.3): level 0 is the neutral control shade,
-/// levels 1..4 are the accent at rising opacity so the calendar follows theme
-/// changes automatically.
+/// levels 1..4 are the accent at rising opacity. The brush is baked at conversion, so a
+/// saved theme change repaints the calendar by refreshing Stats (UIX-16, 0.55.129).
 /// </summary>
 public sealed class CalendarLevelToBrushConverter : IValueConverter
 {

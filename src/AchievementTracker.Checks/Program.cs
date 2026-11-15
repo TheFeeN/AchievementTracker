@@ -16986,9 +16986,13 @@ internal static partial class Program
         True(open >= 0);
         var capture = mainVm.IndexOf("var paletteBefore = ThemeManager.Current;", open, StringComparison.Ordinal);
         var awaited = mainVm.IndexOf("var saved = await host(panel);", open, StringComparison.Ordinal);
-        var rebuild = mainVm.IndexOf("if (ThemeManager.Current != paletteBefore) RefreshRecapHistory();", open, StringComparison.Ordinal);
+        var rebuild = mainVm.IndexOf("if (ThemeManager.Current != paletteBefore)", open, StringComparison.Ordinal);
+        var recap = mainVm.IndexOf("RefreshRecapHistory();", rebuild, StringComparison.Ordinal);
+        // UIX-16 (0.55.129): the Stats calendar repaints with the recap card.
+        var calendar = mainVm.IndexOf("_ = Stats.RefreshAsync();", rebuild, StringComparison.Ordinal);
         var bail = mainVm.IndexOf("if (!saved && !panel.HasSaved) return;", open, StringComparison.Ordinal);
         True(capture > open && awaited > capture && rebuild > awaited && bail > rebuild);
+        True(recap > rebuild && recap < bail && calendar > rebuild && calendar < bail);
         return Task.CompletedTask;
     }
 
