@@ -7,6 +7,15 @@ namespace AchievementTracker.Core.Services;
 public sealed record SafeImageDownloadOptions(int MaxRedirects, int MaxResponseBytes)
 {
     public static SafeImageDownloadOptions Default { get; } = new(5, 8 * 1024 * 1024);
+
+    /// <summary>
+    /// The whole download's time limit, every redirect hop and the body included (code review
+    /// PSR-14, owner default "a time limit", 15 November 2026). The client's own timeout stops at
+    /// the headers under <see cref="HttpCompletionOption.ResponseHeadersRead"/>, so a download that
+    /// stalled mid-body used to hang forever: on the recap card, that held the render gate and no
+    /// later card was drawn until a restart. A download past the limit is a missing image.
+    /// </summary>
+    public TimeSpan Deadline { get; init; } = TimeSpan.FromSeconds(20);
 }
 
 /// <summary>
@@ -37,6 +46,8 @@ public sealed class SafeImageDownloader : IDisposable
             throw new ArgumentOutOfRangeException(nameof(options), "MaxRedirects cannot be negative.");
         if (options.MaxResponseBytes <= 0)
             throw new ArgumentOutOfRangeException(nameof(options), "MaxResponseBytes must be positive.");
+        if (options.Deadline <= TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(nameof(options), "Deadline must be positive.");
 
         _http = http;
         _options = options;
@@ -86,6 +97,11 @@ public sealed class SafeImageDownloader : IDisposable
             if (cached is not null) return cached;
         }
 
+        // PSR-14: one deadline over every hop and the body; the caller's own cancellation still
+        // surfaces as cancellation (the catch below tells the two apart).
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(_options.Deadline);
+        var ct = deadline.Token;
         try
         {
             var redirects = 0;
@@ -93,7 +109,7 @@ public sealed class SafeImageDownloader : IDisposable
             {
                 using var request = new HttpRequestMessage(HttpMethod.Get, current);
                 using var response = await _http.SendAsync(
-                    request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+                    request, HttpCompletionOption.ResponseHeadersRead, ct)
                     .ConfigureAwait(false);
 
                 if (IsRedirect(response.StatusCode))
@@ -124,18 +140,18 @@ public sealed class SafeImageDownloader : IDisposable
                     return null;
                 }
 
-                using var source = await response.Content.ReadAsStreamAsync(cancellationToken)
+                using var source = await response.Content.ReadAsStreamAsync(ct)
                     .ConfigureAwait(false);
                 using var destination = new MemoryStream();
                 var buffer = new byte[81920];
                 var total = 0;
                 while (true)
                 {
-                    var read = await source.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+                    var read = await source.ReadAsync(buffer, ct).ConfigureAwait(false);
                     if (read == 0) break;
                     total += read;
                     if (total > _options.MaxResponseBytes) return null;
-                    await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken)
+                    await destination.WriteAsync(buffer.AsMemory(0, read), ct)
                         .ConfigureAwait(false);
                 }
 
@@ -148,7 +164,7 @@ public sealed class SafeImageDownloader : IDisposable
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            return null; // Per-request timeout: a missing icon is cosmetic.
+            return null; // The deadline or the client's timeout: a missing icon is cosmetic.
         }
         catch (HttpRequestException)
         {

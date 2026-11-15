@@ -827,6 +827,32 @@ internal static partial class Program
             True(await downloader.DownloadAsync("https://media.steampowered.com/start.png") is null);
             Equal(1, noRedirectHandler.Requests.Count);
         }
+
+        // PSR-14 (0.55.111): headers arrive, the body stalls forever. The deadline ends it as a
+        // missing image; the caller's own cancellation still surfaces as cancellation.
+        var stallingHandler = new ScriptedImageHandler((request, call) =>
+            new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new StallingImageStream()) });
+        using (var http = new HttpClient(stallingHandler) { Timeout = Timeout.InfiniteTimeSpan })
+        using (var downloader = new SafeImageDownloader(
+            http, new SafeImageDownloadOptions(MaxRedirects: 1, MaxResponseBytes: 16) { Deadline = TimeSpan.FromMilliseconds(300) }))
+        {
+            var download = downloader.DownloadAsync("https://media.steampowered.com/stall.png");
+            True(await Task.WhenAny(download, Task.Delay(TimeSpan.FromSeconds(10))) == download);
+            True(await download is null);
+
+            using var callerCancel = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
+            var cancelled = false;
+            try
+            {
+                await downloader.DownloadAsync("https://media.steampowered.com/stall2.png", callerCancel.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                cancelled = true;
+            }
+            True(cancelled);
+        }
+        True(SafeImageDownloadOptions.Default.Deadline == TimeSpan.FromSeconds(20));
     }
 
     // Disk icon cache (0.46.2, extends CR-M02): the invisible cache may only ever hold bytes the
@@ -12220,4 +12246,26 @@ internal sealed class AuthFailingXboxSource : IXboxDataSource
     public Task<XboxSnapshot> GetAchievementsAsync(
         string xuid, string titleId, int expectedTotal = 0, CancellationToken ct = default) =>
         throw new XboxApiException("unexpected achievement call", unauthorized: true);
+}
+
+/// <summary>PSR-14: a response body that sends nothing and never ends until cancelled.</summary>
+internal sealed class StallingImageStream : Stream
+{
+    public override bool CanRead => true;
+    public override bool CanSeek => false;
+    public override bool CanWrite => false;
+    public override long Length => throw new NotSupportedException();
+    public override long Position { get => 0; set => throw new NotSupportedException(); }
+    public override void Flush() { }
+    public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+    public override void SetLength(long value) => throw new NotSupportedException();
+    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+    {
+        await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false);
+        return 0;
+    }
+    public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+        ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
 }

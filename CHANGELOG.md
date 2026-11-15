@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.110`, 15 November 2026.**
+**Latest build: `0.55.111`, 15 November 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,13 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.111`) **A stalled image download can no longer freeze the recap cards**
+
+  An image that started downloading and then stopped arriving used to wait forever. On the
+  Recap tab that held up the card being drawn and every card after it until the app was
+  restarted. Every image download now gives up after 20 seconds and the card is drawn
+  without that picture.
 
 - (`0.55.110`) **RPCS3 finds trophies when its emulator folder was moved in its settings**
 
