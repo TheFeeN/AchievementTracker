@@ -698,7 +698,25 @@ public partial class MainWindow : Window
 
     /// <summary>The tray menu's Sync now: every configured platform's library refresh. RPCS3's
     /// (0.55.24) is its folder rescan, which refuses itself when no folder is set.</summary>
-    private void SyncNowFromTray()
+    private void SyncNowFromTray() => _ = AfterStartupAsync(SyncNowCore);
+
+    /// <summary>
+    /// Code review UIX-17, owner decision D19 (A), 15 November 2026: during "Wait before
+    /// starting" the tray's Sync now and Check for updates acted on settings not loaded yet
+    /// (the update check reported no Updates folder; Sync did nothing). Either one now ends the
+    /// wait, lets the start-up load everything, then does its job.
+    /// </summary>
+    internal async Task AfterStartupAsync(Action action)
+    {
+        _startupWait?.Cancel();
+        await _startupLoaded.Task;
+        action();
+    }
+
+    /// <summary>Set once the view model has loaded its settings (UIX-17).</summary>
+    private readonly TaskCompletionSource _startupLoaded = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private void SyncNowCore()
     {
         if (DataContext is not MainViewModel viewModel) return;
         foreach (var command in new ICommand[]
@@ -716,11 +734,11 @@ public partial class MainWindow : Window
     /// a newer build opens the window, where the Update button now shows; finding nothing
     /// leaves a hidden window hidden and only sets the status bar line.
     /// </summary>
-    private void CheckUpdatesFromTray()
+    private void CheckUpdatesFromTray() => _ = AfterStartupAsync(() =>
     {
         if (DataContext is MainViewModel viewModel && viewModel.CheckForUpdatesNow())
             ShowFromTray();
-    }
+    });
 
     /// <summary>
     /// A real exit (the tray menu, a Windows sign-out, the fatal-error close): the close
@@ -972,7 +990,14 @@ public partial class MainWindow : Window
     {
         if (_initialised || DataContext is not MainViewModel viewModel) return;
         _initialised = true;
-        await viewModel.InitializeAsync();
+        try
+        {
+            await viewModel.InitializeAsync();
+        }
+        finally
+        {
+            _startupLoaded.TrySetResult();   // UIX-17: the tray's actions may run now
+        }
         // A tray start with something the user must see shows the window first (0.55.1):
         // the notices below are drawn inside this window, and the welcome is the point
         // of a first run.

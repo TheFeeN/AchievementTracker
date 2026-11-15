@@ -21733,6 +21733,16 @@ internal static partial class Program
         var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
         var mainWindow = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml.cs"));
         True(mainWindow.Contains("new TrayIcon(source, TaskbarIdentity.DisplayName, ShowFromTray, SyncNowFromTray, CheckUpdatesFromTray, RequestExit)", StringComparison.Ordinal));
+        // UIX-17 / D19 (0.55.130): Sync now and Check for updates end the start-up wait and run
+        // only once the settings are loaded.
+        True(mainWindow.Contains("private void SyncNowFromTray() => _ = AfterStartupAsync(SyncNowCore);", StringComparison.Ordinal));
+        True(mainWindow.Contains("private void CheckUpdatesFromTray() => _ = AfterStartupAsync(() =>", StringComparison.Ordinal));
+        var after = mainWindow.IndexOf("internal async Task AfterStartupAsync(Action action)", StringComparison.Ordinal);
+        var cancel = mainWindow.IndexOf("_startupWait?.Cancel();", after, StringComparison.Ordinal);
+        var loaded = mainWindow.IndexOf("await _startupLoaded.Task;", after, StringComparison.Ordinal);
+        var act = mainWindow.IndexOf("action();", after, StringComparison.Ordinal);
+        True(after >= 0 && cancel > after && loaded > cancel && act > loaded && act - after < 300);
+        True(mainWindow.Contains("_startupLoaded.TrySetResult();", StringComparison.Ordinal));
         True(mainWindow.Contains("if (TrayIcon.CloseHides(viewModel.CloseToTray, _exitRequested))", StringComparison.Ordinal));
         True(mainWindow.Contains("app.SessionEnding += (_, _) => FinishCleanupBeforeSessionEnds(viewModel);", StringComparison.Ordinal));
         True(mainWindow.Contains("viewModel.RefreshLibraryCommand, viewModel.Xbox.RefreshLibraryCommand, viewModel.Psn.RefreshLibraryCommand,", StringComparison.Ordinal));

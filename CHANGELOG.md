@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.129`, 15 November 2026.**
+**Latest build: `0.55.130`, 15 November 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,12 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.130`) **The tray's Sync and Check for updates work during "Wait before starting"**
+
+  While the app was waiting to start after sign-in, the tray's "Sync now" did nothing and
+  "Check for updates" said no Updates folder was set, because your settings had not loaded
+  yet. Either one now ends the wait, lets the app start, and then does its job.
 
 - (`0.55.129`) **The Stats calendar changes colour with the theme**
 
