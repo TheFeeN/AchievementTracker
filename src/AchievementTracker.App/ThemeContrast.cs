@@ -20,6 +20,7 @@ public static class ThemeContrast
 
     public const double BodyTextMinimum = 4.5; // WCAG AA body text
     public const double AccentMinimum = 3.0;   // WCAG AA large-text/component floor
+    public const double MutedMinimum = 3.0;    // UIX-14 / D20: muted text is adjusted up to this
 
     /// <summary>
     /// Returns null when the pair themes readably, otherwise the message Settings shows.
@@ -34,6 +35,12 @@ public static class ThemeContrast
         var accent = ThemeManager.TryParseThemeColor(accentHex, ThemeManager.DefaultAccent);
         if (accent is null)
             return "That accent colour isn't a valid hex colour (e.g. #F28C28).";
+        // UIX-14 / D20 (A): an 8-digit colour with transparency used to be accepted and painted
+        // the app see-through or washed out.
+        if (background.Value.A != 255)
+            return "That background colour is see-through. Use a 6-digit hex colour (e.g. #121214).";
+        if (accent.Value.A != 255)
+            return "That accent colour is see-through. Use a 6-digit hex colour (e.g. #F28C28).";
 
         var light = ThemeManager.IsLight(background.Value);
         var text = light ? ThemeManager.LightTextPrimary : ThemeManager.DarkTextPrimary;

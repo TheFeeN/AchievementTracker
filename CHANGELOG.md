@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.126`, 15 November 2026.**
+**Latest build: `0.55.127`, 15 November 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,13 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.127`) **Grey text stays readable on any background you pick**
+
+  With some light or mid-grey custom backgrounds, the app's grey secondary text
+  (descriptions, times, hints) was hard to read. That text is now darkened or lightened just
+  enough to read on your background, the way the accent already is. The built-in themes are
+  unchanged. A colour with transparency is no longer accepted as a theme colour.
 
 - (`0.55.126`) **The Stats tab always shows the platform you picked**
 

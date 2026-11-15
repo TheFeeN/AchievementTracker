@@ -1261,6 +1261,27 @@ internal static partial class Program
         True(ThemeContrast.Validate("not a colour", null) is { } parseError
             && parseError.Contains("valid hex", StringComparison.Ordinal));
 
+        // UIX-14 / D20 (A), 0.55.127: muted text is adjusted until it reads (3:1 on the control
+        // shade), the default palettes untouched; a see-through colour is refused.
+        static System.Windows.Media.Color Hex(string h) => (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(h);
+        var defaultDark = ThemeManager.Derive(Hex(ThemeManager.DefaultBackground), Hex(ThemeManager.DefaultAccent));
+        Equal(ThemeManager.DarkTextMuted, defaultDark.TextMuted);
+        var defaultLight = ThemeManager.Derive(Hex("#F3F3F5"), Hex(ThemeManager.DefaultAccent));
+        Equal(ThemeManager.LightTextMuted, defaultLight.TextMuted);
+        foreach (var grey in new[] { "#B0B0B0", "#A8A8A8", "#C8C8C8", "#303036" })
+        {
+            var background = Hex(grey);
+            if (ThemeContrast.Validate(grey, ThemeManager.DefaultAccent) is not null) continue;
+            var palette = ThemeManager.Derive(background, Hex(ThemeManager.DefaultAccent));
+            True(ThemeContrast.ContrastRatio(palette.TextMuted, palette.BgControl) >= ThemeContrast.MutedMinimum);
+        }
+        var b0 = ThemeManager.Derive(Hex("#B0B0B0"), Hex(ThemeManager.DefaultAccent));
+        True(b0.TextMuted != ThemeManager.LightTextMuted);   // this one needed it
+        True(ThemeContrast.Validate("#80121214", ThemeManager.DefaultAccent) is { } seeThrough
+            && seeThrough.Contains("see-through", StringComparison.Ordinal));
+        True(ThemeContrast.Validate(ThemeManager.DefaultBackground, "#80F28C28") is { } seeThroughAccent
+            && seeThroughAccent.Contains("see-through", StringComparison.Ordinal));
+
         // Wiring: both Save paths gate on Validate before any TryApply call.
         var settingsCode = File.ReadAllText(Path.Combine(FindRepositoryRoot(),
             "src", "AchievementTracker.App", "Views", "SettingsPanel.xaml.cs"));

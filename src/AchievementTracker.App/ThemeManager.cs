@@ -68,6 +68,25 @@ public static class ThemeManager
     public static Color Shade(Color c, byte amount, bool light) =>
         light ? Darken(c, amount) : Lighten(c, amount);
 
+    /// <summary>
+    /// The muted text as the palette will paint it (code review UIX-14, owner decision D20 (A),
+    /// 15 November 2026): moved away from the background (darker on a light palette, lighter
+    /// on a dark one) in <see cref="AccentDeepenStep"/> steps until it clears
+    /// <see cref="ThemeContrast.MutedMinimum"/> against the control shade, the hardest surface it
+    /// sits on. The gate used to judge only the primary text, so a mid-light theme left every
+    /// description, timestamp and hint at about 2:1. Both default palettes already clear it.
+    /// </summary>
+    public static Color MutedFor(Color muted, Color control, bool light)
+    {
+        var adjusted = muted;
+        for (var step = 0; step < AccentDeepenMaxSteps
+             && ThemeContrast.ContrastRatio(adjusted, control) < ThemeContrast.MutedMinimum; step++)
+        {
+            adjusted = light ? Darken(adjusted, AccentDeepenStep) : Lighten(adjusted, AccentDeepenStep);
+        }
+        return adjusted;
+    }
+
     /// <summary>The accent as the palette will actually paint it (see <see cref="AccentDeepenStep"/>).</summary>
     public static Color AccentFor(Color accent, Color panel, bool light)
     {
@@ -100,7 +119,8 @@ public static class ThemeManager
             BgControl: Shade(background, ControlLighten, light),
             BorderMuted: Shade(background, BorderLighten, light),
             TextPrimary: light ? LightTextPrimary : DarkTextPrimary,
-            TextMuted: light ? LightTextMuted : DarkTextMuted,
+            TextMuted: MutedFor(light ? LightTextMuted : DarkTextMuted,
+                Shade(background, ControlLighten, light), light),
             Accent: accent,
             AccentProgressNew: Lighten(accent, NewProgressLighten),
             AccentVivid: Saturate(accent, VividSaturation, -VividDarken),
