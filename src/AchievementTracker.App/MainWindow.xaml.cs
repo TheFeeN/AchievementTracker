@@ -761,6 +761,15 @@ public partial class MainWindow : Window
                     e.Handled = true;
                     return;
                 }
+                // UIX-06 (0.55.122): "What's new" opened from Settings, About sits above the
+                // drawer, so Esc dismisses it; it used to cancel Settings underneath (unsaved
+                // edits lost) and leave the dialog on screen.
+                if (viewModel.IsWhatsNewOpen)
+                {
+                    viewModel.DismissWhatsNew();
+                    e.Handled = true;
+                    return;
+                }
                 if (_settingsPanel is { } open)
                 {
                     open.RequestCancel();

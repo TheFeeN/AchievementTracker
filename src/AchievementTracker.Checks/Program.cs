@@ -19785,6 +19785,12 @@ internal static partial class Program
         var escCard = window.IndexOf("if (_shownGameCard is not null)", StringComparison.Ordinal);
         var escDrawer = window.IndexOf("if (_settingsPanel is { } open)", StringComparison.Ordinal);
         True(escCard >= 0 && escDrawer > escCard);
+        // UIX-06 (0.55.122): "What's new" (above the drawer when opened from About) answers Esc
+        // before the drawer does.
+        var escWhatsNew = window.IndexOf("if (viewModel.IsWhatsNewOpen)", escCard, StringComparison.Ordinal);
+        True(escWhatsNew > escCard && escWhatsNew < escDrawer);
+        True(window.IndexOf("viewModel.DismissWhatsNew();", escWhatsNew, StringComparison.Ordinal) is var dismiss
+            && dismiss > escWhatsNew && dismiss < escDrawer);
         var closeConfirm = window.IndexOf("private void CloseConfirm(bool answer)", StringComparison.Ordinal);
         True(closeConfirm >= 0);
         var reblock = window.IndexOf("_settingsPanel is not null || _shownGameCard is not null", closeConfirm, StringComparison.Ordinal);

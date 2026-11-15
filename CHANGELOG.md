@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.121`, 15 November 2026.**
+**Latest build: `0.55.122`, 15 November 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,12 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.122`) **Esc on "What's new" no longer throws away your Settings changes**
+
+  Pressing Esc on the "What's new" window opened from Settings, About used to cancel
+  Settings behind it (losing anything you had changed) and leave the window open. Esc now
+  closes "What's new" and leaves Settings as it was.
 
 - (`0.55.121`) **The app is never left running with no window and no tray icon**
 
