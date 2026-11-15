@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.127`, 15 November 2026.**
+**Latest build: `0.55.128`, 15 November 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,12 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.128`) **Window buttons show up on a light theme**
+
+  With a light background, the minimise, maximise and close buttons at the top of each window
+  were drawn white on a light bar and were hard to see. They now follow the theme: dark on a
+  light background, light on a dark one.
 
 - (`0.55.127`) **Grey text stays readable on any background you pick**
 

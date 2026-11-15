@@ -7,7 +7,7 @@ namespace AchievementTracker.App;
 
 /// <summary>
 /// Keeps the native Windows caption controls while matching the caption and
-/// border colours to the app's current dark theme.
+/// border colours to the app's current theme, dark or light (UIX-15).
 /// </summary>
 internal static class NativeTitleBar
 {
@@ -43,7 +43,9 @@ internal static class NativeTitleBar
         var handle = new WindowInteropHelper(window).Handle;
         if (handle == IntPtr.Zero) return;
 
-        var enabled = 1;
+        // Code review UIX-15 (easy item 50, 15 November 2026): dark mode follows the palette.
+        // Always on, a light palette got white minimise/maximise/close glyphs on a light caption.
+        var enabled = DarkModeFlag(ResourceColor("BgDark", Color.FromRgb(0x12, 0x12, 0x14)));
         if (DwmSetWindowAttribute(handle, UseImmersiveDarkMode, ref enabled, sizeof(int)) < 0)
         {
             _ = DwmSetWindowAttribute(
@@ -57,6 +59,10 @@ internal static class NativeTitleBar
         _ = DwmSetWindowAttribute(handle, TextColor, ref text, sizeof(int));
         _ = DwmSetWindowAttribute(handle, BorderColor, ref border, sizeof(int));
     }
+
+    /// <summary>The immersive dark-mode value for a caption of this colour: 1 on a dark
+    /// palette, 0 on a light one (UIX-15), by the palette's own brightness rule.</summary>
+    internal static int DarkModeFlag(Color caption) => ThemeManager.IsLight(caption) ? 0 : 1;
 
     private static Color ResourceColor(string key, Color fallback) =>
         Application.Current?.TryFindResource(key) is SolidColorBrush brush ? brush.Color : fallback;

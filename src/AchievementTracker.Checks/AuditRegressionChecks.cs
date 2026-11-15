@@ -7185,6 +7185,16 @@ internal static partial class Program
         // Themed like every other window.
         True(welcome.Contains("NativeTitleBar.ApplyWhenReady(this)", StringComparison.Ordinal));
 
+        // UIX-15 (0.55.128): the caption's dark mode follows the palette, so a light theme gets
+        // dark caption glyphs (the brightness rule decides, like every derived brush).
+        static System.Windows.Media.Color C(string h) => (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(h);
+        Equal(1, App.NativeTitleBar.DarkModeFlag(C(ThemeManager.DefaultBackground)));
+        Equal(0, App.NativeTitleBar.DarkModeFlag(C("#F3F3F5")));
+        Equal(0, App.NativeTitleBar.DarkModeFlag(C("#FFFFFF")));
+        var titleBar = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App", "NativeTitleBar.cs"));
+        True(titleBar.Contains("var enabled = DarkModeFlag(ResourceColor(\"BgDark\"", StringComparison.Ordinal));
+        True(!titleBar.Contains("var enabled = 1;", StringComparison.Ordinal));
+
         // Every page a newcomer is sent to, and the owner's decision that Steam's privacy step
         // exists at all: it is the silent failure that makes an empty library look like a bug.
         foreach (var url in new[]
