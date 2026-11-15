@@ -48,6 +48,10 @@ public partial class App : Application
     /// <summary>The startup restore's owner-readable outcome, if one was staged (0.50.2).</summary>
     internal static string? RestoreNotice { get; private set; }
 
+    /// <summary>STO-03 (0.55.113): set when the update script reopened this build after every
+    /// copy of the new one failed; MainWindow shows it as a notice.</summary>
+    internal static string? UpdateFailedNotice { get; private set; }
+
     [SuppressMessage("Reliability", "CA2000", Justification =
         "HttpClient takes ownership of the handler, and this client lives for the whole process.")]
     private static HttpClient CreateHttpClient()
@@ -97,6 +101,8 @@ public partial class App : Application
         // or opens the cache, so nothing has the files open (owner design,
         // 31 July 2026). Fail-soft either way; MainWindow surfaces the notice.
         RestoreNotice = Core.Storage.DataBackup.ApplyStagedRestoreIfPresent();
+        if (e.Args.Contains(Core.Services.UpdateFolder.FailedSwitch, StringComparer.OrdinalIgnoreCase))
+            UpdateFailedNotice = Core.Services.UpdateFolder.FailedNotice(versionText);
 
         var settings = Core.Storage.SettingsStore.Load();
         ThemeManager.TryApplyAccent(settings.AccentColor);

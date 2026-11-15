@@ -16661,7 +16661,7 @@ internal static partial class Program
         True(window.Contains("internal Task<bool> ShowDialogAsync(AppDialog dialog)", StringComparison.Ordinal));
         True(window.Contains("internal Task ShowNoticeAsync(string title, string message)", StringComparison.Ordinal));
         True(window.Contains("dialog.CancelText is null ? Visibility.Collapsed : Visibility.Visible", StringComparison.Ordinal));
-        Equal(3, window.Split("await ShowNoticeAsync(").Length - 1);
+        Equal(4, window.Split("await ShowNoticeAsync(").Length - 1);   // 0.55.113: + the failed-update notice
         True(window.Contains("DeleteConfirmer = title => ShowDialogAsync(", StringComparison.Ordinal));
         True(window.Contains("panel.DialogPresenter = ShowDialogAsync;", StringComparison.Ordinal));
         True(window.Contains("SetBackgroundBlocked(_settingsPanel is not null);", StringComparison.Ordinal));
@@ -24580,6 +24580,7 @@ internal static partial class Program
             Equal("OLD", await File.ReadAllTextAsync(exe + ".pre-update"));  // the old one kept aside
             Equal("not ours", await File.ReadAllTextAsync(readme));          // nothing else touched
             True(!File.Exists(Path.Combine(app, UpdateFolder.ExeName)));     // no second exe beside it
+            Equal("LAUNCH", (await File.ReadAllTextAsync(Path.Combine(root, "ok.launch"))).Trim());   // a plain relaunch
 
             // An exe that cannot be written: the script gives up after its bounded attempts
             // (it ends), and the exe is what it was.
@@ -24589,6 +24590,15 @@ internal static partial class Program
                 await RunScriptAsync("locked");
             }
             Equal("STILL OLD", await File.ReadAllTextAsync(exe));
+            // STO-03 (0.55.113): the reopened build is told the update failed.
+            Equal("LAUNCH " + UpdateFolder.FailedSwitch, (await File.ReadAllTextAsync(Path.Combine(root, "locked.launch"))).Trim());
+            True(UpdateFolder.FailedNotice("0.55.113").Contains("You are still on 0.55.113.", StringComparison.Ordinal));
+            var appRoot = Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App");
+            var appSource = await File.ReadAllTextAsync(Path.Combine(appRoot, "App.xaml.cs"));
+            True(appSource.Contains("if (e.Args.Contains(Core.Services.UpdateFolder.FailedSwitch, StringComparer.OrdinalIgnoreCase))", StringComparison.Ordinal));
+            True(appSource.Contains("UpdateFailedNotice = Core.Services.UpdateFolder.FailedNotice(versionText);", StringComparison.Ordinal));
+            True((await File.ReadAllTextAsync(Path.Combine(appRoot, "MainWindow.xaml.cs"))).Contains(
+                "await ShowNoticeAsync(\"Achievement Tracker - update not installed\", updateFailed);", StringComparison.Ordinal));
         }
         finally
         {
@@ -24607,7 +24617,8 @@ internal static partial class Program
             var text = UpdateFolder.RestartScript(DeadPid(), stage, exe);
             var launch = "start \"\" \"" + exe + "\"";
             True(text.Contains(launch, StringComparison.Ordinal));
-            text = text.Replace(launch, "rem the check never launches anything", StringComparison.Ordinal);
+            // The check never launches anything: the launch line records itself (and its switch) instead.
+            text = text.Replace(launch, "echo LAUNCH>>\"" + Path.Combine(root, name + ".launch") + "\"", StringComparison.Ordinal);
             var scriptPath = Path.Combine(root, name + ".cmd");
             await File.WriteAllTextAsync(scriptPath, text);
             using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo

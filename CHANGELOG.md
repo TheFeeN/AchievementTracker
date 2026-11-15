@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.112`, 15 November 2026.**
+**Latest build: `0.55.113`, 15 November 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,13 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.113`) **A failed update now says why**
+
+  When Windows will not let an update replace the app's file (for example the app sits in
+  Program Files, or an antivirus scan is holding it), the app reopens on the version you
+  had and now tells you the update was not installed and what to try, instead of reopening
+  as if nothing had happened.
 
 - (`0.55.112`) **An RPCS3 folder on a slow or sleeping drive no longer freezes the window**
 

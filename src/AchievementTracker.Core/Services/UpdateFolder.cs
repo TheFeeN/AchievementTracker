@@ -252,9 +252,26 @@ public static class UpdateFolder
             :restore
             echo The update could not be copied. Restoring the previous build.
             copy /Y "{exePath}.pre-update" "{exePath}" >nul
+            start "" "{exePath}" {FailedSwitch}
+            goto done
             :launch
             start "" "{exePath}"
+            :done
             del "%~f0"
             """;
     }
+
+    /// <summary>
+    /// The switch the script relaunches the previous build with when every copy failed (code
+    /// review STO-03's second half, 15 November 2026): the app says why instead of simply
+    /// reopening on the old version as if nothing had happened.
+    /// </summary>
+    public const string FailedSwitch = "--update-failed";
+
+    /// <summary>What the reopened app says after a failed update.</summary>
+    public static string FailedNotice(string currentVersion) =>
+        $"The update could not be installed: Windows did not let the app replace its own file. "
+        + "This usually means the app is in a protected folder (such as Program Files) or another "
+        + $"program, such as an antivirus scan, was using it. You are still on {currentVersion}. "
+        + "Move the app to a folder you can write to, or try the update again in a moment.";
 }

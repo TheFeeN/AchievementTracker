@@ -945,7 +945,8 @@ public partial class MainWindow : Window
         // the notices below are drawn inside this window, and the welcome is the point
         // of a first run.
         if (!IsVisible && (viewModel.SettingsLoadWarning is not null || viewModel.CacheLoadWarning is not null
-                || App.RestoreNotice is not null || MainViewModel.ShouldShowWelcome(viewModel.SettingsForChecks)))
+                || App.RestoreNotice is not null || App.UpdateFailedNotice is not null
+                || MainViewModel.ShouldShowWelcome(viewModel.SettingsForChecks)))
             ShowFromTray();
         // Rare but must be unmissable: without it, a recovered/reset settings
         // file just looks like every platform silently disconnected (M-04).
@@ -955,6 +956,8 @@ public partial class MainWindow : Window
             await ShowNoticeAsync("Achievement Tracker - cache recovered", cacheWarning);
         if (App.RestoreNotice is { } restoreNotice)
             await ShowNoticeAsync("Achievement Tracker - backup restore", restoreNotice);
+        if (App.UpdateFailedNotice is { } updateFailed)
+            await ShowNoticeAsync("Achievement Tracker - update not installed", updateFailed);
         // LAST, deliberately: the three notices above are about something having gone
         // wrong and must not be buried behind a welcome window. A fresh install raises
         // none of them, so in the case this exists for it is still the first thing seen.
