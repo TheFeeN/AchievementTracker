@@ -164,6 +164,17 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.55.106 — the line the owner approved at the 0.55.107 publish build
+        // (15 November 2026, "Add this line").
+        new ReleaseNote(
+            "0.55.106",
+            new DateOnly(2026, 11, 15),
+            Features:
+            [
+                new NoteItem("Finishing a Steam achievement set shows SET COMPLETE on its pop-up, and a green star marks a game whose base set is complete.", InTesting: true),
+            ],
+            Fixes: [],
+            Improvements: []),
         // 0.55.104 — the line the owner approved at the 0.55.105 publish build
         // (14 November 2026, "Add the line").
         new ReleaseNote(
