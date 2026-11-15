@@ -709,13 +709,53 @@ public sealed partial class StatsViewModel : ObservableObject
             isOverall);
     }
 
-    public async Task RefreshAsync()
+    /// <summary>
+    /// Repaints the tab. Code review UIX-13 (easy item 48, 15 November 2026): a refresh asked for
+    /// while one runs (a filter change, a deleted goal, a Settings save) used to be DROPPED, so
+    /// the tab could show the old scope under the new filter. It is now remembered and runs
+    /// once the current one ends, inside the same task, so an awaiting caller sees it done.
+    /// </summary>
+    public Task RefreshAsync()
     {
-        if (_cache is null || _loading) return;
+        if (_cache is null) return Task.CompletedTask;
+        if (_loading)
+        {
+            _refreshAgain = true;
+            return _refreshing ?? Task.CompletedTask;
+        }
         _loading = true;
+        return _refreshing = RunRefreshesAsync();
+    }
+
+    /// <summary>UIX-13: another refresh was asked for while one ran.</summary>
+    private bool _refreshAgain;
+
+    /// <summary>UIX-13: the running refresh, re-runs included.</summary>
+    private Task? _refreshing;
+
+    private async Task RunRefreshesAsync()
+    {
         try
         {
-            var cache = _cache;
+            do
+            {
+                _refreshAgain = false;
+                await RefreshOnceAsync();
+            }
+            while (_refreshAgain && _cache is not null);
+        }
+        finally
+        {
+            _loading = false;
+            _refreshing = null;
+        }
+    }
+
+    private async Task RefreshOnceAsync()
+    {
+        try
+        {
+            var cache = _cache!;
             // The scope filter simply blanks the excluded platforms' account ids —
             // every query already treats a null account as "no rows".
             var filter = SelectedPlatformFilter;
@@ -890,10 +930,6 @@ public sealed partial class StatsViewModel : ObservableObject
         catch (Exception ex)
         {
             DiagnosticLog.Current.WriteException("App", "Stats.Refresh", ex, severity: "Warning");
-        }
-        finally
-        {
-            _loading = false;
         }
     }
 

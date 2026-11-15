@@ -2467,6 +2467,20 @@ internal static partial class Program
             await xboxOnly.RefreshAsync();
             Equal(1, xboxOnly.LatestUnlocks.Count);
             Equal("Xbox Newest", xboxOnly.LatestUnlocks[0].Name);
+
+            // UIX-13 (0.55.126): the filter changed WHILE a refresh runs is not dropped: the
+            // refresh runs again for the new scope, inside the task the caller awaits.
+            var running = stats.RefreshAsync();
+            stats.SelectedPlatformFilter = "Xbox";
+            await running;
+            Equal(1, stats.LatestUnlocks.Count);
+            Equal("Xbox Newest", stats.LatestUnlocks[0].Name);
+            // And back, the same way.
+            running = stats.RefreshAsync();
+            stats.SelectedPlatformFilter = "All platforms";
+            await stats.RefreshAsync();   // a call mid-run returns the running task
+            Equal(StatsOverview.LatestCount, stats.LatestUnlocks.Count);
+            await running;
         });
 
         // Wiring: the block binds the new collection, and the chart spans both
