@@ -164,6 +164,17 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.55.108 — the line the owner approved at the 0.55.109 publish build
+        // (15 November 2026, "Add this line").
+        new ReleaseNote(
+            "0.55.108",
+            new DateOnly(2026, 11, 15),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("Xbox no longer ends a session while you're still playing: a missing game is held 2 minutes, or 10 after its last progress or unlock.", InTesting: true),
+            ],
+            Improvements: []),
         // 0.55.106 — the line the owner approved at the 0.55.107 publish build
         // (15 November 2026, "Add this line").
         new ReleaseNote(
