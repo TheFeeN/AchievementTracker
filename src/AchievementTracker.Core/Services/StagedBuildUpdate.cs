@@ -92,6 +92,10 @@ public static class StagedBuildUpdate
         int processId, string stagedDir, string targetDir, string launcherPath)
     {
         var pid = processId.ToString(CultureInfo.InvariantCulture);
+        // STO-06: a % in a path is doubled, or cmd reads it as a variable and drops it.
+        stagedDir = UpdateFolder.CmdPath(stagedDir);
+        targetDir = UpdateFolder.CmdPath(targetDir);
+        launcherPath = UpdateFolder.CmdPath(launcherPath);
         return $"""
             @echo off
             rem Written by Achievement Tracker (DEBUG builds only). Deletes itself when done.

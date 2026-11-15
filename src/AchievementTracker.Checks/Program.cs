@@ -3348,6 +3348,11 @@ internal static partial class Program
         True(script.Contains("PID eq 4242", StringComparison.Ordinal));
         True(script.Contains(@"C:\app\bin.pre-update", StringComparison.Ordinal));   // rollback first
         True(script.Contains(@"robocopy ""C:\repo\staged-build"" ""C:\app\bin""", StringComparison.Ordinal));
+        // STO-06 (0.55.115): a % in a path is doubled, so cmd does not read it as a variable.
+        var percent = StagedBuildUpdate.RestartScript(4242, @"C:\repo 100%\staged", @"C:\app 100%\bin", @"C:\app 100%\bin\x.exe");
+        True(percent.Contains(@"robocopy ""C:\repo 100%%\staged"" ""C:\app 100%%\bin""", StringComparison.Ordinal));
+        True(percent.Contains(@"start """" ""C:\app 100%%\bin\x.exe""", StringComparison.Ordinal));
+        True(!percent.Contains(@"100%\", StringComparison.Ordinal));
         True(script.Contains(@"start """" ""C:\app\bin\x.exe""", StringComparison.Ordinal));
         True(script.Contains("del \"%~f0\"", StringComparison.Ordinal));
 
@@ -24576,8 +24581,8 @@ internal static partial class Program
     private static async Task CheckUpdateScriptCopiesOnlyTheExeAsync()
     {
         var root = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks", "upd-" + Guid.NewGuid().ToString("N"));
-        var app = Path.Combine(root, "my apps");                 // a space, as a real folder may have
-        var stage = Path.Combine(root, "stage");
+        var app = Path.Combine(root, "my 100% apps");            // a space and a % (STO-06), as a real folder may have
+        var stage = Path.Combine(root, "stage 50%");             // the staging path is escaped too
         Directory.CreateDirectory(app);
         Directory.CreateDirectory(stage);
         var exe = Path.Combine(app, "Achievement Tracker.exe");  // renamed by its owner
@@ -24629,7 +24634,7 @@ internal static partial class Program
         {
             // A process id nothing is using, so the script's wait for the app to exit ends at once.
             var text = UpdateFolder.RestartScript(DeadPid(), stage, exe);
-            var launch = "start \"\" \"" + exe + "\"";
+            var launch = "start \"\" \"" + UpdateFolder.CmdPath(exe) + "\"";
             True(text.Contains(launch, StringComparison.Ordinal));
             // The check never launches anything: the launch line records itself (and its switch) instead.
             text = text.Replace(launch, "echo LAUNCH>>\"" + Path.Combine(root, name + ".launch") + "\"", StringComparison.Ordinal);

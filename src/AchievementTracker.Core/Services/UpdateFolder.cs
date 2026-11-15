@@ -247,7 +247,9 @@ public static class UpdateFolder
     public static string RestartScript(int processId, string stagedDir, string exePath)
     {
         var pid = processId.ToString(CultureInfo.InvariantCulture);
-        var stagedExe = System.IO.Path.Combine(stagedDir, ExeName);
+        // STO-06: a % in a path is doubled, or cmd reads it as a variable and drops it.
+        var stagedExe = CmdPath(System.IO.Path.Combine(stagedDir, ExeName));
+        exePath = CmdPath(exePath);
         var attempts = CopyAttempts.ToString(CultureInfo.InvariantCulture);
         return $"""
             @echo off
@@ -285,6 +287,13 @@ public static class UpdateFolder
     /// reopening on the old version as if nothing had happened.
     /// </summary>
     public const string FailedSwitch = "--update-failed";
+
+    /// <summary>
+    /// A path as it must appear inside a generated .cmd file (code review STO-06, 15 November
+    /// 2026): quotes protect every character a Windows path can hold except <c>%</c>, which cmd
+    /// expands first, so a folder named "Games 100%" used to split the install.
+    /// </summary>
+    public static string CmdPath(string path) => path.Replace("%", "%%", StringComparison.Ordinal);
 
     /// <summary>What the reopened app says after a failed update.</summary>
     public static string FailedNotice(string currentVersion) =>
