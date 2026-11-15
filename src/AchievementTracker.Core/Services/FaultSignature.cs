@@ -42,6 +42,15 @@ public static class FaultSignature
     private static readonly Regex StateMachineOrdinal = new(
         @"d__\d+", RegexOptions.CultureInvariant);
 
+    /// <summary>
+    /// Code review STO-19 (easy item 40, 15 November 2026): the compiler's names for lambdas,
+    /// closures and local functions carry ordinals too (<c>&lt;&gt;c__DisplayClass12_0</c>,
+    /// <c>&lt;Load&gt;b__12_3</c>, <c>&lt;Load&gt;g__Local|12_0</c>) that move when an unrelated
+    /// lambda is added to the same type, so one fault got a new code at the next release.
+    /// </summary>
+    private static readonly Regex LambdaOrdinal = new(
+        @"(?<=__DisplayClass|b__)\d+(?:_\d+)?|(?<=g__[A-Za-z0-9_]+)\|\d+_\d+", RegexOptions.CultureInvariant);
+
     private static readonly Regex GenericArguments = new(
         @"\[[^\]]*\]", RegexOptions.CultureInvariant);
 
@@ -91,6 +100,7 @@ public static class FaultSignature
 
             frame = GenericArguments.Replace(frame, "");
             frame = StateMachineOrdinal.Replace(frame, "d__");
+            frame = LambdaOrdinal.Replace(frame, "");
             frame = frame.Trim();
 
             if (frame.Length == 0) continue;

@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.117`, 15 November 2026.**
+**Latest build: `0.55.118`, 15 November 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,13 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.118`) **Bug report fault codes stay the same between versions more often**
+
+  A bug report's fault code is meant to be the same for the same problem in any version, so
+  reports can be grouped. Problems inside some kinds of code got a new code whenever
+  unrelated code nearby changed; those now keep their code. Codes for those problems differ
+  from the ones earlier builds gave.
 
 - (`0.55.117`) **A late unlock reaches the recap card**
 

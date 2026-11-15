@@ -56,6 +56,18 @@ internal static partial class Program
             FaultSignature.Compute("System.TimeoutException", beforeAnEdit, "Xbox.Poll")!,
             FaultSignature.Compute("System.TimeoutException", afterAnEdit, "Xbox.Poll")!);
 
+        // STO-19 (0.55.118): lambda, closure and local-function ordinals move the same way.
+        static List<string> Frames(string s) => FaultSignature.ExtractFrames(s);
+        Equal("AchievementTracker.App.MainViewModel+<>c__DisplayClass.<Load>b__",
+            Frames("   at AchievementTracker.App.MainViewModel+<>c__DisplayClass12_0.<Load>b__3()").Single());
+        Equal(Frames("   at X.MainViewModel+<>c__DisplayClass12_0.<Load>b__12_3()").Single(),
+            Frames("   at X.MainViewModel+<>c__DisplayClass40_1.<Load>b__40_7()").Single());
+        Equal(Frames("   at X.MainViewModel.<Load>g__Local|12_0(Int32 x)").Single(),
+            Frames("   at X.MainViewModel.<Load>g__Local|31_2(Int32 x)").Single());
+        Equal("X.MainViewModel.<Load>g__Local", Frames("   at X.MainViewModel.<Load>g__Local|12_0(Int32 x)").Single());
+        True(Frames("   at X.MainViewModel.<Load>g__Local|12_0()").Single() != Frames("   at X.MainViewModel.<Load>g__Other|12_0()").Single());
+        Equal("X.Vm+<>c.<Ctor>b__", Frames("   at X.Vm+<>c.<Ctor>b__5_0(Object _)").Single());
+
         // Different failures must NOT collide: a different exception type, and the same
         // exception raised somewhere else, are both distinct faults.
         True(FaultSignature.Compute("System.IO.IOException", onHisMachine, "Steam.LoadAchievements") != mine);
