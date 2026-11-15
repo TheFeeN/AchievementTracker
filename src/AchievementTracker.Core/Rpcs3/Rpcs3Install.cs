@@ -47,22 +47,33 @@ public static class Rpcs3Install
     }
 
     /// <summary>
-    /// The <c>/dev_hdd0/</c> line of a vfs.yml, with RPCS3's <c>$(EmulatorDir)</c> token resolved
-    /// to the install folder. Null when the file does not name one.
+    /// The <c>/dev_hdd0/</c> line of a vfs.yml, with RPCS3's <c>$(EmulatorDir)</c> token resolved.
+    /// Null when the file does not name one.
     /// </summary>
+    /// <remarks>
+    /// Code review PSR-11 (easy item 32, 15 November 2026): the token is the file's own
+    /// <c>$(EmulatorDir):</c> entry when it is set, and the install folder only when it is empty
+    /// (RPCS3's default). A relative path, in either line, resolves against the install folder,
+    /// never against this app's working directory (which a sign-in launch does not share).
+    /// </remarks>
     public static string? ParseDevHdd0(IEnumerable<string> vfsLines, string installFolder)
     {
         const string key = "/dev_hdd0/:";
+        const string emulatorKey = "$(EmulatorDir):";
+        string? hdd = null, emulatorDir = null;
         foreach (var raw in vfsLines)
         {
             var line = raw.Trim();
-            if (!line.StartsWith(key, StringComparison.Ordinal)) continue;
-            var value = line[key.Length..].Trim().Trim('"', '\'');
-            if (value.Length == 0) return null;
-            value = value.Replace("$(EmulatorDir)", installFolder.TrimEnd('\\', '/') + "/", StringComparison.Ordinal);
-            return Path.GetFullPath(value);
+            if (hdd is null && line.StartsWith(key, StringComparison.Ordinal))
+                hdd = line[key.Length..].Trim().Trim('"', '\'');
+            else if (emulatorDir is null && line.StartsWith(emulatorKey, StringComparison.Ordinal))
+                emulatorDir = line[emulatorKey.Length..].Trim().Trim('"', '\'');
         }
-        return null;
+        if (string.IsNullOrEmpty(hdd)) return null;
+        var install = Path.GetFullPath(installFolder);
+        var emulator = string.IsNullOrEmpty(emulatorDir) ? install : Path.GetFullPath(emulatorDir, install);
+        var value = hdd.Replace("$(EmulatorDir)", emulator.TrimEnd('\\', '/') + "/", StringComparison.Ordinal);
+        return Path.GetFullPath(value, install);
     }
 
     /// <summary>

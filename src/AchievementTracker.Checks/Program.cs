@@ -23819,6 +23819,18 @@ internal static partial class Program
             Equal(Path.GetFullPath(Path.Combine(install, "elsewhere") + Path.DirectorySeparatorChar),
                 Rpcs3Install.ParseDevHdd0(["/dev_hdd1/: nope", "  /dev_hdd0/: \"$(EmulatorDir)elsewhere/\""], install));
             True(Rpcs3Install.ParseDevHdd0(["/dev_flash/: x"], install) is null);
+            // PSR-11 (0.55.110): a set $(EmulatorDir) wins over the install folder, wherever its
+            // line sits; an empty one keeps the install folder; relative paths resolve against
+            // the install folder, never this app's working directory.
+            var movedEmu = Path.Combine(Path.GetTempPath(), "rpcs3-moved-emu");
+            Equal(Path.GetFullPath(Path.Combine(movedEmu, "dev_hdd0") + Path.DirectorySeparatorChar),
+                Rpcs3Install.ParseDevHdd0(["/dev_hdd0/: $(EmulatorDir)dev_hdd0/", $"$(EmulatorDir): \"{movedEmu}\""], install));
+            Equal(Path.GetFullPath(Path.Combine(install, "dev_hdd0") + Path.DirectorySeparatorChar),
+                Rpcs3Install.ParseDevHdd0(["$(EmulatorDir): \"\"", "/dev_hdd0/: $(EmulatorDir)dev_hdd0/"], install));
+            Equal(Path.GetFullPath(Path.Combine(install, "data", "hdd0") + Path.DirectorySeparatorChar),
+                Rpcs3Install.ParseDevHdd0(["/dev_hdd0/: data/hdd0/"], install));
+            Equal(Path.GetFullPath(Path.Combine(install, "emu", "dev_hdd0") + Path.DirectorySeparatorChar),
+                Rpcs3Install.ParseDevHdd0(["$(EmulatorDir): emu", "/dev_hdd0/: $(EmulatorDir)dev_hdd0/"], install));
 
             // RPCS3 holds the file open while a game runs: the scan must still read it.
             using (new FileStream(Path.Combine(setFolder, "TROPUSR.DAT"), FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete))
