@@ -164,6 +164,248 @@ public static class ReleaseNotes
     /// </summary>
     public static IReadOnlyList<ReleaseNote> All { get; } =
     [
+        // 0.55.131 — the line the owner approved at the 0.55.132 publish build
+        // (15 November 2026, "Use these").
+        new ReleaseNote(
+            "0.55.131",
+            new DateOnly(2026, 11, 15),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("A filter button is always lit on the Xbox list.", InTesting: true),
+            ],
+            Improvements: []),
+        // 0.55.130 — the line the owner approved at the 0.55.132 publish build
+        // (15 November 2026, "Use these").
+        new ReleaseNote(
+            "0.55.130",
+            new DateOnly(2026, 11, 15),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("The tray's Sync and Check for updates work during \"Wait before starting\".", InTesting: true),
+            ],
+            Improvements: []),
+        // 0.55.129 — the line the owner approved at the 0.55.132 publish build
+        // (15 November 2026, "Use these").
+        new ReleaseNote(
+            "0.55.129",
+            new DateOnly(2026, 11, 15),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("The Stats calendar changes colour with the theme.", InTesting: true),
+            ],
+            Improvements: []),
+        // 0.55.128 — the line the owner approved at the 0.55.132 publish build
+        // (15 November 2026, "Use these").
+        new ReleaseNote(
+            "0.55.128",
+            new DateOnly(2026, 11, 15),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("Window buttons show up on a light theme.", InTesting: true),
+            ],
+            Improvements: []),
+        // 0.55.127 — the line the owner approved at the 0.55.132 publish build
+        // (15 November 2026, "Use these").
+        new ReleaseNote(
+            "0.55.127",
+            new DateOnly(2026, 11, 15),
+            Features: [],
+            Fixes: [],
+            Improvements:
+            [
+                new NoteItem("Grey text stays readable on any custom background; see-through colours are refused.", InTesting: true),
+            ]),
+        // 0.55.126 — the line the owner approved at the 0.55.132 publish build
+        // (15 November 2026, "Use these").
+        new ReleaseNote(
+            "0.55.126",
+            new DateOnly(2026, 11, 15),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("The Stats tab always shows the platform you picked.", InTesting: true),
+            ],
+            Improvements: []),
+        // 0.55.125 — the line the owner approved at the 0.55.132 publish build
+        // (15 November 2026, "Use these").
+        new ReleaseNote(
+            "0.55.125",
+            new DateOnly(2026, 11, 15),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("A new pop-up no longer lands on top of one still showing.", InTesting: true),
+            ],
+            Improvements: []),
+        // 0.55.124 — the line the owner approved at the 0.55.132 publish build
+        // (15 November 2026, "Use these").
+        new ReleaseNote(
+            "0.55.124",
+            new DateOnly(2026, 11, 15),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("The setup wizard waits for its key check: Enter, Back, Skip and closing wait too.", InTesting: true),
+            ],
+            Improvements: []),
+        // 0.55.123 — the line the owner approved at the 0.55.132 publish build
+        // (15 November 2026, "Use these").
+        new ReleaseNote(
+            "0.55.123",
+            new DateOnly(2026, 11, 15),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("Two messages at once now take turns, each with its own answer.", InTesting: true),
+            ],
+            Improvements: []),
+        // 0.55.122 — the line the owner approved at the 0.55.132 publish build
+        // (15 November 2026, "Use these").
+        new ReleaseNote(
+            "0.55.122",
+            new DateOnly(2026, 11, 15),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("Esc on \"What's new\" from Settings no longer discards your Settings changes.", InTesting: true),
+            ],
+            Improvements: []),
+        // 0.55.121 — the line the owner approved at the 0.55.132 publish build
+        // (15 November 2026, "Use these").
+        new ReleaseNote(
+            "0.55.121",
+            new DateOnly(2026, 11, 15),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("If Windows refuses the tray icon at sign-in, the window opens instead.", InTesting: true),
+            ],
+            Improvements: []),
+        // 0.55.120 — the line the owner approved at the 0.55.132 publish build
+        // (15 November 2026, "Use these").
+        new ReleaseNote(
+            "0.55.120",
+            new DateOnly(2026, 11, 15),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("Retrying a failed restore keeps your safety copies.", InTesting: true),
+            ],
+            Improvements: []),
+        // 0.55.119 — the line the owner approved at the 0.55.132 publish build
+        // (15 November 2026, "Use these").
+        new ReleaseNote(
+            "0.55.119",
+            new DateOnly(2026, 11, 15),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("Goals set for another account are hidden until you switch back to it.", InTesting: true),
+            ],
+            Improvements: []),
+        // 0.55.118 — the line the owner approved at the 0.55.132 publish build
+        // (15 November 2026, "Use these").
+        new ReleaseNote(
+            "0.55.118",
+            new DateOnly(2026, 11, 15),
+            Features: [],
+            Fixes: [],
+            Improvements:
+            [
+                new NoteItem("Bug report fault codes stay the same between versions more often.", InTesting: true),
+            ]),
+        // 0.55.117 — the line the owner approved at the 0.55.132 publish build
+        // (15 November 2026, "Use these").
+        new ReleaseNote(
+            "0.55.117",
+            new DateOnly(2026, 11, 15),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("An unlock that arrives after the first recap card now reaches the card.", InTesting: true),
+            ],
+            Improvements: []),
+        // 0.55.116 — the line the owner approved at the 0.55.132 publish build
+        // (15 November 2026, "Use these").
+        new ReleaseNote(
+            "0.55.116",
+            new DateOnly(2026, 11, 15),
+            Features: [],
+            Fixes: [],
+            Improvements:
+            [
+                new NoteItem("The bug report now says it may name games you played recently.", InTesting: true),
+            ]),
+        // 0.55.115 — the line the owner approved at the 0.55.132 publish build
+        // (15 November 2026, "Use these").
+        new ReleaseNote(
+            "0.55.115",
+            new DateOnly(2026, 11, 15),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("Updating works in a folder whose name contains a % sign.", InTesting: true),
+            ],
+            Improvements: []),
+        // 0.55.114 — the line the owner approved at the 0.55.132 publish build
+        // (15 November 2026, "Use these").
+        new ReleaseNote(
+            "0.55.114",
+            new DateOnly(2026, 11, 15),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("An update zip whose name doesn't match the version inside is refused.", InTesting: true),
+            ],
+            Improvements: []),
+        // 0.55.113 — the line the owner approved at the 0.55.132 publish build
+        // (15 November 2026, "Use these").
+        new ReleaseNote(
+            "0.55.113",
+            new DateOnly(2026, 11, 15),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("A failed update reopens the old version and says why.", InTesting: true),
+            ],
+            Improvements: []),
+        // 0.55.112 — the line the owner approved at the 0.55.132 publish build
+        // (15 November 2026, "Use these").
+        new ReleaseNote(
+            "0.55.112",
+            new DateOnly(2026, 11, 15),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("An RPCS3 folder on a slow or sleeping drive no longer freezes the window.", InTesting: true),
+            ],
+            Improvements: []),
+        // 0.55.111 — the line the owner approved at the 0.55.132 publish build
+        // (15 November 2026, "Use these").
+        new ReleaseNote(
+            "0.55.111",
+            new DateOnly(2026, 11, 15),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("A stalled image download can no longer freeze the recap cards.", InTesting: true),
+            ],
+            Improvements: []),
+        // 0.55.110 — the line the owner approved at the 0.55.132 publish build
+        // (15 November 2026, "Use these").
+        new ReleaseNote(
+            "0.55.110",
+            new DateOnly(2026, 11, 15),
+            Features: [],
+            Fixes:
+            [
+                new NoteItem("RPCS3 finds trophies when its own settings move the emulator folder.", InTesting: true),
+            ],
+            Improvements: []),
         // 0.55.108 — the line the owner approved at the 0.55.109 publish build
         // (15 November 2026, "Add this line").
         new ReleaseNote(
