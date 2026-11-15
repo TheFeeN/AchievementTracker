@@ -937,6 +937,12 @@
                                    Foreground="{DynamicResource UnlockGreen}" VerticalAlignment="Center"
                                    Margin="6,0,0,0" ToolTip="Mythic achievement earned: every achievement in the original game"
                                    Visibility="{Binding HasMythic, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}" />
+                        <!-- 0.55.106: Steam's base set complete, the same star by the same rule (owner
+                             pick A, 15 November 2026). Only the Steam row has HasBaseSetComplete. -->
+                        <TextBlock Text="★" FontWeight="Bold" FontSize="14"
+                                   Foreground="{DynamicResource UnlockGreen}" VerticalAlignment="Center"
+                                   Margin="6,0,0,0" ToolTip="Base game complete: every achievement in Steam's base set"
+                                   Visibility="{Binding HasBaseSetComplete, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}" />
                         <TextBlock Text="✔" FontWeight="Bold" FontSize="14"
                                    Foreground="{DynamicResource UnlockGreen}" VerticalAlignment="Center"
                                    Margin="6,0,2,0" ToolTip="100% completed!"

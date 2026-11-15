@@ -956,9 +956,10 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                     await ReadSteamSetsAsync(cache, account, appId, ct).ConfigureAwait(false);
                     if (cache.GetSteamSets(account, appId) is { HasNamedSets: true }) withSets++;
                     var (cu, ctot) = cache.GetSteamCountedPair(account, appId);
+                    var baseComplete = cache.IsSteamBaseSetComplete(account, appId); // 0.55.106
                     void Apply()
                     {
-                        if (Games.FirstOrDefault(g => g.AppId == appId) is { } row) row.SetCounted(cu, ctot);
+                        if (Games.FirstOrDefault(g => g.AppId == appId) is { } row) row.SetCounted(cu, ctot, baseComplete);
                     }
                     if (ui is null) Apply(); else ui.Post(_ => Apply(), null);
                 }
@@ -1538,7 +1539,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                     {
                         if (c.UnlockedKnown) game.SetCounts(c.Unlocked, total);
                         else game.SetTotalOnly(total);
-                        game.SetCounted(c.CountedUnlocked, c.CountedTotal); // 0.55.104
+                        game.SetCounted(c.CountedUnlocked, c.CountedTotal, c.BaseSetComplete); // 0.55.104, 0.55.106
                     }
                     game.HasUnseenContentBatch = unseenBatches.Contains(game.AppId);
                     game.UnobtainableLockedCount =
@@ -4086,8 +4087,31 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
             [.. cached.Defs.Select(d => d.ApiName).Where(n => counted is null || counted.Contains(n))],
             cached.PlayerState.Values.Where(s => s.Unlocked).Select(s => s.ApiName),
             unlock.Def.ApiName);
+
+        // 0.55.106 (owner design 14 November 2026): the unlock that completes one of Steam's
+        // achievement sets says so, "100% COMPLETED!" outranking it. Named-set games only (a
+        // game without sets has one list, and its completion is the 100% toast). Same
+        // under-fire rule: only the set's counted members with a stored definition.
+        int? completedSet = null;
+        string? setName = null;
+        var steamSets = cached is null ? null : _cache?.GetSteamSets(_settings.SteamId64, unlock.AppId);
+        if (cached is not null && steamSets is { HasNamedSets: true })
+        {
+            completedSet = SteamSetCompletion.CompletedSet(
+                _cache!.GetSteamCountedSetMembers(_settings.SteamId64, unlock.AppId),
+                [.. cached.Defs.Select(d => d.ApiName)],
+                cached.PlayerState.Values.Where(s => s.Unlocked).Select(s => s.ApiName),
+                unlock.Def.ApiName);
+            if (completedSet is { } group && steamSets.Sets.FirstOrDefault(s => s.GroupId == group) is { } set)
+                setName = SteamSetSchema.Label(set);
+            // The row's star at once (owner pick A): this unlock finished the base set, or the
+            // whole game (which includes it). Steam's own verdict replaces it at the next read.
+            if (completedSet == 0 || (completesGame && steamSets.Members.Values.Any(m => m.GroupId == 0 && !m.Archived)))
+                Games.FirstOrDefault(g => g.AppId == unlock.AppId)?.MarkBaseSetEarned();
+        }
         return UnlockCelebrations.Label(
-            UnlockCelebrations.Decide(completesGame, "", rarity), rarity);
+            UnlockCelebrations.Decide(completesGame, "", rarity, completesSet: completedSet is not null),
+            rarity, setName);
     }
 
     private void RecordInAppUnlock(InAppUnlockInfo info)
@@ -4337,7 +4361,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
     {
         if (_cache is null || _settings.SteamId64 is not { } account) return;
         var (unlocked, total) = _cache.GetSteamCountedPair(account, game.AppId);
-        game.SetCounted(unlocked, total);
+        game.SetCounted(unlocked, total, _cache.IsSteamBaseSetComplete(account, game.AppId)); // 0.55.106
     }
 
     /// <summary>
@@ -4448,7 +4472,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable, IConten
                 // unknown unlocked count — "? / N", never a fabricated zero.
                 if (i.UnlockedKnown) game.SetCounts(i.Unlocked, total);
                 else game.SetTotalOnly(total);
-                game.SetCounted(i.CountedUnlocked, i.CountedTotal); // 0.55.104
+                game.SetCounted(i.CountedUnlocked, i.CountedTotal, i.BaseSetComplete); // 0.55.104, 0.55.106
             }
             if (LibrarySyncPlanner.ShouldSync(known ? i : null, now))
                 needsSync.Add(game.AppId);

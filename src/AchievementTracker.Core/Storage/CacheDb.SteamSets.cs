@@ -277,21 +277,59 @@ public sealed partial class CacheDb
     /// a set the player can earn (the same rule as <see cref="RecountSteamGame"/>). Null when the
     /// game has no stored sets, so callers keep their whole-list rule.
     /// </summary>
-    public IReadOnlySet<string>? GetSteamCountedApiNames(string? accountId, uint appId)
+    public IReadOnlySet<string>? GetSteamCountedApiNames(string? accountId, uint appId) =>
+        GetSteamCountedSetMembers(accountId, appId) is { } members
+            ? new HashSet<string>(members.Keys, StringComparer.OrdinalIgnoreCase)
+            : null;
+
+    /// <summary>
+    /// The counted members (the <see cref="CountedMemberFilter"/> rule) with each one's set
+    /// (0.55.106, for the SET COMPLETE toast). Null when nothing counts or no sets were read.
+    /// </summary>
+    public IReadOnlyDictionary<string, int>? GetSteamCountedSetMembers(string? accountId, uint appId)
     {
         if (string.IsNullOrEmpty(accountId)) return null;
         using var conn = Open();
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
-            SELECT m.api_name FROM steam_achievement_set_members m
+            SELECT m.api_name, m.group_id FROM steam_achievement_set_members m
             WHERE m.account_id = $account AND m.app_id = $app AND
             """ + CountedMemberFilter;
         cmd.Parameters.AddWithValue("$account", accountId);
         cmd.Parameters.AddWithValue("$app", (long)appId);
-        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var members = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         using var reader = cmd.ExecuteReader();
-        while (reader.Read()) names.Add(reader.GetString(0));
-        return names.Count == 0 ? null : names;
+        while (reader.Read()) members[reader.GetString(0)] = (int)reader.GetInt64(1);
+        return members.Count == 0 ? null : members;
+    }
+
+    /// <summary>
+    /// The base-set row mark's rule (0.55.106, owner pick A, 15 November 2026: a green star like
+    /// Xbox Mythic): Steam's own verdict says the base set is complete, and the base set has at
+    /// least one achievement that is not archived (Call of Duty's base set is empty, and an empty
+    /// set is never "complete" here). Steam owns the verdict, the Mythic rule; only a page read
+    /// stores it, so a game with no named sets never has one. Alias <c>g</c> = steam_games_v2.
+    /// </summary>
+    internal const string BaseSetCompleteSql = """
+        (EXISTS (SELECT 1 FROM steam_set_progress sp
+                 WHERE sp.account_id = g.account_id AND sp.app_id = g.app_id
+                   AND sp.group_id = 0 AND sp.is_complete = 1)
+         AND EXISTS (SELECT 1 FROM steam_achievement_set_members bm
+                     WHERE bm.account_id = g.account_id AND bm.app_id = g.app_id
+                       AND bm.group_id = 0 AND bm.archived = 0))
+        """;
+
+    /// <summary>Whether the game's base set is complete by Steam's verdict (see <see cref="BaseSetCompleteSql"/>).</summary>
+    public bool IsSteamBaseSetComplete(string? accountId, uint appId)
+    {
+        if (string.IsNullOrEmpty(accountId)) return false;
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT " + BaseSetCompleteSql +
+            " FROM steam_games_v2 g WHERE g.account_id = $account AND g.app_id = $app";
+        cmd.Parameters.AddWithValue("$account", accountId);
+        cmd.Parameters.AddWithValue("$app", (long)appId);
+        return cmd.ExecuteScalar() is long value && value != 0;
     }
 
     /// <summary>

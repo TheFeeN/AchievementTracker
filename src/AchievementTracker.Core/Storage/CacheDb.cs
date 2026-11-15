@@ -1225,7 +1225,9 @@ public sealed partial class CacheDb
                               AND p.unlocked = 1)
                     AND NOT EXISTS (SELECT 1 FROM steam_achievement_defs_v2 d
                                     WHERE d.account_id = g.account_id AND d.app_id = g.app_id)),
-                   g.counted_unlocked, g.counted_total
+                   g.counted_unlocked, g.counted_total,
+            """ + BaseSetCompleteSql + """
+
             FROM steam_games_v2 g WHERE g.account_id = $account
             """;
         cmd.Parameters.AddWithValue("$account", accountId);
@@ -1245,7 +1247,8 @@ public sealed partial class CacheDb
                 // (UpdateGameTotalOnly): the total is fact, the unlocked count is unknown.
                 UnlockedKnown: !reader.IsDBNull(1),
                 CountedUnlocked: reader.IsDBNull(9) || reader.IsDBNull(10) ? null : reader.GetInt32(9),
-                CountedTotal: reader.IsDBNull(9) || reader.IsDBNull(10) ? null : reader.GetInt32(10));
+                CountedTotal: reader.IsDBNull(9) || reader.IsDBNull(10) ? null : reader.GetInt32(10),
+                BaseSetComplete: reader.GetInt64(11) != 0); // 0.55.106
         }
         return info;
     }

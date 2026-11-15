@@ -8,6 +8,8 @@ public enum UnlockCelebrationKind
     UltraRare,
     /// <summary>The unlock that completes an Xbox game's BaseGame group (0.55.29).</summary>
     Mythic,
+    /// <summary>The unlock that completes one of a Steam game's achievement sets (0.55.106).</summary>
+    SetComplete,
 }
 
 /// <summary>
@@ -59,12 +61,16 @@ public static class UnlockCelebrations
     /// Priority: a Mythic outranks completing the game outranks a platinum outranks rarity.
     /// The Mythic rank is the owner's pick (24 September 2026): when one unlock finishes both
     /// the original set and everything, the Mythic names the toast.
+    /// A completed Steam achievement set (0.55.106) ranks below completing the game (the owner's
+    /// rule, 14 November 2026: "100% COMPLETED!" outranks it) and above rarity.
     /// </summary>
     public static UnlockCelebrationKind Decide(
-        bool completesGame, string trophyTier, double? rarityPercent, bool completesMythic = false)
+        bool completesGame, string trophyTier, double? rarityPercent, bool completesMythic = false,
+        bool completesSet = false)
     {
         if (completesMythic) return UnlockCelebrationKind.Mythic;
         if (completesGame) return UnlockCelebrationKind.GameComplete;
+        if (completesSet) return UnlockCelebrationKind.SetComplete;
         if (trophyTier.Equals("platinum", StringComparison.OrdinalIgnoreCase))
             return UnlockCelebrationKind.Platinum;
         // 0 means "no rarity data", not "0% of players" (the shared no-sentinel rule).
@@ -93,10 +99,14 @@ public static class UnlockCelebrations
     }
 
     /// <summary>Replacement toast header for the celebration; empty means a normal toast.</summary>
-    public static string Label(UnlockCelebrationKind kind, double? rarityPercent) => kind switch
+    /// <param name="setName">The completed set's shown name, for <see cref="UnlockCelebrationKind.SetComplete"/>.</param>
+    public static string Label(UnlockCelebrationKind kind, double? rarityPercent, string? setName = null) => kind switch
     {
         UnlockCelebrationKind.Mythic => "⭐ MYTHIC ACHIEVEMENT EARNED!",
         UnlockCelebrationKind.GameComplete => "🏆 100% COMPLETED!",
+        UnlockCelebrationKind.SetComplete => string.IsNullOrWhiteSpace(setName)
+            ? "🏅 SET COMPLETE"
+            : $"🏅 SET COMPLETE: {setName}",
         UnlockCelebrationKind.Platinum => "💎 PLATINUM TROPHY EARNED!",
         UnlockCelebrationKind.UltraRare => rarityPercent is { } rarity
             ? $"★ ULTRA RARE - {rarity:0.#}% OF PLAYERS"

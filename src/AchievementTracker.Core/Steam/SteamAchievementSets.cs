@@ -158,3 +158,36 @@ public static class SteamAchievementSetParser
     private static bool Bool(JsonElement row, string property) =>
         row.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.True;
 }
+
+/// <summary>
+/// Which Steam achievement set one unlock completes (0.55.106, the SET COMPLETE toast; owner
+/// design 14 November 2026). Under-fire, never false-fire, like every celebration: only the
+/// set's COUNTED members (not archived, in a set the player can earn) that still have a stored
+/// definition must be unlocked, and an unlock with no definition completes nothing.
+/// </summary>
+public static class SteamSetCompletion
+{
+    /// <param name="countedSets">Each counted member's set (API name to group id), or null when
+    /// the game has no named sets.</param>
+    /// <param name="definedApiNames">The game's stored definitions.</param>
+    /// <param name="unlockedApiNames">The unlocked player rows as stored.</param>
+    /// <param name="justUnlocked">The unlock being announced (it may not be stored yet).</param>
+    /// <returns>The completed set's group id, or null.</returns>
+    public static int? CompletedSet(
+        IReadOnlyDictionary<string, int>? countedSets,
+        IReadOnlyCollection<string> definedApiNames,
+        IEnumerable<string> unlockedApiNames,
+        string justUnlocked)
+    {
+        if (countedSets is null) return null;
+        var defined = new HashSet<string>(definedApiNames, StringComparer.OrdinalIgnoreCase);
+        if (!defined.Contains(justUnlocked)) return null;
+        int? group = null;
+        foreach (var (api, g) in countedSets)
+            if (api.Equals(justUnlocked, StringComparison.OrdinalIgnoreCase)) { group = g; break; }
+        if (group is not { } set) return null;
+        var members = countedSets.Where(kv => kv.Value == set && defined.Contains(kv.Key))
+            .Select(kv => kv.Key).ToList();
+        return Models.UnlockCelebrations.CompletesGame(members, unlockedApiNames, justUnlocked) ? set : null;
+    }
+}

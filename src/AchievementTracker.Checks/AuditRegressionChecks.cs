@@ -6189,7 +6189,8 @@ internal static partial class Program
         var root = FindRepositoryRoot();
         var vmRoot = Path.Combine(root, "src", "AchievementTracker.App", "ViewModels");
         var main = await File.ReadAllTextAsync(Path.Combine(vmRoot, "MainViewModel.cs"));
-        True(main.Contains("UnlockCelebrations.Decide(completesGame, \"\", rarity)", StringComparison.Ordinal));
+        // 0.55.106: Steam's call also passes the SET COMPLETE verdict (the pin follows the change).
+        True(main.Contains("UnlockCelebrations.Decide(completesGame, \"\", rarity, completesSet: completedSet is not null)", StringComparison.Ordinal));
         var xbox = await File.ReadAllTextAsync(Path.Combine(vmRoot, "XboxViewModel.cs"));
         // CR-09(a) (26 July 2026 review): Xbox deliberately no longer matches the other two
         // platforms here. Its RTA push raises the unlock BEFORE any state write and wins the

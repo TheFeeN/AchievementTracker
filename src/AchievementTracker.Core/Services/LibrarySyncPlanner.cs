@@ -19,11 +19,13 @@ namespace AchievementTracker.Core.Services;
 /// the player can earn) that are unlocked; null = no set data, use <paramref name="Unlocked"/>.</param>
 /// <param name="CountedTotal">0.55.104: how many achievements Steam counts; null = use
 /// <paramref name="Total"/>. Both null together, or both set.</param>
+/// <param name="BaseSetComplete">0.55.106: Steam's verdict says the base set is complete (the
+/// row's green star); never read by the planner.</param>
 public readonly record struct SteamGameSyncInfo(
     int Unlocked, int? Total, long SyncedAt, long AttemptedAt,
     long LastPlayed = 0, long? CheckedLastPlayed = null, bool Skipped = false,
     bool NeedsNames = false, bool UnlockedKnown = true,
-    int? CountedUnlocked = null, int? CountedTotal = null)
+    int? CountedUnlocked = null, int? CountedTotal = null, bool BaseSetComplete = false)
 {
     /// <summary>Complete by Steam's rule (owner decision 14 November 2026: "Complete, like
     /// Steam"): every COUNTED achievement unlocked, falling back to the raw pair without set

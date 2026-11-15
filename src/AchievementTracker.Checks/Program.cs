@@ -282,6 +282,8 @@ internal static partial class Program
                 CheckSteamAchievementSetsAsync),
             ("Steam counts follow Steam: archived and unowned-DLC achievements leave the counted pair, every reader judges by it, the raw pair stays monotonic",
                 CheckSteamCountsFollowSteamAsync),
+            ("A completed Steam set toasts SET COMPLETE below 100%, and Steam's base-set verdict puts the green star on the row",
+                CheckSteamSetCompleteAsync),
             ("External image redirects are revalidated and byte-bounded", CheckSafeImageRedirectsAsync),
             ("Icon disk cache serves validated bytes and evicts oldest first", CheckIconDiskCacheAsync),
             ("Non-square icons decode sharp and centre-crop to square tiles", CheckIconTileDecodeAsync),
@@ -10840,11 +10842,11 @@ internal static partial class Program
         row.SetCounts(4, 6);
         True(!row.IsCompleted);
         Equal("🏆 4 / 6", row.AchievementText);
-        row.SetCounted(2, 2);
+        row.SetCounted(2, 2, false);
         True(row.IsCompleted);
         Equal("🏆 2 / 2", row.AchievementText);
         Equal(2, row.CompletionSortBucket);
-        row.SetCounted(null, null);
+        row.SetCounted(null, null, false);
         True(!row.IsCompleted);
 
         // ---- The pane, a real live load ----
@@ -10953,6 +10955,166 @@ internal static partial class Program
             Equal(0, cache.GetSteamSetCheckCandidates(account).Count); // read: not asked again until played
             await main.DisposeAsync();
         });
+    });
+
+    // 0.55.106 (owner design 14 November 2026; row mark pick A and "Always", 15 November 2026):
+    // the unlock that completes one of Steam's sets toasts "SET COMPLETE: <set>", "100% COMPLETED!"
+    // outranking it; the row shows the green star once Steam's verdict says the base set is
+    // complete (and at once when an unlock here finishes it).
+    private static Task CheckSteamSetCompleteAsync() => RunOnDispatcherAsync(async () =>
+    {
+        // ---- Core: ranking, wording, the set rule ----
+        Equal(UnlockCelebrationKind.SetComplete, UnlockCelebrations.Decide(false, "", 1.0, completesSet: true));
+        Equal(UnlockCelebrationKind.GameComplete, UnlockCelebrations.Decide(true, "", 1.0, completesSet: true));
+        Equal(UnlockCelebrationKind.Mythic, UnlockCelebrations.Decide(true, "", 1.0, true, completesSet: true));
+        Equal("🏅 SET COMPLETE: Primal Dread",
+            UnlockCelebrations.Label(UnlockCelebrationKind.SetComplete, null, "Primal Dread"));
+        var map = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
+        { ["B1"] = 0, ["B2"] = 0, ["D1"] = 1, ["D2"] = 1 };
+        string[] defined = ["B1", "B2", "D1", "D2", "ARC1"];
+        Equal(0, SteamSetCompletion.CompletedSet(map, defined, ["B1"], "B2"));
+        Equal(1, SteamSetCompletion.CompletedSet(map, defined, ["b1", "D1"], "d2"));
+        True(SteamSetCompletion.CompletedSet(map, defined, ["B1"], "D1") is null);      // D2 still locked
+        True(SteamSetCompletion.CompletedSet(null, defined, ["B1"], "B2") is null);     // no named sets
+        True(SteamSetCompletion.CompletedSet(map, defined, ["B1", "D1", "D2"], "ARC1") is null); // not counted
+        True(SteamSetCompletion.CompletedSet(map, ["B1", "D1", "D2"], ["B1"], "B2") is null);    // no definition
+        // Like the 100% rule (CR-21), only members with a stored definition are required.
+        True(SteamSetCompletion.CompletedSet(map, ["B2", "D1", "D2"], [], "B2") is 0);
+
+        const string Keyless = """
+            {"response":{"achievements":[
+              {"internal_name":"B1","internal_key":1,"groupid":0,"archived":false},
+              {"internal_name":"B2","internal_key":2,"groupid":0,"archived":false},
+              {"internal_name":"D1","internal_key":3,"groupid":1,"archived":false},
+              {"internal_name":"D2","internal_key":4,"groupid":1,"archived":false},
+              {"internal_name":"ARC1","internal_key":5,"groupid":0,"archived":true}],
+             "groups":[
+              {"groupid":0,"localized_name":"","dlcappid":0,"order":0,"total_achievements":3,"completion_achievements":2},
+              {"groupid":1,"localized_name":"Primal Dread","dlcappid":99,"order":1,"total_achievements":2,"completion_achievements":2}]}}
+            """;
+        static PlayerAchievement P(string api, bool unlocked) =>
+            new(api, unlocked, unlocked ? DateTimeOffset.FromUnixTimeSeconds(1_700_000_000) : null);
+
+        // ---- Storage: Steam's verdict, and never for an empty base set ----
+        await WithCacheAsync(async cache =>
+        {
+            const string acct = "acct";
+            cache.UpsertOwnedGames(acct, [new OwnedGame(7, "Brotato", 10, null)]);
+            cache.UpdatePlayerState(acct, 7, [P("B1", true), P("B2", true), P("D1", false), P("D2", false), P("ARC1", false)]);
+            cache.SaveSteamSets(acct, 7, SteamAchievementSetParser.Parse(Keyless)!, DateTimeOffset.FromUnixTimeSeconds(1_800_000_000));
+            True(!cache.IsSteamBaseSetComplete(acct, 7));                  // no verdict read
+            True(!cache.GetGameSyncInfo(acct)[7].BaseSetComplete);
+            cache.SaveSteamSetProgress(acct, 7, [new SteamSetProgress(0, true, 2, false), new SteamSetProgress(1, true, 0, false)],
+                DateTimeOffset.FromUnixTimeSeconds(1_800_000_100));
+            True(!cache.IsSteamBaseSetComplete(acct, 7));                  // Steam says not yet
+            cache.SaveSteamSetProgress(acct, 7, [new SteamSetProgress(0, true, 2, true), new SteamSetProgress(1, true, 0, false)],
+                DateTimeOffset.FromUnixTimeSeconds(1_800_000_200));
+            True(cache.IsSteamBaseSetComplete(acct, 7));
+            True(cache.GetGameSyncInfo(acct)[7].BaseSetComplete);
+            Equal(1, cache.GetSteamCountedSetMembers(acct, 7)!["D2"]);
+            True(!cache.GetSteamCountedSetMembers(acct, 7)!.ContainsKey("ARC1"));
+
+            // Call of Duty's shape: the base set holds nothing counted, so no star even if
+            // Steam calls it complete.
+            const string EmptyBase = """
+                {"response":{"achievements":[
+                  {"internal_name":"Z1","internal_key":1,"groupid":0,"archived":true},
+                  {"internal_name":"Z2","internal_key":2,"groupid":1,"archived":false}],
+                 "groups":[
+                  {"groupid":0,"localized_name":"","dlcappid":0,"order":0,"total_achievements":1,"completion_achievements":0},
+                  {"groupid":1,"localized_name":"Campaign","dlcappid":5,"order":1,"total_achievements":1,"completion_achievements":1}]}}
+                """;
+            cache.UpsertOwnedGames(acct, [new OwnedGame(8, "Call of Duty", 10, null)]);
+            cache.UpdatePlayerState(acct, 8, [P("Z1", true), P("Z2", false)]);
+            cache.SaveSteamSets(acct, 8, SteamAchievementSetParser.Parse(EmptyBase)!, DateTimeOffset.FromUnixTimeSeconds(1_800_000_000));
+            cache.SaveSteamSetProgress(acct, 8, [new SteamSetProgress(0, true, 0, true)], DateTimeOffset.FromUnixTimeSeconds(1_800_000_100));
+            True(!cache.IsSteamBaseSetComplete(acct, 8));
+            True(!cache.GetGameSyncInfo(acct)[8].BaseSetComplete);
+            await Task.CompletedTask;
+        });
+
+        // ---- The pane and the toasts: a real live load, then two unlocks ----
+        const string Schema = """
+            {"game":{"availableGameStats":{"achievements":[
+              {"name":"B1","displayName":"B1","description":"d","hidden":0,"icon":"","icongray":""},
+              {"name":"B2","displayName":"B2","description":"d","hidden":0,"icon":"","icongray":""},
+              {"name":"D1","displayName":"D1","description":"d","hidden":0,"icon":"","icongray":""},
+              {"name":"D2","displayName":"D2","description":"d","hidden":0,"icon":"","icongray":""},
+              {"name":"ARC1","displayName":"ARC1","description":"d","hidden":0,"icon":"","icongray":""}]}}}
+            """;
+        const string Player = """
+            {"playerstats":{"success":true,"achievements":[
+              {"apiname":"B1","achieved":1,"unlocktime":1700000000},
+              {"apiname":"B2","achieved":0,"unlocktime":0},
+              {"apiname":"D1","achieved":1,"unlocktime":1700000000},
+              {"apiname":"D2","achieved":0,"unlocktime":0},
+              {"apiname":"ARC1","achieved":0,"unlocktime":0}]}}
+            """;
+        static string Route(string path) =>
+            path.Contains("GetSchemaForGame", StringComparison.OrdinalIgnoreCase) ? Schema
+            : path.Contains("GetPlayerAchievements", StringComparison.OrdinalIgnoreCase) ? Player
+            : path.Contains("GetGameAchievements", StringComparison.OrdinalIgnoreCase) ? Keyless
+            : "{}";
+
+        await WithCacheAsync(async cache =>
+        {
+            const string account = "76561190000000000";
+            cache.UpsertOwnedGames(account, [new OwnedGame(1942280, "Brotato", 90, null)]);
+            var main = new MainViewModel();
+            var celebrations = new List<string>();
+            main.UnlockToastPresenter = (_, _, celebration) => celebrations.Add(celebration);
+            main.ConfigureSteamForChecks(new AppSettings { SteamId64 = account }, cache,
+                new Core.Steam.SteamWebApiClient(new HttpClient(new PathRoutedJsonHandler(Route)), "key"));
+            main.SteamSetProgressFetcher = static (_, _) => Task.FromResult<IReadOnlyList<SteamSetProgress>?>(
+                [new SteamSetProgress(0, true, 1, false), new SteamSetProgress(1, true, 1, false)]);
+            var game = new GameItemViewModel(new OwnedGame(1942280, "Brotato", 90, null));
+            main.Games.Add(game);
+            main.SelectedGame = game;
+            await WaitForConditionAsync(() => !main.IsBusy && main.TotalCount == 4, "the live load");
+            True(!game.HasBaseSetComplete);
+
+            // The DLC set finishes first: its own toast, no star.
+            main.OnProvisionalUnlock(new UnlockedAchievement(1942280,
+                new AchievementDef("D2", "D2", "d", false, "", ""), DateTimeOffset.Now));
+            Equal("🏅 SET COMPLETE: Primal Dread", celebrations.Single());
+            True(!game.HasBaseSetComplete);
+
+            // The base set: its toast, and the star at once.
+            main.OnProvisionalUnlock(new UnlockedAchievement(1942280,
+                new AchievementDef("B2", "B2", "d", false, "", ""), DateTimeOffset.Now));
+            Equal("🏅 SET COMPLETE: Base game", celebrations[1]);
+            True(game.HasBaseSetComplete);
+            await main.DisposeAsync();
+        });
+
+        // ---- The launch check carries Steam's stored verdict to the row ----
+        await WithCacheAsync(async cache =>
+        {
+            const string account = "76561190000000000";
+            cache.UpsertOwnedGames(account, [new OwnedGame(1942280, "Brotato", 90, null)]);
+            cache.UpdatePlayerState(account, 1942280, [P("B1", true), P("B2", true), P("D1", false), P("D2", false), P("ARC1", false)]);
+            var main = new MainViewModel();
+            main.ConfigureSteamForChecks(new AppSettings { SteamId64 = account }, cache,
+                new Core.Steam.SteamWebApiClient(new HttpClient(new PathRoutedJsonHandler(Route)), "key"));
+            main.SteamSetProgressFetcher = static (_, _) => Task.FromResult<IReadOnlyList<SteamSetProgress>?>(
+                [new SteamSetProgress(0, true, 2, true), new SteamSetProgress(1, true, 0, false)]);
+            main.SteamSetCheckSpacing = TimeSpan.Zero;
+            var game = new GameItemViewModel(new OwnedGame(1942280, "Brotato", 90, null));
+            game.SetCounts(2, 5);
+            main.Games.Add(game);
+            main.StartSteamSetCheck();
+            await main.LastSteamSetCheck!;
+            await WaitForConditionAsync(() => game.HasBaseSetComplete, "the check's star");
+            True(!game.IsCompleted);   // the star, not the tick: the DLC set is still open
+            await main.DisposeAsync();
+        });
+
+        // ---- The shared row template: the star exists only for rows that have the property ----
+        var appXaml = await File.ReadAllTextAsync(Path.Combine(
+            FindRepositoryRoot(), "src", "AchievementTracker.App", "App.xaml"));
+        True(appXaml.Contains(
+            "Visibility=\"{Binding HasBaseSetComplete, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}\"",
+            StringComparison.Ordinal));
     });
 
     private static Task CheckSteamLoadStatusIsSilentThroughTheViewModelAsync() => RunOnDispatcherAsync(async () =>
@@ -23115,7 +23277,7 @@ internal static partial class Program
         True(rowTemplate.Contains("PlacementTarget.Tag.Rpcs3.LinkGameCommand", StringComparison.Ordinal));
         True(rowTemplate.Contains("PlacementTarget.Tag.Rpcs3.UnlinkGameCommand", StringComparison.Ordinal));
         Equal(2, rowTemplate.Split("PlacementTarget.DataContext.IsLinked").Length - 1);
-        Equal(3, rowTemplate.Split("FallbackValue=Collapsed").Length - 1); // 0.55.29: + the Xbox row's Mythic star
+        Equal(4, rowTemplate.Split("FallbackValue=Collapsed").Length - 1); // 0.55.29: + the Xbox row's Mythic star; 0.55.106: + the Steam base-set star
         True(rowTemplate.Contains("Converter={StaticResource InvBoolToVis}, FallbackValue=Collapsed", StringComparison.Ordinal));
         var window = File.ReadAllText(Path.Combine(appRoot, "Views", "Rpcs3LinkWindow.xaml.cs"));
         True(window.Contains("NativeTitleBar.ApplyWhenReady(this);", StringComparison.Ordinal));

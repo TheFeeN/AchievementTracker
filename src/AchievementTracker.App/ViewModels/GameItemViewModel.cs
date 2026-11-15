@@ -84,12 +84,30 @@ public partial class GameItemViewModel : ObservableObject
 
     private bool UsesCounted => CountedTotal is > 0 && CountedUnlocked is not null && AchievementUnlocked is not null;
 
-    /// <summary>Sets the counted pair from storage (both null clears it).</summary>
-    public void SetCounted(int? unlocked, int? total)
+    /// <summary>0.55.106 (owner pick A, 15 November 2026): Steam's verdict says the game's base
+    /// set is complete; the row shows the green star, the Xbox Mythic mark, beside the tick.</summary>
+    [ObservableProperty]
+    private bool hasBaseSetComplete;
+
+    /// <summary>Sets the counted pair (both null clears it) and the base-set mark from storage.
+    /// The mark is required so no caller can refresh the pair and forget it.</summary>
+    public void SetCounted(int? unlocked, int? total, bool baseSetComplete)
     {
         CountedUnlocked = unlocked;
         CountedTotal = total;
+        HasBaseSetComplete = baseSetComplete || _baseSetEarnedThisRun;
     }
+
+    /// <summary>An unlock here finished the base set: the star shows at once and stays for the
+    /// run (Steam: a finished set stays finished), whatever the stored verdict says until the
+    /// next page read stores Steam's own.</summary>
+    public void MarkBaseSetEarned()
+    {
+        _baseSetEarnedThisRun = true;
+        HasBaseSetComplete = true;
+    }
+
+    private bool _baseSetEarnedThisRun;
 
     [ObservableProperty]
     private int unreadUnlockCount;

@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.105`, 14 November 2026.**
+**Latest build: `0.55.106`, 15 November 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,14 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.106`) **Finishing a Steam achievement set says so**
+
+  For games that use Steam's achievement sets, the unlock that finishes a set now shows
+  "SET COMPLETE" with the set's name on its pop-up ("100% COMPLETED!" still wins when the
+  same unlock finishes the whole game). Once Steam says a game's base set is complete, the
+  game's row shows a green star beside its tick, the same mark Xbox games get for Mythic.
+  The star appears at once when you finish the base set while the app is open.
 
 - (`0.55.105`) **Housekeeping, no change in behaviour**
 
