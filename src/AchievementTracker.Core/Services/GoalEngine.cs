@@ -130,6 +130,19 @@ public static class GoalEvaluator
         var cards = new List<GoalCard>(goals.Count);
         foreach (var goal in goals)
         {
+            // Code review STO-22, owner decision D22 (A): a goal set for a different account of
+            // its platform is hidden (never evaluated against another account, never stamped by
+            // it) and comes back on switching back. A platform with no account set up keeps
+            // showing its goals as before.
+            var currentAccount = goal.Platform switch
+            {
+                GoalPlatforms.Steam => steamAccount,
+                GoalPlatforms.Xbox => xboxAccount,
+                GoalPlatforms.Rpcs3 => rpcs3Account,
+                _ => psnAccount,
+            };
+            if (!BelongsTo(goal, currentAccount)) continue;
+
             long current = 0;
             long target = 0;
             var complete = false;
@@ -208,6 +221,17 @@ public static class GoalEvaluator
                 GoalProgress.StatusLine(displayComplete, completedAt, goal.DeadlineUnix, now)));
         }
         return cards;
+    }
+
+    /// <summary>
+    /// Whether a goal is shown for the platform's current account (STO-22 / D22): yes when no
+    /// account is set up now, or the goal stores none, or the two are the same account.
+    /// </summary>
+    public static bool BelongsTo(GoalRecord goal, string? currentAccount)
+    {
+        ArgumentNullException.ThrowIfNull(goal);
+        return string.IsNullOrEmpty(currentAccount) || string.IsNullOrEmpty(goal.AccountId)
+            || string.Equals(goal.AccountId, currentAccount, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>

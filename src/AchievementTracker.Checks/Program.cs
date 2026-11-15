@@ -17715,6 +17715,30 @@ internal static partial class Program
             True(stillComplete.IsComplete);
             Equal<long?>(1_000, stillComplete.CompletedAtUnix);
 
+            // STO-22 / D22 (0.55.119): another Steam account's goals are hidden and never stamped by
+            // it; switching back brings them back; an unconfigured platform keeps showing its own.
+            SqliteConnection.ClearAllPools();
+            using (var connection = OpenUnpooledCache(path))
+            {
+                using var other = connection.CreateCommand();
+                other.CommandText = """
+                    INSERT INTO steam_games_v2(account_id, app_id, name, ach_unlocked, ach_total, ach_synced, ach_attempted)
+                    VALUES ('other', 77, 'Their Game', 5, 5, 1000, 1000);
+                    """;
+                other.ExecuteNonQuery();
+            }
+            var theirs = cache.AddGoal(new GoalRecord(
+                0, GoalKind.CompleteGame, GoalPlatforms.Steam, "acct",
+                "77", null, null, null, "Complete Their Game", 500, null, null));
+            var switched = GoalEvaluator.Evaluate(cache, "other", "xacct", null, metrics, DateTimeOffset.FromUnixTimeSeconds(9_500));
+            True(switched.All(c => c.Goal.Platform != GoalPlatforms.Steam));   // acct's goals hidden
+            Equal(2, switched.Count);                                          // the Xbox pair stays
+            True(cache.GetGoals().Single(g => g.Id == theirs).CompletedAtUnix is null);   // never stamped by "other"
+            True(GoalEvaluator.Evaluate(cache, "acct", "xacct", null, metrics, DateTimeOffset.FromUnixTimeSeconds(9_600))
+                .Any(c => c.Goal.Id == completeGame));
+            Equal(5, GoalEvaluator.Evaluate(cache, null, "xacct", null, metrics, DateTimeOffset.FromUnixTimeSeconds(9_700)).Count);
+            True(GoalEvaluator.BelongsTo(cache.GetGoals().First(), null));
+
             // Metric resolution prefers the service-reported settings values.
             Equal(3, GoalEvaluator.CurrentMetricValue(cache, null, null, null,
                 new GoalMetricValues(null, 3, 2, 1, 4), GoalMetrics.TrophiesPlatinum));
