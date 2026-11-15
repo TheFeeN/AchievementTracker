@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.120`, 15 November 2026.**
+**Latest build: `0.55.121`, 15 November 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,12 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.121`) **The app is never left running with no window and no tray icon**
+
+  When Windows starts the app hidden at sign-in, it lives in the tray. If Windows was too
+  busy to accept the tray icon, the app kept running with no way to open it. It now asks
+  again a few times, and if Windows still refuses it opens the window instead.
 
 - (`0.55.120`) **A restore that is retried keeps your safety copies**
 

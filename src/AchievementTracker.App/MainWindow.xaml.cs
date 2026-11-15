@@ -936,6 +936,17 @@ public partial class MainWindow : Window
     /// a sign-in launch, whichever comes first (a tray start that is later shown raises Loaded
     /// too, and must not initialise twice).
     /// </summary>
+    /// <summary>UIX-04: how often, and how far apart, a refused tray icon is asked for again.</summary>
+    internal const int TrayRetryAttempts = 3;
+    internal static readonly TimeSpan TrayRetryDelay = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// Whether a hidden (tray) start must show its window (0.55.1, UIX-04): something the user
+    /// must read, the first-run welcome, or no tray icon to reach the app by.
+    /// </summary>
+    internal static bool StartupMustShow(bool noticeDue, bool welcomeDue, bool trayShown) =>
+        noticeDue || welcomeDue || !trayShown;
+
     private async Task InitializeOnceAsync()
     {
         if (_initialised || DataContext is not MainViewModel viewModel) return;
@@ -944,10 +955,24 @@ public partial class MainWindow : Window
         // A tray start with something the user must see shows the window first (0.55.1):
         // the notices below are drawn inside this window, and the welcome is the point
         // of a first run.
-        if (!IsVisible && (viewModel.SettingsLoadWarning is not null || viewModel.CacheLoadWarning is not null
-                || App.RestoreNotice is not null || App.UpdateFailedNotice is not null
-                || MainViewModel.ShouldShowWelcome(viewModel.SettingsForChecks)))
+        // UIX-04: a hidden start with no tray icon would be an app nobody can reach. The Shell
+        // gets a few more tries; if it still refuses, the window is shown instead.
+        if (!IsVisible && _trayIcon is { IsShown: false } tray)
+        {
+            for (var attempt = 0; attempt < TrayRetryAttempts && !tray.TryAddAgain(); attempt++)
+                await Task.Delay(TrayRetryDelay);
+        }
+        if (!IsVisible && StartupMustShow(
+                viewModel.SettingsLoadWarning is not null || viewModel.CacheLoadWarning is not null
+                    || App.RestoreNotice is not null || App.UpdateFailedNotice is not null,
+                MainViewModel.ShouldShowWelcome(viewModel.SettingsForChecks),
+                trayShown: _trayIcon?.IsShown == true))
+        {
+            if (_trayIcon?.IsShown != true)
+                DiagnosticLog.Current.WriteNote("Application", "Tray.Add",
+                    "The tray icon could not be added, so the window was shown instead of starting hidden.");
             ShowFromTray();
+        }
         // Rare but must be unmissable: without it, a recovered/reset settings
         // file just looks like every platform silently disconnected (M-04).
         if (viewModel.SettingsLoadWarning is { } warning)

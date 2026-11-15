@@ -21616,6 +21616,17 @@ internal static partial class Program
         True(!AchievementTracker.App.TrayIcon.CloseHides(closeToTray: false, exitRequested: false));
         True(!AchievementTracker.App.TrayIcon.CloseHides(closeToTray: false, exitRequested: true));
 
+        // UIX-04 (0.55.121): a tray start with no tray icon shows its window; the icon is asked
+        // for again first.
+        True(!AchievementTracker.App.MainWindow.StartupMustShow(noticeDue: false, welcomeDue: false, trayShown: true));
+        True(AchievementTracker.App.MainWindow.StartupMustShow(noticeDue: false, welcomeDue: false, trayShown: false));
+        True(AchievementTracker.App.MainWindow.StartupMustShow(noticeDue: true, welcomeDue: false, trayShown: true));
+        True(AchievementTracker.App.MainWindow.StartupMustShow(noticeDue: false, welcomeDue: true, trayShown: true));
+        var trayWindow = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src", "AchievementTracker.App", "MainWindow.xaml.cs"));
+        True(trayWindow.Contains("for (var attempt = 0; attempt < TrayRetryAttempts && !tray.TryAddAgain(); attempt++)", StringComparison.Ordinal));
+        True(trayWindow.Contains("trayShown: _trayIcon?.IsShown == true))", StringComparison.Ordinal));
+        True(AchievementTracker.App.MainWindow.TrayRetryAttempts > 0);
+
         // The sign-in switch: any position, any case, never on an empty or absent argument list.
         Equal("--tray", AchievementTracker.App.WindowsStartup.TrayArgument);
         True(AchievementTracker.App.WindowsStartup.StartsInTray(["--tray"]));

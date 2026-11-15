@@ -88,6 +88,16 @@ internal sealed class TrayIcon : IDisposable
     /// <summary>True while the Shell holds the icon.</summary>
     internal bool IsShown => _shown;
 
+    /// <summary>
+    /// Asks the Shell again (code review UIX-04, 15 November 2026): at a sign-in launch Explorer
+    /// can exist but be too busy to take the icon, and nothing used to retry. True once shown.
+    /// </summary>
+    internal bool TryAddAgain()
+    {
+        Add();
+        return _shown;
+    }
+
     internal TrayIcon(HwndSource source, string tip, Action open, Action syncNow, Action checkUpdates, Action exit)
     {
         _source = source;
