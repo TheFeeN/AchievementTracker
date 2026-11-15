@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.107`, 15 November 2026.**
+**Latest build: `0.55.108`, 15 November 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,15 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.108`) **Xbox no longer drops a game you are still playing**
+
+  Microsoft's presence service can lose a running game for a few minutes (seen with Gears
+  of War: E-Day and Guitar Hero 2). The app used to end the session after two reads about
+  five seconds apart; it now waits two minutes, and keeps the game tracked for ten minutes
+  after its last achievement progress or unlock. A real quit is published up to two minutes
+  later than before. The diagnostics log now says why a game went missing: still listed by
+  Microsoft but not in the foreground (for example the guide open), or not listed at all.
 
 - (`0.55.107`) **Housekeeping, no change in behaviour**
 

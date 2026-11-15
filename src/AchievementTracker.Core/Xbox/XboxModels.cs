@@ -133,8 +133,19 @@ public sealed record XboxPresenceCadence(TimeSpan Interval, XboxPresenceCadenceR
 /// </param>
 public sealed record XboxActiveTitle(string TitleId, string? Name, string? DeviceType, bool Held = false);
 
+/// <summary>
+/// A title the presence read LISTED but did not count as playing (not Active, or a placement
+/// other than Full, such as the guide open), kept only so a drop can say why (0.55.108,
+/// owner pick, 15 November 2026). The state and placement are Microsoft's enum words.
+/// </summary>
+public sealed record XboxListedTitle(string TitleId, string? State, string? Placement);
+
 public sealed record XboxPresence(bool Online, IReadOnlyList<XboxActiveTitle> ActiveTitles)
 {
+    /// <summary>0.55.108: titles listed but not counted as playing (see <see cref="XboxListedTitle"/>).
+    /// Diagnostics only; nothing decides on it.</summary>
+    public IReadOnlyList<XboxListedTitle> NotActive { get; init; } = [];
+
     // Convenience properties for the UI's primary-title banner.
     public string? ActiveTitleId => ActiveTitles.FirstOrDefault()?.TitleId;
     public string? ActiveTitleName => ActiveTitles.FirstOrDefault()?.Name;
@@ -215,6 +226,23 @@ public sealed record XboxWatcherOptions(
     /// </para>
     /// </summary>
     public TimeSpan PresenceAttentionWindow { get; init; } = TimeSpan.FromMinutes(2);
+
+    /// <summary>
+    /// How long a tracked title may be missing from presence before its quit is published
+    /// (0.55.108, owner pick "Hold by time, not one read", 15 November 2026). It replaced the
+    /// one-read hold, which ended Gears of War: E-Day after three hours and Guitar Hero 2 while
+    /// he was still playing (4 October 2026): Microsoft's presence lost each title for longer
+    /// than the ~5 s between two reads. A real quit now shows up to this much later.
+    /// </summary>
+    public TimeSpan QuitHold { get; init; } = TimeSpan.FromMinutes(2);
+
+    /// <summary>
+    /// Activity that vetoes a quit (0.55.108, owner pick "Recent activity keeps it alive"): a
+    /// missing title with a real-time frame (progress or unlock) or a polled unlock within this
+    /// span is still being played and stays tracked. Gears sent progress two minutes before it
+    /// was dropped. The quit is published once both this and <see cref="QuitHold"/> have run.
+    /// </summary>
+    public TimeSpan ActivityVeto { get; init; } = TimeSpan.FromMinutes(10);
 
     /// <summary>
     /// Rolling ceiling on PUSH-ATTRIBUTABLE presence reads — every read taken EARLIER

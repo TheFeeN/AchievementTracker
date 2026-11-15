@@ -273,6 +273,7 @@ public sealed class OpenXblClient : IXboxDataSource
             : [root];
 
         var activeTitles = new List<XboxActiveTitle>();
+        var notActive = new List<XboxListedTitle>();
         var anyOnline = false;
 
         foreach (var entry in entries)
@@ -302,10 +303,21 @@ public sealed class OpenXblClient : IXboxDataSource
                         if (!activeTitles.Any(t => t.TitleId.Equals(titleId, StringComparison.OrdinalIgnoreCase)))
                             activeTitles.Add(new XboxActiveTitle(titleId, titleName, deviceType));
                     }
+                    else if (!SystemShellTitleNames.Contains(titleName) &&
+                             FlexString(title, "id") is { } listedId)
+                    {
+                        // 0.55.108: listed but not counted (Background, Snapped, not Active):
+                        // kept so a drop's diagnostics line can say which case it was.
+                        notActive.Add(new XboxListedTitle(listedId, state, placement));
+                    }
                 }
             }
         }
-        return new XboxPresence(anyOnline || activeTitles.Count > 0, activeTitles);
+        return new XboxPresence(anyOnline || activeTitles.Count > 0, activeTitles)
+        {
+            NotActive = [.. notActive.Where(n => !activeTitles.Any(a =>
+                a.TitleId.Equals(n.TitleId, StringComparison.OrdinalIgnoreCase)))],
+        };
     }
 
     public Task<XboxSnapshot> GetAchievementsAsync(string xuid, string titleId, int expectedTotal = 0, CancellationToken ct = default) =>

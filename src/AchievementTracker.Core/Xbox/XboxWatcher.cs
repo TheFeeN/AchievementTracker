@@ -77,6 +77,15 @@ public sealed class XboxWatcher : IAsyncDisposable
         /// second read agrees — see the confirm rule in the presence pass.
         /// </summary>
         public bool EndUnconfirmed { get; set; }
+
+        /// <summary>0.55.108: when the current absence began (the first read that omitted it).</summary>
+        public DateTimeOffset AbsentSince { get; set; }
+
+        /// <summary>0.55.108: the last time this watcher's own poll found a new unlock.</summary>
+        public DateTimeOffset? LastActivity { get; set; }
+
+        /// <summary>0.55.108: the "kept by recent activity" note is written once per absence.</summary>
+        public bool ActivityHoldLogged { get; set; }
     }
 
     public XboxWatcher(IXboxDataSource source, CacheDb cache, string xuid,
@@ -87,7 +96,8 @@ public sealed class XboxWatcher : IAsyncDisposable
         Func<string, bool>? rtaCovered = null,
         Func<bool>? rtaConnected = null,
         Func<bool>? presenceRtaHealthy = null,
-        Func<bool>? titlePresenceCovered = null)
+        Func<bool>? titlePresenceCovered = null,
+        Func<string, DateTimeOffset?>? lastActivity = null)
     {
         _source = source;
         _cache = cache;
@@ -115,6 +125,48 @@ public sealed class XboxWatcher : IAsyncDisposable
         // state the owner is actually in most of the time. Default: never — so nothing that
         // does not wire this sees any cadence change.
         _titlePresenceCovered = titlePresenceCovered ?? (static () => false);
+        // 0.55.108: the real-time socket's last frame for a title (XboxRtaWatcher.LastActivity).
+        // Default: none, so only this watcher's own polled unlocks count as activity.
+        _lastActivity = lastActivity ?? (static _ => null);
+    }
+
+    private readonly Func<string, DateTimeOffset?> _lastActivity;
+
+    private static DateTimeOffset? Latest(DateTimeOffset? a, DateTimeOffset? b) =>
+        a is null ? b : b is null ? a : (a > b ? a : b);
+
+    /// <summary>
+    /// Why a tracked title is missing from a read, value-free (0.55.108, owner pick "Log why a
+    /// title vanished"): Microsoft's own state and placement words when it was still LISTED but
+    /// not counted as playing, or "not listed at all". The Guitar Hero 2 drop (4 October 2026)
+    /// could not be told apart without it.
+    /// </summary>
+    internal static string AbsenceReason(XboxPresence read, string titleId)
+    {
+        var listed = read.NotActive.FirstOrDefault(t =>
+            t.TitleId.Equals(titleId, StringComparison.OrdinalIgnoreCase));
+        return listed is null
+            ? "not listed at all"
+            : $"still listed as state {Word(listed.State)}, placement {Word(listed.Placement)}";
+
+        // Enum words only: letters, at most 16, so nothing else can reach the log.
+        static string Word(string? value)
+        {
+            var letters = new string((value ?? "").Where(char.IsAsciiLetter).Take(16).ToArray());
+            return letters.Length == 0 ? "(none)" : letters;
+        }
+    }
+
+    /// <summary>
+    /// When a missing title's quit may be published (0.55.108): <see cref="XboxWatcherOptions.QuitHold"/>
+    /// after it went missing, or <see cref="XboxWatcherOptions.ActivityVeto"/> after its latest
+    /// activity, whichever is later.
+    /// </summary>
+    internal static DateTimeOffset QuitDue(
+        DateTimeOffset absentSince, DateTimeOffset? lastActivity, XboxWatcherOptions options)
+    {
+        var due = absentSince + options.QuitHold;
+        return lastActivity is { } at && at + options.ActivityVeto > due ? at + options.ActivityVeto : due;
     }
 
     /// <summary>
@@ -491,19 +543,47 @@ public sealed class XboxWatcher : IAsyncDisposable
                     // ceiling meters reads taken EARLIER than the base cadence, which is
                     // exactly what this is, and a spent ceiling degrades to the 60 s poll
                     // rather than bypassing the meter.
+                    //
+                    // 0.55.108 (owner picks, 15 November 2026, after Gears of War: E-Day and
+                    // Guitar Hero 2 were dropped mid-play on 4 October): one confirming read
+                    // ~5 s later was not enough, because Microsoft's presence can lose a title
+                    // for minutes. The quit now waits QuitHold (2 min) from the first absence,
+                    // or ActivityVeto (10 min) from the title's latest real-time frame or
+                    // polled unlock, whichever is later; every absence says why it happened.
                     foreach (var ended in activeTitles
                                  .Where(pair => !reportedIds.Contains(pair.Key)).ToList())
                     {
-                        if (!ended.Value.EndUnconfirmed)
+                        var watch = ended.Value;
+                        var whyAbsent = AbsenceReason(presence, ended.Key);
+                        if (!watch.EndUnconfirmed)
                         {
-                            ended.Value.EndUnconfirmed = true;
+                            watch.EndUnconfirmed = true;
+                            watch.AbsentSince = now;
+                            watch.ActivityHoldLogged = false;
                             Interlocked.Exchange(ref _confirmPending, 1);
                             _diagnostics.WriteNote("Xbox", "Presence.Confirm",
-                                $"{ended.Key}: absent from a presence read while tracked — "
-                                + "held pending one confirming read before any quit is "
-                                + "published");
+                                $"{ended.Key}: absent from a presence read while tracked ({whyAbsent}) — "
+                                + $"held up to {_options.QuitHold.TotalMinutes:0.#} min before any "
+                                + "quit is published");
                             continue;
                         }
+                        var activity = Latest(_lastActivity(ended.Key), watch.LastActivity);
+                        var due = QuitDue(watch.AbsentSince, activity, _options);
+                        if (now < due)
+                        {
+                            if (activity is not null && due > watch.AbsentSince + _options.QuitHold
+                                && now >= watch.AbsentSince + _options.QuitHold && !watch.ActivityHoldLogged)
+                            {
+                                watch.ActivityHoldLogged = true;
+                                _diagnostics.WriteNote("Xbox", "Presence.Confirm",
+                                    $"{ended.Key}: still absent ({whyAbsent}) but active "
+                                    + $"{(now - activity.Value).TotalMinutes:0.#} min ago — kept tracked");
+                            }
+                            continue;
+                        }
+                        _diagnostics.WriteNote("Xbox", "Presence.Confirm",
+                            $"{ended.Key}: quit published after {(now - watch.AbsentSince).TotalMinutes:0.#} "
+                            + $"min absent ({whyAbsent})");
                         finalRefreshes[ended.Key] = now + _options.FinalRefreshDelay;
                         activeTitles.Remove(ended.Key);
                     }
@@ -539,11 +619,17 @@ public sealed class XboxWatcher : IAsyncDisposable
                     if (HasGivenUpOn(titleId)) continue;
                     if (_utcNow() - watch.LastPoll < EffectiveInterval(titleId, perTitleInterval)) continue;
                     watch.LastPoll = _utcNow();
+                    var knownBefore = watch.KnownUnlocked.Count;
+                    var hadBaseline = watch.BaselineEstablished;
                     if (await TryRefreshTitleAsync(titleId, watch.KnownUnlocked,
                             watch.BaselineEstablished, ct).ConfigureAwait(false) == true)
                     {
                         watch.BaselineEstablished = true;
                     }
+                    // 0.55.108: a NEW unlock found by this poll is activity (a baseline's
+                    // first read only learns what was already earned, so it is not).
+                    if (hadBaseline && watch.KnownUnlocked.Count > knownBefore)
+                        watch.LastActivity = _utcNow();
                 }
 
                 foreach (var (endedTitle, due) in finalRefreshes
@@ -741,7 +827,7 @@ public sealed class XboxWatcher : IAsyncDisposable
             .ToList();
         return kept.Count == presence.ActiveTitles.Count
             ? presence
-            : new XboxPresence(presence.Online, kept);
+            : presence with { ActiveTitles = kept }; // 0.55.108: keeps NotActive for the drop's reason
     }
 
     private bool SeedKnownUnlocked(string titleId, HashSet<string> knownUnlocked)

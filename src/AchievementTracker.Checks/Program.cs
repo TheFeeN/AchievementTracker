@@ -550,7 +550,8 @@ internal static partial class Program
             ("The failure list cannot eat a concurrent diagnostic write", CheckFailureListReaderNeverBlocksWriterAsync),
             ("A confirmed transition ends the settling window early; a stale one keeps it", CheckXboxWatcherSettleStopsOnFlipAsync),
             ("One presence read that omits a running title never ends the session", CheckXboxWatcherHoldsUnconfirmedDisappearanceAsync),
-            ("A second read that agrees the title is gone is what publishes the quit", CheckXboxWatcherConfirmsQuitOnSecondReadAsync),
+            ("A title missing from presence is held two minutes before its quit is published", CheckXboxWatcherConfirmsQuitOnSecondReadAsync),
+            ("Recent activity keeps a missing Xbox title tracked, and every absence says why", CheckXboxWatcherActivityKeepsMissingTitleAsync),
             ("The refusal recycler backs off 5-10-15-30 and resets on acceptance", CheckPresenceRecycleBackoffLadderAsync),
             ("The tracking line drops the running game's name only while it is selected", CheckTrackingLineDropsSelectedNameAsync),
             ("The PlayStation tracking line drops the name only while its game is selected", CheckPsnTrackingLineDropsSelectedNameAsync),
@@ -12253,10 +12254,10 @@ internal static partial class Program
         });
     }
 
-    // The other half of the confirm rule: a REAL quit must still be believed, promptly.
-    // The second read agreeing is what publishes it, which costs one extra presence read
-    // and about one tick of latency — far inside FinalRefreshDelay, so the final catch-up
-    // refresh and the recap are unchanged in every way the owner can see.
+    // The other half of the confirm rule: a REAL quit must still be believed. Since 0.55.108
+    // (owner pick "Hold by time, not one read", after the 4 October drops) the quit is
+    // published on the first read at least QuitHold (2 min) after the title went missing, not
+    // on the second read ~5 s later; the guarantor cadence keeps reading meanwhile.
     //
     // Deliberate breaks: make the hold permanent (the quit is never published and the
     // session runs forever); clear EndUnconfirmed on any read rather than only on a read
@@ -12297,19 +12298,114 @@ internal static partial class Program
             Equal("game-a", published.Last().ActiveTitleId);
 
             clock.Advance(TimeSpan.FromSeconds(5));
-            await clock.PumpAsync();                       // T=65: the confirm agrees
+            await clock.PumpAsync();                       // T=65: the confirm agrees — still held (0.55.108)
             Equal(3, Volatile.Read(ref source.PresenceCalls));
+            Equal("game-a", published.Last().ActiveTitleId);
+            True(published.Last().ActiveTitles.Single().Held);
+            Equal(XboxPresenceCadenceReason.Playing, watcher.PresenceCadence.Reason);
+
+            clock.Advance(TimeSpan.FromSeconds(60));
+            await clock.PumpAsync();                       // T=125: 65 s missing, inside the 2-min hold
+            Equal(4, Volatile.Read(ref source.PresenceCalls));
+            Equal("game-a", published.Last().ActiveTitleId);
+
+            clock.Advance(TimeSpan.FromSeconds(60));
+            await clock.PumpAsync();                       // T=185: 125 s missing — the quit is published
+            Equal(5, Volatile.Read(ref source.PresenceCalls));
             Equal(0, published.Last().ActiveTitles.Count);
 
-            // Only once the quit is CONFIRMED does the loop stand down to the idle
+            // Only once the quit is published does the loop stand down to the idle
             // safety poll — the guarantor is never surrendered on an unconfirmed claim.
             clock.Advance(TimeSpan.FromSeconds(5));
-            await clock.PumpAsync();                       // T=70
+            await clock.PumpAsync();                       // T=190
             Equal(XboxPresenceCadenceReason.Idle, watcher.PresenceCadence.Reason);
-            Equal(3, Volatile.Read(ref source.PresenceCalls));
+            Equal(5, Volatile.Read(ref source.PresenceCalls));
             clock.Advance(TimeSpan.FromSeconds(60));
-            await clock.PumpAsync();                       // T=130: quiet until the safety interval
-            Equal(3, Volatile.Read(ref source.PresenceCalls));
+            await clock.PumpAsync();                       // T=250: quiet until the safety interval
+            Equal(5, Volatile.Read(ref source.PresenceCalls));
+        });
+    }
+
+    // 0.55.108 (owner picks, 15 November 2026, the 4 October drops: Gears of War: E-Day after
+    // three hours, Guitar Hero 2): recent activity keeps a missing title tracked for 10 min after
+    // its last real-time frame or polled unlock, and every absence says why it happened (still
+    // listed with Microsoft's state/placement words, or not listed at all). Deliberate breaks,
+    // each red alone: the veto ignored (QuitDue on the hold only); the real-time seam never
+    // read; the reason always "not listed"; the filter dropping NotActive; the parser not
+    // collecting it.
+    private static async Task CheckXboxWatcherActivityKeepsMissingTitleAsync()
+    {
+        // The pure rules.
+        var opts = XboxWatcherOptions.Default;
+        var t0 = DateTimeOffset.FromUnixTimeSeconds(1_800_000_000);
+        Equal(t0 + TimeSpan.FromMinutes(2), XboxWatcher.QuitDue(t0, null, opts));
+        Equal(t0 + TimeSpan.FromMinutes(2), XboxWatcher.QuitDue(t0, t0 - TimeSpan.FromMinutes(20), opts));
+        Equal(t0 + TimeSpan.FromMinutes(8), XboxWatcher.QuitDue(t0, t0 - TimeSpan.FromMinutes(2), opts));
+        var listed = new XboxPresence(true, []) { NotActive = [new XboxListedTitle("gh2", "Active", "Background!<x>")] };
+        Equal("still listed as state Active, placement Backgroundx", XboxWatcher.AbsenceReason(listed, "GH2"));
+        Equal("not listed at all", XboxWatcher.AbsenceReason(listed, "other"));
+
+        // The parser keeps a listed-but-not-playing title (and never a shell or a playing one).
+        const string PresenceJson = """
+            [{"xuid":"1","state":"Online","devices":[{"type":"Xbox360","titles":[
+              {"id":"1096157159","name":"Guitar Hero II","state":"Active","placement":"Background"},
+              {"id":"750323071","name":"Home","state":"Active","placement":"Background"},
+              {"id":"2","name":"Playing","state":"Active","placement":"Full"}]}]}]
+            """;
+        var client = new OpenXblClient(new HttpClient(new PathRoutedJsonHandler(_ => PresenceJson)), "key");
+        var parsed = await client.GetPresenceAsync("1");
+        Equal("2", parsed.ActiveTitles.Single().TitleId);
+        Equal("1096157159", parsed.NotActive.Single().TitleId);
+        Equal("Background", parsed.NotActive.Single().Placement);
+
+        await WithCacheAsync(async cache =>
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks", "xbox-hold-" + Guid.NewGuid().ToString("N"));
+            var log = new DiagnosticLog(dir, "checks-hold");
+            var running = new XboxPresence(true, [new XboxActiveTitle("game-a", "Game A", "PC")]);
+            var source = new FakeXboxSource { CurrentPresence = running };
+            var options = new XboxWatcherOptions(
+                TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(60),
+                TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(45), TimeSpan.FromSeconds(1))
+            {
+                PresenceSafetyInterval = TimeSpan.FromMinutes(5),
+                PushPresenceReadsPerHour = 100,
+                // A hidden PlayStation session in the same read sends it through the
+                // hidden-session filter, which must keep the listed-but-not-playing titles.
+                HiddenPresenceDeviceTypes = ["PlayStation"],
+            };
+            using var clock = new DeterministicWatcherClock();
+            DateTimeOffset? rtaFrame = null;
+            var published = new ConcurrentQueue<XboxPresence>();
+            await using var watcher = new XboxWatcher(source, cache, "account", () => 0, options,
+                diagnostics: log, utcNow: clock.UtcNow, delay: clock.DelayAsync,
+                presenceRtaHealthy: () => true, lastActivity: id => id == "game-a" ? rtaFrame : null);
+            watcher.PresenceChanged += p => published.Enqueue(p);
+            watcher.Start();
+            await clock.WaitParkedAsync();
+
+            // A progress frame arrives, then the title goes missing while listed in the background.
+            clock.Advance(TimeSpan.FromSeconds(30));
+            rtaFrame = clock.UtcNow();                                   // T=30
+            source.CurrentPresence = new XboxPresence(true, [new XboxActiveTitle("mc", "Minecraft", "PlayStation")])
+            { NotActive = [new XboxListedTitle("game-a", "Active", "Background")] };
+            clock.Advance(TimeSpan.FromSeconds(30));
+            await clock.PumpAsync();                                     // T=60: missing — held
+            Equal("game-a", published.Last().ActiveTitleId);
+            for (var i = 0; i < 9; i++)                                  // to T=605: past the 2-min hold,
+            {                                                            // inside 10 min of the frame
+                clock.Advance(TimeSpan.FromSeconds(60));
+                await clock.PumpAsync();
+            }
+            Equal("game-a", published.Last().ActiveTitleId);
+            clock.Advance(TimeSpan.FromSeconds(60));
+            await clock.PumpAsync();                                     // T=665: 10 min after the frame
+            Equal(0, published.Last().ActiveTitles.Count);
+
+            var events = ReadSharedText(Path.Combine(dir, "events.ndjson"));
+            True(events.Contains("absent from a presence read while tracked (still listed as state Active, placement Background)", StringComparison.Ordinal));
+            True(events.Contains("but active", StringComparison.Ordinal) && events.Contains("kept tracked", StringComparison.Ordinal));
+            True(events.Contains("quit published after", StringComparison.Ordinal));
         });
     }
 
@@ -13748,7 +13844,9 @@ internal static partial class Program
             using (var frame = JsonDocument.Parse(
                 $$"""{"serviceConfigId":"{{scid}}","progression":[{"id":"2","progressState":"Achieved","timeUnlocked":"2026-07-26T12:00:00Z","requirements":[]}],"contractVersion":1}"""))
             {
+                True(watcher.LastActivity("222") is null);           // 0.55.108: no frame yet
                 await watcher.HandleEventAsync(subId, frame.RootElement.Clone());
+                True(watcher.LastActivity("222") is not null);       // a frame is play evidence
                 Equal(1, unlocks.Count);
                 Equal(("222", "2", "Second"), unlocks[0]);
                 True(refreshed >= 1);

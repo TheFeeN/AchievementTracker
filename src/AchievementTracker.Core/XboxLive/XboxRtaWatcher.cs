@@ -50,7 +50,17 @@ public sealed class XboxRtaWatcher
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly Dictionary<string, TrackedTitle> _titles = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<int, string> _bySubscription = [];
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset> _lastActivity =
+        new(StringComparer.OrdinalIgnoreCase);
     private int _nextAddedIndex;
+
+    /// <summary>
+    /// When the last real-time achievement frame (progress or unlock) arrived for a title, or
+    /// null (0.55.108). The polling watcher reads it to veto a quit while a title missing from
+    /// presence is plainly still being played (Gears of War: E-Day, 4 October 2026).
+    /// </summary>
+    public DateTimeOffset? LastActivity(string titleId) =>
+        _lastActivity.TryGetValue(titleId, out var at) ? at : null;
 
     // Resync suppression stamps (guarded by _gate): a fresh connect's reconcile already
     // covers the loss window, and repeated Resync frames coalesce to one pass.
@@ -340,6 +350,13 @@ public sealed class XboxRtaWatcher
                 || progression.ValueKind != JsonValueKind.Array)
             {
                 return;
+            }
+
+            // 0.55.108: any well-formed frame for a tracked title is evidence of play.
+            if (progression.EnumerateArray().Any(e => e.ValueKind == JsonValueKind.Object
+                    && !string.IsNullOrEmpty(ReadString(e, "id"))))
+            {
+                _lastActivity[tracked.TitleId] = _utcNow();
             }
 
             var cached = _cache.TryLoadXboxSnapshot(_xuid, tracked.TitleId);

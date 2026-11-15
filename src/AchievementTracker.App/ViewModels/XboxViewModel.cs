@@ -631,7 +631,9 @@ public partial class XboxViewModel : ObservableObject, IAsyncDisposable, IConten
             // this account's own XSTS, unlike the account-wide lottery, so this is the
             // relief that actually applies most of the time.
             titlePresenceCovered: () => _titlePresence?.SubscribedCount > 0
-                && _rtaConnection?.IsConnected == true);
+                && _rtaConnection?.IsConnected == true,
+            // 0.55.108: a real-time frame for a title missing from presence vetoes its quit.
+            lastActivity: id => _rtaWatcher?.LastActivity(id));
         _watcher.PresenceChanged += p => RunOnUi(() => OnPresenceChanged(p));
         _watcher.AchievementUnlocked += (titleId, def, at) => RunOnUi(() => OnAchievementUnlocked(titleId, def, at));
         _watcher.StateRefreshed += s => RunOnUi(() => OnStateRefreshed(s));
