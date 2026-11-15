@@ -19947,6 +19947,15 @@ internal static partial class Program
         Equal(17, Count(mainXaml, "Style=\"{StaticResource FilterRadio}\"")); // 0.55.29: + Required for Mythic
         Equal(4, Count(mainXaml, "GroupName=\"Filter\""));
         Equal(5, Count(mainXaml, "GroupName=\"XboxFilter\"")); // 0.55.29: + Required for Mythic
+        // UIX-18 (0.55.131): every Xbox radio's lit state follows FilterMode, so the pane's own
+        // fall-back to All (a game with no Mythic group) lights All instead of nothing.
+        foreach (var mode in new[] { "All", "Locked", "Unlocked", "Pinned", "Mythic" })
+            Equal(1, Count(mainXaml, $"IsChecked=\"{{Binding FilterMode, Mode=OneWay, Converter={{StaticResource StringEqualsToBool}}, ConverterParameter={mode}}}\""));
+        True(!mainXaml.Contains("GroupName=\"XboxFilter\" IsChecked=\"True\"", StringComparison.Ordinal));
+        var radioState = new AchievementTracker.App.StringEqualsToBoolConverter();
+        True((bool)radioState.Convert("All", typeof(bool?), "All", CultureInfo.InvariantCulture));
+        True(!(bool)radioState.Convert("Mythic", typeof(bool?), "All", CultureInfo.InvariantCulture));
+        Equal(System.Windows.Data.Binding.DoNothing, radioState.ConvertBack(true, typeof(string), "All", CultureInfo.InvariantCulture));
         Equal(4, Count(mainXaml, "GroupName=\"PsnFilter\""));
         return Task.CompletedTask;
     }

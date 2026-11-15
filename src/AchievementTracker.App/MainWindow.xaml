@@ -699,16 +699,20 @@
                                     </DockPanel>
 
                                     <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,8">
-                                        <RadioButton Content="All" GroupName="XboxFilter" IsChecked="True"
+                                        <RadioButton Content="All" GroupName="XboxFilter"
+                                                     IsChecked="{Binding FilterMode, Mode=OneWay, Converter={StaticResource StringEqualsToBool}, ConverterParameter=All}"
                                                      Style="{StaticResource FilterRadio}"
                                                      Command="{Binding SetFilterCommand}" CommandParameter="All" />
                                         <RadioButton Content="Locked (closest first)" GroupName="XboxFilter"
+                                                     IsChecked="{Binding FilterMode, Mode=OneWay, Converter={StaticResource StringEqualsToBool}, ConverterParameter=Locked}"
                                                      Style="{StaticResource FilterRadio}"
                                                      Command="{Binding SetFilterCommand}" CommandParameter="Locked" />
                                         <RadioButton Content="Unlocked" GroupName="XboxFilter"
+                                                     IsChecked="{Binding FilterMode, Mode=OneWay, Converter={StaticResource StringEqualsToBool}, ConverterParameter=Unlocked}"
                                                      Style="{StaticResource FilterRadio}"
                                                      Command="{Binding SetFilterCommand}" CommandParameter="Unlocked" />
                                         <RadioButton GroupName="XboxFilter"
+                                                     IsChecked="{Binding FilterMode, Mode=OneWay, Converter={StaticResource StringEqualsToBool}, ConverterParameter=Pinned}"
                                                      Style="{StaticResource FilterRadio}"
                                                      Command="{Binding SetFilterCommand}" CommandParameter="Pinned"
                                                      AutomationProperties.Name="Pinned"
@@ -718,6 +722,7 @@
                                         <!-- 0.55.29: "Required for Mythic" (owner pick B): the server's BaseGame members
                                              only. Offered once the server has sent the group for this game. -->
                                         <RadioButton Content="★ Required for Mythic" GroupName="XboxFilter"
+                                                     IsChecked="{Binding FilterMode, Mode=OneWay, Converter={StaticResource StringEqualsToBool}, ConverterParameter=Mythic}"
                                                      Style="{StaticResource FilterRadio}"
                                                      Command="{Binding SetFilterCommand}" CommandParameter="Mythic"
                                                      AutomationProperties.Name="Required for Mythic"

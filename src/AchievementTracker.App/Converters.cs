@@ -74,6 +74,21 @@ public sealed class GroupCompleteVisibilityConverter : IMultiValueConverter
 }
 
 /// <summary>
+/// A filter radio's lit state from the view model's mode (code review UIX-18, easy item 53,
+/// 15 November 2026): true when the bound value equals the parameter. Bound OneWay, so the
+/// view model's own changes (the Xbox pane falling back to All when a game has no Mythic group)
+/// light the right radio; the radios' commands still set the mode.
+/// </summary>
+public sealed class StringEqualsToBoolConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
+        string.Equals(value as string, parameter as string, StringComparison.Ordinal);
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        System.Windows.Data.Binding.DoNothing;
+}
+
+/// <summary>
 /// Unlock-calendar heatmap fill (0.50.3): level 0 is the neutral control shade,
 /// levels 1..4 are the accent at rising opacity. The brush is baked at conversion, so a
 /// saved theme change repaints the calendar by refreshing Stats (UIX-16, 0.55.129).

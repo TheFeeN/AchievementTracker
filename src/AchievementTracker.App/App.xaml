@@ -9,6 +9,7 @@
             <conv:InverseBoolToVisibilityConverter x:Key="InvBoolToVis" />
             <conv:NullToVisibilityConverter x:Key="NullToVis" />
             <conv:NotNullToVisibilityConverter x:Key="NotNullToVis" />
+            <conv:StringEqualsToBoolConverter x:Key="StringEqualsToBool" />
             <conv:GroupSummaryTextConverter x:Key="GroupSummaryText" />
             <conv:GroupCompleteVisibilityConverter x:Key="GroupCompleteVis" />
             <conv:CalendarLevelToBrushConverter x:Key="CalendarLevelBrush" />
