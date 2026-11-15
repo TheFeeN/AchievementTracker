@@ -253,7 +253,7 @@ public partial class Rpcs3ViewModel : ObservableObject, IContentGroupSummarySour
             return;
         }
         await RescanAsync();
-        StartWatcher();
+        await StartWatcherAsync();
         // M18 / D11: a drive not ready yet (a USB or network drive at a Start-with-Windows
         // launch) used to mean no RPCS3 pop-ups, now-playing or sessions all day. Keep looking.
         if (_watcher is null) WaitForFolder();
@@ -263,13 +263,22 @@ public partial class Rpcs3ViewModel : ObservableObject, IContentGroupSummarySour
     /// After the rescan, never before: the watcher's baseline is what is on disk when it starts,
     /// and the rescan has just stored exactly that, so nothing already earned is announced.
     /// </summary>
-    private void StartWatcher(IReadOnlyDictionary<string, DateTime>? baseline = null)
+    /// <remarks>
+    /// PSR-17 (easy item 34, 15 November 2026): the folder check and the watcher's own start
+    /// (it lists every set and reads each TROPUSR.DAT's write time) run on a worker. On the UI
+    /// thread an RPCS3 folder on an unresponsive network share froze the window at every launch.
+    /// </remarks>
+    private async Task StartWatcherAsync(IReadOnlyDictionary<string, DateTime>? baseline = null)
     {
         // Idempotent: a rescan that finds the folder now starts tracking too (M18), and
         // configure's own call must not start a second watcher on top of it.
         if (_watcher is not null) return;
         if (_cache is not { } cache || _settings.Rpcs3Folder is not { Length: > 0 } folder) return;
-        if (!Rpcs3Install.IsInstallFolder(folder)) return;
+        var generation = _watcherGeneration;
+        if (!await Task.Run(() => FolderCheck(folder))) return;
+        // A stop, a reconfigure or another start may have happened during the check.
+        if (_watcher is not null || generation != _watcherGeneration
+            || !string.Equals(_settings.Rpcs3Folder, folder, StringComparison.OrdinalIgnoreCase)) return;
         var watcher = WatcherFactory(cache, folder, Profile);
         // Every callback is dropped once this watcher has been replaced or stopped: a posted
         // action can still be in the queue when RPCS3 is switched off or the folder changes.
@@ -283,8 +292,24 @@ public partial class Rpcs3ViewModel : ObservableObject, IContentGroupSummarySour
         watcher.PresenceChanged += presence => WhileCurrent(() => OnPresenceChanged(presence));
         watcher.PlaytimeUpdated += () => WhileCurrent(RefreshRowsFromCache);
         _watcher = watcher;
-        watcher.Start(baseline);
+        // The start's own reads, off the UI thread; a stop waits for it before disposing.
+        var start = Task.Run(() => WatcherStarter(watcher, baseline));
+        _watcherStart = start;
+        await start;
     }
+
+    /// <summary>Test seam (PSR-17): the folder check the watcher start makes, on a worker.</summary>
+    internal Func<string, bool> FolderCheck { get; set; } = Rpcs3Install.IsInstallFolder;
+
+    /// <summary>Test seam (PSR-17): starts a watcher, on a worker.</summary>
+    internal Action<Rpcs3Watcher, IReadOnlyDictionary<string, DateTime>?> WatcherStarter { get; set; } =
+        static (watcher, baseline) => watcher.Start(baseline);
+
+    /// <summary>Bumped by every stop, so a start whose folder check outlived it stands down.</summary>
+    private int _watcherGeneration;
+
+    /// <summary>The running watcher's start (PSR-17), awaited before the watcher is disposed.</summary>
+    private Task? _watcherStart;
 
     /// <summary>
     /// Looks for the RPCS3 folder every <see cref="FolderRetryInterval"/> until it can be read,
@@ -323,8 +348,18 @@ public partial class Rpcs3ViewModel : ObservableObject, IContentGroupSummarySour
     {
         _folderWait?.Cancel();
         _folderWait = null;
+        _watcherGeneration++;
         if (_watcher is not { } watcher) return;
         _watcher = null;
+        if (_watcherStart is { } start)
+        {
+            _watcherStart = null;
+            try { await start; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // The start's failure was already the start's to report; disposing must go on.
+            }
+        }
         await watcher.DisposeAsync();
         // The old watcher's last word is not the new folder's: a stale presence would re-light
         // the banner at the next row refresh, and the next detection is a fresh session.
@@ -549,7 +584,7 @@ public partial class Rpcs3ViewModel : ObservableObject, IContentGroupSummarySour
                     ? $"{PsnViewModel.TierEmoji(type)} {char.ToUpperInvariant(type[0])}{type[1..]} trophy"
                     : "";
                 var description = tier.Length > 0 ? $"{unlock.Trophy.Detail}  ({tier})" : unlock.Trophy.Detail;
-                var icon = Rpcs3IconSource.ToUrl(unlock.Set.TrophyIconPath(unlock.Trophy.TrophyId)) ?? "";
+                var icon = Rpcs3IconSource.ToUrl(unlock.Set.TrophyIconFile(unlock.Trophy.TrophyId)) ?? ""; // PSR-17: no drive read here
                 UnlockToastPresenter(new UnlockedAchievement(
                     0, new AchievementDef(
                         unlock.Trophy.TrophyId.ToString(CultureInfo.InvariantCulture),
@@ -629,10 +664,21 @@ public partial class Rpcs3ViewModel : ObservableObject, IContentGroupSummarySour
                 ? await Task.Run(() => Rpcs3Watcher.WriteTimes(folder, profile))
                 : null;
             if (generation != _loadGeneration) return;
-            var result = await Task.Run(() => Rpcs3LibrarySync.Run(cache, folder, profile));
+            // PSR-17: every read of the RPCS3 folder happens here, on a worker: vfs.yml again (the
+            // UI thread then reads the remembered answer), the sets, and which game icons exist.
+            var (result, iconRoot, withIcon) = await Task.Run(() =>
+            {
+                if (folder is { Length: > 0 }) Rpcs3Install.RefreshDevHdd0(folder);
+                var read = Rpcs3LibrarySync.Run(cache, folder, profile);
+                var root = read.FolderFound ? Rpcs3Install.TrophyRoot(folder!, profile) : null;
+                var icons = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                if (root is not null)
+                    foreach (var game in read.Games)
+                        if (File.Exists(Path.Combine(root, game.NpCommId, "ICON0.PNG"))) icons.Add(game.NpCommId);
+                return (read, root, icons);
+            });
             if (generation != _loadGeneration) return;
-            var iconRoot = result.FolderFound ? Rpcs3Install.TrophyRoot(folder!, profile) : null;
-            ReplaceGames(result.Games, cache.GetInactiveRpcs3Ids(profile), iconRoot);
+            ReplaceGames(result.Games, cache.GetInactiveRpcs3Ids(profile), iconRoot, withIcon);
             if (announce && result.NewUnlocks.Count > 0) OnTrophiesEarned(result.NewUnlocks);
             if (result.FolderFound)
             {
@@ -641,7 +687,7 @@ public partial class Rpcs3ViewModel : ObservableObject, IContentGroupSummarySour
                 LibrarySynced?.Invoke();   // the recap cards re-render from these rows
                 // M18: a folder that was not readable when tracking should have started (and a
                 // Rescan or the tray's Sync that finds it) starts tracking now. No-op if running.
-                StartWatcher(baseline);
+                await StartWatcherAsync(baseline);
             }
             StatusMessage = result switch
             {
@@ -679,7 +725,11 @@ public partial class Rpcs3ViewModel : ObservableObject, IContentGroupSummarySour
     }
 
     /// <summary>Rows are updated IN PLACE so the selection, unread badges and scroll position survive a rescan.</summary>
-    private void ReplaceGames(IReadOnlyList<Rpcs3Game> games, IReadOnlySet<string> inactive, string? trophyRoot)
+    /// <param name="withIcon">The sets whose ICON0.PNG the rescan found on its worker (PSR-17), or
+    /// null for a repaint from the cache, which reads no file: a new row then takes the icon's
+    /// path as is, and a missing file simply draws no picture (the loader's business).</param>
+    private void ReplaceGames(IReadOnlyList<Rpcs3Game> games, IReadOnlySet<string> inactive, string? trophyRoot,
+        IReadOnlySet<string>? withIcon = null)
     {
         var existing = Games.ToDictionary(g => g.NpCommId, StringComparer.OrdinalIgnoreCase);
         var unobtainable = _cache?.GetRpcs3UnobtainableLockedCounts(Profile);
@@ -690,7 +740,8 @@ public partial class Rpcs3ViewModel : ObservableObject, IContentGroupSummarySour
             if (!existing.TryGetValue(game.NpCommId, out var row))
             {
                 var icon = trophyRoot is null ? null : Path.Combine(trophyRoot, game.NpCommId, "ICON0.PNG");
-                row = new Rpcs3GameItemViewModel(game, icon is not null && File.Exists(icon) ? icon : null);
+                row = new Rpcs3GameItemViewModel(game,
+                    icon is not null && (withIcon is null || withIcon.Contains(game.NpCommId)) ? icon : null);
                 Games.Add(row);
             }
             else

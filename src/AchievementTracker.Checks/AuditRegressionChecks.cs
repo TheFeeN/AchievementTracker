@@ -4206,6 +4206,92 @@ internal static partial class Program
     });
 
     /// <summary>
+    /// Code review PSR-17 (easy item 34, 0.55.112): the RPCS3 folder is read off the UI thread.
+    /// The watcher's folder check and start run on a worker, a stop waits for a start still
+    /// running before disposing, and vfs.yml is remembered per folder until a rescan reads it
+    /// again. Deliberate breaks, each red alone: the folder check on the UI thread; the start on
+    /// the UI thread; the stop not waiting for the start; the memo bypassed; a rescan not
+    /// refreshing it.
+    /// </summary>
+    private static Task CheckRpcs3FolderReadsLeaveTheUiThreadAsync() => RunOnDispatcherAsync(async () =>
+    {
+        const string xml = """
+            <trophyconf version="1.1" policy="large"><npcommid>NPWR00501_00</npcommid><title-name>Set</title-name>
+            <trophy id="000" hidden="no" ttype="B" pid="-1"><name>First</name><detail>d</detail></trophy></trophyconf>
+            """;
+        var dir = Path.Combine(Path.GetTempPath(), "AchievementTrackerChecks", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var install = Path.Combine(dir, "rpcs3");
+            var setFolder = Path.Combine(install, "dev_hdd0", "home", "00000001", "trophy", "NPWR00501_00");
+            Directory.CreateDirectory(setFolder);
+            File.WriteAllBytes(Path.Combine(install, "rpcs3.exe"), []);
+            File.WriteAllBytes(Path.Combine(setFolder, "TROPCONF.SFM"), Rpcs3ConfBytes(xml));
+            File.WriteAllBytes(Path.Combine(setFolder, "TROPUSR.DAT"), Rpcs3UserBytes([(0, false, 0, 0)]));
+
+            // The memo: a vfs.yml written after the first answer is read only by a refresh.
+            var first = AchievementTracker.Core.Rpcs3.Rpcs3Install.DevHdd0(install);
+            Equal(Path.Combine(install, "dev_hdd0"), first);
+            Directory.CreateDirectory(Path.Combine(install, "config"));
+            File.WriteAllText(Path.Combine(install, "config", "vfs.yml"), "/dev_hdd0/: $(EmulatorDir)moved/\n");
+            Equal(first, AchievementTracker.Core.Rpcs3.Rpcs3Install.DevHdd0(install));
+            True(AchievementTracker.Core.Rpcs3.Rpcs3Install.RefreshDevHdd0(install).EndsWith("moved" + Path.DirectorySeparatorChar, StringComparison.Ordinal));
+            File.Delete(Path.Combine(install, "config", "vfs.yml"));
+
+            var uiThread = Environment.CurrentManagedThreadId;
+            var checkThread = -1;
+            var startThread = -1;
+            var releaseStart = new ManualResetEventSlim(false);
+            var startEntered = new ManualResetEventSlim(false);
+            var cache = new CacheDb(Path.Combine(dir, "cache.db"));
+            var vm = new Rpcs3ViewModel
+            {
+                WatcherFactory = static (c, folder, p) => new AchievementTracker.Core.Rpcs3.Rpcs3Watcher(c, folder, p,
+                    delay: static (_, ct) => Task.Delay(Timeout.Infinite, ct), windowTitle: static () => null),
+                UnlockToastPresenter = static (_, _) => { },
+                FolderCheck = folder =>
+                {
+                    checkThread = Environment.CurrentManagedThreadId;
+                    return AchievementTracker.Core.Rpcs3.Rpcs3Install.IsInstallFolder(folder);
+                },
+                WatcherStarter = (watcher, baseline) =>
+                {
+                    startThread = Environment.CurrentManagedThreadId;
+                    startEntered.Set();
+                    releaseStart.Wait(TimeSpan.FromSeconds(10));
+                    watcher.Start(baseline);
+                },
+            };
+            Task? init = null;
+            Task? stop = null;
+            try
+            {
+                // The memo still says "moved" (that vfs.yml is gone): the rescan must read again.
+                init = vm.InitializeAsync(new AppSettings { Rpcs3Folder = install }, cache);
+                await WaitForConditionAsync(() => startEntered.IsSet, "the watcher start");
+                True(checkThread > 0 && checkThread != uiThread);
+                True(startThread > 0 && startThread != uiThread);
+                Equal(1, vm.Games.Count);   // the rescan read the default folder again
+
+                // A stop while the start still runs waits for it, then disposes.
+                stop = vm.DisposeAsync().AsTask();
+                await Task.Delay(200);
+                True(!stop.IsCompleted);
+                releaseStart.Set();
+                await stop;
+                await init;
+            }
+            finally
+            {
+                releaseStart.Set();
+                if (init is not null) try { await init; } catch (ObjectDisposedException) { }
+                if (stop is null) await vm.DisposeAsync();
+            }
+        }
+        finally { DeleteCheckDirectory(dir); }
+    });
+
+    /// <summary>
     /// Code review PSR-04 (29 September 2026). The follower spotted an RPCS3 restart only by the
     /// log getting shorter. A new run whose log had already outgrown the old position was read
     /// from the middle: its own Title/Serial lines were skipped, and its trophy set was linked to

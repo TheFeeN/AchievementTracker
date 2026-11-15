@@ -31,7 +31,28 @@ public static class Rpcs3Install
     /// the exception). A vfs.yml that cannot be read, or that names no <c>/dev_hdd0/</c>, leaves
     /// the default standing.
     /// </summary>
-    public static string DevHdd0(string installFolder)
+    /// <remarks>
+    /// Code review PSR-17 (easy item 34, 15 November 2026): remembered per install folder, so the
+    /// many callers on the UI thread (row repaints, game selection, recap icons) never touch the
+    /// drive; an RPCS3 folder on a network share that stops answering used to freeze the window
+    /// for each one. <see cref="RefreshDevHdd0"/> re-reads it, and every rescan does that on a
+    /// worker thread, so a vfs.yml RPCS3 changes is picked up at the next rescan.
+    /// </remarks>
+    public static string DevHdd0(string installFolder) =>
+        DevHdd0Memo.TryGetValue(installFolder, out var known) ? known : RefreshDevHdd0(installFolder);
+
+    /// <summary>Reads vfs.yml again and remembers the answer (call it off the UI thread).</summary>
+    public static string RefreshDevHdd0(string installFolder)
+    {
+        var path = ReadDevHdd0(installFolder);
+        DevHdd0Memo[installFolder] = path;
+        return path;
+    }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> DevHdd0Memo =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    private static string ReadDevHdd0(string installFolder)
     {
         var fallback = Path.Combine(installFolder, "dev_hdd0");
         var vfs = Path.Combine(installFolder, "config", "vfs.yml");

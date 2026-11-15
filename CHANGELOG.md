@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.111`, 15 November 2026.**
+**Latest build: `0.55.112`, 15 November 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -76,6 +76,14 @@ Newest first, with the build each one arrived in at the start of the line.
 Present in the latest build and working as far as automated checks can tell, but not yet
 verified in real use. Listed so you know they are there and can keep an eye on them.
 Newest first, with the build each one arrived in at the start of the line.
+
+- (`0.55.112`) **An RPCS3 folder on a slow or sleeping drive no longer freezes the window**
+
+  Checking the RPCS3 folder, starting to watch it and looking for game icons now happen in
+  the background, and the app remembers where RPCS3 keeps its trophies instead of reading
+  its settings file every time a game is selected or a row repaints. With RPCS3 on a network
+  drive that stops answering, the window used to stop responding at launch and when picking
+  a game.
 
 - (`0.55.111`) **A stalled image download can no longer freeze the recap cards**
 

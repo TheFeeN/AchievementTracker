@@ -54,9 +54,14 @@ public sealed record Rpcs3TrophySet(
     /// <summary>TROPnnn.PNG for one trophy, or null when it is not there.</summary>
     public string? TrophyIconPath(int trophyId)
     {
-        var path = Path.Combine(FolderPath, FormattableString.Invariant($"TROP{trophyId:000}.PNG"));
+        var path = TrophyIconFile(trophyId);
         return File.Exists(path) ? path : null;
     }
+
+    /// <summary>Where TROPnnn.PNG would be, without asking the drive (PSR-17: the UI thread's
+    /// form; a missing file simply draws no picture).</summary>
+    public string TrophyIconFile(int trophyId) =>
+        Path.Combine(FolderPath, FormattableString.Invariant($"TROP{trophyId:000}.PNG"));
 }
 
 public sealed record Rpcs3TrophyCounts(int Bronze, int Silver, int Gold, int Platinum)

@@ -217,6 +217,7 @@ internal static partial class Program
             ("The RPCS3 log follower's idle reads allocate next to nothing, and a real read borrows its block", CheckRpcs3LogFollowerIdleIsCheapAsync),
             ("A new RPCS3 run is read from the top even when its log has outgrown the old one, so its set links to its own game", CheckRpcs3LogFollowerSeesNewRunAsync),
             ("An RPCS3 Rescan he asks for announces the trophy it stores; the start-up rescan announces nothing", CheckRpcs3ManualRescanAnnouncesAsync),
+            ("RPCS3's folder is read off the UI thread: the watcher's check and start on a worker, a stop waits for the start, vfs.yml remembered", CheckRpcs3FolderReadsLeaveTheUiThreadAsync),
             ("A trophy RPCS3 writes while the start-up rescan runs is read and announced, not marked seen", CheckRpcs3TrophyDuringRescanIsReadAsync),
             ("A crafted PARAM.SFO cannot wrap the title bounds test into a crash or a garbage title", CheckParamSfoOffsetsCannotWrapAsync),
             ("A set-completing batch gets one 100% COMPLETED! toast: the platinum if in it, else the last trophy", CheckOneCompletionToastPerBatchAsync),
@@ -22149,8 +22150,9 @@ internal static partial class Program
             var window = File.ReadAllText(Path.Combine(appRoot, "MainWindow.xaml.cs"));
             True(window.Contains("OpenRunningGame(Rpcs3Tab, viewModel.Rpcs3.ViewRunningGameCommand);", StringComparison.Ordinal));
             var rpcs3Vm = File.ReadAllText(Path.Combine(appRoot, "ViewModels", "Rpcs3ViewModel.cs"));
-            True(rpcs3Vm.IndexOf("await RescanAsync();\n        StartWatcher();", StringComparison.Ordinal) > 0
-                || rpcs3Vm.IndexOf("await RescanAsync();\r\n        StartWatcher();", StringComparison.Ordinal) > 0);   // baseline AFTER the rescan
+            // 0.55.112 (PSR-17): the start is awaited off the UI thread; the order is what is pinned.
+            True(rpcs3Vm.IndexOf("await RescanAsync();\n        await StartWatcherAsync();", StringComparison.Ordinal) > 0
+                || rpcs3Vm.IndexOf("await RescanAsync();\r\n        await StartWatcherAsync();", StringComparison.Ordinal) > 0);   // baseline AFTER the rescan
             // No logo rather than Steam's for an RPCS3 row in the unlock feed.
             True(File.ReadAllText(Path.Combine(appRoot, "ViewModels", "RecentUnlockViewModels.cs"))
                 .Contains("\"RPCS3\" => null,", StringComparison.Ordinal));
