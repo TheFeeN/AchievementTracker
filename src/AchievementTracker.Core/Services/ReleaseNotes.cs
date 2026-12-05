@@ -459,7 +459,7 @@ public static class ReleaseNotes
             Fixes: [],
             Improvements:
             [
-                new NoteItem("Xbox 360 games show their box art from Microsoft's old Xbox 360 store instead of the small dashboard picture.", InTesting: true),
+                new NoteItem("Xbox 360 games show their box art from Microsoft's old Xbox 360 store instead of the small dashboard picture."),
             ]),
         new ReleaseNote(
             "0.55.99",
@@ -467,7 +467,7 @@ public static class ReleaseNotes
             Features: [],
             Fixes:
             [
-                new NoteItem("Xbox 360 games show their Mythic star again, and playing one no longer removes it.", InTesting: true),
+                new NoteItem("Xbox 360 games show their Mythic star again, and playing one no longer removes it."),
             ],
             Improvements: []),
         // 0.55.96–0.55.97 — the two lines the owner approved at the 0.55.98 publish build
@@ -486,7 +486,7 @@ public static class ReleaseNotes
             new DateOnly(2026, 10, 1),
             Features:
             [
-                new NoteItem("The Xbox Mythic star now appears on games you have never opened, checked quietly after each launch without using your OpenXBL requests.", InTesting: true),
+                new NoteItem("The Xbox Mythic star now appears on games you have never opened, checked quietly after each launch without using your OpenXBL requests."),
             ],
             Fixes: [],
             Improvements: []),
@@ -561,7 +561,7 @@ public static class ReleaseNotes
             Features: [],
             Fixes:
             [
-                new NoteItem("The \"Required for Mythic\" filter stays on when you switch to another game with a Mythic group.", InTesting: true),
+                new NoteItem("The \"Required for Mythic\" filter stays on when you switch to another game with a Mythic group."),
             ],
             Improvements: []),
         new ReleaseNote(
@@ -1027,7 +1027,7 @@ public static class ReleaseNotes
             new DateOnly(2026, 9, 25),
             Features:
             [
-                new NoteItem("Start with Windows can wait 1 to 5 minutes before the app starts, idle in the tray, so the rest of your sign-in gets a head start. Manual launches never wait.", InTesting: true),
+                new NoteItem("Start with Windows can wait 1 to 5 minutes before the app starts, idle in the tray, so the rest of your sign-in gets a head start. Manual launches never wait."),
             ],
             Fixes: [],
             Improvements: []),
@@ -1047,7 +1047,7 @@ public static class ReleaseNotes
             new DateOnly(2026, 9, 24),
             Features:
             [
-                new NoteItem("Ready for Xbox's Mythic achievement: row star, original-game bar, Required for Mythic filter, card word and toast. Nothing shows until Xbox turns it on.", InTesting: true),
+                new NoteItem("Ready for Xbox's Mythic achievement: row star, original-game bar, Required for Mythic filter, card word and toast. Nothing shows until Xbox turns it on."),
             ],
             Fixes: [],
             Improvements: []),
@@ -1186,7 +1186,7 @@ public static class ReleaseNotes
             new DateOnly(2026, 9, 21),
             Features:
             [
-                new NoteItem("New RPCS3 tab: choose your RPCS3 folder in Settings to see the trophies you earn in the PS3 emulator. Popups, play time and recaps are still to come.", InTesting: true),
+                new NoteItem("New RPCS3 tab: choose your RPCS3 folder in Settings to see the trophies you earn in the PS3 emulator. Popups, play time and recaps are still to come."),
             ],
             Fixes: [],
             Improvements: []),
@@ -1226,7 +1226,7 @@ public static class ReleaseNotes
             Features: [],
             Fixes:
             [
-                new NoteItem("A Steam game's hours now update shortly after you close it, and on its Refresh button, instead of waiting for a restart or Refresh library.", InTesting: true),
+                new NoteItem("A Steam game's hours now update shortly after you close it, and on its Refresh button, instead of waiting for a restart or Refresh library."),
             ],
             Improvements: []),
 
@@ -1238,7 +1238,7 @@ public static class ReleaseNotes
             Features: [],
             Fixes:
             [
-                new NoteItem("An older recap saved under a temporary \"now playing\" id is filed with its game in the Recap tab, when exactly one game in your library has that name.", InTesting: true),
+                new NoteItem("An older recap saved under a temporary \"now playing\" id is filed with its game in the Recap tab, when exactly one game in your library has that name."),
             ],
             Improvements: []),
 
@@ -1380,7 +1380,7 @@ public static class ReleaseNotes
             new DateOnly(2026, 9, 15),
             Features:
             [
-                new NoteItem("Start with Windows: a new option in App Settings opens the app as a normal window when you sign in.", InTesting: true),
+                new NoteItem("Start with Windows: a new option in App Settings opens the app as a normal window when you sign in."),
             ],
             Fixes: [],
             Improvements: []),

@@ -1,6 +1,6 @@
 # Changelog
 
-**Latest build: `0.55.132`, 15 November 2026.**
+**Latest build: `0.56.0`, 5 December 2026.**
 
 What changed in each build. Every version that gets built appears here, whether or not
 it has been through testing yet.
@@ -23,53 +23,6 @@ Present in the latest build and confirmed working in real use, not just by the a
 checks. You should not need to treat these as unproven, although anything can still go
 wrong and reports are always welcome. These will be folded into the next milestone.
 Newest first, with the build each one arrived in at the start of the line.
-
-- (`0.55.6`) **Housekeeping, no change in behaviour**
-
-  The Updates folder (`0.55.2`) and its follow-up fix (`0.55.4`) were confirmed working in
-  real use, so their entries moved up to this section and the in-app what's new no longer
-  marks them as still being tested. Nothing else changed in this build.
-
-- (`0.55.5`) **Check for updates whenever you like**
-
-  The Updates folder was only looked at when the app started and every ten minutes. There
-  are now two ways to look on demand. The tray icon's menu has **Check for updates**: if a
-  newer build is in your folder the window opens with the Update button showing, and if
-  not, a hidden window stays hidden and the status bar says you are up to date. In
-  Settings, under Updates folder, a **Check now** button refreshes the line that says what
-  is in the folder and the Update button along with it. If no folder is set yet, the check
-  says so.
-
-- (`0.55.4`) **The Update button appears as soon as you choose the Updates folder**
-
-  Choosing the Updates folder in Settings only refreshed the line beneath it. The Update
-  button at the top of the window was looked for when the app started and every ten minutes,
-  and nowhere else, so a newer build already sitting in the folder stayed unannounced until
-  a restart. Choosing or clearing the folder now looks straight away.
-
-- (`0.55.2`) **Update from a folder you choose**
-
-  Settings has a new Updates folder. Point it at wherever you download new builds, either
-  the zip exactly as GitHub provides it or a folder you have already unzipped, and the app
-  looks there when it starts and every ten minutes. When it finds a build newer than the
-  one running, an Update button appears at the top of the window. Applying it unpacks the
-  zip if needed, checks the exe against the SHA256.txt beside it and refuses a download that
-  does not match, keeps a copy of the old exe as `.pre-update`, copies the new files in and
-  restarts the app. Nothing is fetched from the internet; the app only looks in the folder
-  you chose. This is for the published build; the developer's Debug build keeps offering
-  its own staged build as before.
-
-- (`0.55.1`) **The app can live in the system tray**
-
-  A tray icon is shown the whole time the app runs. Left-click or double-click it to open
-  the window; right-click it for Open, Sync now (all three platforms) and Exit. A new
-  Settings option, "Keep running in the tray when closed", makes the window's X hide the
-  app to the tray instead of quitting, so tracking and popups carry on; it is off by
-  default, so nothing changes until you turn it on. Start with Windows now starts the app
-  hidden in the tray: the registered command carries a switch that only a sign-in launch
-  uses, so double-clicking the exe yourself still opens the window. The icon talks to
-  Windows directly, so the menu looks like every other tray menu on your PC and no
-  library was added.
 
 ## In testing
 
@@ -288,23 +241,6 @@ Newest first, with the build each one arrived in at the start of the line.
   The in-app what's new now lists the two builds below (`0.55.99` and `0.55.100`). Nothing
   else changed in this build.
 
-- (`0.55.100`) **Xbox 360 games show their box art**
-
-  For Xbox 360 games, Xbox only supplies the small old dashboard picture, not the game's
-  cover. The game list and the recap cards now show the cover from Microsoft's old Xbox 360
-  store instead, and fall back to the old picture if a cover is not available. One known
-  mistake in Microsoft's own store: 2006 FIFA World Cup shows the FIFA 06: Road to FIFA World
-  Cup cover.
-
-- (`0.55.99`) **Xbox 360 games show their Mythic again**
-
-  Since mid-October, Microsoft's achievements service has stopped describing Xbox 360 games
-  at the version the app asks for, so a 360 game you had completed lost its Mythic star the
-  next time you played it, and a newly completed one never got it. The app now asks again at
-  the older version Microsoft still answers for these games, and an empty answer no longer
-  removes what the app had already stored. Games that came back empty are asked again
-  automatically within a day, or at once when you press Refresh on the game.
-
 - (`0.55.98`) **Housekeeping, no change in behaviour**
 
   The in-app what's new now lists the two builds below (`0.55.96` and `0.55.97`). Nothing
@@ -321,15 +257,6 @@ Newest first, with the build each one arrived in at the start of the line.
   and Portal 2). Hidden descriptions now come from Steam's public achievement list first,
   which needs no public profile, so the reveal also works in local mode. The old feed is
   still used if that list has nothing.
-
-- (`0.55.96`) **The Mythic star reaches games you never open**
-
-  Each time the app starts, after the Xbox library syncs, it asks Microsoft for the Mythic
-  data of every game you have unlocked something in and that has changed since it last
-  asked. This uses your real-time unlocks sign-in, not your OpenXBL key, so it spends none
-  of the 150 requests an hour. It runs quietly in the background, one game every few
-  seconds, and the stars appear as the answers arrive. Without the real-time sign-in it
-  does nothing.
 
 - (`0.55.95`) **Housekeeping, no change in behaviour**
 
@@ -376,12 +303,6 @@ Newest first, with the build each one arrived in at the start of the line.
 
   The RPCS3 log reader set aside 1 MB of memory every 5 seconds, even when nothing new had
   been written. It now does nothing when the log has not grown and reuses its buffer.
-
-- (`0.55.87`) **The "Required for Mythic" filter survives a game switch**
-
-  Every Xbox game you opened reset the filter to All, even when the next game also had a
-  Mythic group. It now stays on, and falls back to All only for a game without one. (Mythic
-  data is not live yet, so this is not visible today.)
 
 - (`0.55.86`) **The Xbox unlock pop-up no longer waits for the app to save**
 
@@ -745,15 +666,6 @@ Newest first, with the build each one arrived in at the start of the line.
   The in-app what's new now lists the two builds below (`0.55.31` and `0.55.32`).
   Nothing else changed in this build.
 
-- (`0.55.32`) **Start with Windows can wait before the app starts**
-
-  A new "Wait before starting" choice under Start with Windows (Off, or 1 to 5 minutes,
-  default Off) gives the rest of your sign-in a head start. When Windows starts the app, it
-  sits idle in the tray for that long, with no window, no data opened and no service
-  contacted, and then tracks as normal. Opening the window from the tray icon ends the
-  wait early, and starting the app yourself never waits. Like the box above it, only a
-  published build can change it.
-
 - (`0.55.31`) **A recap card with a long game name no longer loses its last line**
 
   A name that wrapped onto a second line ("Vampire Crawlers: The Turbo Wildcard from
@@ -767,18 +679,6 @@ Newest first, with the build each one arrived in at the start of the line.
 
   The in-app what's new now lists the two Mythic builds below (`0.55.28` and `0.55.29`).
   Nothing else changed in this build.
-
-- (`0.55.29`) **The Mythic achievement's screens, ready for when Xbox switches it on**
-
-  Built on the groundwork below and invisible until Microsoft's servers start sending the
-  group data. When they do: a green star appears beside the 100% tick on any Xbox game whose
-  Mythic the server has awarded; the game's header gains a thinner second bar, "Mythic 21 /
-  45 original", counting only the original game's achievements as Xbox counts them; a
-  "Required for Mythic" filter appears beside Pinned, showing just those achievements; the
-  game and recap cards say "Mythic" under the ring once it is earned, even with add-on
-  achievements still to do; and the unlock that finishes the original set pops up as "MYTHIC
-  ACHIEVEMENT EARNED!", ahead of the usual 100% message. Every one of these reads Microsoft's
-  own verdict, never the app's count. Nothing changes for Steam, PlayStation or RPCS3.
 
 - (`0.55.28`) **Groundwork for Xbox's coming "Mythic" achievement, nothing visible yet**
 
@@ -924,28 +824,6 @@ Newest first, with the build each one arrived in at the start of the line.
   longer reappears for them. After connecting one platform, "Add another platform?" can now
   show three buttons instead of two.
 
-- (`0.55.14`) **An RPCS3 tab**
-
-  RPCS3 is the PlayStation 3 emulator, and the app can now show the trophies you earn in
-  it. In Settings there is a new RPCS3 tab: choose the folder that holds `rpcs3.exe`, pick
-  the profile if you have more than one, and save. A new RPCS3 tab then appears after
-  PlayStation with your games on the left and a game's trophies on the right, with the same
-  filters, search, pins, tags and "Closest to 100%" sorting as the other tabs. **Rescan**
-  reads the folder again; nothing is fetched from the internet, there is no account, and
-  RPCS3's files are only ever read. It is its own platform: it is separate from the
-  PlayStation tab and does not count towards your PlayStation totals.
-
-  Three things differ from PlayStation because a local emulator cannot supply them. There
-  is no "% of players" line on a trophy, so locked trophies are listed in the game's own
-  order. A trophy list does not say which game it belongs to, so until that is learned a
-  game appears under the name its trophy list gives itself (for example "Wolverine
-  Trophies") and says it will link itself on next play; learning it arrives in a later
-  build. And play time, the now-playing banner, unlock popups, sessions, recaps and Stats
-  for RPCS3 are still to come, so for now a new trophy shows up when you press Rescan.
-
-  The tab follows "Hide platforms that are not set up": with that option on and no folder
-  chosen, the RPCS3 tab is hidden; with it off, the tab shows a prompt to choose the folder.
-
 - (`0.55.13`) **Groundwork for RPCS3: saving what was read, no change in behaviour**
 
   The third step towards RPCS3 trophy tracking. The app can now save what it reads from
@@ -1007,32 +885,6 @@ Newest first, with the build each one arrived in at the start of the line.
   information line, not a warning, so it never appears among failures. Nothing about how
   the sync behaves has changed.
 
-- (`0.55.8`) **A Steam game's hours keep up with what you played**
-
-  The hours shown for a Steam game were read when the library loaded and never again, so
-  they only moved on a restart or Refresh library. With the app left running in the tray
-  that load can be days old, and a game could show hours from before the day's play while
-  Steam itself showed the new total. The app now reads Steam's hours again about thirty
-  seconds after a Steam game closes, and once more two minutes after that if Steam had not
-  posted the session yet. The Refresh button on a game re-reads that game's hours too. The
-  numbers change in place: the list is not rebuilt and the open game stays open. Only games
-  that have run while the app was open, and the one you press Refresh on, are updated this
-  way; there is no timer. Xbox and PlayStation were not affected, because their hours
-  arrive with every sync. This build also marks Check for updates (`0.55.5`) as confirmed
-  working.
-
-- (`0.55.7`) **Older recaps are filed with their game**
-
-  A play session that started while Xbox or PlayStation only knew the game by a temporary
-  "now playing" id was saved under that id. The recap card itself was already repaired by
-  name, but the Recap tab still filed that session apart from the same game's later ones,
-  under an id nothing in your library uses. When a platform's library loads or syncs, such
-  a recap now moves to its game, but only when exactly one game in the library has that
-  name. Two games with the name, or none, and it is left exactly as it was. A move that
-  would collide with a recap already stored for that game and start time is skipped rather
-  than merged. Each move is written to the diagnostics log with the old and new id. Steam
-  is not affected; its sessions were always saved under the right id.
-
 - (`0.55.3`) **Clearer guidance when your Steam game details are private**
 
   Steam setup now asks up front for Game details to be set to Public, because that gives
@@ -1057,15 +909,6 @@ Newest first, with the build each one arrived in at the start of the line.
   stored bytes, so a Save of app-only settings really is quick. A changed key or token is
   encrypted and applied as before. When the platforms do reload, the diagnostics log now
   names which settings changed (names only, never values).
-
-- (`0.54.54`) **Start with Windows**
-
-  A new Startup section on the App Settings tab has one option: Start with Windows. With
-  it on, the app opens as a normal window when you sign in. It is registered for your
-  Windows account only, so no administrator rights are needed, and if you later run a
-  newer copy of the app from a different folder with the option on, the registration
-  follows that copy. Turning it off removes the registration. Only the published build
-  does any of this: a Debug build shows the option read-only with a note saying so.
 
 - (`0.54.52`) **Sort an Xbox game's achievements into DLC groups**
 
@@ -1233,6 +1076,45 @@ Newest first, with the build each one arrived in at the start of the line.
   every five minutes indefinitely. An accepted connection resets it. Nothing about this is
   visible when things are healthy; it exists to stop a bad spell wasting your hourly Xbox
   request allowance.
+
+## Milestone `0.56.0`, 5 December 2026
+
+Everything below was confirmed working by the owner in real use between 18 September and
+5 December 2026. The build each change arrived in is in brackets.
+
+### Features
+
+- **The app can live in the system tray** (`0.55.1`). A tray icon shows while the app runs:
+  click it to open the window, right-click it for Open, Sync now and Exit. An option makes
+  the window's X hide the app to the tray, so tracking and popups carry on.
+- **Start with Windows** (`0.54.54`, `0.55.32`). One option in Settings starts the app when
+  you sign in, hidden in the tray, registered for your Windows account only, so no
+  administrator rights are needed. "Wait before starting" (Off, or 1 to 5 minutes) gives
+  the rest of your sign-in a head start. Only the published build registers itself.
+- **Update from a folder you choose** (`0.55.2`, `0.55.4`, `0.55.5`). Point Settings at
+  wherever you download new builds, zipped or unzipped, and an Update button appears when a
+  newer one is there. The new exe is checked against its SHA256.txt before anything is
+  replaced, and the old one is kept as `.pre-update`. Check for updates is on the tray menu
+  and beside the folder setting too. Nothing is fetched from the internet.
+- **An RPCS3 tab** (`0.55.14`). The trophies you earn in the RPCS3 PlayStation 3 emulator,
+  in their own tab with the same filters, search, pins and tags as the others. RPCS3's files
+  are only ever read, and it counts towards no other platform's totals.
+- **Xbox Mythic** (`0.55.29`, `0.55.87`, `0.55.96`, `0.55.99`). Xbox's award for unlocking
+  every achievement in a game's original set: a green star beside the 100% tick, a thinner
+  "Mythic" bar in the game's header, a "Required for Mythic" filter that stays on as you move
+  between Mythic games, "Mythic" on the game and recap cards, and its own pop-up. Stars reach
+  games you have never opened, using your real-time unlocks sign-in rather than your OpenXBL
+  requests, and Xbox 360 games get them too. Every one reads Microsoft's own verdict.
+- **Xbox 360 box art** (`0.55.100`). Xbox 360 games show their cover from Microsoft's old
+  Xbox 360 store instead of the small dashboard picture, and fall back to that picture when
+  no cover exists.
+
+### Fixes
+
+- A Steam game's hours update about thirty seconds after it closes, with no restart or
+  Refresh library needed (`0.55.8`).
+- A play session that started under a temporary "now playing" id is filed with its game on
+  the Recap tab, when exactly one game in the library has that name (`0.55.7`).
 
 ## Milestone `0.55.0`, 15 September 2026
 
